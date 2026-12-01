@@ -1,0 +1,790 @@
+import { CombatSystem } from "./CombatSystem.js";
+import { LootSystem } from "./LootSystem.js";
+import { MapManager } from "./MapManager.js";
+import { gameData } from "./GameData.js";
+import { PersistenceManager } from "../db/persistence.js";
+import { CONFIG } from "../config/config.js";
+import { db } from "../db/client.js";
+
+export class GameEngine {
+  constructor(io) {
+    this.io = io;
+    this.players = new Map();  // socketId -> Player
+    this.monsters = new Map(); // instanceId -> Monster
+    this.parties = new Map();  // partyId -> { id, leaderId, members: Set of playerIds }
+
+    this.combat = new CombatSystem(this);
+    this.loot = new LootSystem(this);
+    this.mapManager = new MapManager(this);
+
+    this.tickInterval = null;
+    this.autoSaveInterval = null;
+    this.marketJobInterval = null;
+    this.bossJobInterval = null;
+    this.brasiliaSchedulerInterval = null;
+    this.lastScheduledMinute = null;
+    this.lastTickTime = Date.now();
+    this.lastBroadcastTime = 0;
+    this.lastSelfStatsTime = 0;
+  }
+
+  async init() {
+    await gameData.loadAll();
+    await this.mapManager.loadAllMaps();
+    await this.loot.init();
+  }
+
+  start() {
+    console.log(`[GameEngine] Loop autoritativo a ${CONFIG.TICK_RATE} Hz (${CONFIG.TICK_INTERVAL_MS}ms).`);
+    this.lastTickTime = Date.now();
+
+    // 1. Loop principal (20 Hz)
+    this.tickInterval = setInterval(() => {
+      this.tick();
+    }, CONFIG.TICK_INTERVAL_MS);
+
+    // 2. Persistência periódica em lote (a cada 30 segundos)
+    this.autoSaveInterval = setInterval(() => {
+      PersistenceManager.batchSavePlayers(this.players);
+    }, CONFIG.AUTO_SAVE_INTERVAL_MS);
+
+    // 3. Processamento de Leilão / Mercado a cada 30 segundos
+    this.marketJobInterval = setInterval(() => {
+      this.processMarketSettlement();
+    }, 30000);
+
+    // 4. Verificação de World Bosses a cada 60 segundos
+    this.bossJobInterval = setInterval(() => {
+      this.checkWorldBossSpawns();
+    }, 60000);
+
+    // 5. Agendador no Fuso Oficial de Brasília (America/Sao_Paulo) checando a cada 20 segundos
+    this.brasiliaSchedulerInterval = setInterval(() => {
+      this.checkBrasiliaScheduledEvents();
+    }, 20000);
+  }
+
+  stop() {
+    if (this.tickInterval) clearInterval(this.tickInterval);
+    if (this.autoSaveInterval) clearInterval(this.autoSaveInterval);
+    if (this.marketJobInterval) clearInterval(this.marketJobInterval);
+    if (this.bossJobInterval) clearInterval(this.bossJobInterval);
+    if (this.brasiliaSchedulerInterval) clearInterval(this.brasiliaSchedulerInterval);
+  }
+
+  tick() {
+    const now = Date.now();
+    const dt = now - this.lastTickTime;
+    this.lastTickTime = now;
+
+    // 1. Atualização dos Jogadores (try/catch por entidade para nunca derrubar o loop 20 Hz)
+    for (const player of this.players.values()) {
+      try {
+        player.update(dt);
+      } catch (err) {
+        console.error(`[GameEngine] Erro no tick do jogador ${player?.id}:`, err.message);
+      }
+    }
+
+    // 2. Atualização dos Monstros (FSM com isolamento de erro por instância)
+    for (const monster of this.monsters.values()) {
+      try {
+        monster.update(dt, this.players, (mon, targetPlayer) => {
+          this.handleMonsterAttack(mon, targetPlayer);
+        });
+      } catch (err) {
+        console.error(`[GameEngine] Erro no tick do monstro ${monster?.instanceId}:`, err.message);
+      }
+    }
+
+    // 2.5 Atualização dos NPCs no Servidor (wander, patrol, look_at_player)
+    try {
+      this.updateNpcs(dt);
+    } catch (err) {
+      console.error("[GameEngine] Erro no tick de NPCs:", err.message);
+    }
+
+    // 3. Transmissão de Snapshots do Mundo (10 Hz = 100ms)
+    if (now - this.lastBroadcastTime >= CONFIG.SNAPSHOT_BROADCAST_MS) {
+      this.lastBroadcastTime = now;
+      try {
+        this.broadcastWorldState();
+      } catch (err) {
+        console.error("[GameEngine] Erro no broadcastWorldState:", err.message);
+      }
+    }
+
+    // 4. Transmissão de Self Stats individuais (5 Hz = 200ms)
+    if (now - this.lastSelfStatsTime >= 200) {
+      this.lastSelfStatsTime = now;
+      try {
+        this.broadcastSelfStats();
+      } catch (err) {
+        console.error("[GameEngine] Erro no broadcastSelfStats:", err.message);
+      }
+    }
+  }
+
+  /**
+   * Desconecta imediatamente todos os sockets ativos de um usuário (banimento / exclusão / revogação).
+   */
+  disconnectUser(userId, reason = "Sua sessão foi encerrada pela administração.") {
+    if (!userId) return 0;
+    let disconnected = 0;
+
+    for (const [socketId, p] of Array.from(this.players.entries())) {
+      if (p.userId === userId) {
+        const sock = this.io?.sockets?.sockets?.get(socketId);
+        if (sock) {
+          try {
+            sock.emit("auth_error", reason);
+            sock.disconnect(true);
+          } catch {}
+        }
+        this.removePlayer(socketId);
+        disconnected++;
+      }
+    }
+
+    // Também desconecta sockets autenticados que ainda estejam na tela de seleção de herói
+    if (this.io?.sockets?.sockets) {
+      for (const sock of this.io.sockets.sockets.values()) {
+        if (sock.data?.userId === userId) {
+          try {
+            sock.emit("auth_error", reason);
+            sock.disconnect(true);
+            disconnected++;
+          } catch {}
+        }
+      }
+    }
+
+    return disconnected;
+  }
+
+  handleMonsterAttack(monster, player) {
+    if (player.spawnProtectionUntil && Date.now() < player.spawnProtectionUntil) {
+      return;
+    }
+
+    // Matemática de Diferença de Nível (MMO Level Disparity):
+    // Monstros com nível superior causam dano amplificado (+5% por nível acima, máx 2.5x).
+    // Jogadores com nível superior mitigam dano (-5% por nível acima, mín 0.25x).
+    const monLvl = Number(monster.level || monster.template?.level || 1);
+    const plyLvl = Number(player.level || 1);
+    const lvlDiff = monLvl - plyLvl;
+    const lvlMult = Math.max(0.25, Math.min(2.5, 1 + lvlDiff * 0.05));
+    const effectiveAtk = Math.max(1, Math.round(monster.attack * lvlMult));
+
+    const res = player.takeDamage(effectiveAtk);
+
+    // Passiva de Roubo de Vida (Vampirismo / Lifesteal)
+    if (monster.specialBehaviors && monster.specialBehaviors.lifestealPercent > 0 && res.damageTaken > 0) {
+      const healAmt = Math.round(res.damageTaken * (monster.specialBehaviors.lifestealPercent / 100));
+      if (healAmt > 0) {
+        monster.hp = Math.min(monster.maxHp, monster.hp + healAmt);
+      }
+    }
+
+    this.io.to(player.mapId).emit("combat_event", {
+      type: "monster_attack",
+      monsterId: monster.instanceId,
+      monsterName: monster.template.name,
+      targetPlayerId: player.id,
+      damage: res.damageTaken,
+      absorbed: res.absorbed
+    });
+
+    if (res.isDead) {
+      monster.targetPlayerId = null;
+      monster.damageContributors.clear();
+      monster.state = "RETURNING";
+      monster.isMoving = true;
+      this.handlePlayerDeath(player, monster.template.name);
+    }
+  }
+
+  handlePlayerDeath(player, killerName = "Inimigo") {
+    if (player.deathHandled) return;
+    player.deathHandled = true;
+
+    console.log(`[Combate] O jogador ${player.name} foi abatido por ${killerName}.`);
+    const lostExp = player.applyDeathPenalty();
+    PersistenceManager.savePlayer(player);
+
+    this.io.to(player.socketId).emit("player_died", {
+      killer: killerName,
+      message: "Você foi derrotado em combate.",
+      lostExp,
+      currentExp: player.exp,
+      respawnSeconds: 5
+    });
+    this.io.to(player.socketId).emit("self_stats", player.toSelfStats());
+    this.io.to(player.mapId).emit("combat_event", {
+      type: "player_death",
+      playerId: player.id,
+      killer: killerName
+    });
+
+    setTimeout(() => {
+      player.deathHandled = false;
+      if (this.players.has(player.socketId)) {
+        this.respawnPlayer(player);
+      }
+    }, 5000);
+  }
+
+  respawnPlayer(player) {
+    const map = this.mapManager.getMap(player.mapId);
+    const spawnX = map?.spawnX || 600;
+    const spawnY = map?.spawnY || 620;
+    player.respawn(spawnX, spawnY);
+
+    this.io.to(player.socketId).emit("player_respawned", {
+      ...player.toSnapshot(),
+      spawnProtectionUntil: player.spawnProtectionUntil,
+      protectionSeconds: 2
+    });
+    this.io.to(player.socketId).emit("self_stats", player.toSelfStats());
+    this.io.to(player.mapId).emit("player_respawned_world", {
+      playerId: player.id,
+      x: player.x,
+      y: player.y,
+      spawnProtectionUntil: player.spawnProtectionUntil
+    });
+    PersistenceManager.savePlayer(player);
+    console.log(`[Respawn] Jogador ${player.name} renasceu no mapa ${player.mapId} (${spawnX}, ${spawnY}) com 2s de proteção.`);
+  }
+
+  async handleMonsterDeath(monster, killerPlayer) {
+    // 0. Passiva de Explosão Mortal ao Morrer
+    if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
+      const exp = monster.specialBehaviors.explodeOnDeath;
+      const radius = exp.radius || 100;
+      const dmg = exp.damage || 80;
+      for (const p of this.players.values()) {
+        if (p.mapId === monster.mapId && p.hp > 0 && !p.isDead) {
+          const d = Math.hypot(p.x - monster.x, p.y - monster.y);
+          if (d <= radius) {
+            const pRes = p.takeDamage(dmg);
+            this.io.to(monster.mapId).emit("combat_event", {
+              type: "monster_attack",
+              monsterId: monster.instanceId,
+              monsterName: `${monster.template.name} (Explosão Mortal)`,
+              targetPlayerId: p.id,
+              damage: pRes.damageTaken,
+              absorbed: pRes.absorbed
+            });
+            if (pRes.isDead) {
+              this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`);
+            }
+          }
+        }
+      }
+    }
+
+    // 1. Coleta todos os jogadores que contribuíram com dano e seus aliados de grupo no mesmo mapa
+    const eligiblePlayersMap = new Map();
+
+    // Adiciona o jogador do golpe final (killerPlayer)
+    eligiblePlayersMap.set(killerPlayer.id, killerPlayer);
+
+    // Garante que o killerPlayer está no registro de contribuidores
+    if (!monster.damageContributors.has(killerPlayer.id)) {
+      monster.damageContributors.set(killerPlayer.id, 1);
+    }
+
+    // Adiciona todos os contribuidores de dano ativos no mapa do monstro
+    for (const pId of monster.damageContributors.keys()) {
+      for (const p of this.players.values()) {
+        if (p.id === pId && p.mapId === monster.mapId) {
+          eligiblePlayersMap.set(p.id, p);
+        }
+      }
+    }
+
+    // Compartilhamento com aliados de grupo presentes no mesmo mapa
+    for (const player of Array.from(eligiblePlayersMap.values())) {
+      if (player.partyId && this.parties.has(player.partyId)) {
+        const party = this.parties.get(player.partyId);
+        for (const p of this.players.values()) {
+          if (party.members.has(p.id) && p.mapId === monster.mapId) {
+            eligiblePlayersMap.set(p.id, p);
+          }
+        }
+      }
+    }
+
+    const allEligible = Array.from(eligiblePlayersMap.values());
+
+    // Curva de EXP Dinâmica baseada no monstro
+    const monLvl = Number(monster.level || monster.template?.level || 1);
+    const plyLvl = Number(killerPlayer.level || 1);
+    const lvlDiff = monLvl - plyLvl;
+    let expRatio = 1.0;
+    if (lvlDiff < -4) {
+      expRatio = Math.max(0.1, 1.0 + (lvlDiff + 4) * 0.15);
+    } else if (lvlDiff > 4) {
+      expRatio = Math.min(2.0, 1.0 + (lvlDiff - 4) * 0.10);
+    }
+    const scaledExp = Math.max(1, Math.round(monster.exp * expRatio));
+
+    // EXP dividida proporcionalmente entre os participantes do grupo / combate
+    const splitExp = Math.max(1, Math.floor(scaledExp / allEligible.length));
+
+    for (const p of allEligible) {
+      const expRes = p.addExp(splitExp);
+
+      this.io.to(p.socketId).emit("exp_gained", {
+        amount: splitExp,
+        totalMonsterExp: monster.exp,
+        partySplit: allEligible.length > 1,
+        partyMembersCount: allEligible.length,
+        level: p.level,
+        leveledUp: expRes.leveledUp
+      });
+      this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
+
+      // Missões e contagem de monstros compartilhadas no grupo
+      p.flags = p.flags || {};
+      const monCode = monster.template?.code || monster.code || "endriuga";
+      const killKey = `kills_${monCode}`;
+      p.flags[killKey] = (p.flags[killKey] || 0) + 1;
+
+      this.io.to(p.socketId).emit("quest_progress_updated", {
+        monsterCode: monCode,
+        killCount: p.flags[killKey],
+        partyShared: allEligible.length > 1,
+        sharedBy: killerPlayer.name
+      });
+    }
+
+    // 2. Drops exclusivamente para o jogador que desferiu o último golpe (last hit)
+    const drops = await this.loot.processMonsterDrop(monster, killerPlayer);
+    for (const drop of drops) {
+      if (drop.itemId === "item_gold") {
+        killerPlayer.gold += drop.quantity;
+        await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [drop.quantity, killerPlayer.id] });
+        this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: drop.quantity });
+      } else {
+        this.io.to(killerPlayer.socketId).emit("loot_collected", { item: drop });
+      }
+    }
+
+    // 3. Se for Boss (ou monstro com isBoss), calcula e transmite o Ranking Visual de Dano + Loot
+    if (monster.isBoss || monster.template?.is_boss || monster.template?.is_world_boss) {
+      const totalDmgDone = Array.from(monster.damageContributors.values()).reduce((a, b) => a + b, 0) || monster.maxHp;
+      const ranking = [];
+      for (const [playerId, dmg] of monster.damageContributors.entries()) {
+        const p = Array.from(this.players.values()).find(pl => pl.id === playerId);
+        const pName = p ? p.name : "Caçador";
+        const pHero = p ? (p.hero?.name || p.heroId) : "Bruxo";
+        const pSprite = p ? p.sprite : "geralt";
+        const pct = Math.min(100, Math.round((dmg / totalDmgDone) * 100));
+        const isLastHit = (killerPlayer.id === playerId);
+        ranking.push({
+          position: 0,
+          playerId,
+          name: pName,
+          hero: pHero,
+          sprite: pSprite,
+          damage: dmg,
+          percent: pct,
+          isLastHit,
+          loot: isLastHit ? drops : []
+        });
+      }
+      ranking.sort((a, b) => b.damage - a.damage);
+      ranking.forEach((r, idx) => { r.position = idx + 1; });
+
+      this.io.to(monster.mapId).emit("boss_ranking_result", {
+        bossName: monster.template?.name || "Chefe de Área",
+        bossSprite: monster.sprite,
+        totalDamage: totalDmgDone,
+        killerName: killerPlayer.name,
+        ranking
+      });
+    }
+
+    // 4. Dispara eventos No-Code configurados no mapa (Gatilhos BOSS_DEFEATED ou ON_MONSTER_DEATH)
+    const currentMap = this.mapManager.getMap(monster.mapId);
+    if (currentMap && currentMap.data && Array.isArray(currentMap.data.events)) {
+      for (const ev of currentMap.data.events) {
+        if (ev.trigger === "BOSS_DEFEATED" || ev.trigger === "ON_MONSTER_DEATH" || ev.triggerType === "monster_death") {
+          const target = (ev.triggerConfig?.targetMonster || ev.triggerConfig?.param || "").toLowerCase();
+          const monCode = (monster.template?.code || monster.code || "").toLowerCase();
+          const isBoss = !!(monster.isBoss || monster.template?.is_boss);
+
+          if (!target || target === "any" || target === monCode || (isBoss && target === "boss")) {
+            console.log(`[EventEngine] Disparando evento "${ev.name}" pela derrota de ${monCode} no mapa ${monster.mapId}`);
+            this.executeEventActionsServerSide(ev, killerPlayer, monster.mapId);
+          }
+        }
+      }
+    }
+
+    monster.damageContributors.clear();
+  }
+
+  addPlayer(socketId, player) {
+    this.players.set(socketId, player);
+    console.log(`[GameEngine] Jogador ${player.name} (${player.heroId}) online. Conectados: ${this.players.size}`);
+  }
+
+  removePlayer(socketId) {
+    const player = this.players.get(socketId);
+    if (player) {
+      // 1. Limpa aggro dos monstros mirados no jogador
+      for (const monster of this.monsters.values()) {
+        if (monster.targetPlayerId === player.id) {
+          monster.targetPlayerId = null;
+          monster.state = "RETURNING";
+          monster.isMoving = true;
+        }
+        monster.damageContributors.delete(player.id);
+      }
+
+      // 2. Limpa membros e desfaz grupos órfãos (Party Cleanup)
+      if (player.partyId && this.parties.has(player.partyId)) {
+        const party = this.parties.get(player.partyId);
+        party.members.delete(player.id);
+        if (party.members.size <= 1) {
+          for (const remainingId of party.members) {
+            for (const p of this.players.values()) {
+              if (p.id === remainingId) {
+                p.partyId = null;
+                this.io.to(p.socketId).emit("party_update", []);
+                this.io.to(p.socketId).emit("system_event", { category: "system", text: "O grupo foi desfeito após a saída de um membro." });
+              }
+            }
+          }
+          this.parties.delete(player.partyId);
+        } else {
+          if (party.leaderId === player.id) {
+            party.leaderId = Array.from(party.members)[0];
+          }
+          for (const memId of party.members) {
+            for (const p of this.players.values()) {
+              if (p.id === memId) {
+                this.io.to(p.socketId).emit("system_event", { category: "system", text: `${player.name} desconectou-se do jogo.` });
+              }
+            }
+          }
+        }
+      }
+
+      PersistenceManager.savePlayer(player);
+      this.players.delete(socketId);
+      console.log(`[GameEngine] Jogador ${player.name} desconectado e persistido no Turso.`);
+      this.io.to(player.mapId).emit("player_left", { id: player.id });
+    }
+  }
+
+  broadcastWorldState() {
+    const mapPlayers = new Map();
+    const mapMonsters = new Map();
+
+    for (const player of this.players.values()) {
+      if (!mapPlayers.has(player.mapId)) mapPlayers.set(player.mapId, []);
+      mapPlayers.get(player.mapId).push(player.toSnapshot());
+    }
+
+    for (const monster of this.monsters.values()) {
+      if (!mapMonsters.has(monster.mapId)) mapMonsters.set(monster.mapId, []);
+      mapMonsters.get(monster.mapId).push(monster.toSnapshot());
+    }
+
+    for (const [mapId, pList] of mapPlayers.entries()) {
+      const mList = mapMonsters.get(mapId) || [];
+      this.io.to(mapId).emit("world_update", {
+        t: Date.now(),
+        players: pList,
+        monsters: mList
+      });
+    }
+  }
+
+  broadcastSelfStats() {
+    for (const player of this.players.values()) {
+      this.io.to(player.socketId).emit("self_stats", player.toSelfStats());
+    }
+  }
+
+  /**
+   * Processa expiração e finalização de leilões no mercado
+   */
+  async processMarketSettlement() {
+    try {
+      const expiredRes = await db.execute({
+        sql: "SELECT * FROM market_listings WHERE status = 'active' AND ends_at <= CURRENT_TIMESTAMP",
+        args: []
+      });
+
+      for (const row of expiredRes.rows) {
+        if (row.bidder_character_id) {
+          // Venda concluída com lances
+          const tax = 0.05;
+          const payout = Math.round(row.current_bid * (1 - tax));
+
+          // Envia item ao comprador via correio
+          const itemPayload = JSON.stringify([{ itemId: row.item_id, qty: row.qty }]);
+          const mailBuyId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                  VALUES (?, ?, 'Casa de Leilões', 'Item Arrematado no Leilão', 'Parabéns! Você venceu o leilão.', 0, ?, datetime('now', '+30 days'))`,
+            args: [mailBuyId, row.bidder_character_id, itemPayload]
+          });
+
+          // Envia ouro ao vendedor
+          const mailSellId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                  VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída', 'Seu item foi vendido. Segue o valor com dedução da taxa de 5%.', ?, '[]', datetime('now', '+30 days'))`,
+            args: [mailSellId, row.seller_character_id, payout]
+          });
+
+          await db.execute({
+            sql: "UPDATE market_listings SET status = 'sold' WHERE id = ?",
+            args: [row.id]
+          });
+        } else {
+          // Expirou sem lances: devolve item ao vendedor via correio
+          const itemPayload = JSON.stringify([{ itemId: row.item_id, qty: row.qty }]);
+          const mailReturnId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                  VALUES (?, ?, 'Casa de Leilões', 'Leilão Expirado', 'Seu item não recebeu lances e foi devolvido ao seu alforje.', 0, ?, datetime('now', '+30 days'))`,
+            args: [mailReturnId, row.seller_character_id, itemPayload]
+          });
+
+          await db.execute({
+            sql: "UPDATE market_listings SET status = 'expired' WHERE id = ?",
+            args: [row.id]
+          });
+        }
+      }
+    } catch (err) {
+      console.error("[MarketJob] Erro na liquidação do leilão:", err.message);
+    }
+  }
+
+  /**
+   * Verificação de spawn periódico de chefes mundiais
+   */
+  async checkWorldBossSpawns() {
+    try {
+      const bossRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1");
+      for (const row of bossRes.rows) {
+        // Verifica se o chefe está instanciado
+        const monInstance = this.monsters.get(`mon_${row.map_id}_${row.id}`);
+        if (!monInstance || monInstance.state === "DEAD") {
+          // Notifica todos os jogadores no mapa
+          this.io.to(row.map_id).emit("system_event", {
+            category: "boss",
+            text: row.announce_text,
+            ts: Date.now()
+          });
+        }
+      }
+    } catch (err) {
+      console.error("[BossJob] Erro ao verificar chefes do mundo:", err.message);
+    }
+  }
+
+  /**
+   * Motor de Movimentação Autoritativa de NPCs (wander, patrol, look_at_player)
+   */
+  updateNpcs(dt) {
+    if (!this.mapManager || !this.mapManager.npcs) return;
+    const now = Date.now();
+
+    for (const npc of this.mapManager.npcs.values()) {
+      if (npc.behavior === "wander") {
+        if (!npc.isMoving && now >= npc.nextMoveTime) {
+          // Sortear nova posição dentro do wanderRadius respeitando colisão
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 32 + Math.random() * (npc.wanderRadius - 32);
+          const candX = Math.round(npc.baseX + Math.cos(angle) * dist);
+          const candY = Math.round(npc.baseY + Math.sin(angle) * dist);
+
+          if (!this.mapManager.isBlocked(npc.mapId, candX, candY)) {
+            npc.targetX = candX;
+            npc.targetY = candY;
+            npc.isMoving = true;
+            const dx = candX - npc.x;
+            const dy = candY - npc.y;
+            if (Math.abs(dx) > Math.abs(dy)) {
+              npc.facing = dx > 0 ? "right" : "left";
+            } else {
+              npc.facing = dy > 0 ? "down" : "up";
+            }
+          }
+          npc.nextMoveTime = now + 3000 + Math.random() * 4000;
+        }
+
+        if (npc.isMoving) {
+          const dx = npc.targetX - npc.x;
+          const dy = npc.targetY - npc.y;
+          const dist = Math.hypot(dx, dy);
+          const step = npc.moveSpeed * (dt / 1000);
+
+          if (dist <= step || dist < 2) {
+            npc.x = npc.targetX;
+            npc.y = npc.targetY;
+            npc.isMoving = false;
+          } else {
+            npc.x += (dx / dist) * step;
+            npc.y += (dy / dist) * step;
+          }
+
+          // Transmite movimento a cada 120ms se houver jogadores no mapa
+          if (now - (npc._lastBroadcast || 0) >= 120) {
+            npc._lastBroadcast = now;
+            this.io.to(npc.mapId).emit("npc_moved", {
+              npcId: npc.id,
+              x: Math.round(npc.x),
+              y: Math.round(npc.y),
+              facing: npc.facing,
+              isMoving: npc.isMoving
+            });
+          }
+        }
+      } else if (npc.behavior === "look_at_player") {
+        // Encontra o jogador mais próximo a até 96px
+        let closestDist = 96;
+        let targetP = null;
+        for (const p of this.players.values()) {
+          if (p.mapId === npc.mapId) {
+            const d = Math.hypot(p.x - npc.x, p.y - npc.y);
+            if (d < closestDist) {
+              closestDist = d;
+              targetP = p;
+            }
+          }
+        }
+
+        if (targetP) {
+          const dx = targetP.x - npc.x;
+          const dy = targetP.y - npc.y;
+          const newFacing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+          if (npc.facing !== newFacing) {
+            npc.facing = newFacing;
+            this.io.to(npc.mapId).emit("npc_moved", {
+              npcId: npc.id,
+              x: Math.round(npc.x),
+              y: Math.round(npc.y),
+              facing: npc.facing,
+              isMoving: false
+            });
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Agendador no Fuso Oficial de Brasília (America/Sao_Paulo)
+   */
+  checkBrasiliaScheduledEvents() {
+    try {
+      const now = new Date();
+      // Formata no padrão HH:MM no fuso de Brasília
+      const brTime = now.toLocaleTimeString("en-GB", {
+        timeZone: "America/Sao_Paulo",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      });
+
+      if (this.lastScheduledMinute === brTime) return;
+      this.lastScheduledMinute = brTime;
+
+      // Percorre os mapas ativos procurando eventos agendados
+      for (const [mapId, mapInfo] of this.mapManager.maps.entries()) {
+        const events = mapInfo.data?.events;
+        if (!Array.isArray(events)) continue;
+
+        for (const ev of events) {
+          if (ev.trigger === "AUTO_SCHEDULE_TIME" || ev.triggerType === "time") {
+            const scheduleTarget = ev.triggerConfig?.scheduleTime || ev.triggerConfig?.param || ev.scheduleTime || ev.time;
+            if (scheduleTarget && scheduleTarget.trim() === brTime) {
+              console.log(`[Scheduler] ⏰ Disparando evento "${ev.name}" agendado para ${brTime} (Brasília) no mapa ${mapId}`);
+              this.executeEventActionsServerSide(ev, null, mapId);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error("[Scheduler] Erro ao verificar eventos agendados de Brasília:", err.message);
+    }
+  }
+
+  /**
+   * Executa ações de eventos autoritativas no servidor
+   */
+  async executeEventActionsServerSide(ev, triggerPlayer, mapId) {
+    if (!ev) return;
+    try {
+      const actions = ev.thenActions || ev.commands || [];
+      for (const act of actions) {
+        if (act.type === "show_dialog" || act.code === "SHOW_TEXT") {
+          const text = act.text || `[Evento] ${ev.name} foi disparado!`;
+          const speaker = act.speaker || "Continente";
+          this.io.to(mapId).emit("system_event", {
+            category: "announcement",
+            text: `[${speaker}]: ${text}`
+          });
+        } else if (act.type === "give_reward" || act.code === "MMO_GIVE_REWARD") {
+          const gold = Number(act.gold) || 0;
+          const exp = Number(act.exp) || 0;
+          const recipients = triggerPlayer ? [triggerPlayer] : Array.from(this.players.values()).filter(p => p.mapId === mapId);
+          for (const p of recipients) {
+            if (gold > 0) {
+              p.gold += gold;
+              await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [gold, p.id] });
+              this.io.to(p.socketId).emit("gold_gained", { amount: gold });
+            }
+            if (exp > 0) {
+              p.experience = (p.experience || 0) + exp;
+              await db.execute({ sql: "UPDATE characters SET experience = experience + ? WHERE id = ?", args: [exp, p.id] });
+              this.io.to(p.socketId).emit("exp_gained", { amount: exp, level: p.level });
+            }
+            this.io.to(p.socketId).emit("system_event", { category: "reward", text: `+${gold} Coroas e +${exp} EXP recebidos pelo evento "${ev.name}"!` });
+          }
+        } else if (act.type === "spawn_monster" || act.code === "MMO_SPAWN_MONSTER") {
+          const monCode = act.monsterId || "afogador";
+          const count = Number(act.count) || 1;
+          const template = gameData.monsters.get(monCode);
+          if (template) {
+            const map = this.mapManager.getMap(mapId);
+            const bx = (ev.x ? ev.x * 32 + 16 : (map?.spawnX || 600));
+            const by = (ev.y ? ev.y * 32 + 16 : (map?.spawnY || 600));
+            for (let i = 0; i < count; i++) {
+              const instId = `spawn_ev_${Date.now()}_${i}`;
+              const monster = new Monster(instId, monCode, bx + (i * 20), by + (i * 20), mapId, template);
+              this.monsters.set(instId, monster);
+            }
+            this.io.to(mapId).emit("system_event", { category: "combat", text: `⚠️ ${count}x ${template.name} invocado(s) pelo evento "${ev.name}"!` });
+          }
+        } else if (act.type === "toggle_switch" || act.code === "CONTROL_SWITCHES") {
+          const sId = act.switchId || 1;
+          const sVal = (act.state === "ON" || act.value === 1) ? 1 : 0;
+          const sScope = act.scope || "player";
+          if (sScope === "global" || !triggerPlayer) {
+            await db.execute({
+              sql: "INSERT INTO game_switches (id, name, value, updated_at) VALUES (?, 'Switch_' || ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP",
+              args: [sId, sId, sVal, sVal]
+            });
+          } else {
+            await db.execute({
+              sql: "INSERT INTO character_switches (character_id, switch_id, is_active, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(character_id, switch_id) DO UPDATE SET is_active = ?, updated_at = CURRENT_TIMESTAMP",
+              args: [triggerPlayer.id, sId, sVal, sVal]
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.error("[EventEngine] Erro ao executar ações no servidor:", err.message);
+    }
+  }
+}

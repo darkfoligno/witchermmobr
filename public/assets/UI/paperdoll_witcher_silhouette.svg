@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 320" width="100%" height="100%">
+  <defs>
+    <!-- Brilho radial no pedestal -->
+    <radialGradient id="pedestalGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffd700" stop-opacity="0.35" />
+      <stop offset="45%" stop-color="#b8860b" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <!-- Gradiente metálico para espadas -->
+    <linearGradient id="bladeSteel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e2e8f0" />
+      <stop offset="50%" stop-color="#94a3b8" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <linearGradient id="bladeSilver" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="50%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#64748b" />
+    </linearGradient>
+    <linearGradient id="armorGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2a231b" />
+      <stop offset="50%" stop-color="#181410" />
+      <stop offset="100%" stop-color="#0a0806" />
+    </linearGradient>
+  </defs>
+
+  <!-- Pedestal / Elipse sob os pés com runa arcana -->
+  <ellipse cx="100" cy="295" rx="75" ry="16" fill="url(#pedestalGlow)" />
+  <ellipse cx="100" cy="295" rx="60" ry="11" fill="none" stroke="#8c734b" stroke-width="1.2" stroke-dasharray="4, 3" opacity="0.6" />
+  <circle cx="100" cy="295" r="4" fill="#ffd700" opacity="0.5" />
+
+  <!-- Espadas Cruzadas nas Costas (Aço e Prata) -->
+  <!-- Espada 1 (Diagonal Direita: Empunhadura acima do ombro direito, ponta abaixo) -->
+  <g id="sword-steel" opacity="0.85">
+    <line x1="60" y1="20" x2="148" y2="230" stroke="url(#bladeSteel)" stroke-width="3" stroke-linecap="round" />
+    <line x1="52" y1="26" x2="68" y2="14" stroke="#d4af37" stroke-width="3" stroke-linecap="round" /> <!-- Guarda -->
+    <circle cx="50" cy="12" r="3" fill="#d4af37" /> <!-- Pomo -->
+  </g>
+  <!-- Espada 2 (Diagonal Esquerda: Empunhadura acima do ombro esquerdo, ponta abaixo) -->
+  <g id="sword-silver" opacity="0.85">
+    <line x1="140" y1="20" x2="52" y2="230" stroke="url(#bladeSilver)" stroke-width="3" stroke-linecap="round" />
+    <line x1="132" y1="14" x2="148" y2="26" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" /> <!-- Guarda -->
+    <circle cx="150" cy="12" r="3" fill="#e2e8f0" /> <!-- Pomo -->
+  </g>
+
+  <!-- Silhueta Muscular do Bruxo (Armadura de Couro e Cotas de Malha) -->
+  <!-- Capa / Ombros -->
+  <path d="M60,68 Q100,56 140,68 L148,95 Q100,82 52,95 Z" fill="#1f1812" stroke="#5a4223" stroke-width="1.5" />
+
+  <!-- Cabeça e Cabelos Longos -->
+  <path d="M85,38 C85,20 115,20 115,38 C115,50 108,58 100,58 C92,58 85,50 85,38 Z" fill="#2d2218" stroke="#8c734b" stroke-width="1.2" />
+  <!-- Mechas de cabelo branco/prateado nas laterais -->
+  <path d="M84,34 Q82,56 87,66 Q90,54 88,34 Z" fill="#e2e8f0" opacity="0.75" />
+  <path d="M116,34 Q118,56 113,66 Q110,54 112,34 Z" fill="#e2e8f0" opacity="0.75" />
+
+  <!-- Peitoral & Armadura de Couro com Tiras Cruzadas -->
+  <path d="M68,76 L132,76 L124,145 L76,145 Z" fill="url(#armorGrad)" stroke="#6b5331" stroke-width="1.5" />
+  <!-- Cintos cruzados de bandoleira -->
+  <line x1="72" y1="80" x2="124" y2="140" stroke="#8c734b" stroke-width="2" opacity="0.7" />
+  <line x1="128" y1="80" x2="76" y2="140" stroke="#8c734b" stroke-width="2" opacity="0.7" />
+
+  <!-- Medalhão do Lobo no Peito -->
+  <polygon points="100,86 106,94 100,102 94,94" fill="#ffd700" stroke="#332211" stroke-width="1" />
+  <circle cx="100" cy="94" r="1.5" fill="#e53e3e" />
+
+  <!-- Braços e Manoplas -->
+  <!-- Braço Esquerdo -->
+  <path d="M66,80 L48,135 L56,180 L68,180 L60,140 L70,95 Z" fill="#1b1510" stroke="#4a3720" stroke-width="1.2" />
+  <!-- Braço Direito -->
+  <path d="M134,80 L152,135 L144,180 L132,180 L140,140 L130,95 Z" fill="#1b1510" stroke="#4a3720" stroke-width="1.2" />
+
+  <!-- Cintura, Cinto de Fivelas e Faixa de Poções -->
+  <rect x="74" y="145" width="52" height="15" rx="2" fill="#2d1f14" stroke="#8c734b" stroke-width="1.5" />
+  <!-- Fivela Central -->
+  <rect x="94" y="147" width="12" height="11" rx="1.5" fill="#d4af37" stroke="#221105" stroke-width="0.8" />
+  <!-- Bolsas laterais de alquimia -->
+  <rect x="70" y="148" width="6" height="9" rx="1" fill="#4a3319" />
+  <rect x="124" y="148" width="6" height="9" rx="1" fill="#4a3319" />
+
+  <!-- Calças / Perneiras -->
+  <path d="M76,160 L124,160 L118,235 L103,235 L101,180 L99,180 L97,235 L82,235 Z" fill="#17120e" stroke="#3d2c19" stroke-width="1.2" />
+
+  <!-- Botas Pesadas de Couro com Travas Metálicas -->
+  <!-- Bota Esquerda -->
+  <path d="M82,235 L96,235 L98,285 L76,285 L76,275 L82,235 Z" fill="#100b08" stroke="#6b5331" stroke-width="1.5" />
+  <line x1="78" y1="260" x2="96" y2="260" stroke="#8c734b" stroke-width="1.5" />
+  <!-- Bota Direita -->
+  <path d="M118,235 L104,235 L102,285 L124,285 L124,275 L118,235 Z" fill="#100b08" stroke="#6b5331" stroke-width="1.5" />
+  <line x1="104" y1="260" x2="122" y2="260" stroke="#8c734b" stroke-width="1.5" />
+</svg>

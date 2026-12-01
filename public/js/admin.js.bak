@@ -1,0 +1,4819 @@
+/**
+ * The Witcher MMO 2D - RPG Maker MV Engine & Database Studio
+ * Client-side Controller & Canvas Editor
+ */
+
+document.addEventListener("DOMContentLoaded", () => {
+  const adminKeyInput = document.getElementById("admin-key-input");
+
+  // Cache de Dados
+  let monstersCache = [];
+  let itemsCache = [];
+  let skillsCache = [];
+  let classesCache = [];
+  let switchesCache = [];
+  let variablesCache = [];
+  let aiPresetsCache = [];
+  let spritesCache = [];
+  let mapsCache = [];
+
+  // Estado do Editor de Mapas
+  let currentMap = null;
+  let tilesetImage = new Image();
+  let selectedTileIndex = 0;
+
+  // Seleção Retangular de Múltiplos Tiles (Arrastar e Estampar Blocos NxM)
+  let paletteSelection = {
+    startCol: 0,
+    startRow: 0,
+    endCol: 0,
+    endRow: 0,
+    minCol: 0,
+    minRow: 0,
+    width: 1,
+    height: 1,
+    tiles: [[0]]
+  };
+  let isSelectingPalette = false;
+  let activePalTab = "A";
+  let activePalSubTab = "A2";
+  let activeFlagMode = "none";
+  let rmmvTilesetsCache = [];
+  let currentTilesetFlags = new Array(8192).fill(0);
+
+  // Cache de sheets de RPG Maker MV para renderização fidedigna de mapas importados
+  const rmmvSheets = {
+    A1: new Image(),
+    A2: new Image(),
+    A3: new Image(),
+    A4: new Image(),
+    A5: new Image(),
+    B: new Image(),
+    C: new Image()
+  };
+  rmmvSheets.A1.src = "/assets/tilesets/rpgmaker/Outside_A1.png";
+  rmmvSheets.A2.src = "/assets/tilesets/rpgmaker/Outside_A2.png";
+  rmmvSheets.A3.src = "/assets/tilesets/rpgmaker/Outside_A3.png";
+  rmmvSheets.A4.src = "/assets/tilesets/rpgmaker/Outside_A4.png";
+  rmmvSheets.A5.src = "/assets/tilesets/rpgmaker/Outside_A5.png";
+  rmmvSheets.B.src = "/assets/tilesets/rpgmaker/Outside_B.png";
+  rmmvSheets.C.src = "/assets/tilesets/rpgmaker/Outside_C.png";
+
+  Object.values(rmmvSheets).forEach((img) => {
+    img.onload = () => {
+      if (currentMap?.isRmmv) renderFullMapCanvas();
+    };
+  });
+
+  let activeLayer = "ground";      // ground, decor, over, collision
+  let activeTool = "pencil";       // pencil, rect, fill, eraser
+  let editorMode = "tiles";        // tiles (F5) ou events (F6)
+  let currentZoom = 1.0;
+  let showGrid = true;
+  let isPainting = false;
+  let paintStartTile = null;
+
+  // Pilha de Undo / Redo
+  const undoStack = [];
+  const redoStack = [];
+
+  // Estado de Evento Ativo
+  let activeEvent = null;
+  let activeEventPageIndex = 0;
+
+  // Estado do Importador de Sprites
+  let loadedSpriteImage = new Image();
+  let spriteAnimFrame = 0;
+  let spriteAnimDirection = 0; // 0=down, 1=left, 2=right, 3=up
+  let spriteAnimFps = 6;
+  let spriteAnimTimer = null;
+  let spriteBase64 = null;
+
+  function getHeaders() {
+    return {
+      "Content-Type": "application/json",
+      "x-admin-key": adminKeyInput.value.trim()
+    };
+  }
+
+  // =========================================================================
+  // 1. INICIALIZAÇÃO GERAL E EVENTOS DE NAVEGAÇÃO
+  // =========================================================================
+  async function init() {
+    setupRibbonAndMenus();
+    setupKeyboardShortcuts();
+    setupDrawingTools();
+    setupTilesetPalette();
+    setupTilesetImporter();
+    setupMapTree();
+    setupSpriteImporter();
+    setupEventModal();
+    setupAiMapGenerator();
+
+    await loadInitialData();
+    switchTab("tab-map-editor");
+  }
+
+  async function loadInitialData() {
+    try {
+      await Promise.all([
+        loadMapsList(),
+        loadWorldMapsManager(),
+        loadRmmvTilesetDefinitions(),
+        loadTilesetsList(),
+        loadSwitches(),
+        loadVariables(),
+        loadAIPresets(),
+        loadSpritesLibrary(),
+        loadAnimations(),
+        loadMonsters(),
+        loadSkills(),
+        loadItems(),
+        loadClasses(),
+        loadBosses()
+      ]);
+    } catch (err) {
+      console.error("[Studio] Erro ao carregar dados iniciais:", err);
+    }
+  }
+
+  document.getElementById("btn-load-db")?.addEventListener("click", () => {
+    loadInitialData();
+    alert("Dados recarregados com sucesso do banco de dados!");
+  });
+
+  // Alternância de Abas Principais
+  document.querySelectorAll(".engine-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll("[data-open-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.openTab));
+  });
+
+  function switchTab(tabId) {
+    document.querySelectorAll(".engine-tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".engine-tab-content").forEach((c) => c.classList.remove("active"));
+
+    const targetBtn = document.querySelector(`.engine-tab-btn[data-tab="${tabId}"]`);
+    const targetContent = document.getElementById(tabId);
+
+    if (targetBtn) targetBtn.classList.add("active");
+    if (targetContent) targetContent.classList.add("active");
+
+    if (tabId === "tab-map-editor" && currentMap) {
+      renderFullMapCanvas();
+      renderMapGrid();
+      renderMapEventsOverlay();
+    }
+    if (tabId === "tab-world-maps") {
+      loadWorldMapsManager();
+    }
+  }
+
+  // =========================================================================
+  // 2. ATALHOS DE TECLADO CLÁSSICOS DO RPG MAKER MV
+  // =========================================================================
+  function setupKeyboardShortcuts() {
+    window.addEventListener("keydown", (e) => {
+      // Ignora se estiver digitando em campos de texto
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+
+      // F5 - Modo de Tiles
+      if (e.key === "F5") {
+        e.preventDefault();
+        setEditorMode("tiles");
+      }
+      // F6 - Modo de Eventos
+      if (e.key === "F6") {
+        e.preventDefault();
+        setEditorMode("events");
+      }
+      // Ctrl+S - Salvar Rascunho
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveMapDraft();
+      }
+      // Ctrl+Z - Desfazer
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        triggerUndo();
+      }
+      // Ctrl+Y - Refazer
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
+        e.preventDefault();
+        triggerRedo();
+      }
+      // Ferramentas de desenho
+      if (e.key.toLowerCase() === "p") setDrawTool("pencil");
+      if (e.key.toLowerCase() === "r") setDrawTool("rect");
+      if (e.key.toLowerCase() === "b") setDrawTool("fill");
+      if (e.key.toLowerCase() === "e") setDrawTool("eraser");
+    });
+  }
+
+  function setupRibbonAndMenus() {
+    // Menu Dropdown Arquivo
+    document.getElementById("menu-save-draft")?.addEventListener("click", saveMapDraft);
+    document.getElementById("menu-publish-map")?.addEventListener("click", publishMapLive);
+    document.getElementById("menu-sync-server")?.addEventListener("click", syncServerCache);
+
+    // Toolbar Botões Rápidos
+    document.getElementById("tb-save")?.addEventListener("click", saveMapDraft);
+    document.getElementById("tb-publish")?.addEventListener("click", publishMapLive);
+    document.getElementById("tb-undo")?.addEventListener("click", triggerUndo);
+    document.getElementById("tb-redo")?.addEventListener("click", triggerRedo);
+
+    // Teste Rápido no Jogo e Edição Rápida de Nome
+    document.getElementById("btn-quick-playtest-map")?.addEventListener("click", async () => {
+      if (!currentMap) {
+        alert("Selecione um mapa para testar!");
+        return;
+      }
+      try {
+        await saveMapDraft();
+        await publishMapLive();
+        window.open(`/?map=${currentMap.id}`, "_blank");
+      } catch (err) {
+        alert("Erro ao testar mapa no jogo: " + err.message);
+      }
+    });
+
+    const quickNameInput = document.getElementById("map-quick-name-input");
+    quickNameInput?.addEventListener("change", async (e) => {
+      if (!currentMap) return;
+      const newName = e.target.value.trim();
+      if (!newName || newName === currentMap.name) return;
+      currentMap.name = newName;
+      try {
+        await fetch(`/api/admin/maps/${currentMap.id}`, {
+          method: "PUT",
+          headers: getHeaders(),
+          body: JSON.stringify({ name: newName })
+        });
+        await loadMapsList();
+        document.querySelectorAll(".tree-node").forEach((node, idx) => {
+          if (mapsCache[idx]?.id === currentMap.id) node.classList.add("active");
+        });
+      } catch (err) {
+        console.warn("Erro ao renomear mapa:", err);
+      }
+    });
+
+    // Modos F5 / F6
+    document.getElementById("btn-mode-tiles")?.addEventListener("click", () => setEditorMode("tiles"));
+    document.getElementById("btn-mode-events")?.addEventListener("click", () => setEditorMode("events"));
+    document.getElementById("menu-mode-tiles")?.addEventListener("click", () => setEditorMode("tiles"));
+    document.getElementById("menu-mode-events")?.addEventListener("click", () => setEditorMode("events"));
+
+    // Zoom
+    document.getElementById("sel-zoom")?.addEventListener("change", (e) => {
+      currentZoom = parseFloat(e.target.value);
+      applyZoom();
+    });
+
+    // Grade
+    document.getElementById("chk-grid")?.addEventListener("change", (e) => {
+      showGrid = e.target.checked;
+      renderMapGrid();
+    });
+
+    // Ferramentas de Agilidade & IA (Corrigir IA, Fundo Completo, Auto-Colisão, Preencher, Importar)
+    document.getElementById("btn-ai-repair-map")?.addEventListener("click", repairActiveMapWithAI);
+    document.getElementById("btn-auto-detect-collision")?.addEventListener("click", autoDetectCollisions);
+
+    document.getElementById("btn-fill-entire-layer")?.addEventListener("click", () => {
+      if (!currentMap) return;
+      if (!confirm(`Deseja preencher TODA a camada '${activeLayer}' com o tile atual?`)) return;
+      pushUndoState();
+      const w = currentMap.width;
+      const h = currentMap.height;
+      const total = w * h;
+      if (activeLayer === "collision") {
+        currentMap.data.layers.collision = new Array(total).fill(1);
+      } else {
+        currentMap.data.layers[activeLayer] = new Array(total).fill(selectedTileIndex);
+      }
+      renderFullMapCanvas();
+    });
+
+    document.getElementById("btn-toggle-left-dock")?.addEventListener("click", () => {
+      const dock = document.querySelector(".rpg-left-dock");
+      if (!dock) return;
+      if (dock.style.display === "none") {
+        dock.style.display = "flex";
+        document.getElementById("btn-toggle-left-dock").innerText = "◀ Tela Ampla";
+      } else {
+        dock.style.display = "none";
+        document.getElementById("btn-toggle-left-dock").innerText = "▶ Painel Lateral";
+      }
+    });
+
+    document.getElementById("btn-import-rpgmaker-map")?.addEventListener("click", () => {
+      document.getElementById("input-rpgmaker-json-file")?.click();
+    });
+    document.getElementById("input-rpgmaker-json-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (rev) => {
+        try {
+          const json = JSON.parse(rev.target.result);
+          importRpgMakerMap(json);
+        } catch (err) {
+          alert("Erro ao ler JSON do RPG Maker: " + err.message);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Modal de Fundo Completo
+    document.getElementById("btn-load-full-map-bg")?.addEventListener("click", () => {
+      document.getElementById("modal-full-map-bg")?.classList.remove("hidden");
+    });
+    document.getElementById("btn-close-full-map-bg")?.addEventListener("click", () => {
+      document.getElementById("modal-full-map-bg")?.classList.add("hidden");
+    });
+    document.getElementById("btn-cancel-full-map-bg")?.addEventListener("click", () => {
+      document.getElementById("modal-full-map-bg")?.classList.add("hidden");
+    });
+
+    let selectedFullBgUrl = null;
+    document.getElementById("btn-apply-preset-bg")?.addEventListener("click", () => {
+      const sel = document.getElementById("sel-preset-full-bg");
+      if (!sel) return;
+      selectedFullBgUrl = sel.value;
+      const previewImg = document.getElementById("full-bg-preview-img");
+      const previewBox = document.getElementById("full-bg-preview-box");
+      const infoText = document.getElementById("full-bg-info-text");
+      if (previewImg && previewBox) {
+        previewImg.src = selectedFullBgUrl;
+        previewBox.style.display = "block";
+        if (infoText) infoText.innerText = "Carregando imagem...";
+        previewImg.onload = () => {
+          const wTiles = Math.ceil(previewImg.naturalWidth / 32);
+          const hTiles = Math.ceil(previewImg.naturalHeight / 32);
+          if (infoText) infoText.innerText = `Dimensões: ${previewImg.naturalWidth}x${previewImg.naturalHeight} px (${wTiles} x ${hTiles} tiles de 32px)`;
+        };
+      }
+    });
+
+    document.getElementById("input-upload-full-bg-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (rev) => {
+        selectedFullBgUrl = rev.target.result;
+        const previewImg = document.getElementById("full-bg-preview-img");
+        const previewBox = document.getElementById("full-bg-preview-box");
+        const infoText = document.getElementById("full-bg-info-text");
+        if (previewImg && previewBox) {
+          previewImg.src = selectedFullBgUrl;
+          previewBox.style.display = "block";
+          previewImg.onload = () => {
+            const wTiles = Math.ceil(previewImg.naturalWidth / 32);
+            const hTiles = Math.ceil(previewImg.naturalHeight / 32);
+            if (infoText) infoText.innerText = `Dimensões: ${previewImg.naturalWidth}x${previewImg.naturalHeight} px (${wTiles} x ${hTiles} tiles de 32px)`;
+          };
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById("btn-confirm-full-map-bg")?.addEventListener("click", () => {
+      if (!selectedFullBgUrl) {
+        alert("Selecione ou carregue uma imagem primeiro!");
+        return;
+      }
+      if (!currentMap) {
+        alert("Selecione um mapa ativo primeiro!");
+        return;
+      }
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        pushUndoState();
+        const wTiles = Math.ceil(tempImg.naturalWidth / 32);
+        const hTiles = Math.ceil(tempImg.naturalHeight / 32);
+        currentMap.width = wTiles;
+        currentMap.height = hTiles;
+        currentMap.bgImage = selectedFullBgUrl;
+        if (!currentMap.data) currentMap.data = { layers: {} };
+        currentMap.data.bgImage = selectedFullBgUrl;
+
+        const totalTiles = wTiles * hTiles;
+        if (!currentMap.data.layers.ground || currentMap.data.layers.ground.length !== totalTiles) {
+          currentMap.data.layers.ground = new Array(totalTiles).fill(-1);
+        }
+        if (!currentMap.data.layers.decor || currentMap.data.layers.decor.length !== totalTiles) {
+          currentMap.data.layers.decor = new Array(totalTiles).fill(-1);
+        }
+        if (!currentMap.data.layers.over || currentMap.data.layers.over.length !== totalTiles) {
+          currentMap.data.layers.over = new Array(totalTiles).fill(-1);
+        }
+        if (!currentMap.data.layers.collision || currentMap.data.layers.collision.length !== totalTiles) {
+          currentMap.data.layers.collision = new Array(totalTiles).fill(0);
+        }
+
+        currentMap._bgImgObj = tempImg;
+        resizeMapCanvases(wTiles * 32, hTiles * 32);
+        updateMapStatusBar();
+        renderFullMapCanvas();
+        renderMapGrid();
+        renderMapEventsOverlay();
+        document.getElementById("modal-full-map-bg")?.classList.add("hidden");
+        alert(`🖼️ Fundo de mapa aplicado com sucesso!\nResolução: ${tempImg.naturalWidth}x${tempImg.naturalHeight}px (${wTiles} x ${hTiles} tiles).`);
+      };
+      tempImg.src = selectedFullBgUrl;
+    });
+  }
+
+  function setEditorMode(mode) {
+    editorMode = mode;
+    const tilesBtn = document.getElementById("btn-mode-tiles");
+    const eventsBtn = document.getElementById("btn-mode-events");
+    const menuTiles = document.getElementById("menu-mode-tiles");
+    const menuEvents = document.getElementById("menu-mode-events");
+    const drawTools = document.getElementById("draw-tools-group");
+    const layersGroup = document.getElementById("layers-group");
+    const statusMode = document.getElementById("status-editor-mode");
+
+    if (mode === "tiles") {
+      tilesBtn?.classList.add("active");
+      eventsBtn?.classList.remove("active");
+      menuTiles?.classList.add("active-mode");
+      menuEvents?.classList.remove("active-mode");
+      if (drawTools) drawTools.style.display = "flex";
+      if (layersGroup) layersGroup.style.display = "flex";
+      if (statusMode) statusMode.innerText = "Modo: 🎨 Tiles (F5)";
+    } else {
+      tilesBtn?.classList.remove("active");
+      eventsBtn?.classList.add("active");
+      menuTiles?.classList.remove("active-mode");
+      menuEvents?.classList.add("active-mode");
+      if (drawTools) drawTools.style.display = "none";
+      if (layersGroup) layersGroup.style.display = "none";
+      if (statusMode) statusMode.innerText = "Modo: ⚡ Eventos (F6)";
+    }
+    renderMapEventsOverlay();
+  }
+
+  function applyZoom() {
+    const stack = document.getElementById("canvas-layers-stack");
+    if (stack) {
+      stack.style.transform = `scale(${currentZoom})`;
+      stack.style.transformOrigin = "top left";
+    }
+  }
+
+  // =========================================================================
+  // 3. PALETA DE TILESETS (ABAS A, B, C, R E SELEÇÃO DINÂMICA)
+  // =========================================================================
+  let availableTilesets = [];
+  let tilesetCols = 8;
+  let tilesetRows = 16;
+  let tilesetTileSize = 32;
+
+  async function loadTilesetsList() {
+    try {
+      const res = await fetch("/api/admin/tilesets", { headers: getHeaders() });
+      availableTilesets = await res.json();
+      const select = document.getElementById("select-active-tileset");
+      const propSelect = document.getElementById("prop-map-tileset");
+      if (select) {
+        select.innerHTML = "";
+        const cats = {};
+        availableTilesets.forEach((t) => {
+          if (!cats[t.category]) cats[t.category] = [];
+          cats[t.category].push(t);
+        });
+        for (const [catName, tList] of Object.entries(cats)) {
+          const optGroup = document.createElement("optgroup");
+          optGroup.label = catName;
+          tList.forEach((t) => {
+            const opt = document.createElement("option");
+            opt.value = t.id;
+            opt.dataset.url = t.url;
+            opt.innerText = `${t.name}`;
+            optGroup.appendChild(opt);
+          });
+          select.appendChild(optGroup);
+        }
+      }
+      if (propSelect && select) {
+        propSelect.innerHTML = select.innerHTML;
+      }
+    } catch (e) {
+      console.warn("Falha ao listar tilesets:", e);
+    }
+  }
+
+  function setupTilesetImporter() {
+    document.getElementById("btn-refresh-tilesets")?.addEventListener("click", async () => {
+      await loadTilesetsList();
+      alert(`Lista de tilesets atualizada! ${availableTilesets.length} arquivos disponíveis.`);
+    });
+
+    // Ao clicar em importar tileset, abre as opções da pasta do projeto (ao invés de upload livre da máquina)
+    document.getElementById("btn-import-tileset-file")?.addEventListener("click", () => {
+      const modalTilesetLib = document.getElementById("modal-tileset-library");
+      if (typeof window._renderTilesetLibCards === "function") {
+        window._renderTilesetLibCards();
+      }
+      modalTilesetLib?.classList.remove("hidden");
+    });
+
+    const fileInput = document.getElementById("input-import-tileset-file");
+    fileInput?.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        const base64Data = evt.target.result;
+        const cleanName = prompt("Nome identificador para o Tileset:", file.name.replace(/\.[^/.]+$/, "")) || file.name;
+        try {
+          const res = await fetch("/api/admin/tilesets/upload", {
+            method: "POST",
+            headers: getHeaders(),
+            body: JSON.stringify({ id: cleanName, base64Data })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert(`✨ Tileset '${cleanName}' importado com sucesso!`);
+            await loadTilesetsList();
+            changeActiveTileset(data.url, data.id);
+          } else {
+            alert("Erro ao importar tileset: " + (data.error || "Falha"));
+          }
+        } catch (err) {
+          alert("Erro na conexão: " + err.message);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function changeActiveTileset(url, id = null) {
+    tilesetImage.src = url;
+    tilesetImage.onload = () => {
+      tilesetTileSize = (url.includes("MV") || url.includes("Town") || url.includes("City")) ? 48 : 32;
+      tilesetCols = Math.max(4, Math.floor(tilesetImage.naturalWidth / tilesetTileSize));
+      tilesetRows = Math.max(4, Math.floor(tilesetImage.naturalHeight / tilesetTileSize));
+
+      const paletteCanvas = document.getElementById("tileset-palette-canvas");
+      if (paletteCanvas) {
+        paletteCanvas.width = Math.min(tilesetCols * 32, 512);
+        paletteCanvas.height = Math.min(tilesetRows * 32, 1024);
+      }
+      if (currentMap && id) {
+        currentMap.tilesetId = id;
+        currentMap.tilesetColumns = tilesetCols;
+      }
+      renderTilesetPalette();
+      renderActiveTilePreview();
+      renderMap();
+    };
+  }
+
+  function setupTilesetPalette() {
+    // Carrega sheet inicial Outside_A2 para tab A
+    tilesetImage.src = "/assets/tilesets/rpgmaker/Outside_A2.png";
+    tilesetImage.onload = () => {
+      renderTilesetPalette();
+      renderActiveTilePreview();
+    };
+
+    document.getElementById("select-active-tileset")?.addEventListener("change", (e) => {
+      const opt = e.target.selectedOptions[0];
+      if (opt && opt.dataset.url) {
+        changeActiveTileset(opt.dataset.url, opt.value);
+      }
+    });
+
+    // 5 Abas Oficiais do RPG Maker (A, B, C, D, E, R)
+    document.querySelectorAll(".pal-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".pal-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        activePalTab = tab.dataset.paltab || "A";
+
+        const subtabsA = document.getElementById("palette-subtabs-a");
+        if (subtabsA) {
+          subtabsA.style.display = activePalTab === "A" ? "flex" : "none";
+        }
+
+        switchPaletteTab(activePalTab, activePalSubTab);
+      });
+    });
+
+    // Sub-abas da Aba A (A1..A5)
+    document.querySelectorAll(".pal-subtab").forEach((subtab) => {
+      subtab.addEventListener("click", () => {
+        document.querySelectorAll(".pal-subtab").forEach((st) => {
+          st.classList.remove("active");
+          st.style.color = "#cbd5e0";
+          st.style.borderColor = "#4a3828";
+        });
+        subtab.classList.add("active");
+        subtab.style.color = "#ecc94b";
+        subtab.style.borderColor = "#ecc94b";
+        activePalSubTab = subtab.dataset.subtab || "A1";
+        switchPaletteTab("A", activePalSubTab);
+      });
+    });
+
+    // Modos de Edição de Flags 16-Bit (Passagem, 4-Direções, Escada, Arbusto, Balcão, Dano, Terreno)
+    document.querySelectorAll(".btn-flag-mode").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".btn-flag-mode").forEach((b) => {
+          b.classList.remove("active");
+          b.style.background = "#261e16";
+        });
+        btn.classList.add("active");
+        btn.style.background = "#4a3828";
+        activeFlagMode = btn.dataset.flagmode || "none";
+        renderTilesetPalette();
+      });
+    });
+
+    // Seleção com Arrastar e Soltar (Box Selection de Blocos NxM)
+    const paletteCanvas = document.getElementById("tileset-palette-canvas");
+    let palDragStart = null;
+
+    paletteCanvas?.addEventListener("mousedown", (e) => {
+      const rect = paletteCanvas.getBoundingClientRect();
+      const x = Math.floor((e.clientX - rect.left) / 32);
+      const y = Math.floor((e.clientY - rect.top) / 32);
+
+      const maxC = 8;
+      const maxR = Math.max(16, Math.floor(paletteCanvas.height / 32));
+      if (x < 0 || x >= maxC || y < 0 || y >= maxR) return;
+
+      if (activeFlagMode !== "none") {
+        toggleTileFlag(x, y);
+        renderTilesetPalette();
+        return;
+      }
+
+      isSelectingPalette = true;
+      palDragStart = { x, y };
+      updatePaletteSelection(x, y, x, y);
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isSelectingPalette || !palDragStart) return;
+      const paletteCanvas = document.getElementById("tileset-palette-canvas");
+      if (!paletteCanvas) return;
+      const rect = paletteCanvas.getBoundingClientRect();
+      const maxC = 8;
+      const maxR = Math.max(16, Math.floor(paletteCanvas.height / 32));
+      const x = Math.max(0, Math.min(maxC - 1, Math.floor((e.clientX - rect.left) / 32)));
+      const y = Math.max(0, Math.min(maxR - 1, Math.floor((e.clientY - rect.top) / 32)));
+      updatePaletteSelection(palDragStart.x, palDragStart.y, x, y);
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (isSelectingPalette) {
+        isSelectingPalette = false;
+        palDragStart = null;
+      }
+    });
+
+    // 1. Modal da Biblioteca de Tilesets do Projeto (419 PNGs organizados)
+    const modalTilesetLib = document.getElementById("modal-tileset-library");
+    const gridTilesetLib = document.getElementById("tileset-library-grid");
+    const inputTilesetSearch = document.getElementById("tileset-search-input");
+    const filterTilesetCategory = document.getElementById("tileset-category-filter");
+
+    const renderTilesetLibCards = () => {
+      if (!gridTilesetLib) return;
+      gridTilesetLib.innerHTML = "";
+      const search = (inputTilesetSearch?.value || "").toLowerCase().trim();
+      const cat = filterTilesetCategory?.value || "all";
+
+      const filtered = availableTilesets.filter(t => {
+        const matchSearch = !search || t.name.toLowerCase().includes(search) || t.relPath.toLowerCase().includes(search);
+        const matchCat = cat === "all" || t.category === cat;
+        return matchSearch && matchCat;
+      });
+
+      if (filtered.length === 0) {
+        gridTilesetLib.innerHTML = `<p style="grid-column: 1/-1; text-align: center; color: #a0aec0; padding: 20px;">Nenhum tileset encontrado com estes filtros.</p>`;
+        return;
+      }
+
+      filtered.forEach(t => {
+        const card = document.createElement("div");
+        card.style.cssText = "background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; transition: border-color 0.2s;";
+        card.innerHTML = `
+          <div style="width: 100%; height: 96px; background: #0c0907; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center;">
+            <img src="${t.url}" style="max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: pixelated;" loading="lazy">
+          </div>
+          <span style="font-size: 0.74rem; font-weight: bold; color: #f0e6d2; text-align: center; word-break: break-all;">${t.name}</span>
+          <span style="font-size: 0.65rem; color: #c89b3c;">${t.category}</span>
+        `;
+        card.onmouseenter = () => { card.style.borderColor = "#c89b3c"; };
+        card.onmouseleave = () => { card.style.borderColor = "#4a3828"; };
+        card.onclick = () => {
+          changeActiveTileset(t.url, t.id);
+          const sel = document.getElementById("select-active-tileset");
+          if (sel) sel.value = t.id;
+          modalTilesetLib?.classList.add("hidden");
+        };
+        gridTilesetLib.appendChild(card);
+      });
+    };
+    window._renderTilesetLibCards = renderTilesetLibCards;
+
+    document.getElementById("btn-open-tileset-library")?.addEventListener("click", () => {
+      renderTilesetLibCards();
+      modalTilesetLib?.classList.remove("hidden");
+    });
+
+    document.getElementById("btn-close-tileset-lib")?.addEventListener("click", () => modalTilesetLib?.classList.add("hidden"));
+    document.getElementById("btn-close-tileset-lib-footer")?.addEventListener("click", () => modalTilesetLib?.classList.add("hidden"));
+    inputTilesetSearch?.addEventListener("input", renderTilesetLibCards);
+    filterTilesetCategory?.addEventListener("change", renderTilesetLibCards);
+
+    // 2. Modal de Modelos Prontos de Mapas (Templates)
+    const modalMapTemplates = document.getElementById("modal-map-templates");
+    document.getElementById("btn-open-map-templates")?.addEventListener("click", () => {
+      modalMapTemplates?.classList.remove("hidden");
+    });
+    document.getElementById("btn-close-map-templates")?.addEventListener("click", () => modalMapTemplates?.classList.add("hidden"));
+    document.getElementById("btn-close-map-templates-footer")?.addEventListener("click", () => modalMapTemplates?.classList.add("hidden"));
+
+    document.querySelectorAll(".btn-apply-template").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const tmpl = btn.dataset.template;
+        if (!currentMap) return alert("Selecione um mapa na árvore à esquerda antes de aplicar um modelo.");
+        if (!confirm(`Deseja preencher o mapa "${currentMap.name}" com o modelo selecionado? As camadas de chão, objetos e colisões serão substituídas.`)) return;
+
+        const w = currentMap.width || 32;
+        const h = currentMap.height || 24;
+        const ground = new Array(w * h).fill(0);
+        const decor = new Array(w * h).fill(-1);
+        const over = new Array(w * h).fill(-1);
+        const collision = new Array(w * h).fill(0);
+
+        if (tmpl === "vizima_plaza") {
+          currentMap.tilesetId = "vizima_base";
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const inPlaza = (8 <= x && x <= 23 && 5 <= y && y <= 18);
+              const inStH = (10 <= y && y <= 13);
+              const inStV = (14 <= x && x <= 17);
+              if (inPlaza) ground[y * w + x] = 125 + ((x * 7 + y * 13) % 4);
+              else if (inStH || inStV) ground[y * w + x] = 125 + ((x + y) % 3);
+              else ground[y * w + x] = 152 + ((x * 3 + y * 5) % 4);
+            }
+          }
+          for (let x = 0; x < w; x++) {
+            if (!(14 <= x && x <= 17)) {
+              decor[0 * w + x] = 80; collision[0 * w + x] = 1;
+              decor[1 * w + x] = 100; collision[1 * w + x] = 1;
+              decor[(h - 2) * w + x] = 80; collision[(h - 2) * w + x] = 1;
+              decor[(h - 1) * w + x] = 100; collision[(h - 1) * w + x] = 1;
+            }
+          }
+        } else if (tmpl === "kaer_morhen_courtyard") {
+          currentMap.tilesetId = "witcher_base";
+          ground.fill(4); // Piso de pedra rústica
+          for (let x = 0; x < w; x++) {
+            decor[0 * w + x] = 12; collision[0 * w + x] = 1;
+            decor[1 * w + x] = 20; collision[1 * w + x] = 1;
+          }
+        } else if (tmpl === "pomar_branco_village") {
+          currentMap.tilesetId = "witcher_base";
+          ground.fill(0); // Grama verde
+          for (let y = 0; y < h; y++) {
+            ground[y * w + 16] = 2; // Estrada de terra
+          }
+        } else {
+          ground.fill(1); // Chão escuro / masmorra
+        }
+
+        currentMap.layers = { ground, decor, over };
+        currentMap.collision = collision;
+        renderMap();
+
+        try {
+          const res = await fetch(`/api/admin/maps/${currentMap.id}`, {
+            method: "PUT",
+            headers: getHeaders(),
+            body: JSON.stringify({ draft_data: currentMap })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert(`Modelo aplicado com sucesso ao mapa "${currentMap.name}"!`);
+            modalMapTemplates?.classList.add("hidden");
+          }
+        } catch (err) {
+          alert("Erro ao salvar mapa: " + err.message);
+        }
+      });
+    });
+  }
+
+  function switchPaletteTab(tab, subtab) {
+    activePalTab = tab;
+    let url = "/assets/tilesets/rpgmaker/Outside_A2.png";
+
+    if (tab === "A") {
+      activePalSubTab = subtab || "A2";
+      if (activePalSubTab === "A1") url = "/assets/tilesets/rpgmaker/Outside_A1.png";
+      else if (activePalSubTab === "A2") url = "/assets/tilesets/rpgmaker/Outside_A2.png";
+      else if (activePalSubTab === "A3") url = "/assets/tilesets/rpgmaker/Outside_A3.png";
+      else if (activePalSubTab === "A4") url = "/assets/tilesets/rpgmaker/Outside_A4.png";
+      else if (activePalSubTab === "A5") url = "/assets/tilesets/rpgmaker/Outside_A5.png";
+    } else if (tab === "B") {
+      url = "/assets/tilesets/rpgmaker/Outside_B.png";
+    } else if (tab === "C") {
+      url = "/assets/tilesets/rpgmaker/Outside_C.png";
+    } else if (tab === "D") {
+      url = "/assets/tilesets/rpgmaker/Dungeon_B.png";
+    } else if (tab === "E") {
+      url = "/assets/tilesets/rpgmaker/SF_Outside_B.png";
+    } else if (tab === "R") {
+      url = "/assets/tilesets/witcher_base.png";
+    }
+
+    tilesetImage.src = url;
+    tilesetImage.onload = () => {
+      const canvas = document.getElementById("tileset-palette-canvas");
+      if (canvas) {
+        canvas.width = 256;
+        if (tab === "B" || tab === "C" || tab === "D" || tab === "E") {
+          canvas.height = 1024;
+        } else if (tab === "A" && activePalSubTab === "A5") {
+          canvas.height = 512;
+        } else {
+          canvas.height = 512;
+        }
+      }
+      updatePaletteSelection(0, 0, 0, 0);
+      renderTilesetPalette();
+      renderActiveTilePreview();
+    };
+  }
+
+  function getTileIdFromPalettePos(c, r) {
+    if (activePalTab === "A") {
+      if (activePalSubTab === "A1") return 2048 + (r * 8 + c) * 48;
+      if (activePalSubTab === "A2") return 2816 + (r * 8 + c) * 48;
+      if (activePalSubTab === "A3") return 4352 + (r * 8 + c) * 48;
+      if (activePalSubTab === "A4") return 5888 + (r * 8 + c) * 48;
+      if (activePalSubTab === "A5") return 1536 + (r * 8 + c);
+    } else if (activePalTab === "B") {
+      if (r === 0 && c === 0) return -1; // Tile 0 da Aba B é sempre borracha/vazio
+      if (r < 16) return r * 8 + c;
+      return (r - 16) * 8 + (c + 8);
+    } else if (activePalTab === "C") {
+      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
+      return 256 + idx;
+    } else if (activePalTab === "D") {
+      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
+      return 512 + idx;
+    } else if (activePalTab === "E") {
+      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
+      return 768 + idx;
+    }
+    return r * 8 + c;
+  }
+
+  function updatePaletteSelection(x1, y1, x2, y2) {
+    const minCol = Math.min(x1, x2);
+    const maxCol = Math.max(x1, x2);
+    const minRow = Math.min(y1, y2);
+    const maxRow = Math.max(y1, y2);
+    const width = maxCol - minCol + 1;
+    const height = maxRow - minRow + 1;
+
+    const tiles = [];
+    for (let r = minRow; r <= maxRow; r++) {
+      const rowTiles = [];
+      for (let c = minCol; c <= maxCol; c++) {
+        rowTiles.push(getTileIdFromPalettePos(c, r));
+      }
+      tiles.push(rowTiles);
+    }
+
+    paletteSelection = {
+      startCol: x1,
+      startRow: y1,
+      endCol: x2,
+      endRow: y2,
+      minCol,
+      minRow,
+      width,
+      height,
+      tiles
+    };
+    selectedTileIndex = tiles[0][0];
+
+    const selBox = document.getElementById("tileset-selection-rect");
+    if (selBox) {
+      selBox.style.display = "block";
+      selBox.style.left = `${minCol * 32}px`;
+      selBox.style.top = `${minRow * 32}px`;
+      selBox.style.width = `${width * 32}px`;
+      selBox.style.height = `${height * 32}px`;
+    }
+
+    renderActiveTilePreview();
+  }
+
+  function renderTilesetPalette() {
+    const canvas = document.getElementById("tileset-palette-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const isSplitSheet = (activePalTab === "B" || activePalTab === "C" || activePalTab === "D" || activePalTab === "E");
+
+    if (isSplitSheet && tilesetImage.complete && tilesetImage.naturalWidth >= 512) {
+      // Divide folha 512x512 em duas metades verticais de 256x512 na grade de 8 colunas (altura total 1024)
+      ctx.drawImage(tilesetImage, 0, 0, 256, 512, 0, 0, 256, 512);
+      ctx.drawImage(tilesetImage, 256, 0, 256, 512, 0, 512, 256, 512);
+
+      // Tile 0 da Aba B é transparente/vazio (Borracha)
+      if (activePalTab === "B") {
+        ctx.fillStyle = "rgba(40, 25, 20, 0.85)";
+        ctx.fillRect(0, 0, 32, 32);
+        ctx.strokeStyle = "#e53e3e";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, 30, 30);
+        ctx.fillStyle = "#feb2b2";
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("🧹", 16, 16);
+      }
+    } else {
+      ctx.drawImage(tilesetImage, 0, 0, canvas.width, canvas.height);
+    }
+
+    // Grade translúcida 32x32
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= canvas.width; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvas.height);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= canvas.height; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.stroke();
+    }
+
+    // Renderização de Flags 16-bit quando algum modo de inspeção estiver ativo
+    if (activeFlagMode !== "none") {
+      const rows = Math.floor(canvas.height / 32);
+      ctx.font = "bold 14px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < 8; c++) {
+          const tileId = getTileIdFromPalettePos(c, r);
+          const flag = getTileFlag(tileId);
+          const cx = c * 32 + 16;
+          const cy = r * 32 + 16;
+
+          if (activeFlagMode === "passage") {
+            if ((flag & 0x0010) !== 0) {
+              ctx.fillStyle = "#ecc94b"; // Estrela Overhead
+              ctx.fillText("★", cx, cy);
+            } else if ((flag & 0x000F) === 0x000F) {
+              ctx.fillStyle = "#f56565"; // Bloqueado
+              ctx.fillText("×", cx, cy);
+            } else {
+              ctx.fillStyle = "#48bb78"; // Passável
+              ctx.fillText("○", cx, cy);
+            }
+          } else if (activeFlagMode === "passage4dir") {
+            // Setas direcionais
+            ctx.fillStyle = (flag & 0x01) ? "#f56565" : "#48bb78"; // Down
+            ctx.fillRect(c * 32 + 12, r * 32 + 24, 8, 4);
+            ctx.fillStyle = (flag & 0x02) ? "#f56565" : "#48bb78"; // Left
+            ctx.fillRect(c * 32 + 4, r * 32 + 12, 4, 8);
+            ctx.fillStyle = (flag & 0x04) ? "#f56565" : "#48bb78"; // Right
+            ctx.fillRect(c * 32 + 24, r * 32 + 12, 4, 8);
+            ctx.fillStyle = (flag & 0x08) ? "#f56565" : "#48bb78"; // Up
+            ctx.fillRect(c * 32 + 12, r * 32 + 4, 8, 4);
+          } else if (activeFlagMode === "ladder") {
+            if ((flag & 0x0020) !== 0) {
+              ctx.fillStyle = "#ed8936";
+              ctx.fillText("🪜", cx, cy);
+            }
+          } else if (activeFlagMode === "bush") {
+            if ((flag & 0x0040) !== 0) {
+              ctx.fillStyle = "#38a169";
+              ctx.fillText("🌿", cx, cy);
+            }
+          } else if (activeFlagMode === "counter") {
+            if ((flag & 0x0080) !== 0) {
+              ctx.fillStyle = "#4299e1";
+              ctx.fillText("◆", cx, cy);
+            }
+          } else if (activeFlagMode === "damage") {
+            if ((flag & 0x0100) !== 0) {
+              ctx.fillStyle = "#e53e3e";
+              ctx.fillText("▲▲", cx, cy);
+            }
+          } else if (activeFlagMode === "terrain") {
+            const tag = (flag >> 12) & 0x07;
+            if (tag > 0) {
+              ctx.fillStyle = "#9f7aea";
+              ctx.fillText(`${tag}`, cx, cy);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function renderActiveTilePreview() {
+    const previewCanvas = document.getElementById("active-tile-preview");
+    if (!previewCanvas) return;
+    const pCtx = previewCanvas.getContext("2d");
+    pCtx.imageSmoothingEnabled = false;
+
+    const w = paletteSelection.width || 1;
+    const h = paletteSelection.height || 1;
+    previewCanvas.width = 32;
+    previewCanvas.height = 32;
+    pCtx.clearRect(0, 0, 32, 32);
+
+    if (w === 1 && h === 1) {
+      drawTile(pCtx, selectedTileIndex, 0, 0, 32, 32);
+    } else {
+      const sw = 32 / w;
+      const sh = 32 / h;
+      for (let r = 0; r < h; r++) {
+        for (let c = 0; c < w; c++) {
+          const tId = paletteSelection.tiles?.[r]?.[c] ?? selectedTileIndex;
+          drawTile(pCtx, tId, c * sw, r * sh, sw, sh);
+        }
+      }
+    }
+
+    const infoEl = document.getElementById("active-tile-info");
+    const coordsEl = document.getElementById("active-tile-coords");
+    if (infoEl) {
+      infoEl.innerText = (w > 1 || h > 1) 
+        ? `Bloco ${w}x${h} (${w * h} tiles)` 
+        : `Tile #${selectedTileIndex}`;
+    }
+    if (coordsEl) {
+      coordsEl.innerText = (w > 1 || h > 1)
+        ? `Col [${paletteSelection.minCol}..${paletteSelection.minCol + w - 1}], Lin [${paletteSelection.minRow}..${paletteSelection.minRow + h - 1}]`
+        : `Col: ${paletteSelection.minCol}, Linha: ${paletteSelection.minRow}`;
+    }
+  }
+
+  async function loadRmmvTilesetDefinitions() {
+    try {
+      const res = await fetch("/api/admin/tilesets/rpgmaker-definitions", { headers: getHeaders() });
+      if (res.ok) {
+        rmmvTilesetsCache = await res.json();
+        const first = rmmvTilesetsCache[0];
+        if (first && first.flags && first.flags.length > 0) {
+          currentTilesetFlags = first.flags;
+        }
+      }
+    } catch (e) {
+      console.warn("Aviso ao carregar definições de tilesets:", e);
+    }
+  }
+
+  function getTileFlag(tileId) {
+    if (tileId < 0) return 0;
+    return currentTilesetFlags[tileId] || 0;
+  }
+
+  function toggleTileFlag(c, r) {
+    const tileId = getTileIdFromPalettePos(c, r);
+    if (tileId < 0) return;
+    let flag = currentTilesetFlags[tileId] || 0;
+
+    if (activeFlagMode === "passage") {
+      if ((flag & 0x0010) !== 0) {
+        flag = (flag & ~0x0010) & ~0x000F; // Passável (○)
+      } else if ((flag & 0x000F) === 0x000F) {
+        flag = (flag & ~0x000F) | 0x0010; // Estrela Overhead (★)
+      } else {
+        flag = flag | 0x000F; // Bloqueado (×)
+      }
+    } else if (activeFlagMode === "passage4dir") {
+      flag = (flag & ~0x000F) | (((flag & 0x000F) + 1) & 0x000F);
+    } else if (activeFlagMode === "ladder") {
+      flag ^= 0x0020;
+    } else if (activeFlagMode === "bush") {
+      flag ^= 0x0040;
+    } else if (activeFlagMode === "counter") {
+      flag ^= 0x0080;
+    } else if (activeFlagMode === "damage") {
+      flag ^= 0x0100;
+    } else if (activeFlagMode === "terrain") {
+      let tag = (flag >> 12) & 0x07;
+      tag = (tag + 1) % 8;
+      flag = (flag & 0x0FFF) | (tag << 12);
+    }
+
+    currentTilesetFlags[tileId] = flag;
+    saveActiveTilesetFlags();
+  }
+
+  let saveFlagsTimeout = null;
+  function saveActiveTilesetFlags() {
+    clearTimeout(saveFlagsTimeout);
+    saveFlagsTimeout = setTimeout(async () => {
+      try {
+        const tsId = currentMap?.tilesetId || "rmmv_exterior";
+        await fetch(`/api/admin/tilesets/${tsId}/flags`, {
+          method: "PUT",
+          headers: getHeaders(),
+          body: JSON.stringify({ flags: currentTilesetFlags })
+        });
+      } catch (e) {
+        console.warn("Erro ao salvar flags do tileset:", e);
+      }
+    }, 1000);
+  }
+
+  // =========================================================================
+  // 3.5 GERENCIADOR DE MAPAS DO MUNDO & IA GEMINI
+  // =========================================================================
+  async function loadWorldMapsManager() {
+    const container = document.getElementById("world-maps-cards-container");
+    if (!container) return;
+
+    try {
+      const res = await fetch("/api/admin/maps", { headers: getHeaders() });
+      if (!res.ok) throw new Error("Erro ao listar mapas");
+      const maps = await res.json();
+      mapsCache = maps;
+
+      renderWorldMapsCards(maps);
+    } catch (e) {
+      container.innerHTML = `<p style="color: #fc8181; padding: 20px;">Erro ao carregar mapas: ${e.message}</p>`;
+    }
+  }
+
+  function renderWorldMapsCards(maps) {
+    const container = document.getElementById("world-maps-cards-container");
+    if (!container) return;
+    const filter = (document.getElementById("filter-world-maps")?.value || "").toLowerCase().trim();
+
+    const filtered = maps.filter(m => !filter || m.name.toLowerCase().includes(filter) || m.id.toLowerCase().includes(filter));
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<p style="grid-column: 1/-1; color: #a0aec0; text-align: center; padding: 30px;">Nenhum mapa encontrado com este filtro.</p>`;
+      return;
+    }
+
+    const themeIcons = {
+      forest: "🌲 Floresta Selvagem",
+      swamp: "🌫️ Pântano Macabro",
+      city: "🏰 Cidadela Real",
+      dungeon: "🗝️ Cripta / Masmorra",
+      mountains: "🏔️ Montanhas / Fortaleza",
+      mountains_blue: "🏔️ Kaer Morhen"
+    };
+
+    container.innerHTML = filtered.map(m => {
+      const isDefault = m.is_default_spawn === 1;
+      const themeLabel = themeIcons[m.ambient_theme] || m.ambient_theme || "Geral";
+      const wTiles = Math.round(m.width / 32);
+      const hTiles = Math.round(m.height / 32);
+
+      return `
+        <div class="world-map-card" style="background: #18120d; border: ${isDefault ? '2px solid #ecc94b' : '1px solid #4a3828'}; border-radius: 6px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
+              <h3 style="color: #ecc94b; margin: 0; font-size: 1.05rem; font-family: 'Cinzel', serif;">${m.name}</h3>
+              ${isDefault ? `<span style="background: #744210; color: #fefcbf; border: 1px solid #ecc94b; font-size: 0.68rem; font-weight: bold; padding: 2px 6px; border-radius: 3px;">🚩 PONTO INICIAL</span>` : ''}
+            </div>
+            <div style="font-size: 0.74rem; color: #a0aec0; margin-bottom: 8px;">ID: <code style="color: #cbd5e0;">${m.id}</code></div>
+            
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.76rem; background: #120d09; padding: 8px; border-radius: 4px; border: 1px solid #332215;">
+              <div><b>Dimensões:</b> ${wTiles}x${hTiles} tiles</div>
+              <div><b>Pixels:</b> ${m.width}x${m.height}px</div>
+              <div><b>Tema:</b> ${themeLabel}</div>
+              <div><b>Versão:</b> v${m.version || 1}</div>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; border-top: 1px solid #3d2b1d; padding-top: 10px;">
+            <button class="btn-action btn-wm-edit" data-id="${m.id}" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4; flex: 1; min-width: 90px;" title="Carregar no Editor de Mapas">🎨 Editar</button>
+            <button class="btn-action btn-wm-rename" data-id="${m.id}" data-name="${m.name}" style="background: #261e16; border-color: #705335; color: #ecc94b;" title="Renomear título deste mapa">✏️ Renomear</button>
+            ${!isDefault ? `<button class="btn-action btn-wm-set-spawn" data-id="${m.id}" style="background: #4a3410; border-color: #d69e2e; color: #fefcbf;" title="Fazer os jogadores nascerem neste mapa">🚩 Ponto Inicial</button>` : ''}
+            <button class="btn-action btn-wm-test" data-id="${m.id}" style="background: #5b21b6; border-color: #a78bfa; color: #f5f3ff;" title="Testar jogando online">🎮 Testar</button>
+            <button class="btn-action btn-wm-delete" data-id="${m.id}" data-name="${m.name}" style="background: #4a1d1d; border-color: #e53e3e; color: #feb2b2;" title="Excluir este mapa permanentemente">🗑️</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    container.querySelectorAll(".btn-wm-edit").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.id;
+        loadMapData(id);
+        switchTab("tab-map-editor");
+      });
+    });
+
+    container.querySelectorAll(".btn-wm-rename").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.id;
+        const currentName = btn.dataset.name;
+        const newName = prompt(`Renomear mapa "${currentName}":`, currentName);
+        if (!newName || newName.trim() === currentName) return;
+
+        try {
+          const res = await fetch(`/api/admin/maps/${id}`, {
+            method: "PUT",
+            headers: getHeaders(),
+            body: JSON.stringify({ name: newName.trim() })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert(data.message || "Mapa renomeado!");
+            loadWorldMapsManager();
+            loadMapsList();
+          } else {
+            alert("Erro: " + data.error);
+          }
+        } catch (e) {
+          alert("Erro ao renomear: " + e.message);
+        }
+      });
+    });
+
+    container.querySelectorAll(".btn-wm-set-spawn").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.id;
+        try {
+          const res = await fetch(`/api/admin/maps/${id}/set-default-spawn`, {
+            method: "PUT",
+            headers: getHeaders()
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert(data.message);
+            loadWorldMapsManager();
+          } else {
+            alert("Erro: " + data.error);
+          }
+        } catch (e) {
+          alert("Erro: " + e.message);
+        }
+      });
+    });
+
+    container.querySelectorAll(".btn-wm-test").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.id;
+        window.open(`/?map=${id}`, "_blank");
+      });
+    });
+
+    container.querySelectorAll(".btn-wm-delete").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.id;
+        const name = btn.dataset.name;
+        if (!confirm(`Tem certeza que deseja excluir permanentemente o mapa "${name}" (${id})?`)) return;
+
+        try {
+          const res = await fetch(`/api/admin/maps/${id}`, {
+            method: "DELETE",
+            headers: getHeaders()
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert(data.message);
+            loadWorldMapsManager();
+            loadMapsList();
+          } else {
+            alert("Erro ao excluir: " + data.error);
+          }
+        } catch (e) {
+          alert("Erro: " + e.message);
+        }
+      });
+    });
+  }
+
+  function setupAiMapGenerator() {
+    const modal = document.getElementById("modal-ai-map-generator");
+    const openBtn1 = document.getElementById("btn-ai-generate-map");
+    const openBtn2 = document.getElementById("btn-world-map-ai");
+    const closeBtn = document.getElementById("btn-close-ai-map-modal");
+    const cancelBtn = document.getElementById("btn-cancel-ai-map");
+    const submitBtn = document.getElementById("btn-submit-ai-map");
+
+    const showModal = () => {
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.style.display = "flex";
+      }
+    };
+    const hideModal = () => {
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.style.display = "none";
+      }
+    };
+
+    openBtn1?.addEventListener("click", showModal);
+    openBtn2?.addEventListener("click", showModal);
+    closeBtn?.addEventListener("click", hideModal);
+    cancelBtn?.addEventListener("click", hideModal);
+
+    submitBtn?.addEventListener("click", async () => {
+      const promptText = document.getElementById("ai-map-prompt")?.value || "";
+      const theme = document.getElementById("ai-map-theme")?.value || "forest";
+      const name = document.getElementById("ai-map-name")?.value || "";
+      const width = parseInt(document.getElementById("ai-map-width")?.value || "50", 10);
+      const height = parseInt(document.getElementById("ai-map-height")?.value || "40", 10);
+      const buildings = parseInt(document.getElementById("ai-map-buildings")?.value || "2", 10);
+
+      submitBtn.disabled = true;
+      submitBtn.innerText = "⏳ Gerando com IA Gemini...";
+
+      try {
+        const res = await fetch("/api/admin/maps/ai-generate", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ prompt: promptText, theme, name, width, height, buildings })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          hideModal();
+          alert(data.message || "Mapa gerado com sucesso!");
+          await loadMapsList();
+          await loadWorldMapsManager();
+          await loadMapData(data.id);
+          switchTab("tab-map-editor");
+        } else {
+          alert("Erro ao gerar mapa com IA: " + data.error);
+        }
+      } catch (e) {
+        alert("Erro na requisição: " + e.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerText = "✨ Gerar Mapa com IA";
+      }
+    });
+
+    document.getElementById("filter-world-maps")?.addEventListener("input", () => {
+      renderWorldMapsCards(mapsCache);
+    });
+
+    document.getElementById("btn-world-map-refresh")?.addEventListener("click", () => {
+      loadWorldMapsManager();
+    });
+
+    document.getElementById("btn-world-map-import")?.addEventListener("click", () => {
+      document.getElementById("input-rpgmaker-json-file")?.click();
+    });
+
+    document.getElementById("btn-world-map-new")?.addEventListener("click", () => {
+      document.getElementById("btn-new-map-modal")?.click();
+    });
+  }
+
+  // =========================================================================
+  // 4. ÁRVORE DE MAPAS HIERÁRQUICA (MAP TREE)
+  // =========================================================================
+  function setupMapTree() {
+    document.getElementById("btn-new-map-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-map-props")?.classList.remove("hidden");
+    });
+
+    document.getElementById("btn-close-map-props")?.addEventListener("click", () => {
+      document.getElementById("modal-map-props")?.classList.add("hidden");
+    });
+    document.getElementById("btn-cancel-map-props")?.addEventListener("click", () => {
+      document.getElementById("modal-map-props")?.classList.add("hidden");
+    });
+
+    document.getElementById("form-map-props")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("prop-map-id").value.trim();
+      const name = document.getElementById("prop-map-name").value.trim();
+      const width = document.getElementById("prop-map-width").value;
+      const height = document.getElementById("prop-map-height").value;
+      const ambient_theme = document.getElementById("prop-map-ambient").value;
+      const tilesetId = document.getElementById("prop-map-tileset").value;
+
+      try {
+        const res = await fetch("/api/admin/maps", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ id, name, width, height, ambient_theme, tilesetId })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          alert(data.message);
+          document.getElementById("modal-map-props")?.classList.add("hidden");
+          await loadMapsList();
+          await loadMapData(id);
+        } else {
+          alert("Erro: " + data.error);
+        }
+      } catch (err) {
+        alert("Falha ao criar mapa: " + err.message);
+      }
+    });
+  }
+
+  async function loadMapsList() {
+    try {
+      const res = await fetch("/api/admin/maps", { headers: getHeaders() });
+      mapsCache = await res.json();
+      const container = document.getElementById("map-tree-list");
+      if (!container) return;
+      container.innerHTML = "";
+
+      mapsCache.forEach((m) => {
+        const node = document.createElement("div");
+        node.className = `tree-node ${currentMap && currentMap.id === m.id ? "active" : ""}`;
+        node.style.display = "flex";
+        node.style.alignItems = "center";
+        node.style.justifyContent = "space-between";
+        node.style.padding = "5px 8px";
+        node.style.borderBottom = "1px solid #201a14";
+
+        const iconTheme = m.id === "vizima" ? "🏰" : m.ambient_theme === "swamp" ? "🐊" : m.ambient_theme === "mountains_blue" ? "🏔️" : "🌲";
+        node.innerHTML = `
+          <div style="display:flex; align-items:center; gap:6px; cursor:pointer; flex:1;">
+            <span style="font-size: 14px;">${iconTheme}</span>
+            <div style="display:flex; flex-direction:column; line-height:1.2;">
+              <span class="map-label-txt" style="font-weight:600; color:#fff;">${m.name}</span>
+              <span style="font-size:10px; color:#a89f91;">${m.id} • ${m.width}x${m.height} tiles</span>
+            </div>
+          </div>
+          <button class="btn-rename-node" title="Renomear este mapa" style="background:none; border:none; color:#ecc94b; cursor:pointer; font-size:12px; padding:2px 4px;">✏️</button>
+        `;
+        node.querySelector("div").addEventListener("click", () => loadMapData(m.id));
+        node.querySelector(".btn-rename-node").addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const newName = prompt(`Digite o novo nome para o mapa '${m.name}':`, m.name);
+          if (newName && newName.trim() && newName.trim() !== m.name) {
+            try {
+              const r = await fetch(`/api/admin/maps/${m.id}`, {
+                method: "PUT",
+                headers: getHeaders(),
+                body: JSON.stringify({ name: newName.trim() })
+              });
+              const d = await r.json();
+              if (d.ok) {
+                await loadMapsList();
+                if (currentMap && currentMap.id === m.id) {
+                  currentMap.name = newName.trim();
+                  updateMapStatusBar();
+                }
+              } else {
+                alert("Erro ao renomear: " + (d.error || "falha"));
+              }
+            } catch (err) {
+              alert("Erro de conexão ao renomear: " + err.message);
+            }
+          }
+        });
+        container.appendChild(node);
+      });
+
+      if (!currentMap && mapsCache.length > 0) {
+        await loadMapData(mapsCache[0].id);
+      }
+    } catch (err) {
+      console.error("[MapTree] Erro ao carregar lista de mapas:", err);
+    }
+  }
+
+  async function loadMapData(mapId) {
+    try {
+      const res = await fetch(`/api/admin/maps/${mapId}`, { headers: getHeaders() });
+      const mapRow = await res.json();
+      currentMap = {
+        id: mapRow.id,
+        name: mapRow.name,
+        width: mapRow.width ? Math.floor(mapRow.width / 32) : 64,
+        height: mapRow.height ? Math.floor(mapRow.height / 32) : 50,
+        version: mapRow.version || 1,
+        ambient_theme: mapRow.ambient_theme || "forest",
+        data: mapRow.draft_data || mapRow.published_data || {}
+      };
+
+      const w = currentMap.width;
+      const h = currentMap.height;
+
+      if (currentMap.data?.isRmmv) {
+        currentMap.isRmmv = true;
+      }
+
+      const quickName = document.getElementById("map-quick-name-input");
+      if (quickName) quickName.value = currentMap.name || "";
+
+      // Garante estrutura de camadas padrão
+      if (!currentMap.data.layers) currentMap.data.layers = {};
+      if (!currentMap.data.layers.ground) currentMap.data.layers.ground = new Array(w * h).fill(0);
+      if (!currentMap.data.layers.decor) currentMap.data.layers.decor = new Array(w * h).fill(-1);
+      if (!currentMap.data.layers.over) currentMap.data.layers.over = new Array(w * h).fill(-1);
+      if (!currentMap.data.layers.collision) currentMap.data.layers.collision = new Array(w * h).fill(0);
+      if (!currentMap.data.events) currentMap.data.events = [];
+
+      // Redimensiona os canvas conforme o mapa
+      resizeMapCanvases(w * 32, h * 32);
+
+      renderFullMapCanvas();
+      renderMapGrid();
+      renderMapEventsOverlay();
+      updateMapStatusBar();
+
+      // Atualiza seleção na árvore
+      document.querySelectorAll(".tree-node").forEach((node, idx) => {
+        if (mapsCache[idx]?.id === mapId) node.classList.add("active");
+        else node.classList.remove("active");
+      });
+    } catch (err) {
+      console.error("[MapData] Erro ao carregar mapa:", err);
+    }
+  }
+
+  function resizeMapCanvases(wPx, hPx) {
+    ["map-editor-canvas", "map-grid-canvas", "map-events-overlay-canvas"].forEach((id) => {
+      const c = document.getElementById(id);
+      if (c) {
+        c.width = wPx;
+        c.height = hPx;
+      }
+    });
+  }
+
+  function resizeCanvases(w, h) {
+    const wPx = w > 200 ? w : w * 32;
+    const hPx = h > 200 ? h : h * 32;
+    resizeMapCanvases(wPx, hPx);
+  }
+
+  function updateMapStatusBar() {
+    if (!currentMap) return;
+    const dimEl = document.getElementById("status-map-dimensions");
+    const evEl = document.getElementById("status-events-count");
+    if (dimEl) dimEl.innerText = `Tamanho: ${currentMap.width} x ${currentMap.height} Tiles (${currentMap.width * 32} x ${currentMap.height * 32} px)`;
+    if (evEl) evEl.innerText = `Eventos: ${currentMap.data.events?.length || 0}`;
+  }
+
+  // =========================================================================
+  // 5. FERRAMENTAS DE PINTURA E RENDERIZAÇÃO DO CANVAS DO MAPA
+  // =========================================================================
+  function setupDrawingTools() {
+    document.querySelectorAll(".draw-tool-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setDrawTool(btn.dataset.tool));
+    });
+
+    document.querySelectorAll(".layer-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setLayer(btn.dataset.layer));
+    });
+
+    const canvas = document.getElementById("map-editor-canvas");
+    const eventsOverlay = document.getElementById("map-events-overlay-canvas");
+    const reticle = document.getElementById("editor-mouse-reticle");
+
+    // Rastreamento do mouse no canvas
+    canvas?.parentElement?.addEventListener("mousemove", (e) => {
+      if (!currentMap) return;
+      const rect = canvas.getBoundingClientRect();
+      const scale = currentZoom;
+      const mouseX = (e.clientX - rect.left) / scale;
+      const mouseY = (e.clientY - rect.top) / scale;
+
+      const tileX = Math.floor(mouseX / 32);
+      const tileY = Math.floor(mouseY / 32);
+
+      if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
+        if (reticle) {
+          reticle.style.display = "block";
+          reticle.style.left = `${tileX * 32 * scale}px`;
+          reticle.style.top = `${tileY * 32 * scale}px`;
+          const selW = paletteSelection.width || 1;
+          const selH = paletteSelection.height || 1;
+          const brushSize = parseInt(document.getElementById("sel-brush-size")?.value || "1", 10);
+          reticle.style.width = `${selW * brushSize * 32 * scale}px`;
+          reticle.style.height = `${selH * brushSize * 32 * scale}px`;
+        }
+
+        const coordsEl = document.getElementById("status-cursor-coords");
+        if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${tileX * 32}, ${tileY * 32} px)`;
+
+        if (isPainting && editorMode === "tiles" && activeTool === "pencil") {
+          applyTilePaint(tileX, tileY);
+        }
+      } else {
+        if (reticle) reticle.style.display = "none";
+      }
+    });
+
+    canvas?.parentElement?.addEventListener("mouseleave", () => {
+      if (reticle) reticle.style.display = "none";
+    });
+
+    // Pressionar botão do mouse
+    canvas?.parentElement?.addEventListener("mousedown", (e) => {
+      if (!currentMap) return;
+      const rect = canvas.getBoundingClientRect();
+      const tileX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
+      const tileY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
+
+      if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
+
+      if (editorMode === "tiles") {
+        isPainting = true;
+        paintStartTile = { x: tileX, y: tileY };
+        pushUndoState();
+
+        if (activeTool === "pencil") applyTilePaint(tileX, tileY);
+        if (activeTool === "fill") applyFloodFill(tileX, tileY);
+      } else if (editorMode === "events") {
+        // Modo de Eventos: Selecionar ou abrir evento
+        const existing = currentMap.data.events.find((ev) => ev.x === tileX && ev.y === tileY);
+        if (existing) {
+          openEventEditorModal(existing);
+        } else {
+          // Criar novo evento no tile clicado
+          createNewEventAt(tileX, tileY);
+        }
+      }
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!isPainting || !currentMap) return;
+      isPainting = false;
+
+      if (activeTool === "rect" && paintStartTile) {
+        const rect = canvas.getBoundingClientRect();
+        const endX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
+        const endY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
+        applyRectPaint(paintStartTile.x, paintStartTile.y, endX, endY);
+      }
+      paintStartTile = null;
+    });
+
+    // Duplo clique no canvas (abre evento mesmo se já existir)
+    canvas?.parentElement?.addEventListener("dblclick", (e) => {
+      if (!currentMap) return;
+      const rect = canvas.getBoundingClientRect();
+      const tileX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
+      const tileY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
+      if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
+        const existing = currentMap.data.events.find((ev) => ev.x === tileX && ev.y === tileY);
+        if (existing) openEventEditorModal(existing);
+        else createNewEventAt(tileX, tileY);
+      }
+    });
+  }
+
+  function setDrawTool(tool) {
+    activeTool = tool;
+    document.querySelectorAll(".draw-tool-btn").forEach((btn) => {
+      if (btn.dataset.tool === tool) btn.classList.add("active");
+      else btn.classList.remove("active");
+    });
+  }
+
+  function setLayer(layer) {
+    activeLayer = layer;
+    document.querySelectorAll(".layer-btn").forEach((btn) => {
+      if (btn.dataset.layer === layer) btn.classList.add("active");
+      else btn.classList.remove("active");
+    });
+    const layerNames = { ground: "1: Chão", decor: "2: Decor", over: "3: Cobertura", collision: "🚫 Colisão" };
+    const statusLayer = document.getElementById("status-active-layer");
+    if (statusLayer) statusLayer.innerText = `Camada: ${layerNames[layer] || layer}`;
+    renderFullMapCanvas();
+  }
+
+  function applyTilePaint(x, y) {
+    if (!currentMap) return;
+    const brushSize = parseInt(document.getElementById("sel-brush-size")?.value || "1", 10);
+    const selW = paletteSelection.width || 1;
+    const selH = paletteSelection.height || 1;
+
+    for (let by = 0; by < brushSize; by++) {
+      for (let bx = 0; bx < brushSize; bx++) {
+        const originX = x + bx * selW;
+        const originY = y + by * selH;
+
+        for (let r = 0; r < selH; r++) {
+          for (let c = 0; c < selW; c++) {
+            const tx = originX + c;
+            const ty = originY + r;
+            if (tx < 0 || tx >= currentMap.width || ty < 0 || ty >= currentMap.height) continue;
+            const idx = ty * currentMap.width + tx;
+            const tileVal = paletteSelection.tiles?.[r]?.[c] ?? selectedTileIndex;
+
+            if (activeLayer === "collision") {
+              currentMap.data.layers.collision[idx] = activeTool === "eraser" ? 0 : 1;
+            } else {
+              const appliedVal = activeTool === "eraser" ? (activeLayer === "ground" ? 0 : -1) : tileVal;
+              currentMap.data.layers[activeLayer][idx] = appliedVal;
+            }
+          }
+        }
+      }
+    }
+    renderFullMapCanvas();
+  }
+
+  function autoDetectCollisions() {
+    if (!currentMap) {
+      alert("Nenhum mapa selecionado!");
+      return;
+    }
+    pushUndoState();
+
+    const w = currentMap.width;
+    const h = currentMap.height;
+    if (!currentMap.data.layers.collision) {
+      currentMap.data.layers.collision = new Array(w * h).fill(0);
+    }
+
+    const canvas = document.getElementById("map-editor-canvas");
+    const ctx = canvas.getContext("2d");
+    const imgData = ctx.getImageData(0, 0, w * 32, h * 32);
+    const data = imgData.data;
+
+    let detectedCount = 0;
+
+    for (let ty = 0; ty < h; ty++) {
+      for (let tx = 0; tx < w; tx++) {
+        const tileIdx = ty * w + tx;
+        let rSum = 0, gSum = 0, bSum = 0;
+        let edgeCount = 0;
+        let sampleCount = 0;
+
+        for (let py = 4; py < 28; py += 4) {
+          for (let px = 4; px < 28; px += 4) {
+            const pixelX = tx * 32 + px;
+            const pixelY = ty * 32 + py;
+            const pIdx = (pixelY * (w * 32) + pixelX) * 4;
+            const r = data[pIdx];
+            const g = data[pIdx + 1];
+            const b = data[pIdx + 2];
+            const a = data[pIdx + 3];
+
+            if (a < 20) continue;
+            rSum += r;
+            gSum += g;
+            bSum += b;
+            sampleCount++;
+
+            const nextIdx = (pixelY * (w * 32) + (pixelX + 2)) * 4;
+            const diff = Math.abs(r - data[nextIdx]) + Math.abs(g - data[nextIdx + 1]) + Math.abs(b - data[nextIdx + 2]);
+            if (diff > 55) edgeCount++;
+          }
+        }
+
+        if (sampleCount === 0) continue;
+        const avgR = rSum / sampleCount;
+        const avgG = gSum / sampleCount;
+        const avgB = bSum / sampleCount;
+
+        // Heurísticas de detecção de obstáculos Witcher / RPG:
+        // 1. Água profunda / rio: azul dominante
+        const isWater = (avgB > avgR + 25 && avgB > avgG + 10 && avgB > 70);
+        // 2. Telhados de casas (ardósia azul, telhas vermelhas/terracota ou palha escura)
+        const isRoofBlue = (avgB > 75 && avgR < 70 && avgG < 80);
+        const isRoofRed = (avgR > 130 && avgG < 80 && avgB < 70);
+        // 3. Paredes de pedra / estruturas de alvenaria maciça com contraste de bordas
+        const isWallOrCliff = (edgeCount >= 10 && (avgR + avgG + avgB) / 3 < 100);
+        // 4. Objetos na camada decorativa ou telhados overhead
+        const hasDecorOrOver = (currentMap.data.layers.decor?.[tileIdx] >= 0 || currentMap.data.layers.over?.[tileIdx] >= 0);
+
+        if (isWater || isRoofBlue || isRoofRed || isWallOrCliff || hasDecorOrOver) {
+          currentMap.data.layers.collision[tileIdx] = 1;
+          detectedCount++;
+        }
+      }
+    }
+
+    setLayer("collision");
+    renderFullMapCanvas();
+    alert(`✨ Auto-Colisão concluída com sucesso!\n${detectedCount} blocos de obstáculos (paredes, telhados, água e penhascos) detectados e marcados automaticamente.`);
+  }
+
+  async function repairActiveMapWithAI() {
+    if (!currentMap || !currentMap.data) {
+      alert("Nenhum mapa selecionado!");
+      return;
+    }
+
+    const btn = document.getElementById("btn-ai-repair-map");
+    const oldText = btn ? btn.innerText : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.innerText = "⏳ Reparando com IA...";
+    }
+
+    pushUndoState();
+
+    try {
+      const res = await fetch("/api/admin/maps/repair-ai", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          id: currentMap.id,
+          mapData: currentMap.data
+        })
+      });
+      const data = await res.json();
+      if (data.ok && data.repairedMap) {
+        currentMap.data = data.repairedMap;
+        renderFullMapCanvas();
+        renderMapGrid();
+        renderMapEventsOverlay();
+        alert(data.message || "🩺 Mapa corrigido com sucesso pela IA!");
+      } else {
+        alert("Erro ao corrigir mapa: " + (data.error || "Falha desconhecida"));
+      }
+    } catch (err) {
+      alert("Erro na requisição de reparo: " + err.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = oldText;
+      }
+    }
+  }
+
+  async function importRpgMakerMap(jsonData) {
+    const w = jsonData.width || 32;
+    const h = jsonData.height || 24;
+    const totalTiles = w * h;
+    const rmmvData = jsonData.data || [];
+
+    const mapName = jsonData.displayName || (jsonData.name ? jsonData.name : "Continente RPG Maker");
+    const mapId = `map_rmmv_${Date.now()}`;
+
+    // Identifica o tile predominante de chão (A2: 2816..4351)
+    let detectedBaseGround = 2816;
+    for (let i = 0; i < totalTiles; i++) {
+      const g = rmmvData[i];
+      if (g >= 2816 && g < 4352) {
+        detectedBaseGround = g;
+        break;
+      }
+    }
+
+    const ground = new Array(totalTiles).fill(detectedBaseGround);
+    const decor = new Array(totalTiles).fill(-1);
+    const over = new Array(totalTiles).fill(-1);
+    const collision = new Array(totalTiles).fill(0);
+
+    for (let i = 0; i < totalTiles; i++) {
+      const g0 = rmmvData[i] || 0;
+      const g1 = rmmvData[totalTiles + i] || 0;
+      const d0 = rmmvData[totalTiles * 2 + i] || 0;
+      const d1 = rmmvData[totalTiles * 3 + i] || 0;
+
+      // 1. Processa g0 (Camada Baixa: Chão, Água, Paredes, Telhados no RPG Maker)
+      if (g0 >= 4352 && g0 < 5888) {
+        // A3: Telhados -> OVER
+        over[i] = g0;
+      } else if (g0 >= 5888 && g0 <= 8191) {
+        // A4: Paredes -> DECOR
+        decor[i] = g0;
+      } else if (g0 >= 2048 && g0 < 2816) {
+        // A1: Água -> GROUND
+        ground[i] = g0;
+      } else if (g0 > 0) {
+        ground[i] = g0;
+      }
+
+      // 2. Processa g1 (Camada Superior de Autotiles: Estradas, Pontes, Muros adicionais)
+      if (g1 >= 4352 && g1 < 5888) {
+        over[i] = g1;
+      } else if (g1 >= 5888 && g1 <= 8191) {
+        decor[i] = g1;
+      } else if (g1 > 0) {
+        if (decor[i] === -1 && (g1 >= 1536 && g1 <= 1663)) {
+          decor[i] = g1;
+        } else {
+          ground[i] = g1;
+        }
+      }
+
+      // 3. Processa d0 (Objetos decorativos de folhas B..E)
+      if (d0 > 0) {
+        if (over[i] === -1 && (d0 >= 256 && d0 <= 512 && i >= w && decor[i - w] > 0)) {
+          over[i] = d0;
+        } else {
+          decor[i] = d0;
+        }
+      }
+
+      // 4. Processa d1 (Decoração de cobertura / estrelas)
+      if (d1 > 0) {
+        over[i] = d1;
+      }
+
+      // 5. Determinação precisa de colisão
+      const isWater = (ground[i] >= 2048 && ground[i] < 2816);
+      const isWall = (decor[i] >= 5888 && decor[i] <= 8191);
+      const isBridge = (decor[i] >= 1536 && decor[i] <= 1600) || (ground[i] >= 2864 && ground[i] <= 2900);
+      const isDoor = (decor[i] === 30 || decor[i] === 31 || decor[i] === 1537);
+
+      if (isWater) {
+        collision[i] = isBridge ? 0 : 1;
+      } else if (isWall) {
+        collision[i] = isDoor ? 0 : 1;
+      } else if (decor[i] > 0 && !isBridge && !isDoor) {
+        collision[i] = 1;
+      } else {
+        collision[i] = 0;
+      }
+
+      // Telhado puro: passável embaixo
+      if (over[i] >= 4352 && over[i] < 5888 && !isWall && !isWater) {
+        collision[i] = 0;
+      }
+    }
+
+    let events = [];
+    if (Array.isArray(jsonData.events)) {
+      events = jsonData.events
+        .filter(ev => ev && ev.x !== undefined && ev.y !== undefined)
+        .map(ev => ({
+          id: ev.id ? `ev_${ev.id}` : `ev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          name: ev.name || `Evento ${ev.id}`,
+          x: ev.x,
+          y: ev.y,
+          trigger: "ACTION_BUTTON",
+          actions: []
+        }));
+    }
+
+    currentMap = {
+      id: mapId,
+      name: mapName,
+      width: w,
+      height: h,
+      tilesetId: "Outside_A2",
+      version: 1,
+      ambient_theme: "forest",
+      isRmmv: true,
+      data: {
+        width: w,
+        height: h,
+        tileSize: 32,
+        tilesetId: "Outside_A2",
+        isRmmv: true,
+        layers: { ground, decor, over, collision },
+        events: events
+      }
+    };
+
+    pushUndoState();
+
+    // 1. Salva diretamente no banco de dados SQLite para criar e aparecer na árvore
+    try {
+      await fetch("/api/admin/maps", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          id: mapId,
+          name: mapName,
+          width: w,
+          height: h,
+          ambient_theme: "forest",
+          tilesetId: "Outside_A2"
+        })
+      });
+
+      await fetch(`/api/admin/maps/${mapId}/draft`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({ draft_data: currentMap.data })
+      });
+    } catch (e) {
+      console.warn("Aviso ao persistir rascunho inicial do mapa RPG Maker:", e);
+    }
+
+    // 2. Atualiza a árvore de mapas e seleciona o novo mapa
+    await loadMapsList();
+    mapsCache.push({ id: mapId, name: mapName, width: w * 32, height: h * 32, ambient_theme: "forest" });
+
+    const quickName = document.getElementById("map-quick-name-input");
+    if (quickName) quickName.value = mapName;
+
+    resizeMapCanvases(w * 32, h * 32);
+    updateMapStatusBar();
+    renderFullMapCanvas();
+    renderMapGrid();
+    renderMapEventsOverlay();
+
+    alert(`📥 Mapa RPG Maker '${mapName}' importado e salvo com sucesso!\nDimensões: ${w}x${h} Tiles (${w * 32}x${h * 32}px)\nEventos Importados: ${events.length}\nO mapa já está na lista, selecionado e pronto para edição/teste.`);
+  }
+
+  function applyRectPaint(x1, y1, x2, y2) {
+    const minX = Math.max(0, Math.min(x1, x2));
+    const maxX = Math.min(currentMap.width - 1, Math.max(x1, x2));
+    const minY = Math.max(0, Math.min(y1, y2));
+    const maxY = Math.min(currentMap.height - 1, Math.max(y1, y2));
+
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        applyTilePaint(px, py);
+      }
+    }
+  }
+
+  function applyFloodFill(startX, startY) {
+    if (!currentMap) return;
+    const w = currentMap.width;
+    const h = currentMap.height;
+    const layer = activeLayer === "collision" ? currentMap.data.layers.collision : currentMap.data.layers[activeLayer];
+    const targetTile = layer[startY * w + startX];
+    const fillVal = activeTool === "eraser" ? (activeLayer === "ground" ? 0 : -1) : selectedTileIndex;
+
+    if (targetTile === fillVal) return;
+
+    const queue = [[startX, startY]];
+    const visited = new Uint8Array(w * h);
+
+    while (queue.length > 0) {
+      const [cx, cy] = queue.pop();
+      const idx = cy * w + cx;
+
+      if (cx < 0 || cx >= w || cy < 0 || cy >= h) continue;
+      if (visited[idx]) continue;
+      visited[idx] = 1;
+
+      if (layer[idx] === targetTile) {
+        layer[idx] = fillVal;
+        if (cx + 1 < w) queue.push([cx + 1, cy]);
+        if (cx - 1 >= 0) queue.push([cx - 1, cy]);
+        if (cy + 1 < h) queue.push([cx, cy + 1]);
+        if (cy - 1 >= 0) queue.push([cx, cy - 1]);
+      }
+    }
+    renderFullMapCanvas();
+  }
+
+  function pushUndoState() {
+    if (!currentMap) return;
+    undoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
+    if (undoStack.length > 30) undoStack.shift();
+    redoStack.length = 0;
+  }
+
+  function triggerUndo() {
+    if (undoStack.length === 0 || !currentMap) return;
+    redoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
+    currentMap.data.layers = undoStack.pop();
+    renderFullMapCanvas();
+  }
+
+  function triggerRedo() {
+    if (redoStack.length === 0 || !currentMap) return;
+    undoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
+    currentMap.data.layers = redoStack.pop();
+    renderFullMapCanvas();
+  }
+
+  function renderFullMapCanvas() {
+    const canvas = document.getElementById("map-editor-canvas");
+    if (!canvas || !currentMap) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+
+    const w = currentMap.width;
+    const h = currentMap.height;
+
+    ctx.fillStyle = "#161b22";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 0. Fundo Completo de Alta Definição (bgImage como vizima_full.png ou mapa importado)
+    const bgUrl = currentMap.bgImage || currentMap.data?.bgImage;
+    if (bgUrl) {
+      if (!currentMap._bgImgObj || currentMap._bgImgObj._sourceUrl !== bgUrl) {
+        currentMap._bgImgObj = new Image();
+        currentMap._bgImgObj._sourceUrl = bgUrl;
+        currentMap._bgImgObj.onload = () => {
+          renderFullMapCanvas();
+        };
+        currentMap._bgImgObj.src = bgUrl;
+      }
+      if (currentMap._bgImgObj.complete && currentMap._bgImgObj.naturalWidth > 0) {
+        ctx.drawImage(currentMap._bgImgObj, 0, 0, w * 32, h * 32);
+      }
+    }
+
+    // 1. Chão (Ground)
+    const ground = currentMap.data.layers.ground || [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = ground[y * w + x];
+        if (t !== undefined && t >= 0) drawTile(ctx, t, x * 32, y * 32);
+      }
+    }
+
+    // 2. Decoração (Decor)
+    const decor = currentMap.data.layers.decor || [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = decor[y * w + x];
+        if (t !== undefined && t >= 0) drawTile(ctx, t, x * 32, y * 32);
+      }
+    }
+
+    // 3. Cobertura (Overhead)
+    const over = currentMap.data.layers.over || [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = over[y * w + x];
+        if (t !== undefined && t >= 0) {
+          ctx.globalAlpha = 0.88;
+          drawTile(ctx, t, x * 32, y * 32);
+          ctx.globalAlpha = 1.0;
+        }
+      }
+    }
+
+    // 4. Camada de Colisão (Exibida como marcação translúcida 🚫)
+    if (activeLayer === "collision") {
+      const col = currentMap.data.layers.collision || [];
+      ctx.fillStyle = "rgba(230, 80, 80, 0.45)";
+      ctx.strokeStyle = "#e53e3e";
+      ctx.lineWidth = 1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (col[y * w + x] === 1) {
+            ctx.fillRect(x * 32, y * 32, 32, 32);
+            ctx.strokeRect(x * 32 + 0.5, y * 32 + 0.5, 31, 31);
+          }
+        }
+      }
+    }
+  }
+
+  function drawTile(ctx, tileIndex, dx, dy, dw = 32, dh = 32) {
+    if (tileIndex === undefined || tileIndex < 0) return;
+
+    if (currentMap?.isRmmv || tileIndex > 255) {
+      if (tileIndex >= 1536 && tileIndex < 1664) {
+        // Tile A5 (Terrenos Normais)
+        const sheet = rmmvSheets.A5;
+        if (!sheet || !sheet.complete) return;
+        const index = tileIndex - 1536;
+        const col = index % 8;
+        const row = Math.floor(index / 8);
+        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex >= 2816 && tileIndex < 4352) {
+        // Autotile A2 (Chão/Terreno/Grama/Terra)
+        const sheet = rmmvSheets.A2;
+        if (!sheet || !sheet.complete) return;
+        const kind = Math.floor((tileIndex - 2816) / 48);
+        const col = kind % 8;
+        const row = Math.floor(kind / 8);
+        ctx.drawImage(sheet, (col * 2 + 1) * 48, (row * 3 + 1) * 48, 48, 48, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex >= 4352 && tileIndex < 5888) {
+        // Autotile A3/A4 (Paredes/Telhados)
+        const sheet = rmmvSheets.A4;
+        if (!sheet || !sheet.complete) return;
+        const kind = Math.floor((tileIndex - 4352) / 48);
+        const col = kind % 8;
+        const row = Math.floor(kind / 8);
+        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex >= 5888 && tileIndex < 8192) {
+        // Autotile A4 (Muralhas de Pedra e Edifícios)
+        const sheet = rmmvSheets.A4;
+        if (!sheet || !sheet.complete) return;
+        const kind = Math.floor((tileIndex - 5888) / 48);
+        const col = kind % 8;
+        const row = Math.floor(kind / 8);
+        ctx.drawImage(sheet, col * 48, (row * 2) * 48, 48, 48, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex >= 2048 && tileIndex < 2816) {
+        // Autotile A1 (Água / Mar)
+        const sheet = rmmvSheets.A1;
+        if (!sheet || !sheet.complete) return;
+        ctx.drawImage(sheet, 0, 0, 48, 48, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex < 256) {
+        // Tile B (Objetos, Decorações, Árvores)
+        const sheet = (currentMap?.isRmmv && rmmvSheets.B.complete) ? rmmvSheets.B : tilesetImage;
+        if (!sheet || !sheet.complete) return;
+        const tileW = (sheet === tilesetImage && sheet.naturalWidth <= 256) ? 32 : 48;
+        const cols = Math.max(1, Math.floor(sheet.naturalWidth / tileW));
+        const col = tileIndex % cols;
+        const row = Math.floor(tileIndex / cols);
+        ctx.drawImage(sheet, col * tileW, row * tileW, tileW, tileW, dx, dy, dw, dh);
+        return;
+      } else if (tileIndex >= 256 && tileIndex < 512) {
+        // Tile C (Estruturas Superiores)
+        const sheet = rmmvSheets.C;
+        if (!sheet || !sheet.complete) return;
+        const index = tileIndex - 256;
+        const col = index % 16;
+        const row = Math.floor(index / 16);
+        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
+        return;
+      }
+    }
+
+    if (!tilesetImage || !tilesetImage.complete) return;
+    const tileW = 32;
+    const cols = Math.max(1, Math.floor((tilesetImage.naturalWidth || tilesetImage.width || 256) / tileW));
+    const col = tileIndex % cols;
+    const row = Math.floor(tileIndex / cols);
+    ctx.drawImage(tilesetImage, col * tileW, row * tileW, tileW, tileW, dx, dy, dw, dh);
+  }
+
+  function renderMapGrid() {
+    const canvas = document.getElementById("map-grid-canvas");
+    if (!canvas || !currentMap) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (!showGrid) return;
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.lineWidth = 1;
+    const wPx = currentMap.width * 32;
+    const hPx = currentMap.height * 32;
+
+    for (let x = 0; x <= wPx; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, hPx);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= hPx; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(wPx, y + 0.5);
+      ctx.stroke();
+    }
+  }
+
+  function renderMapEventsOverlay() {
+    const canvas = document.getElementById("map-events-overlay-canvas");
+    if (!canvas || !currentMap) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const events = currentMap.data.events || [];
+    events.forEach((ev) => {
+      const px = ev.x * 32;
+      const py = ev.y * 32;
+
+      // Caixa de Evento clássica do RPG Maker (azul/dourada)
+      ctx.fillStyle = editorMode === "events" ? "rgba(43, 92, 143, 0.7)" : "rgba(43, 92, 143, 0.3)";
+      ctx.strokeStyle = "#61afef";
+      ctx.lineWidth = 2;
+      ctx.fillRect(px, py, 32, 32);
+      ctx.strokeRect(px + 1, py + 1, 30, 30);
+
+      // Ícone EV
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 10px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("EV", px + 16, py + 16);
+    });
+  }
+
+  async function saveMapDraft() {
+    if (!currentMap) return;
+    try {
+      const res = await fetch(`/api/admin/maps/${currentMap.id}/draft`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({ draft_data: currentMap.data })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        alert("💾 " + data.message);
+      } else {
+        alert("Erro ao salvar: " + data.error);
+      }
+    } catch (err) {
+      alert("Falha ao salvar rascunho: " + err.message);
+    }
+  }
+
+  async function publishMapLive() {
+    if (!currentMap) return;
+    if (!confirm(`Publicar '${currentMap.name}' oficialmente no servidor?\nTodos os jogadores online verão a nova versão do mapa.`)) return;
+
+    try {
+      const res = await fetch(`/api/admin/maps/${currentMap.id}/publish`, {
+        method: "POST",
+        headers: getHeaders()
+      });
+      const data = await res.json();
+      if (data.ok) {
+        alert("🚀 " + data.message);
+      } else {
+        alert("Erro ao publicar: " + data.error);
+      }
+    } catch (err) {
+      alert("Falha ao publicar mapa: " + err.message);
+    }
+  }
+
+  async function syncServerCache() {
+    try {
+      const res = await fetch("/api/admin/reload-cache", { method: "POST", headers: getHeaders() });
+      const data = await res.json();
+      if (data.ok) alert("⚡ " + data.message);
+      else alert("Erro: " + data.error);
+    } catch (err) {
+      alert("Falha na sincronização: " + err.message);
+    }
+  }
+
+  // =========================================================================
+  // 6. EDITOR DE EVENTOS DO RPG MAKER (PÁGINAS, CONDICIONAIS E COMANDOS)
+  // =========================================================================
+  function setupEventModal() {
+    document.getElementById("btn-close-event-modal")?.addEventListener("click", closeEventModal);
+    document.getElementById("btn-cancel-event")?.addEventListener("click", closeEventModal);
+
+    // Salvar Evento
+    document.getElementById("event-editor-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveActiveEvent();
+    });
+
+    // Excluir Evento
+    document.getElementById("btn-delete-event")?.addEventListener("click", () => {
+      if (!activeEvent || !currentMap) return;
+      if (confirm(`Excluir evento '${activeEvent.name}'?`)) {
+        currentMap.data.events = currentMap.data.events.filter((ev) => ev.id !== activeEvent.id);
+        renderMapEventsOverlay();
+        updateMapStatusBar();
+        closeEventModal();
+      }
+    });
+
+    // Adicionar Nova Página ao Evento
+    document.getElementById("btn-new-event-page")?.addEventListener("click", () => {
+      if (!activeEvent) return;
+      activeEvent.pages.push(createEmptyEventPage());
+      activeEventPageIndex = activeEvent.pages.length - 1;
+      renderEventPageTabs();
+      loadEventPageToForm(activeEvent.pages[activeEventPageIndex]);
+    });
+
+    // Inserir Comando de Evento (Abre Paleta de Comandos)
+    document.getElementById("btn-insert-command")?.addEventListener("click", () => {
+      openCommandPaletteModal();
+    });
+
+    document.getElementById("btn-close-cmd-palette")?.addEventListener("click", () => {
+      document.getElementById("modal-command-palette")?.classList.add("hidden");
+    });
+
+    // Abas de categorias de comando
+    document.querySelectorAll(".cmd-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".cmd-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        renderCommandPaletteOptions(tab.dataset.cmdcat);
+      });
+    });
+
+    // Troca de Sprite no seletor de gráfico do evento
+    document.getElementById("ev-graphic")?.addEventListener("change", (e) => {
+      renderEventGraphicPreview(e.target.value);
+    });
+
+    // Upload de Sprite Personalizado direto no editor de evento ao clicar no botão ou na prévia
+    const uploadInput = document.getElementById("ev-upload-file-input");
+    const uploadBtn = document.getElementById("btn-ev-upload-sprite");
+    const canvasPreview = document.getElementById("ev-graphic-canvas");
+
+    uploadBtn?.addEventListener("click", () => uploadInput?.click());
+    canvasPreview?.addEventListener("click", () => uploadInput?.click());
+
+    uploadInput?.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (re) => {
+        const base64Data = re.target.result;
+        const defaultKey = file.name.replace(/\.[^/.]+$/, "").toLowerCase().replace(/[^a-z0-9_]/g, "_");
+        const spriteKey = prompt("Identificador do Sprite para o evento:", defaultKey) || defaultKey;
+
+        try {
+          const res = await fetch("/api/admin/sprites/upload", {
+            method: "POST",
+            headers: getHeaders(),
+            body: JSON.stringify({ key: spriteKey, base64Data })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            const select = document.getElementById("ev-graphic");
+            let opt = Array.from(select.options).find((o) => o.value === data.key);
+            if (!opt) {
+              opt = document.createElement("option");
+              opt.value = data.key;
+              opt.innerText = `${data.key} (Sprite Personalizado)`;
+              select.appendChild(opt);
+            }
+            select.value = data.key;
+            if (activeEvent) activeEvent.graphic = data.key;
+            renderEventGraphicPreview(data.key);
+            alert(`✨ Sprite '${data.key}' salvo e aplicado com sucesso ao evento!`);
+          } else {
+            alert("Erro ao enviar sprite: " + (data.error || "Falha"));
+          }
+        } catch (err) {
+          alert("Erro na conexão: " + err.message);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function createNewEventAt(tileX, tileY) {
+    const nextNum = (currentMap.data.events?.length || 0) + 1;
+    const newEv = {
+      id: `EV${String(nextNum).padStart(3, "0")}`,
+      name: `EV${String(nextNum).padStart(3, "0")}_NPC`,
+      x: tileX,
+      y: tileY,
+      graphic: "canoleta",
+      trigger: "ACTION_BUTTON",
+      pages: [createEmptyEventPage()]
+    };
+    currentMap.data.events.push(newEv);
+    openEventEditorModal(newEv);
+    renderMapEventsOverlay();
+    updateMapStatusBar();
+  }
+
+  function createEmptyEventPage() {
+    return {
+      conditions: {
+        switch1Valid: false,
+        switch1Id: 1,
+        variableValid: false,
+        variableId: 1,
+        variableValue: 1,
+        selfSwitchValid: false,
+        selfSwitchCh: "A",
+        levelValid: false,
+        levelValue: 1
+      },
+      trigger: "ACTION_BUTTON",
+      graphic: "canoleta",
+      commands: [
+        { code: "SHOW_TEXT", name: "Guarda", text: "Saudações, viajante! Valdren é uma terra de contratos perigosos." },
+        { code: "CONTROL_SWITCHES", switchId: 1, value: 1 }
+      ]
+    };
+  }
+
+  function openEventEditorModal(ev) {
+    activeEvent = ev;
+    activeEventPageIndex = 0;
+
+    document.getElementById("ev-modal-title").innerText = `⚡ Propriedades do Evento: ${ev.name}`;
+    document.getElementById("ev-id").value = ev.id;
+    document.getElementById("ev-name").value = ev.name;
+    document.getElementById("ev-x").value = ev.x;
+    document.getElementById("ev-y").value = ev.y;
+    document.getElementById("ev-graphic").value = ev.graphic || "canoleta";
+
+    // Garante páginas
+    if (!ev.pages || ev.pages.length === 0) ev.pages = [createEmptyEventPage()];
+
+    populateSwitchesDropdown();
+    populateVariablesDropdown();
+    renderEventPageTabs();
+    loadEventPageToForm(ev.pages[0]);
+    renderEventGraphicPreview(ev.graphic || "canoleta");
+
+    document.getElementById("modal-event-editor")?.classList.remove("hidden");
+  }
+
+  function closeEventModal() {
+    document.getElementById("modal-event-editor")?.classList.add("hidden");
+    activeEvent = null;
+  }
+
+  function renderEventPageTabs() {
+    const container = document.getElementById("event-pages-container");
+    if (!container || !activeEvent) return;
+    container.innerHTML = "";
+
+    activeEvent.pages.forEach((page, idx) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = `page-tab ${idx === activeEventPageIndex ? "active" : ""}`;
+      tab.innerText = String(idx + 1);
+      tab.addEventListener("click", () => {
+        saveCurrentFormToPage(activeEvent.pages[activeEventPageIndex]);
+        activeEventPageIndex = idx;
+        renderEventPageTabs();
+        loadEventPageToForm(activeEvent.pages[idx]);
+      });
+      container.appendChild(tab);
+    });
+  }
+
+  function loadEventPageToForm(page) {
+    if (!page) return;
+    const c = page.conditions || {};
+
+    const chkS1 = document.getElementById("chk-cond-switch1");
+    const selS1 = document.getElementById("sel-cond-switch1");
+    if (chkS1) chkS1.checked = !!c.switch1Valid;
+    if (selS1) selS1.value = c.switch1Id || 1;
+
+    const chkVar = document.getElementById("chk-cond-variable");
+    const selVar = document.getElementById("sel-cond-variable");
+    const valVar = document.getElementById("val-cond-variable");
+    if (chkVar) chkVar.checked = !!c.variableValid;
+    if (selVar) selVar.value = c.variableId || 1;
+    if (valVar) valVar.value = c.variableValue || 1;
+
+    const chkSelf = document.getElementById("chk-cond-selfswitch");
+    const selSelf = document.getElementById("sel-cond-selfswitch");
+    if (chkSelf) chkSelf.checked = !!c.selfSwitchValid;
+    if (selSelf) selSelf.value = c.selfSwitchCh || "A";
+
+    const chkLvl = document.getElementById("chk-cond-level");
+    const valLvl = document.getElementById("val-cond-level");
+    if (chkLvl) chkLvl.checked = !!c.levelValid;
+    if (valLvl) valLvl.value = c.levelValue || 5;
+
+    const chkItem = document.getElementById("chk-cond-item");
+    const selItem = document.getElementById("sel-cond-item");
+    const valItem = document.getElementById("val-cond-item-qty");
+    if (chkItem) chkItem.checked = !!c.itemValid;
+    if (selItem) selItem.value = c.itemId || "it_silver_sword";
+    if (valItem) valItem.value = c.itemQty || 1;
+
+    const chkGold = document.getElementById("chk-cond-gold");
+    const valGold = document.getElementById("val-cond-gold");
+    if (chkGold) chkGold.checked = !!c.goldValid;
+    if (valGold) valGold.value = c.goldValue || 50;
+
+    // Gatilho
+    const trig = page.trigger || activeEvent.trigger || "ACTION_BUTTON";
+    document.querySelectorAll("input[name='ev-trigger']").forEach((radio) => {
+      radio.checked = radio.value === trig;
+    });
+
+    renderEventCommandsTree(page.commands || []);
+  }
+
+  function saveCurrentFormToPage(page) {
+    if (!page) return;
+    page.conditions = {
+      switch1Valid: document.getElementById("chk-cond-switch1")?.checked || false,
+      switch1Id: parseInt(document.getElementById("sel-cond-switch1")?.value, 10) || 1,
+      variableValid: document.getElementById("chk-cond-variable")?.checked || false,
+      variableId: parseInt(document.getElementById("sel-cond-variable")?.value, 10) || 1,
+      variableValue: parseInt(document.getElementById("val-cond-variable")?.value, 10) || 1,
+      selfSwitchValid: document.getElementById("chk-cond-selfswitch")?.checked || false,
+      selfSwitchCh: document.getElementById("sel-cond-selfswitch")?.value || "A",
+      levelValid: document.getElementById("chk-cond-level")?.checked || false,
+      levelValue: parseInt(document.getElementById("val-cond-level")?.value, 10) || 1,
+      itemValid: document.getElementById("chk-cond-item")?.checked || false,
+      itemId: document.getElementById("sel-cond-item")?.value || "it_silver_sword",
+      itemQty: parseInt(document.getElementById("val-cond-item-qty")?.value, 10) || 1,
+      goldValid: document.getElementById("chk-cond-gold")?.checked || false,
+      goldValue: parseInt(document.getElementById("val-cond-gold")?.value, 10) || 50
+    };
+
+    const selectedTrigger = document.querySelector("input[name='ev-trigger']:checked")?.value || "ACTION_BUTTON";
+    page.trigger = selectedTrigger;
+    if (activeEvent) activeEvent.trigger = selectedTrigger;
+  }
+
+  function renderEventCommandsTree(commands) {
+    const container = document.getElementById("ev-commands-tree");
+    if (!container) return;
+    container.innerHTML = "";
+
+    commands.forEach((cmd, idx) => {
+      const line = document.createElement("div");
+      line.className = "cmd-line";
+
+      let text = "";
+      if (cmd.code === "SHOW_TEXT") text = `◆ Mostrar Texto: "${cmd.text}"`;
+      else if (cmd.code === "SHOW_CHOICES") text = `◆ Mostrar Escolhas: [${(cmd.choices || []).join(", ")}]`;
+      else if (cmd.code === "CONTROL_SWITCHES") text = `◆ Controle de Switches: [${String(cmd.switchId).padStart(4, "0")}] = ${cmd.value ? "ON" : "OFF"}`;
+      else if (cmd.code === "CONTROL_VARIABLES") text = `◆ Controle de Variáveis: [${String(cmd.variableId).padStart(4, "0")}] += ${cmd.value}`;
+      else if (cmd.code === "CONDITIONAL_BRANCH") text = `◆ Condicional: SE [${cmd.expression || "Condição"}]`;
+      else if (cmd.code === "TRANSFER_PLAYER") text = `◆ Teleportar Jogador: ${cmd.mapId || "Mapa"} (X: ${cmd.x}, Y: ${cmd.y})`;
+      else if (cmd.code === "MMO_GIVE_REWARD") text = `◆ Recompensa MMO: +${cmd.gold || 0} Coroas, +${cmd.exp || 0} EXP`;
+      else if (cmd.code === "MMO_OPEN_SHOP") text = `◆ Abrir Loja / Mercador`;
+      else if (cmd.code === "MMO_SPAWN_MONSTER") text = `◆ Invocar Monstro: [${cmd.monsterId}]`;
+      else text = `◆ Comando [${cmd.code}]`;
+
+      line.innerHTML = `<span class="cmd-bullet">◆</span> <span class="cmd-text">${text}</span>`;
+      container.appendChild(line);
+    });
+
+    const endLine = document.createElement("div");
+    endLine.className = "cmd-line";
+    endLine.innerHTML = `<span class="cmd-bullet">:</span> <span class="cmd-text" style="color: #5c6370;">Fim do Fluxo de Evento</span>`;
+    container.appendChild(endLine);
+  }
+
+  function renderEventGraphicPreview(spriteKey) {
+    const canvas = document.getElementById("ev-graphic-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (spriteKey === "none") {
+      ctx.fillStyle = "#282c34";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#abb2bf";
+      ctx.font = "10px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("(Invisível)", canvas.width / 2, canvas.height / 2);
+      return;
+    }
+
+    const img = new Image();
+    img.src = `/sprites_padronizados/${spriteKey}.png`;
+    img.onload = () => {
+      // Desenha o frame 0 da linha 0 (virado para baixo) ampliado 2x
+      ctx.drawImage(img, 0, 0, 32, 48, 0, 0, 64, 96);
+    };
+  }
+
+  function openCommandPaletteModal() {
+    renderCommandPaletteOptions("msg");
+    document.getElementById("modal-command-palette")?.classList.remove("hidden");
+  }
+
+  function renderCommandPaletteOptions(category) {
+    const container = document.getElementById("cmd-options-list");
+    if (!container) return;
+    container.innerHTML = "";
+
+    const commandsByCategory = {
+      msg: [
+        { title: "💬 Mostrar Texto / Diálogo", desc: "Exibe fala com caixa e face do NPC", code: "SHOW_TEXT" },
+        { title: "❓ Mostrar Escolhas", desc: "Abre opções de resposta com ramificações", code: "SHOW_CHOICES" }
+      ],
+      prog: [
+        { title: "🎛️ Controle de Switches", desc: "Ligar (ON) ou Desligar (OFF) Switch", code: "CONTROL_SWITCHES" },
+        { title: "🔢 Controle de Variáveis", desc: "Definir, Somar ou Subtrair Variável", code: "CONTROL_VARIABLES" }
+      ],
+      flow: [
+        { title: "🔀 Ramificação Condicional (SE/SENÃO)", desc: "Executa se Switch ou Variável bater", code: "CONDITIONAL_BRANCH" }
+      ],
+      move: [
+        { title: "🚪 Teleportar Jogador", desc: "Transfere o jogador para outro mapa ou coordenadas", code: "TRANSFER_PLAYER" }
+      ],
+      mmo: [
+        { title: "💰 Conceder Recompensa MMO", desc: "Entrega Coroas, EXP e Itens ao inventário", code: "MMO_GIVE_REWARD" },
+        { title: "🛒 Abrir Loja / Mercador", desc: "Abre a interface de compra e venda", code: "MMO_OPEN_SHOP" },
+        { title: "👹 Invocar Monstro / Chefe", desc: "Spawna uma criatura com IA autoritativa", code: "MMO_SPAWN_MONSTER" }
+      ]
+    };
+
+    (commandsByCategory[category] || []).forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cmd-preset-btn";
+      btn.innerHTML = `<div><strong>${c.title}</strong><div style="font-size: 10px; color: #7f848e;">${c.desc}</div></div>`;
+      btn.addEventListener("click", () => {
+        insertNewCommandToActivePage(c.code);
+        document.getElementById("modal-command-palette")?.classList.add("hidden");
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function insertNewCommandToActivePage(code) {
+    if (!activeEvent) return;
+    const page = activeEvent.pages[activeEventPageIndex];
+    if (!page.commands) page.commands = [];
+
+    if (code === "SHOW_TEXT") {
+      const text = prompt("Digite o texto do diálogo:", "Saudações, viajante!");
+      if (text) page.commands.push({ code: "SHOW_TEXT", text });
+    } else if (code === "SHOW_CHOICES") {
+      page.commands.push({ code: "SHOW_CHOICES", choices: ["1. Aceitar Contrato", "2. Recusar"] });
+    } else if (code === "CONTROL_SWITCHES") {
+      const sId = parseInt(prompt("Número do Switch (1..100):", "1"), 10) || 1;
+      page.commands.push({ code: "CONTROL_SWITCHES", switchId: sId, value: 1 });
+    } else if (code === "CONTROL_VARIABLES") {
+      const vId = parseInt(prompt("Número da Variável (1..100):", "1"), 10) || 1;
+      page.commands.push({ code: "CONTROL_VARIABLES", variableId: vId, value: 1 });
+    } else if (code === "CONDITIONAL_BRANCH") {
+      page.commands.push({ code: "CONDITIONAL_BRANCH", expression: "Switch [0001] == ON" });
+    } else if (code === "TRANSFER_PLAYER") {
+      page.commands.push({ code: "TRANSFER_PLAYER", mapId: "pomar_branco", x: 26, y: 22 });
+    } else if (code === "MMO_GIVE_REWARD") {
+      page.commands.push({ code: "MMO_GIVE_REWARD", gold: 150, exp: 250 });
+    } else if (code === "MMO_OPEN_SHOP") {
+      page.commands.push({ code: "MMO_OPEN_SHOP" });
+    } else if (code === "MMO_SPAWN_MONSTER") {
+      page.commands.push({ code: "MMO_SPAWN_MONSTER", monsterId: "m_drowner" });
+    }
+
+    renderEventCommandsTree(page.commands);
+  }
+
+  function saveActiveEvent() {
+    if (!activeEvent || !currentMap) return;
+    activeEvent.name = document.getElementById("ev-name").value.trim() || activeEvent.name;
+    activeEvent.graphic = document.getElementById("ev-graphic").value;
+
+    const page = activeEvent.pages[activeEventPageIndex];
+    saveCurrentFormToPage(page);
+
+    renderMapEventsOverlay();
+    updateMapStatusBar();
+    closeEventModal();
+    alert(`Evento '${activeEvent.name}' salvo com sucesso no mapa!`);
+  }
+
+  function populateSwitchesDropdown() {
+    const sel = document.getElementById("sel-cond-switch1");
+    if (!sel) return;
+    sel.innerHTML = "";
+    switchesCache.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.innerText = s.name;
+      sel.appendChild(opt);
+    });
+  }
+
+  function populateVariablesDropdown() {
+    const sel = document.getElementById("sel-cond-variable");
+    if (!sel) return;
+    sel.innerHTML = "";
+    variablesCache.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.innerText = v.name;
+      sel.appendChild(opt);
+    });
+  }
+
+  // =========================================================================
+  // 7. ABA SWITCHES GLOBAIS (0001..0100)
+  // =========================================================================
+  async function loadSwitches() {
+    try {
+      const res = await fetch("/api/admin/switches", { headers: getHeaders() });
+      switchesCache = await res.json();
+      renderSwitchesTable();
+    } catch (err) {
+      console.error("[Switches] Erro ao carregar:", err);
+    }
+  }
+
+  function renderSwitchesTable() {
+    const tbody = document.getElementById("switches-table-body");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    const filter = (document.getElementById("filter-switches")?.value || "").toLowerCase();
+
+    switchesCache
+      .filter((s) => s.name.toLowerCase().includes(filter) || String(s.id).includes(filter))
+      .forEach((s) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${String(s.id).padStart(4, "0")}</strong></td>
+          <td>
+            <input type="text" value="${s.name}" class="table-inline-input" data-id="${s.id}">
+          </td>
+          <td>
+            <span class="switch-status-pill ${s.value ? "on" : "off"}">${s.value ? "ON (Ligado)" : "OFF (Desligado)"}</span>
+          </td>
+          <td>
+            <button class="btn-toggle-switch" data-id="${s.id}" data-val="${s.value ? 0 : 1}">
+              ${s.value ? "Desligar (OFF)" : "Ligar (ON)"}
+            </button>
+          </td>
+        `;
+
+        tr.querySelector(".btn-toggle-switch")?.addEventListener("click", async (e) => {
+          const id = e.target.dataset.id;
+          const val = parseInt(e.target.dataset.val, 10);
+          await updateSwitch(id, null, val);
+        });
+
+        tr.querySelector(".table-inline-input")?.addEventListener("change", async (e) => {
+          const id = e.target.dataset.id;
+          await updateSwitch(id, e.target.value.trim(), null);
+        });
+
+        tbody.appendChild(tr);
+      });
+  }
+
+  async function updateSwitch(id, name, value) {
+    try {
+      const res = await fetch(`/api/admin/switches/${id}`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ name, value })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        await loadSwitches();
+      }
+    } catch (err) {
+      alert("Falha ao atualizar switch: " + err.message);
+    }
+  }
+
+  document.getElementById("filter-switches")?.addEventListener("input", renderSwitchesTable);
+  document.getElementById("btn-refresh-switches")?.addEventListener("click", loadSwitches);
+
+  // =========================================================================
+  // 8. ABA VARIÁVEIS DE JOGO (0001..0100)
+  // =========================================================================
+  async function loadVariables() {
+    try {
+      const res = await fetch("/api/admin/variables", { headers: getHeaders() });
+      variablesCache = await res.json();
+      renderVariablesTable();
+    } catch (err) {
+      console.error("[Variables] Erro ao carregar:", err);
+    }
+  }
+
+  function renderVariablesTable() {
+    const tbody = document.getElementById("variables-table-body");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    const filter = (document.getElementById("filter-variables")?.value || "").toLowerCase();
+
+    variablesCache
+      .filter((v) => v.name.toLowerCase().includes(filter) || String(v.id).includes(filter))
+      .forEach((v) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${String(v.id).padStart(4, "0")}</strong></td>
+          <td>
+            <input type="text" value="${v.name}" class="table-inline-input" data-id="${v.id}">
+          </td>
+          <td><strong style="color: #61afef;">${v.value}</strong></td>
+          <td>
+            <div style="display: flex; gap: 4px; align-items: center;">
+              <button class="btn-micro" data-action="sub" data-id="${v.id}" data-cur="${v.value}">-1</button>
+              <button class="btn-micro" data-action="add" data-id="${v.id}" data-cur="${v.value}">+1</button>
+              <button class="btn-micro" data-action="zero" data-id="${v.id}">Zerar</button>
+              <button class="btn-micro highlight" data-action="set" data-id="${v.id}">Definir...</button>
+            </div>
+          </td>
+        `;
+
+        tr.querySelectorAll("button[data-action]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const act = btn.dataset.action;
+            const id = btn.dataset.id;
+            let cur = parseInt(btn.dataset.cur || "0", 10);
+            if (act === "add") await updateVariable(id, null, cur + 1);
+            if (act === "sub") await updateVariable(id, null, Math.max(0, cur - 1));
+            if (act === "zero") await updateVariable(id, null, 0);
+            if (act === "set") {
+              const val = prompt("Novo valor para a variável:", cur);
+              if (val !== null) await updateVariable(id, null, parseInt(val, 10) || 0);
+            }
+          });
+        });
+
+        tr.querySelector(".table-inline-input")?.addEventListener("change", async (e) => {
+          const id = e.target.dataset.id;
+          await updateVariable(id, e.target.value.trim(), null);
+        });
+
+        tbody.appendChild(tr);
+      });
+  }
+
+  async function updateVariable(id, name, value) {
+    try {
+      const res = await fetch(`/api/admin/variables/${id}`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ name, value })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        await loadVariables();
+      }
+    } catch (err) {
+      alert("Falha ao atualizar variável: " + err.message);
+    }
+  }
+
+  document.getElementById("filter-variables")?.addEventListener("input", renderVariablesTable);
+  document.getElementById("btn-refresh-variables")?.addEventListener("click", loadVariables);
+
+  // =========================================================================
+  // 9. ABA PRESETS DE IA DE MONSTROS MMO (COMPORTAMENTOS PADRÃO)
+  // =========================================================================
+  async function loadAIPresets() {
+    try {
+      const res = await fetch("/api/admin/ai-presets", { headers: getHeaders() });
+      aiPresetsCache = await res.json();
+      renderAIPresetsCards();
+    } catch (err) {
+      console.error("[AIPresets] Erro ao carregar:", err);
+    }
+  }
+
+  function renderAIPresetsCards() {
+    const container = document.getElementById("ai-presets-cards-container");
+    if (!container) return;
+    container.innerHTML = "";
+
+    aiPresetsCache.forEach((preset) => {
+      const card = document.createElement("div");
+      card.className = "ai-preset-card";
+      const d = preset.defaults || {};
+
+      let optionsHtml = monstersCache.map((m) => `<option value="${m.id}">${m.name} (${m.code})</option>`).join("");
+
+      card.innerHTML = `
+        <div class="ai-card-header">
+          <span class="ai-preset-icon">${preset.icon || "🐺"}</span>
+          <div>
+            <div class="ai-preset-title">${preset.name}</div>
+            <span class="ai-preset-behavior-badge">${preset.behavior}</span>
+          </div>
+        </div>
+        <p class="ai-preset-desc">${preset.description}</p>
+        <div class="ai-preset-stats-row">
+          <div class="ai-stat-item"><span class="label">Aggro Raio</span><span class="val">${d.aggro_radius} px</span></div>
+          <div class="ai-stat-item"><span class="label">Alcance</span><span class="val">${d.attack_range} px</span></div>
+          <div class="ai-stat-item"><span class="label">Cooldown</span><span class="val">${d.attack_cooldown_ms} ms</span></div>
+        </div>
+        <div class="ai-apply-section">
+          <select class="ai-monster-select">${optionsHtml}</select>
+          <button class="btn-apply-ai" data-preset="${preset.id}">⚡ Aplicar ao Monstro</button>
+        </div>
+      `;
+
+      card.querySelector(".btn-apply-ai")?.addEventListener("click", async (e) => {
+        const monsterId = card.querySelector(".ai-monster-select")?.value;
+        const presetId = e.target.dataset.preset;
+        if (!monsterId) return;
+
+        try {
+          const res = await fetch("/api/admin/ai-presets/apply", {
+            method: "POST",
+            headers: getHeaders(),
+            body: JSON.stringify({ monsterId, presetId })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            alert("⚡ " + data.message);
+            await loadMonsters();
+          } else {
+            alert("Erro: " + data.error);
+          }
+        } catch (err) {
+          alert("Falha ao aplicar IA: " + err.message);
+        }
+      });
+
+      container.appendChild(card);
+    });
+  }
+
+  // =========================================================================
+  // 10. ABA IMPORTADOR & GERENCIADOR DE SPRITES (4x4, 32x48)
+  // =========================================================================
+  function setupSpriteImporter() {
+    const dropZone = document.getElementById("sprite-drop-zone");
+    const fileInput = document.getElementById("sprite-file-input");
+    const sheetCanvas = document.getElementById("sprite-editor-sheet-canvas");
+
+    // Histórico de Desfazer (Undo) para a Engine de Pixel Art
+    let undoHistory = [];
+    function saveUndoState() {
+      if (!sheetCanvas) return;
+      const ctx = sheetCanvas.getContext("2d");
+      undoHistory.push(ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height));
+      if (undoHistory.length > 20) undoHistory.shift();
+    }
+
+    dropZone?.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone?.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone?.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files.length > 0) handleSpriteFile(e.dataTransfer.files[0]);
+    });
+
+    fileInput?.addEventListener("change", (e) => {
+      if (e.target.files.length > 0) handleSpriteFile(e.target.files[0]);
+    });
+
+    // Direções do player de animação
+    document.querySelectorAll(".dir-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".dir-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        spriteAnimDirection = parseInt(tab.dataset.dir, 10);
+      });
+    });
+
+    // Slider de FPS
+    document.getElementById("anim-fps-slider")?.addEventListener("input", (e) => {
+      spriteAnimFps = parseInt(e.target.value, 10);
+      const label = document.getElementById("fps-label");
+      if (label) label.innerText = `${spriteAnimFps} FPS`;
+      restartSpriteAnimLoop();
+    });
+
+    // Slider de Tolerância do Chroma Key
+    document.getElementById("chroma-tolerance")?.addEventListener("input", (e) => {
+      const val = document.getElementById("chroma-tol-val");
+      if (val) val.innerText = `${e.target.value}%`;
+    });
+    document.getElementById("recolor-tolerance")?.addEventListener("input", (e) => {
+      const val = document.getElementById("recolor-tol-val");
+      if (val) val.innerText = `${e.target.value}%`;
+    });
+
+    // Zoom da Bancada de Pixel Art
+    document.querySelectorAll(".btn-sheet-zoom").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".btn-sheet-zoom").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const zoom = parseInt(btn.dataset.zoom, 10);
+        if (sheetCanvas) {
+          sheetCanvas.style.width = `${sheetCanvas.width * zoom}px`;
+          sheetCanvas.style.height = `${sheetCanvas.height * zoom}px`;
+        }
+      });
+    });
+
+    // =======================================================================
+    // 1. ENGINE DE DESENHO PIXEL ART RPG MAKER (Lápis, Borracha, Balde, Picker)
+    // =======================================================================
+    let currentPixelTool = "pencil"; // "pencil", "eraser", "fill", "picker"
+    let isDrawing = false;
+
+    document.getElementById("btn-tool-pencil")?.addEventListener("click", () => setPixelTool("pencil"));
+    document.getElementById("btn-tool-eraser")?.addEventListener("click", () => setPixelTool("eraser"));
+    document.getElementById("btn-tool-fill")?.addEventListener("click", () => setPixelTool("fill"));
+    document.getElementById("btn-tool-picker")?.addEventListener("click", () => setPixelTool("picker"));
+
+    function setPixelTool(tool) {
+      currentPixelTool = tool;
+      ["pencil", "eraser", "fill", "picker"].forEach((t) => {
+        const btn = document.getElementById(`btn-tool-${t}`);
+        if (btn) btn.classList.toggle("active", t === tool);
+      });
+    }
+
+    document.getElementById("btn-undo-pixel")?.addEventListener("click", () => {
+      if (undoHistory.length === 0 || !sheetCanvas) return;
+      const ctx = sheetCanvas.getContext("2d");
+      const lastState = undoHistory.pop();
+      ctx.putImageData(lastState, 0, 0);
+      syncEditedSheetToPreview();
+    });
+
+    function getCanvasCoords(e) {
+      const rect = sheetCanvas.getBoundingClientRect();
+      const scaleX = sheetCanvas.width / rect.width;
+      const scaleY = sheetCanvas.height / rect.height;
+      const x = Math.floor((e.clientX - rect.left) * scaleX);
+      const y = Math.floor((e.clientY - rect.top) * scaleY);
+      return { x: Math.max(0, Math.min(sheetCanvas.width - 1, x)), y: Math.max(0, Math.min(sheetCanvas.height - 1, y)) };
+    }
+
+    sheetCanvas?.addEventListener("mousemove", (e) => {
+      const { x, y } = getCanvasCoords(e);
+      const coordLabel = document.getElementById("sheet-cursor-coord");
+      if (coordLabel) coordLabel.innerText = `X: ${x} | Y: ${y}`;
+
+      if (isDrawing) {
+        applyPixelDraw(x, y);
+      }
+    });
+
+    sheetCanvas?.addEventListener("mousedown", (e) => {
+      saveUndoState();
+      isDrawing = true;
+      const { x, y } = getCanvasCoords(e);
+      applyPixelDraw(x, y);
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (isDrawing) {
+        isDrawing = false;
+        syncEditedSheetToPreview();
+      }
+    });
+
+    function applyPixelDraw(x, y) {
+      if (!sheetCanvas) return;
+      const ctx = sheetCanvas.getContext("2d");
+      const brushColor = document.getElementById("pixel-brush-color")?.value || "#d4af37";
+
+      if (currentPixelTool === "picker") {
+        const p = ctx.getImageData(x, y, 1, 1).data;
+        const hex = "#" + ((1 << 24) + (p[0] << 16) + (p[1] << 8) + p[2]).toString(16).slice(1);
+        const picker = document.getElementById("pixel-brush-color");
+        if (picker) picker.value = hex;
+        const chromaPicker = document.getElementById("chroma-target-color");
+        if (chromaPicker) chromaPicker.value = hex;
+        const recolorSrc = document.getElementById("recolor-source");
+        if (recolorSrc) recolorSrc.value = hex;
+        return;
+      }
+
+      if (currentPixelTool === "pencil") {
+        ctx.fillStyle = brushColor;
+        ctx.fillRect(x, y, 1, 1);
+      } else if (currentPixelTool === "eraser") {
+        ctx.clearRect(x, y, 1, 1);
+      } else if (currentPixelTool === "fill") {
+        floodFill(ctx, x, y, brushColor);
+        syncEditedSheetToPreview();
+      }
+    }
+
+    function floodFill(ctx, startX, startY, fillHex) {
+      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const data = imgData.data;
+      const w = sheetCanvas.width;
+      const h = sheetCanvas.height;
+
+      const fillR = parseInt(fillHex.slice(1, 3), 16);
+      const fillG = parseInt(fillHex.slice(3, 5), 16);
+      const fillB = parseInt(fillHex.slice(5, 7), 16);
+
+      const startIdx = (startY * w + startX) * 4;
+      const sR = data[startIdx];
+      const sG = data[startIdx + 1];
+      const sB = data[startIdx + 2];
+      const sA = data[startIdx + 3];
+
+      if (sR === fillR && sG === fillG && sB === fillB && sA === 255) return;
+
+      const queue = [[startX, startY]];
+      const visited = new Uint8Array(w * h);
+
+      while (queue.length > 0) {
+        const [cx, cy] = queue.pop();
+        const idx = (cy * w + cx) * 4;
+        const vIdx = cy * w + cx;
+
+        if (visited[vIdx]) continue;
+        visited[vIdx] = 1;
+
+        if (data[idx] === sR && data[idx + 1] === sG && data[idx + 2] === sB && data[idx + 3] === sA) {
+          data[idx] = fillR;
+          data[idx + 1] = fillG;
+          data[idx + 2] = fillB;
+          data[idx + 3] = 255;
+
+          if (cx > 0) queue.push([cx - 1, cy]);
+          if (cx < w - 1) queue.push([cx + 1, cy]);
+          if (cy > 0) queue.push([cx, cy - 1]);
+          if (cy < h - 1) queue.push([cx, cy + 1]);
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    function syncEditedSheetToPreview() {
+      if (!sheetCanvas) return;
+      spriteBase64 = sheetCanvas.toDataURL("image/png");
+      loadedSpriteImage.src = spriteBase64;
+      renderSpriteAnimFrame();
+    }
+
+    // =======================================================================
+    // 2. MUDAR COR (RECOLOR) & AJUSTES DE MATIZ / SATURAÇÃO
+    // =======================================================================
+    document.getElementById("btn-apply-recolor")?.addEventListener("click", () => {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const data = imgData.data;
+
+      const srcHex = document.getElementById("recolor-source")?.value || "#9b2226";
+      const sR = parseInt(srcHex.slice(1, 3), 16);
+      const sG = parseInt(srcHex.slice(3, 5), 16);
+      const sB = parseInt(srcHex.slice(5, 7), 16);
+
+      const tgtHex = document.getElementById("recolor-target")?.value || "#2b9348";
+      const tR = parseInt(tgtHex.slice(1, 3), 16);
+      const tG = parseInt(tgtHex.slice(3, 5), 16);
+      const tB = parseInt(tgtHex.slice(5, 7), 16);
+
+      const tolPercent = parseInt(document.getElementById("recolor-tolerance")?.value || "20", 10);
+      const tol = (tolPercent / 100) * 441.67;
+
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const dist = Math.sqrt((data[i] - sR) ** 2 + (data[i + 1] - sG) ** 2 + (data[i + 2] - sB) ** 2);
+        if (dist <= tol) {
+          data[i] = tR;
+          data[i + 1] = tG;
+          data[i + 2] = tB;
+          count++;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      syncEditedSheetToPreview();
+      alert(`🔄 Substituição de cor concluída em ${count} pixels!`);
+    });
+
+    // Sliders de Matiz (Hue Rotate) e Saturação Globais
+    let lastHue = 0;
+    document.getElementById("slider-hue-rotate")?.addEventListener("input", (e) => {
+      const deg = parseInt(e.target.value, 10);
+      const valLbl = document.getElementById("val-hue-rotate");
+      if (valLbl) valLbl.innerText = `${deg}°`;
+      applyHueSaturation();
+    });
+
+    document.getElementById("slider-saturation")?.addEventListener("input", (e) => {
+      const sat = parseInt(e.target.value, 10);
+      const valLbl = document.getElementById("val-saturation");
+      if (valLbl) valLbl.innerText = `${sat}%`;
+      applyHueSaturation();
+    });
+
+    function applyHueSaturation() {
+      if (!sheetCanvas || !loadedSpriteImage.complete) return;
+      const ctx = sheetCanvas.getContext("2d");
+      const hue = parseInt(document.getElementById("slider-hue-rotate")?.value || "0", 10);
+      const sat = parseInt(document.getElementById("slider-saturation")?.value || "100", 10);
+
+      // Redesenha a base antes do filtro
+      ctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
+      ctx.filter = `hue-rotate(${hue}deg) saturate(${sat}%)`;
+      ctx.drawImage(loadedSpriteImage, 0, 0);
+      ctx.filter = "none";
+      syncEditedSheetToPreview();
+    }
+
+    // =======================================================================
+    // 3. MOVER POSIÇÃO (SHIFT X / Y) & RECORTAR (CROP)
+    // =======================================================================
+    function shiftPixels(dx, dy) {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const temp = document.createElement("canvas");
+      temp.width = sheetCanvas.width;
+      temp.height = sheetCanvas.height;
+      const tCtx = temp.getContext("2d");
+      tCtx.drawImage(sheetCanvas, 0, 0);
+
+      ctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
+      ctx.drawImage(temp, dx, dy);
+      syncEditedSheetToPreview();
+    }
+
+    document.getElementById("btn-shift-up")?.addEventListener("click", () => shiftPixels(0, -2));
+    document.getElementById("btn-shift-down")?.addEventListener("click", () => shiftPixels(0, 2));
+    document.getElementById("btn-shift-left")?.addEventListener("click", () => shiftPixels(-2, 0));
+    document.getElementById("btn-shift-right")?.addEventListener("click", () => shiftPixels(2, 0));
+
+    // Recortar Seleção / Auto Enquadramento
+    document.getElementById("btn-crop-selection")?.addEventListener("click", () => {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const data = imgData.data;
+
+      // Encontra a bounding box real dos pixels não-transparentes
+      let minX = sheetCanvas.width, minY = sheetCanvas.height, maxX = 0, maxY = 0;
+      for (let y = 0; y < sheetCanvas.height; y++) {
+        for (let x = 0; x < sheetCanvas.width; x++) {
+          const a = data[(y * sheetCanvas.width + x) * 4 + 3];
+          if (a > 0) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (minX > maxX || minY > maxY) {
+        alert("Nenhum pixel visível encontrado para recortar.");
+        return;
+      }
+
+      const cropW = maxX - minX + 1;
+      const cropH = maxY - minY + 1;
+
+      // Recorta e centraliza em 128x192 (4x4 de 32x48)
+      const croppedCanvas = document.createElement("canvas");
+      croppedCanvas.width = cropW;
+      croppedCanvas.height = cropH;
+      const cCtx = croppedCanvas.getContext("2d");
+      cCtx.drawImage(sheetCanvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+
+      sheetCanvas.width = 128;
+      sheetCanvas.height = 192;
+      ctx.clearRect(0, 0, 128, 192);
+
+      // Centraliza nas 4 colunas e 4 linhas
+      const cellW = 32;
+      const cellH = 48;
+      const scale = Math.min((cellW - 4) / cropW, (cellH - 4) / cropH);
+      const dw = Math.round(cropW * scale);
+      const dh = Math.round(cropH * scale);
+
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const posX = c * cellW + Math.round((cellW - dw) / 2);
+          const posY = r * cellH + Math.round((cellH - dh) / 2);
+          ctx.drawImage(croppedCanvas, 0, 0, cropW, cropH, posX, posY, dw, dh);
+        }
+      }
+
+      syncEditedSheetToPreview();
+      alert(`✂️ Recorte e centralização aplicados com sucesso! Dimensão: 128x192 px.`);
+    });
+
+    // =======================================================================
+    // 4. GERADOR & CONVERSOR IA GEMINI PIXEL ART
+    // =======================================================================
+    document.getElementById("btn-run-gemini-ai")?.addEventListener("click", async () => {
+      const apiKey = document.getElementById("gemini-api-key-input")?.value.trim() || "AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg";
+      const prompt = document.getElementById("gemini-prompt-input")?.value.trim();
+      const refFileInput = document.getElementById("gemini-ref-image-input");
+      const statusMsg = document.getElementById("gemini-ai-status-msg");
+      const category = document.getElementById("new-sprite-category")?.value || "monster";
+
+      if (statusMsg) {
+        statusMsg.style.display = "block";
+        statusMsg.innerText = "⏳ Consultando Gemini IA e processando grade pixel art 4x4...";
+      }
+
+      let refBase64 = null;
+      if (refFileInput && refFileInput.files.length > 0) {
+        const file = refFileInput.files[0];
+        refBase64 = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (e) => resolve(e.target.result);
+          reader.readAsDataURL(file);
+        });
+      }
+
+      try {
+        const res = await fetch("/api/admin/sprites/generate-ai", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({
+            prompt: prompt || "Monstro Endriúga The Witcher 2D",
+            category,
+            targetKey: document.getElementById("new-sprite-key")?.value.trim() || `gemini_${category}_${Date.now()}`,
+            refImage: refBase64,
+            apiKey
+          })
+        });
+
+        const data = await res.json();
+        if (data.ok) {
+          spriteBase64 = data.base64Data;
+          loadedSpriteImage.src = spriteBase64;
+          loadedSpriteImage.onload = () => {
+            validateLoadedSprite();
+            renderSheetOnEditorCanvas();
+            startSpriteAnimLoop();
+          };
+
+          const keyInput = document.getElementById("new-sprite-key");
+          if (keyInput) keyInput.value = data.key;
+
+          if (statusMsg) {
+            statusMsg.innerText = `✨ Sucesso: ${data.message} ${data.aiDescription ? "• " + data.aiDescription : ""}`;
+          }
+          alert(`🤖 Sprite gerado com sucesso pelo Gemini!\n${data.aiDescription || ""}`);
+          await loadSpritesLibrary();
+        } else {
+          if (statusMsg) statusMsg.innerText = `❌ Erro: ${data.error}`;
+          alert("Erro na IA: " + data.error);
+        }
+      } catch (err) {
+        if (statusMsg) statusMsg.innerText = `❌ Falha na conexão: ${err.message}`;
+        alert("Falha: " + err.message);
+      }
+    });
+
+    // =======================================================================
+    // 5. REMOÇÃO DE FUNDO & CHROMA KEY
+    // =======================================================================
+    document.getElementById("btn-apply-chroma")?.addEventListener("click", () => {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const data = imgData.data;
+
+      const targetHex = document.getElementById("chroma-target-color")?.value || "#ffffff";
+      const targetR = parseInt(targetHex.slice(1, 3), 16);
+      const targetG = parseInt(targetHex.slice(3, 5), 16);
+      const targetB = parseInt(targetHex.slice(5, 7), 16);
+      const tolPercent = parseInt(document.getElementById("chroma-tolerance")?.value || "25", 10);
+      const tol = (tolPercent / 100) * 441.67;
+
+      let cleared = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const dist = Math.sqrt((r - targetR) ** 2 + (g - targetG) ** 2 + (b - targetB) ** 2);
+        if (dist <= tol) {
+          data[i + 3] = 0;
+          cleared++;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      syncEditedSheetToPreview();
+      alert(`✨ Limpeza concluída: ${cleared} pixels convertidos em transparência!`);
+    });
+
+    document.getElementById("btn-remove-checkerboard")?.addEventListener("click", () => {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+      const data = imgData.data;
+
+      let cleared = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const isNeutral = Math.abs(r - g) < 14 && Math.abs(g - b) < 14 && Math.abs(r - b) < 14;
+        if (isNeutral && (r >= 150 && r <= 255)) {
+          data[i + 3] = 0;
+          cleared++;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      syncEditedSheetToPreview();
+      alert(`🏁 ${cleared} pixels do falso quadriculado foram removidos!`);
+    });
+
+    // Botão Espelhar Horizontal (Flip H)
+    document.getElementById("btn-flip-sprite-h")?.addEventListener("click", () => {
+      if (!sheetCanvas) return;
+      saveUndoState();
+      const ctx = sheetCanvas.getContext("2d");
+      const temp = document.createElement("canvas");
+      temp.width = sheetCanvas.width;
+      temp.height = sheetCanvas.height;
+      const tCtx = temp.getContext("2d");
+      tCtx.drawImage(sheetCanvas, 0, 0);
+
+      ctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(temp, -sheetCanvas.width, 0);
+      ctx.restore();
+
+      syncEditedSheetToPreview();
+    });
+
+    // Botão Resetar Edições
+    document.getElementById("btn-reset-sprite-edits")?.addEventListener("click", () => {
+      renderSheetOnEditorCanvas();
+      syncEditedSheetToPreview();
+    });
+
+    // Exportar / Salvar Sprite Tratado
+    document.getElementById("btn-export-edited-sprite")?.addEventListener("click", async () => {
+      const key = document.getElementById("new-sprite-key")?.value.trim();
+      if (!key || !sheetCanvas) {
+        alert("Defina uma chave de identificação do sprite.");
+        return;
+      }
+      const dataUrl = sheetCanvas.toDataURL("image/png");
+      try {
+        const res = await fetch("/api/admin/sprites/upload", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ key, base64Data: dataUrl, frame_w: 32, frame_h: 48 })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          alert("✅ Sprite salvo e padronizado com sucesso no jogo!");
+          await loadSpritesLibrary();
+        } else {
+          alert("Erro: " + data.error);
+        }
+      } catch (err) {
+        alert("Falha ao salvar sprite: " + err.message);
+      }
+    });
+
+    // Salvar Sprite no Jogo (Upload Direto)
+    document.getElementById("btn-save-uploaded-sprite")?.addEventListener("click", async () => {
+      const key = document.getElementById("new-sprite-key")?.value.trim();
+      if (!key || !spriteBase64) {
+        alert("Informe a chave do sprite e selecione um arquivo.");
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/admin/sprites/upload", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ key, base64Data: spriteBase64, frame_w: 32, frame_h: 48 })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          alert("✅ " + data.message);
+          await loadSpritesLibrary();
+        } else {
+          alert("Erro: " + data.error);
+        }
+      } catch (err) {
+        alert("Falha no upload do sprite: " + err.message);
+      }
+    });
+  }
+
+  function handleSpriteFile(file) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      spriteBase64 = e.target.result;
+      loadedSpriteImage.src = spriteBase64;
+      loadedSpriteImage.onload = () => {
+        validateLoadedSprite();
+        renderSheetOnEditorCanvas();
+        startSpriteAnimLoop();
+      };
+    };
+    reader.readAsDataURL(file);
+
+    const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "").toLowerCase();
+    const keyInput = document.getElementById("new-sprite-key");
+    if (keyInput) keyInput.value = nameWithoutExt.replace(/[^a-z0-9_]/g, "_");
+  }
+
+  let currentSpriteGridMode = "32";
+  let spriteLibPage = 1;
+  const spritesPerPage = 6;
+
+  document.getElementById("btn-grid-32")?.addEventListener("click", () => {
+    currentSpriteGridMode = "32";
+    renderSheetOnEditorCanvas();
+  });
+  document.getElementById("btn-grid-48")?.addEventListener("click", () => {
+    currentSpriteGridMode = "48";
+    renderSheetOnEditorCanvas();
+  });
+  document.getElementById("btn-grid-off")?.addEventListener("click", () => {
+    currentSpriteGridMode = "off";
+    renderSheetOnEditorCanvas();
+  });
+
+  function renderSheetOnEditorCanvas() {
+    const canvas = document.getElementById("sprite-editor-sheet-canvas");
+    if (!canvas || !loadedSpriteImage.complete) return;
+    canvas.width = loadedSpriteImage.width;
+    canvas.height = loadedSpriteImage.height;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(loadedSpriteImage, 0, 0);
+
+    if (currentSpriteGridMode === "off") return;
+
+    // Desenha linhas tracejadas das células
+    const cellW = currentSpriteGridMode === "48" ? 48 : (canvas.width / 4);
+    const cellH = currentSpriteGridMode === "48" ? 48 : (canvas.height / 4);
+    ctx.strokeStyle = "rgba(236, 201, 75, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 2]);
+    for (let x = cellW; x < canvas.width; x += cellW) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+    for (let y = cellH; y < canvas.height; y += cellH) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function validateLoadedSprite() {
+    const w = loadedSpriteImage.width;
+    const h = loadedSpriteImage.height;
+    const valBox = document.getElementById("sprite-validation-box");
+    const valText = document.getElementById("sprite-validation-text");
+    const saveBtn = document.getElementById("btn-save-uploaded-sprite");
+
+    const isStandard = w === 128 && h === 192;
+    const is32x32 = w === 128 && h === 128;
+
+    if (isStandard || is32x32) {
+      if (valBox) {
+        valBox.className = "validation-status-box valid";
+        valText.innerText = `✅ Padrão Aceito: ${w}x${h} px (Grade 4x4, ${w / 4}x${h / 4} por frame)`;
+      }
+      if (saveBtn) saveBtn.disabled = false;
+    } else {
+      if (valBox) {
+        valBox.className = "validation-status-box invalid";
+        valText.innerText = `⚠️ Dimensão ${w}x${h} px. O recomendado é 128x192 px (Grade 4x4, 32x48).`;
+      }
+      if (saveBtn) saveBtn.disabled = false; // permite salvar mesmo assim
+    }
+  }
+
+  function startSpriteAnimLoop() {
+    if (spriteAnimTimer) clearInterval(spriteAnimTimer);
+    spriteAnimFrame = 0;
+    spriteAnimTimer = setInterval(() => {
+      spriteAnimFrame = (spriteAnimFrame + 1) % 4;
+      renderSpriteAnimFrame();
+    }, 1000 / spriteAnimFps);
+  }
+
+  function restartSpriteAnimLoop() {
+    if (loadedSpriteImage.src) startSpriteAnimLoop();
+  }
+
+  function renderSpriteAnimFrame() {
+    const canvas = document.getElementById("sprite-anim-canvas");
+    if (!canvas || !loadedSpriteImage.complete) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const frameW = loadedSpriteImage.width / 4;
+    const frameH = loadedSpriteImage.height / 4;
+
+    const sx = spriteAnimFrame * frameW;
+    const sy = spriteAnimDirection * frameH;
+
+    const dx = (canvas.width - frameW) / 2;
+    const dy = (canvas.height - frameH) / 2;
+
+    ctx.drawImage(loadedSpriteImage, sx, sy, frameW, frameH, dx, dy, frameW, frameH);
+  }
+
+  function renderPaginatedSpriteLibrary() {
+    const listContainer = document.getElementById("sprite-library-list");
+    const indicator = document.getElementById("sprite-page-indicator");
+    if (!listContainer) return;
+    listContainer.innerHTML = "";
+
+    const totalPages = Math.max(1, Math.ceil(spritesCache.length / spritesPerPage));
+    if (spriteLibPage > totalPages) spriteLibPage = totalPages;
+    if (spriteLibPage < 1) spriteLibPage = 1;
+    if (indicator) indicator.innerText = `Pág ${spriteLibPage} / ${totalPages}`;
+
+    const start = (spriteLibPage - 1) * spritesPerPage;
+    const pageItems = spritesCache.slice(start, start + spritesPerPage);
+
+    pageItems.forEach((s) => {
+      const item = document.createElement("div");
+      item.className = "sprite-list-card";
+      item.style.cursor = "pointer";
+      item.innerHTML = `
+        <div class="sprite-thumbnail-box">
+          <img src="${s.url}" alt="${s.key}">
+        </div>
+        <div>
+          <div style="font-weight: 600; color: #fff;">${s.key}</div>
+          <div style="font-size: 10px; color: #7f848e;">${s.filename} (4x4)</div>
+        </div>
+      `;
+      item.addEventListener("click", () => {
+        const keyInput = document.getElementById("new-sprite-key");
+        if (keyInput) keyInput.value = s.key;
+        loadedSpriteImage.crossOrigin = "anonymous";
+        loadedSpriteImage.src = s.url;
+        loadedSpriteImage.onload = () => {
+          validateLoadedSprite();
+          renderSheetOnEditorCanvas();
+          startSpriteAnimLoop();
+        };
+      });
+      listContainer.appendChild(item);
+    });
+  }
+
+  document.getElementById("btn-sprite-prev")?.addEventListener("click", () => {
+    if (spriteLibPage > 1) {
+      spriteLibPage--;
+      renderPaginatedSpriteLibrary();
+    }
+  });
+
+  document.getElementById("btn-sprite-next")?.addEventListener("click", () => {
+    const totalPages = Math.ceil(spritesCache.length / spritesPerPage);
+    if (spriteLibPage < totalPages) {
+      spriteLibPage++;
+      renderPaginatedSpriteLibrary();
+    }
+  });
+
+  async function loadSpritesLibrary() {
+    try {
+      const res = await fetch("/api/admin/sprites", { headers: getHeaders() });
+      spritesCache = await res.json();
+      const countBadge = document.getElementById("sprite-count-badge");
+      if (countBadge) countBadge.innerText = String(spritesCache.length);
+
+      // Atualiza dropdowns de sprites na tela
+      document.querySelectorAll(".sprite-selector-dropdown").forEach((sel) => {
+        const currentVal = sel.value;
+        sel.innerHTML = `<option value="none">-- Sem Gráfico (Invisível) --</option>`;
+        spritesCache.forEach((s) => {
+          const opt = document.createElement("option");
+          opt.value = s.key;
+          opt.innerText = `${s.key} (32x48)`;
+          sel.appendChild(opt);
+        });
+        if (currentVal) sel.value = currentVal;
+      });
+
+      renderPaginatedSpriteLibrary();
+    } catch (err) {
+      console.error("[Sprites] Erro ao carregar biblioteca:", err);
+    }
+  }
+
+  // =========================================================================
+  // 11. ABAS COMPLEMENTARES: MONSTROS, SKILLS, ITENS, HERÓIS, BOSSES
+  // =========================================================================
+  let monsterFilterMode = "all"; // 'all', 'common', 'boss'
+
+  function renderFilteredMonsters() {
+    const list = document.getElementById("monsters-list");
+    if (!list) return;
+    list.innerHTML = "";
+
+    const filtered = monstersCache.filter((m) => {
+      const isBoss = m.is_boss || m.type === "relic" || (m.scale && m.scale >= 1.5) || (m.max_hp && m.max_hp >= 1000);
+      if (monsterFilterMode === "common") return !isBoss;
+      if (monsterFilterMode === "boss") return isBoss;
+      return true;
+    });
+
+    filtered.forEach((m) => {
+      const isBoss = m.is_boss || m.type === "relic" || (m.scale && m.scale >= 1.5) || (m.max_hp && m.max_hp >= 1000);
+      const div = document.createElement("div");
+      div.className = "entity-item";
+      div.innerHTML = `<span>${isBoss ? "👑" : "👹"}</span> <span>${m.name}</span>`;
+      div.addEventListener("click", () => populateMonsterForm(m));
+      list.appendChild(div);
+    });
+  }
+
+  document.getElementById("filter-monsters-all")?.addEventListener("click", (e) => {
+    monsterFilterMode = "all";
+    document.querySelectorAll(".monster-filter-pills .btn-micro").forEach(b => b.classList.remove("active"));
+    e.target.classList.add("active");
+    renderFilteredMonsters();
+  });
+  document.getElementById("filter-monsters-common")?.addEventListener("click", (e) => {
+    monsterFilterMode = "common";
+    document.querySelectorAll(".monster-filter-pills .btn-micro").forEach(b => b.classList.remove("active"));
+    e.target.classList.add("active");
+    renderFilteredMonsters();
+  });
+  document.getElementById("filter-monsters-boss")?.addEventListener("click", (e) => {
+    monsterFilterMode = "boss";
+    document.querySelectorAll(".monster-filter-pills .btn-micro").forEach(b => b.classList.remove("active"));
+    e.target.classList.add("active");
+    renderFilteredMonsters();
+  });
+
+  async function loadMonsters() {
+    try {
+      const res = await fetch("/api/admin/monsters", { headers: getHeaders() });
+      monstersCache = await res.json();
+      renderFilteredMonsters();
+      if (monstersCache.length > 0) populateMonsterForm(monstersCache[0]);
+    } catch (err) {
+      console.error("[Monsters] Erro ao carregar:", err);
+    }
+  }
+
+  let currentMonsterDrops = [];
+
+  async function loadDropsForMonster(monsterId) {
+    const container = document.getElementById("monster-drops-container");
+    if (!container) return;
+    container.innerHTML = "<span style='font-size:0.75rem; color:#7f848e;'>Carregando drops...</span>";
+    try {
+      const res = await fetch("/api/admin/loot-tables", { headers: getHeaders() });
+      const allLoot = await res.json();
+      currentMonsterDrops = allLoot.filter((l) => l.monster_id === monsterId);
+      renderMonsterDrops();
+    } catch (e) {
+      container.innerHTML = "<span style='font-size:0.75rem; color:#e53e3e;'>Erro ao carregar drops.</span>";
+    }
+  }
+
+  function renderMonsterDrops() {
+    const container = document.getElementById("monster-drops-container");
+    if (!container) return;
+    container.innerHTML = "";
+    if (currentMonsterDrops.length === 0) {
+      container.innerHTML = "<span style='font-size:0.75rem; color:#7f848e; font-style:italic;'>Nenhum drop configurado para este monstro. Clique em '+ Adicionar Drop'.</span>";
+      return;
+    }
+
+    currentMonsterDrops.forEach((d, idx) => {
+      const row = document.createElement("div");
+      row.style = "display: flex; gap: 6px; align-items: center; background: #1a1410; padding: 4px 8px; border-radius: 4px; border: 1px solid #4a3828;";
+
+      let itemOptions = itemsCache.map((it) => `<option value="${it.id}" ${it.id === d.item_id ? "selected" : ""}>${it.name}</option>`).join("");
+      row.innerHTML = `
+        <select class="drop-item-sel" style="flex: 2; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
+          ${itemOptions}
+        </select>
+        <span style="font-size: 0.72rem; color: #a89f91;">Chance:</span>
+        <input type="number" class="drop-chance-inp" value="${d.drop_chance_percent || 50}" min="1" max="100" style="width: 44px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">%
+        <span style="font-size: 0.72rem; color: #a89f91;">Qtd:</span>
+        <input type="number" class="drop-min-inp" value="${d.min_quantity || 1}" min="1" style="width: 36px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
+        <span>-</span>
+        <input type="number" class="drop-max-inp" value="${d.max_quantity || 1}" min="1" style="width: 36px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
+        <button type="button" class="btn-micro danger" style="padding: 2px 6px; font-size: 0.7rem;" title="Remover Drop">✕</button>
+      `;
+
+      row.querySelector(".drop-item-sel").onchange = (e) => d.item_id = e.target.value;
+      row.querySelector(".drop-chance-inp").onchange = (e) => d.drop_chance_percent = parseFloat(e.target.value);
+      row.querySelector(".drop-min-inp").onchange = (e) => d.min_quantity = parseInt(e.target.value, 10);
+      row.querySelector(".drop-max-inp").onchange = (e) => d.max_quantity = parseInt(e.target.value, 10);
+      row.querySelector(".btn-micro.danger").onclick = async () => {
+        if (d.id) {
+          await fetch(`/api/admin/loot-tables/${d.id}`, { method: "DELETE", headers: getHeaders() });
+        }
+        currentMonsterDrops.splice(idx, 1);
+        renderMonsterDrops();
+      };
+      container.appendChild(row);
+    });
+  }
+
+  document.getElementById("btn-add-monster-drop")?.addEventListener("click", () => {
+    const defaultItem = itemsCache.length > 0 ? itemsCache[0].id : "item_gold";
+    currentMonsterDrops.push({
+      monster_id: document.getElementById("m-id").value,
+      item_id: defaultItem,
+      drop_chance_percent: 50.0,
+      min_quantity: 1,
+      max_quantity: 1
+    });
+    renderMonsterDrops();
+  });
+
+  function populateMonsterForm(m) {
+    document.getElementById("m-id").value = m.id;
+    document.getElementById("m-code").value = m.code;
+    document.getElementById("m-name").value = m.name;
+    document.getElementById("m-type").value = m.type;
+    document.getElementById("m-behavior").value = m.behavior || "passive";
+    document.getElementById("m-scale").value = m.scale || 1.0;
+    document.getElementById("m-hp").value = m.max_hp;
+    document.getElementById("m-attack").value = m.attack_power;
+    document.getElementById("m-defense").value = m.defense;
+    document.getElementById("m-speed").value = m.move_speed;
+    document.getElementById("m-aggro").value = m.aggro_radius;
+    document.getElementById("m-range").value = m.attack_range;
+    document.getElementById("m-cooldown").value = m.attack_cooldown_ms;
+    document.getElementById("m-exp").value = m.exp_reward;
+    document.getElementById("m-sprite").value = m.sprite_key;
+    document.getElementById("m-icon").value = m.icon_url || "";
+    
+    const debType = document.getElementById("m-debuff-type");
+    if (debType) debType.value = m.debuff_type || "none";
+    const debChance = document.getElementById("m-debuff-chance");
+    if (debChance) debChance.value = m.debuff_chance || 0;
+    const debDur = document.getElementById("m-debuff-duration");
+    if (debDur) debDur.value = m.debuff_duration || 3;
+
+    // Habilidades Especiais da Criatura (Fórmulas RPG Maker)
+    let s1 = {};
+    let s2 = {};
+    try {
+      if (m.skills) {
+        const parsed = typeof m.skills === "string" ? JSON.parse(m.skills) : m.skills;
+        s1 = parsed.skill1 || parsed[0] || {};
+        s2 = parsed.skill2 || parsed[1] || {};
+      }
+    } catch(e) {}
+
+    const elS1Name = document.getElementById("m-skill1-name");
+    if (elS1Name) elS1Name.value = s1.name || "Investida Feroz";
+    const elS1Formula = document.getElementById("m-skill1-formula");
+    if (elS1Formula) elS1Formula.value = s1.formula || "a.atk * 1.5 - b.def";
+    const elS1Cd = document.getElementById("m-skill1-cooldown");
+    if (elS1Cd) elS1Cd.value = s1.cooldown_ms || 3000;
+    const elS1Range = document.getElementById("m-skill1-range");
+    if (elS1Range) elS1Range.value = s1.range || 60;
+    const elS1Vfx = document.getElementById("m-skill1-vfx");
+    if (elS1Vfx) elS1Vfx.value = s1.vfx_anim || "slash";
+    const elS1Status = document.getElementById("m-skill1-status");
+    if (elS1Status) elS1Status.value = s1.status_effect || "none";
+
+    const elS2Name = document.getElementById("m-skill2-name");
+    if (elS2Name) elS2Name.value = s2.name || (m.scale >= 1.5 ? "Explosão Devastadora" : "Ataque Pesado");
+    const elS2Formula = document.getElementById("m-skill2-formula");
+    if (elS2Formula) elS2Formula.value = s2.formula || "a.atk * 2.2 - b.def * 0.5";
+    const elS2Cd = document.getElementById("m-skill2-cooldown");
+    if (elS2Cd) elS2Cd.value = s2.cooldown_ms || 8000;
+    const elS2Range = document.getElementById("m-skill2-range");
+    if (elS2Range) elS2Range.value = s2.range || 120;
+    const elS2Vfx = document.getElementById("m-skill2-vfx");
+    if (elS2Vfx) elS2Vfx.value = s2.vfx_anim || "heavy_slash";
+    const elS2Status = document.getElementById("m-skill2-status");
+    if (elS2Status) elS2Status.value = s2.status_effect || "none";
+
+    loadDropsForMonster(m.id);
+  }
+
+  document.getElementById("btn-simulate-monster-combat")?.addEventListener("click", () => {
+    const mHp = parseInt(document.getElementById("m-hp").value, 10) || 150;
+    const mAtk = parseInt(document.getElementById("m-attack").value, 10) || 20;
+    const mDef = parseInt(document.getElementById("m-defense").value, 10) || 6;
+    const mCd = parseInt(document.getElementById("m-cooldown").value, 10) || 1400;
+
+    // Aventureiro nível 3 padrão (HP: 480, ATK: 48, DEF: 22, ATK_CD: 800ms)
+    const pAtk = 48, pDef = 22, pAtkCd = 800, pMaxHp = 480;
+    const pDmgPerHit = Math.max(1, pAtk - mDef);
+    const pHitsToKill = Math.ceil(mHp / pDmgPerHit);
+    const ttkSeconds = ((pHitsToKill * pAtkCd) / 1000).toFixed(1);
+
+    const mDmgPerHit = Math.max(1, mAtk - pDef);
+    const mHitsDuringFight = Math.floor((pHitsToKill * pAtkCd) / mCd);
+    const totalDmgTaken = mHitsDuringFight * mDmgPerHit;
+    const playerRemainingHp = Math.max(0, pMaxHp - totalDmgTaken);
+
+    let rating = "🟢 Fácil (Iniciante)";
+    if (totalDmgTaken >= pMaxHp * 0.75) rating = "🔴 Letal / Nível de Chefe";
+    else if (totalDmgTaken >= pMaxHp * 0.35) rating = "🟡 Desafiador (Equilibrado)";
+
+    const resEl = document.getElementById("monster-sim-results");
+    if (resEl) {
+      resEl.innerHTML = `
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; background:#1e1812; padding:8px; border-radius:4px; border:1px solid #705335;">
+          <div><b>Dano Player/Golpe:</b> <span style="color:#ecc94b;">${pDmgPerHit}</span></div>
+          <div><b>Golpes p/ Abate:</b> <span style="color:#ecc94b;">${pHitsToKill} hits</span></div>
+          <div><b>Tempo de Abate (TTK):</b> <span style="color:#ecc94b;">${ttkSeconds}s</span></div>
+          <div><b>Dano Total Sofrido:</b> <span style="color:#e53e3e;">${totalDmgTaken} HP</span></div>
+          <div><b>HP Restante Player:</b> <span style="color:#48bb78;">${playerRemainingHp} / ${pMaxHp}</span></div>
+          <div><b>Classificação:</b> <b>${rating}</b></div>
+        </div>
+      `;
+    }
+  });
+
+  document.getElementById("monster-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      id: document.getElementById("m-id").value,
+      code: document.getElementById("m-code").value,
+      name: document.getElementById("m-name").value,
+      type: document.getElementById("m-type").value,
+      behavior: document.getElementById("m-behavior").value,
+      scale: parseFloat(document.getElementById("m-scale").value),
+      max_hp: parseInt(document.getElementById("m-hp").value, 10),
+      attack_power: parseInt(document.getElementById("m-attack").value, 10),
+      defense: parseInt(document.getElementById("m-defense").value, 10),
+      move_speed: parseInt(document.getElementById("m-speed").value, 10),
+      aggro_radius: parseInt(document.getElementById("m-aggro").value, 10),
+      attack_range: parseInt(document.getElementById("m-range").value, 10),
+      attack_cooldown_ms: parseInt(document.getElementById("m-cooldown").value, 10),
+      exp_reward: parseInt(document.getElementById("m-exp").value, 10),
+      sprite_key: document.getElementById("m-sprite").value,
+      icon_url: document.getElementById("m-icon").value,
+      debuff_type: document.getElementById("m-debuff-type")?.value || "none",
+      debuff_chance: parseInt(document.getElementById("m-debuff-chance")?.value || "0", 10),
+      debuff_duration: parseInt(document.getElementById("m-debuff-duration")?.value || "3", 10),
+      skills: JSON.stringify({
+        skill1: {
+          name: document.getElementById("m-skill1-name")?.value || "Investida Feroz",
+          formula: document.getElementById("m-skill1-formula")?.value || "a.atk * 1.5 - b.def",
+          cooldown_ms: parseInt(document.getElementById("m-skill1-cooldown")?.value || "3000", 10),
+          range: parseInt(document.getElementById("m-skill1-range")?.value || "60", 10),
+          vfx_anim: document.getElementById("m-skill1-vfx")?.value || "slash",
+          status_effect: document.getElementById("m-skill1-status")?.value || "none"
+        },
+        skill2: {
+          name: document.getElementById("m-skill2-name")?.value || "Ataque Pesado",
+          formula: document.getElementById("m-skill2-formula")?.value || "a.atk * 2.2 - b.def * 0.5",
+          cooldown_ms: parseInt(document.getElementById("m-skill2-cooldown")?.value || "8000", 10),
+          range: parseInt(document.getElementById("m-skill2-range")?.value || "120", 10),
+          vfx_anim: document.getElementById("m-skill2-vfx")?.value || "heavy_slash",
+          status_effect: document.getElementById("m-skill2-status")?.value || "none"
+        }
+      })
+    };
+
+    const res = await fetch("/api/admin/monsters", {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      // Salva drops do monstro
+      for (const d of currentMonsterDrops) {
+        await fetch("/api/admin/loot-tables", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({
+            monster_id: payload.id,
+            item_id: d.item_id,
+            drop_chance_percent: d.drop_chance_percent,
+            min_quantity: d.min_quantity,
+            max_quantity: d.max_quantity
+          })
+        });
+      }
+      alert("Monstro e tabela de drops salvos com sucesso!");
+      await loadMonsters();
+    } else {
+      alert("Erro: " + data.error);
+    }
+  });
+
+  async function loadSkills() {
+    try {
+      const res = await fetch("/api/admin/skills", { headers: getHeaders() });
+      skillsCache = await res.json();
+      const list = document.getElementById("skills-list");
+      if (!list) return;
+      list.innerHTML = "";
+
+      skillsCache.forEach((s) => {
+        const div = document.createElement("div");
+        div.className = "entity-item";
+        div.innerHTML = `<span>⚔️</span> <span>[Slot ${s.slot}] ${s.name} (${s.hero_id})</span>`;
+        div.addEventListener("click", () => populateSkillForm(s));
+        list.appendChild(div);
+      });
+
+      if (skillsCache.length > 0) populateSkillForm(skillsCache[0]);
+    } catch (err) {
+      console.error("[Skills] Erro ao carregar:", err);
+    }
+  }
+
+  function populateSkillForm(s) {
+    document.getElementById("sk-id").value = s.id;
+    document.getElementById("sk-name").value = s.name;
+    document.getElementById("sk-slot").value = s.slot;
+    document.getElementById("sk-cost").value = s.energy_cost;
+    document.getElementById("sk-cd").value = s.cooldown_ms;
+    const lvlEl = document.getElementById("sk-level");
+    if (lvlEl) lvlEl.value = s.required_level || 1;
+    document.getElementById("sk-dmg").value = s.damage_multiplier;
+    const rangeEl = document.getElementById("sk-range");
+    if (rangeEl) rangeEl.value = s.range || 65;
+    
+    // Preset de range
+    const presetEl = document.getElementById("sk-range-preset");
+    if (presetEl) {
+      const standardRanges = ["40", "80", "150", "250", "400", "120"];
+      presetEl.value = standardRanges.includes(String(s.range)) ? String(s.range) : "custom";
+    }
+
+    const heroEl = document.getElementById("sk-owner-hero");
+    if (heroEl) heroEl.value = s.hero_id || "generic";
+
+    const formulaEl = document.getElementById("sk-formula");
+    if (formulaEl) formulaEl.value = s.formula || "";
+    const targetEl = document.getElementById("sk-target-mode");
+    if (targetEl) targetEl.value = s.target_mode || "single_enemy";
+    const effectEl = document.getElementById("sk-effect-type");
+    if (effectEl) effectEl.value = s.effect_type || "damage";
+    const durEl = document.getElementById("sk-dur");
+    if (durEl) durEl.value = s.duration_ms || 3000;
+    document.getElementById("sk-anim").value = s.animation_id || "anim_slash";
+    
+    const iconUrl = s.icon_url || "/assets/icons/sk_aard.png";
+    document.getElementById("sk-icon").value = iconUrl;
+    const iconPreview = document.getElementById("sk-icon-preview");
+    if (iconPreview) iconPreview.src = iconUrl;
+    const iconSelect = document.getElementById("sk-icon-select");
+    if (iconSelect) iconSelect.value = iconUrl;
+
+    document.getElementById("sk-desc").value = s.description || "";
+  }
+
+  // Interações de Habilidade
+  document.getElementById("btn-toggle-formula-helper")?.addEventListener("click", () => {
+    const box = document.getElementById("formula-helper-box");
+    if (box) box.style.display = box.style.display === "none" ? "block" : "none";
+  });
+
+  document.querySelectorAll(".btn-formula-preset").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const formulaInp = document.getElementById("sk-formula");
+      if (formulaInp) formulaInp.value = btn.dataset.formula;
+    });
+  });
+
+  document.getElementById("sk-range-preset")?.addEventListener("change", (e) => {
+    if (e.target.value !== "custom") {
+      const rangeEl = document.getElementById("sk-range");
+      if (rangeEl) rangeEl.value = e.target.value;
+    }
+  });
+
+  document.getElementById("sk-icon-select")?.addEventListener("change", (e) => {
+    const iconInp = document.getElementById("sk-icon");
+    const iconPreview = document.getElementById("sk-icon-preview");
+    if (iconInp) iconInp.value = e.target.value;
+    if (iconPreview) iconPreview.src = e.target.value;
+  });
+
+  document.getElementById("skill-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("sk-id").value;
+    const payload = {
+      name: document.getElementById("sk-name").value,
+      hero_id: document.getElementById("sk-owner-hero")?.value || "generic",
+      energy_cost: parseInt(document.getElementById("sk-cost").value, 10),
+      cooldown_ms: parseInt(document.getElementById("sk-cd").value, 10),
+      required_level: parseInt(document.getElementById("sk-level")?.value || "1", 10),
+      damage_multiplier: parseFloat(document.getElementById("sk-dmg").value),
+      range: parseInt(document.getElementById("sk-range")?.value || "65", 10),
+      formula: document.getElementById("sk-formula")?.value || "",
+      target_mode: document.getElementById("sk-target-mode")?.value || "single_enemy",
+      effect_type: document.getElementById("sk-effect-type")?.value || "damage",
+      duration_ms: parseInt(document.getElementById("sk-dur")?.value || "3000", 10),
+      animation_id: document.getElementById("sk-anim").value,
+      icon_url: document.getElementById("sk-icon").value,
+      description: document.getElementById("sk-desc").value
+    };
+
+    const res = await fetch(`/api/admin/skills/${id}`, {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("Habilidade atualizada com sucesso!");
+      await loadSkills();
+    } else {
+      alert("Erro: " + data.error);
+    }
+  });
+
+  async function loadItems() {
+    try {
+      const res = await fetch("/api/admin/items", { headers: getHeaders() });
+      itemsCache = await res.json();
+      const list = document.getElementById("items-list");
+      if (!list) return;
+      list.innerHTML = "";
+
+      itemsCache.forEach((it) => {
+        const div = document.createElement("div");
+        div.className = "entity-item";
+        div.innerHTML = `<span>🗡️</span> <span>${it.name}</span>`;
+        div.addEventListener("click", () => populateItemForm(it));
+        list.appendChild(div);
+      });
+      if (itemsCache.length > 0) populateItemForm(itemsCache[0]);
+    } catch (err) {
+      console.error("[Items] Erro:", err);
+    }
+  }
+
+  function populateItemForm(it) {
+    document.getElementById("it-id").value = it.id;
+    document.getElementById("it-id").readOnly = true;
+    document.getElementById("it-code").value = it.code;
+    document.getElementById("it-name").value = it.name;
+    document.getElementById("it-type").value = it.type || "equipment";
+    document.getElementById("it-value").value = it.value;
+    document.getElementById("it-icon").value = it.icon_url || "";
+    document.getElementById("it-desc").value = it.description || "";
+
+    const equipSlotEl = document.getElementById("it-equip-slot");
+    let slot = it.equip_slot || "none";
+    if (slot === "arma_primaria") slot = "weapon_main";
+    else if (slot === "arma_secundaria") slot = "weapon_off";
+    else if (slot === "arma_alcance") slot = "weapon_ranged";
+    else if (slot === "vestimenta") slot = "armor";
+    else if (slot.startsWith("acessorio_") || slot === "luvas" || slot === "botas") slot = "accessory";
+    if (equipSlotEl) equipSlotEl.value = slot;
+
+    const allowedHeroesEl = document.getElementById("it-allowed-heroes");
+    if (allowedHeroesEl) allowedHeroesEl.value = it.allowed_heroes || "all";
+
+    const rarityEl = document.getElementById("it-rarity");
+    let r = (it.rarity || "comum").toLowerCase();
+    if (r === "2") r = "incomum";
+    if (rarityEl) rarityEl.value = r;
+
+    let sb = {};
+    try {
+      sb = typeof it.stat_bonus === "string" ? JSON.parse(it.stat_bonus || "{}") : (it.stat_bonus || {});
+    } catch (_) {}
+
+    const reqLvl = document.getElementById("it-req-level");
+    if (reqLvl) reqLvl.value = it.req_level || 1;
+    const aucMin = document.getElementById("it-auction-min");
+    if (aucMin) aucMin.value = it.auction_min || 10;
+    const aucMax = document.getElementById("it-auction-max");
+    if (aucMax) aucMax.value = it.auction_max || 50000;
+
+    const bAtk = document.getElementById("it-bonus-atk");
+    const atkVal = sb.atk ?? sb.attack ?? sb.attack_bonus ?? it.bonus_atk ?? 0;
+    if (bAtk) bAtk.value = atkVal;
+
+    const bMAtk = document.getElementById("it-bonus-magic-atk");
+    if (bMAtk) bMAtk.value = sb.magic_atk || 0;
+
+    const bDef = document.getElementById("it-bonus-def");
+    const defVal = sb.def ?? sb.defense ?? sb.defense_bonus ?? it.bonus_def ?? 0;
+    if (bDef) bDef.value = defVal;
+
+    const bMDef = document.getElementById("it-bonus-magic-def");
+    if (bMDef) bMDef.value = sb.magic_def || 0;
+
+    const bHp = document.getElementById("it-bonus-hp");
+    const hpVal = sb.hp ?? sb.heal ?? it.bonus_hp ?? 0;
+    if (bHp) bHp.value = hpVal;
+
+    const bEnergy = document.getElementById("it-bonus-energy");
+    const energyVal = sb.energy ?? it.bonus_energy ?? 0;
+    if (bEnergy) bEnergy.value = energyVal;
+
+    const resDebuff = document.getElementById("it-res-debuff");
+    if (resDebuff) resDebuff.value = sb.res_debuff || 0;
+    const resCrit = document.getElementById("it-res-crit");
+    if (resCrit) resCrit.value = sb.res_crit || 0;
+
+    const passEl = document.getElementById("it-passive");
+    if (passEl) passEl.value = it.passive || "none";
+  }
+
+  document.getElementById("btn-new-item")?.addEventListener("click", () => {
+    document.getElementById("it-id").value = "it_" + Math.floor(Math.random() * 8999 + 1000);
+    document.getElementById("it-id").readOnly = false;
+    document.getElementById("it-code").value = "novo_item";
+    document.getElementById("it-name").value = "Novo Artefato de Bruxo";
+    document.getElementById("it-type").value = "equipment";
+    document.getElementById("it-equip-slot").value = "weapon_main";
+    document.getElementById("it-allowed-heroes").value = "all";
+    document.getElementById("it-rarity").value = "comum";
+    document.getElementById("it-value").value = 100;
+    document.getElementById("it-req-level").value = 1;
+    document.getElementById("it-auction-min").value = 10;
+    document.getElementById("it-auction-max").value = 50000;
+    document.getElementById("it-bonus-atk").value = 0;
+    document.getElementById("it-bonus-magic-atk").value = 0;
+    document.getElementById("it-bonus-def").value = 0;
+    document.getElementById("it-bonus-magic-def").value = 0;
+    document.getElementById("it-bonus-hp").value = 0;
+    document.getElementById("it-bonus-energy").value = 0;
+    document.getElementById("it-res-debuff").value = 0;
+    document.getElementById("it-res-crit").value = 0;
+    document.getElementById("it-passive").value = "none";
+    document.getElementById("it-icon").value = "/assets/icons/it_potion_red.png";
+    document.getElementById("it-desc").value = "Propriedades e atributos do equipamento...";
+  });
+
+  document.getElementById("item-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const statBonus = {
+      atk: parseInt(document.getElementById("it-bonus-atk")?.value || "0", 10),
+      magic_atk: parseInt(document.getElementById("it-bonus-magic-atk")?.value || "0", 10),
+      def: parseInt(document.getElementById("it-bonus-def")?.value || "0", 10),
+      magic_def: parseInt(document.getElementById("it-bonus-magic-def")?.value || "0", 10),
+      hp: parseInt(document.getElementById("it-bonus-hp")?.value || "0", 10),
+      energy: parseInt(document.getElementById("it-bonus-energy")?.value || "0", 10),
+      res_debuff: parseInt(document.getElementById("it-res-debuff")?.value || "0", 10),
+      res_crit: parseInt(document.getElementById("it-res-crit")?.value || "0", 10)
+    };
+
+    const payload = {
+      id: document.getElementById("it-id").value,
+      code: document.getElementById("it-code").value,
+      name: document.getElementById("it-name").value,
+      type: document.getElementById("it-type").value,
+      equip_slot: document.getElementById("it-equip-slot")?.value || "none",
+      allowed_heroes: document.getElementById("it-allowed-heroes")?.value || "all",
+      rarity: document.getElementById("it-rarity")?.value || "comum",
+      value: parseInt(document.getElementById("it-value").value, 10),
+      req_level: parseInt(document.getElementById("it-req-level")?.value || "1", 10),
+      auction_min: parseInt(document.getElementById("it-auction-min")?.value || "10", 10),
+      auction_max: parseInt(document.getElementById("it-auction-max")?.value || "50000", 10),
+      stat_bonus: statBonus,
+      passive: document.getElementById("it-passive")?.value || "none",
+      icon_url: document.getElementById("it-icon").value,
+      description: document.getElementById("it-desc").value
+    };
+
+    const res = await fetch("/api/admin/items", {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("Item salvo com sucesso!");
+      await loadItems();
+    } else {
+      alert("Erro ao salvar: " + data.error);
+    }
+  });
+
+  document.getElementById("btn-delete-item")?.addEventListener("click", async () => {
+    const id = document.getElementById("it-id").value;
+    if (!id || !confirm(`Tem certeza que deseja excluir o item '${id}'?`)) return;
+    const res = await fetch(`/api/admin/items/${id}`, {
+      method: "DELETE",
+      headers: getHeaders()
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("Item removido!");
+      await loadItems();
+    } else {
+      alert("Erro ao remover: " + data.error);
+    }
+  });
+
+  // =========================================================================
+  // 12. GERENCIADOR DE HERÓIS & PERSONAGENS (CLASSES)
+  // =========================================================================
+  async function loadClasses() {
+    try {
+      const res = await fetch("/api/admin/heroes", { headers: getHeaders() });
+      classesCache = await res.json();
+      const list = document.getElementById("classes-list");
+      if (!list) return;
+      list.innerHTML = "";
+
+      classesCache.forEach((cl) => {
+        const div = document.createElement("div");
+        div.className = "entity-item";
+        div.innerHTML = `<span>🧙‍♂️</span> <span>${cl.name} (${cl.title || cl.archetype || ""})</span>`;
+        div.addEventListener("click", () => populateHeroForm(cl));
+        list.appendChild(div);
+      });
+
+      if (classesCache.length > 0) populateHeroForm(classesCache[0]);
+    } catch (err) {
+      console.error("[Classes] Erro:", err);
+    }
+  }
+
+  function populateHeroForm(cl) {
+    document.getElementById("cl-id").value = cl.id;
+    document.getElementById("cl-id").readOnly = true;
+    document.getElementById("cl-name").value = cl.name;
+    document.getElementById("cl-title").value = cl.title || "";
+    document.getElementById("cl-archetype").value = cl.archetype || "";
+    document.getElementById("cl-sprite").value = cl.sprite_key || "geralt";
+    document.getElementById("cl-hp").value = cl.base_hp;
+    document.getElementById("cl-energy").value = cl.base_energy;
+    document.getElementById("cl-attack").value = cl.base_attack || 48;
+    const elMagAtk = document.getElementById("cl-magic-attack");
+    if (elMagAtk) elMagAtk.value = cl.magic_attack || 35;
+    document.getElementById("cl-defense").value = cl.base_defense || 22;
+    const elMagDef = document.getElementById("cl-magic-defense");
+    if (elMagDef) elMagDef.value = cl.magic_defense || 18;
+    const elMoveSpd = document.getElementById("cl-move-speed");
+    if (elMoveSpd) elMoveSpd.value = cl.move_speed || cl.base_speed || 125;
+    const elAtkSpd = document.getElementById("cl-attack-speed");
+    if (elAtkSpd) elAtkSpd.value = cl.attack_speed_ms || 800;
+    const elResDebuff = document.getElementById("cl-res-debuff");
+    if (elResDebuff) elResDebuff.value = cl.debuff_resistance || 20;
+    const elResCrit = document.getElementById("cl-res-crit");
+    if (elResCrit) elResCrit.value = cl.crit_resistance || 15;
+
+    const critR = document.getElementById("cl-crit-rate");
+    if (critR) critR.value = cl.crit_rate || 10;
+    const critD = document.getElementById("cl-crit-dmg");
+    if (critD) critD.value = cl.crit_dmg || 150;
+    const dodge = document.getElementById("cl-dodge");
+    if (dodge) dodge.value = cl.dodge || 8;
+    const hpReg = document.getElementById("cl-hp-regen");
+    if (hpReg) hpReg.value = cl.hp_regen || 5;
+    const enReg = document.getElementById("cl-energy-regen");
+    if (enReg) enReg.value = cl.energy_regen || 8;
+    const resPhys = document.getElementById("cl-res-phys");
+    if (resPhys) resPhys.value = cl.res_phys || 15;
+    const resElem = document.getElementById("cl-res-elem");
+    if (resElem) resElem.value = cl.res_elem || 10;
+    const eqRest = document.getElementById("cl-equip-restrict");
+    if (eqRest) eqRest.value = cl.equip_restrict || "witcher_all";
+
+    document.getElementById("cl-desc").value = cl.description || "";
+  }
+
+  document.getElementById("btn-new-hero")?.addEventListener("click", () => {
+    document.getElementById("cl-id").value = "heroi_" + Math.floor(Math.random() * 899 + 100);
+    document.getElementById("cl-id").readOnly = false;
+    document.getElementById("cl-name").value = "Novo Herói de Teméria";
+    document.getElementById("cl-title").value = "Guerreiro Lendário";
+    document.getElementById("cl-archetype").value = "Combatente";
+    document.getElementById("cl-sprite").value = "geralt";
+    document.getElementById("cl-hp").value = 500;
+    document.getElementById("cl-energy").value = 200;
+    document.getElementById("cl-attack").value = 50;
+    if (document.getElementById("cl-magic-attack")) document.getElementById("cl-magic-attack").value = 35;
+    document.getElementById("cl-defense").value = 22;
+    if (document.getElementById("cl-magic-defense")) document.getElementById("cl-magic-defense").value = 18;
+    if (document.getElementById("cl-move-speed")) document.getElementById("cl-move-speed").value = 125;
+    if (document.getElementById("cl-attack-speed")) document.getElementById("cl-attack-speed").value = 800;
+    if (document.getElementById("cl-res-debuff")) document.getElementById("cl-res-debuff").value = 20;
+    if (document.getElementById("cl-res-crit")) document.getElementById("cl-res-crit").value = 15;
+    document.getElementById("cl-crit-rate").value = 10;
+    document.getElementById("cl-crit-dmg").value = 150;
+    document.getElementById("cl-dodge").value = 8;
+    document.getElementById("cl-hp-regen").value = 5;
+    document.getElementById("cl-energy-regen").value = 8;
+    document.getElementById("cl-res-phys").value = 15;
+    document.getElementById("cl-res-elem").value = 10;
+    document.getElementById("cl-equip-restrict").value = "witcher_all";
+    document.getElementById("cl-desc").value = "História e feitos heroicos...";
+  });
+
+  document.getElementById("class-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      id: document.getElementById("cl-id").value,
+      name: document.getElementById("cl-name").value,
+      title: document.getElementById("cl-title").value,
+      archetype: document.getElementById("cl-archetype").value,
+      sprite_key: document.getElementById("cl-sprite").value,
+      base_hp: parseInt(document.getElementById("cl-hp").value, 10),
+      base_energy: parseInt(document.getElementById("cl-energy").value, 10),
+      base_attack: parseInt(document.getElementById("cl-attack").value, 10),
+      magic_attack: parseInt(document.getElementById("cl-magic-attack")?.value || "35", 10),
+      base_defense: parseInt(document.getElementById("cl-defense").value, 10),
+      magic_defense: parseInt(document.getElementById("cl-magic-defense")?.value || "18", 10),
+      base_speed: parseInt(document.getElementById("cl-move-speed")?.value || "125", 10),
+      move_speed: parseInt(document.getElementById("cl-move-speed")?.value || "125", 10),
+      attack_speed_ms: parseInt(document.getElementById("cl-attack-speed")?.value || "800", 10),
+      debuff_resistance: parseInt(document.getElementById("cl-res-debuff")?.value || "20", 10),
+      crit_resistance: parseInt(document.getElementById("cl-res-crit")?.value || "15", 10),
+      crit_rate: parseInt(document.getElementById("cl-crit-rate")?.value || "10", 10),
+      crit_dmg: parseInt(document.getElementById("cl-crit-dmg")?.value || "150", 10),
+      dodge: parseInt(document.getElementById("cl-dodge")?.value || "8", 10),
+      hp_regen: parseInt(document.getElementById("cl-hp-regen")?.value || "5", 10),
+      energy_regen: parseInt(document.getElementById("cl-energy-regen")?.value || "8", 10),
+      res_phys: parseInt(document.getElementById("cl-res-phys")?.value || "15", 10),
+      res_elem: parseInt(document.getElementById("cl-res-elem")?.value || "10", 10),
+      equip_restrict: document.getElementById("cl-equip-restrict")?.value || "witcher_all",
+      description: document.getElementById("cl-desc").value
+    };
+
+    const res = await fetch("/api/admin/heroes", {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("Personagem salvo com sucesso!");
+      await loadClasses();
+    } else {
+      alert("Erro ao salvar: " + data.error);
+    }
+  });
+
+  document.getElementById("btn-delete-hero")?.addEventListener("click", async () => {
+    const id = document.getElementById("cl-id").value;
+    if (!id || !confirm(`Tem certeza que deseja excluir o personagem '${id}'?`)) return;
+    const res = await fetch(`/api/admin/heroes/${id}`, {
+      method: "DELETE",
+      headers: getHeaders()
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("Personagem removido!");
+      await loadClasses();
+    } else {
+      alert("Erro ao remover: " + data.error);
+    }
+  });
+
+  // =========================================================================
+  // 13. GERENCIADOR DE ANIMAÇÕES RPG MAKER (VFX) & COMPOSER
+  // =========================================================================
+  let animationsCache = [];
+  let currentAnim = null;
+  let animTimer = null;
+
+  async function loadAnimations() {
+    try {
+      const res = await fetch("/api/admin/animations", { headers: getHeaders() });
+      animationsCache = await res.json();
+      const list = document.getElementById("animations-list");
+      if (!list) return;
+      list.innerHTML = "";
+
+      animationsCache.forEach((a) => {
+        const div = document.createElement("div");
+        div.className = "entity-item";
+        div.innerHTML = `<span>🎬</span> <span>${a.name}</span>`;
+        div.addEventListener("click", () => selectAnimation(a));
+        list.appendChild(div);
+      });
+
+      if (animationsCache.length > 0) selectAnimation(animationsCache[0]);
+    } catch (e) {
+      console.warn("Erro ao carregar animações:", e);
+    }
+  }
+
+  function selectAnimation(a) {
+    currentAnim = a;
+    const idEl = document.getElementById("vfx-id");
+    const nameEl = document.getElementById("vfx-name");
+    const fpsEl = document.getElementById("vfx-fps");
+    if (idEl) idEl.value = a.id;
+    if (nameEl) nameEl.value = a.name;
+    if (fpsEl) fpsEl.value = a.fps || 16;
+    renderDummyTestCanvas();
+  }
+
+  function renderDummyTestCanvas() {
+    const canvas = document.getElementById("anim-test-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Chão de arena medieval
+    ctx.fillStyle = "#1e1812";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "rgba(180, 140, 60, 0.2)";
+    ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+
+    // Manequim / Alvo de Treino central
+    ctx.fillStyle = "#c89b3c";
+    ctx.fillRect(canvas.width / 2 - 12, canvas.height / 2 - 20, 24, 40);
+    ctx.fillStyle = "#e53e3e";
+    ctx.beginPath();
+    ctx.arc(canvas.width / 2, canvas.height / 2 - 28, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "10px Cinzel, serif";
+    ctx.textAlign = "center";
+    ctx.fillText("ALVO", canvas.width / 2, canvas.height / 2 + 35);
+  }
+
+  document.getElementById("btn-trigger-vfx-test")?.addEventListener("click", () => {
+    if (!currentAnim) return;
+    const animImg = new Image();
+    animImg.src = currentAnim.url;
+    animImg.onload = () => {
+      const canvas = document.getElementById("anim-test-canvas");
+      const ctx = canvas.getContext("2d");
+      const fps = parseInt(document.getElementById("vfx-fps")?.value, 10) || 15;
+      const scale = parseFloat(document.getElementById("vfx-scale")?.value) || 1.0;
+      const offsetX = parseInt(document.getElementById("vfx-offset-x")?.value || "0", 10);
+      const offsetY = parseInt(document.getElementById("vfx-offset-y")?.value || "0", 10);
+      const weaponStyle = document.getElementById("vfx-weapon-style")?.value || "silver";
+
+      // RPG Maker MV padrão: 5 colunas por folha (se a folha tem 960px, cada célula tem 192x192px)
+      const fw = animImg.width >= 480 ? Math.floor(animImg.width / 5) : (animImg.width >= 240 ? Math.floor(animImg.width / 5) : 96);
+      const fh = fw;
+      const totalCols = 5;
+      const totalRows = Math.max(1, Math.floor(animImg.height / fh));
+      const totalFrames = Math.min(totalCols * totalRows, 30);
+      // Fator de escala adaptativo: se o frame for 192px (RPG Maker MV), escala para 50% para caber no alvo de 96px
+      const displayScale = (fw >= 192 ? 0.5 : 1.0) * scale;
+      const dw = fw * displayScale;
+      const dh = fh * displayScale;
+
+      let frame = 0;
+
+      if (animTimer) clearInterval(animTimer);
+      animTimer = setInterval(() => {
+        renderDummyTestCanvas();
+        const col = frame % totalCols;
+        const row = Math.floor(frame / totalCols);
+        const dx = (canvas.width - dw) / 2 + offsetX;
+        const dy = (canvas.height - dh) / 2 - 10 + offsetY;
+
+        ctx.drawImage(animImg, col * fw, row * fh, fw, fh, dx, dy, dw, dh);
+
+        // Visualização do estilo de arma / corte
+        if (frame > 2 && frame < 18) {
+          ctx.lineWidth = 3;
+          if (weaponStyle === "silver") ctx.strokeStyle = "rgba(220, 240, 255, 0.85)";
+          else if (weaponStyle === "steel") ctx.strokeStyle = "rgba(200, 40, 40, 0.85)";
+          else if (weaponStyle === "igni_blade") ctx.strokeStyle = "rgba(255, 120, 20, 0.9)";
+          else if (weaponStyle === "poison_blade") ctx.strokeStyle = "rgba(40, 220, 60, 0.9)";
+          else if (weaponStyle === "arcane_pulse") ctx.strokeStyle = "rgba(180, 50, 255, 0.9)";
+          else ctx.strokeStyle = "rgba(255, 215, 0, 0.9)";
+
+          ctx.beginPath();
+          ctx.arc(canvas.width / 2 + offsetX, canvas.height / 2 - 10 + offsetY, 28 * scale, -0.6 * Math.PI, 0.4 * Math.PI);
+          ctx.stroke();
+        }
+
+        const counter = document.getElementById("anim-frame-counter");
+        if (counter) counter.innerText = `Frame: ${frame + 1} / ${totalFrames}`;
+
+        frame++;
+        if (frame >= totalFrames) {
+          clearInterval(animTimer);
+          setTimeout(renderDummyTestCanvas, 400);
+        }
+      }, 1000 / fps);
+    };
+  });
+
+  // =========================================================================
+  // 14. AGENDADOR DE WORLD BOSSES
+  // =========================================================================
+  let bossesCache = [];
+
+  async function loadBosses() {
+    try {
+      const res = await fetch("/api/admin/world-bosses", { headers: getHeaders() });
+      bossesCache = await res.json();
+      renderBossesTable();
+    } catch (err) {
+      console.warn("[Bosses] Erro ao carregar:", err);
+    }
+  }
+
+  function renderBossesTable() {
+    const tbody = document.querySelector("#bosses-table tbody");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    if (bossesCache.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:#7f848e; padding:16px;">Nenhum World Boss agendado. Clique em '+ Novo Boss'.</td></tr>`;
+      return;
+    }
+
+    bossesCache.forEach((b) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><b>${b.id}</b></td>
+        <td style="color:#f6e05e; font-weight:bold;">👑 ${b.name || b.monster_name || b.id}</td>
+        <td>${b.map_id}</td>
+        <td>(${b.x}, ${b.y})</td>
+        <td>${b.interval_min} min</td>
+        <td>${b.duration_min} min</td>
+        <td>💰 ${b.reward_gold || 500} Coroas</td>
+        <td><span style="color:${b.enabled ? '#48bb78' : '#e53e3e'}">${b.enabled ? 'Ativo' : 'Pausado'}</span></td>
+        <td>
+          <button type="button" class="btn-micro danger btn-del-wb" data-id="${b.id}" title="Excluir Boss">🗑️</button>
+        </td>
+      `;
+      tr.querySelector(".btn-del-wb")?.addEventListener("click", async () => {
+        if (!confirm(`Remover o World Boss '${b.id}'?`)) return;
+        const res = await fetch(`/api/admin/world-bosses/${b.id}`, { method: "DELETE", headers: getHeaders() });
+        const data = await res.json();
+        if (data.ok) {
+          alert("Boss removido com sucesso!");
+          await loadBosses();
+        }
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  document.getElementById("btn-new-boss")?.addEventListener("click", () => {
+    document.getElementById("wb-id").value = "wb_" + Math.floor(Math.random() * 899 + 100);
+    document.getElementById("wb-name").value = "Grifo Real de Teméria";
+    document.getElementById("wb-map").value = "vizima";
+    document.getElementById("wb-x").value = 480;
+    document.getElementById("wb-y").value = 320;
+    document.getElementById("wb-interval").value = 30;
+    document.getElementById("wb-duration").value = 15;
+    document.getElementById("wb-gold").value = 500;
+    document.getElementById("modal-boss-editor")?.classList.remove("hidden");
+  });
+
+  document.getElementById("btn-close-boss-modal")?.addEventListener("click", () => {
+    document.getElementById("modal-boss-editor")?.classList.add("hidden");
+  });
+  document.getElementById("btn-cancel-boss")?.addEventListener("click", () => {
+    document.getElementById("modal-boss-editor")?.classList.add("hidden");
+  });
+
+  document.getElementById("boss-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      id: document.getElementById("wb-id").value,
+      monster_id: "m_griffin",
+      map_id: document.getElementById("wb-map").value,
+      x: parseInt(document.getElementById("wb-x").value, 10),
+      y: parseInt(document.getElementById("wb-y").value, 10),
+      interval_min: parseInt(document.getElementById("wb-interval").value, 10),
+      duration_min: parseInt(document.getElementById("wb-duration").value, 10),
+      reward_gold: parseInt(document.getElementById("wb-gold").value, 10),
+      announce_text: `O temível ${document.getElementById("wb-name").value} surgiu no mapa!`,
+      enabled: 1
+    };
+
+    const res = await fetch("/api/admin/world-bosses", {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert("World Boss salvo com sucesso!");
+      document.getElementById("modal-boss-editor")?.classList.add("hidden");
+      await loadBosses();
+    } else {
+      alert("Erro ao salvar: " + data.error);
+    }
+  });
+
+  // =========================================================================
+  // 15. MODAL DE AJUDA, ÍNDICE & NAVEGAÇÃO CONTEXTUAL (?)
+  // =========================================================================
+  function openHelpTopic(topicId) {
+    const modal = document.getElementById("modal-admin-help");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+
+    if (topicId) {
+      const targetEl = document.getElementById(topicId.startsWith("help-") ? topicId : `help-${topicId}`);
+      if (targetEl) {
+        setTimeout(() => {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          targetEl.classList.add("help-topic-active");
+          setTimeout(() => targetEl.classList.remove("help-topic-active"), 2000);
+        }, 80);
+      }
+    }
+  }
+
+  document.getElementById("btn-engine-help-index")?.addEventListener("click", () => openHelpTopic("help-maps"));
+  const modalAdminHelp = document.getElementById("modal-admin-help");
+  const closeHelpModal = (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    if (modalAdminHelp) modalAdminHelp.classList.add("hidden");
+  };
+
+  document.getElementById("btn-close-admin-help")?.addEventListener("click", closeHelpModal);
+  document.getElementById("btn-ok-admin-help")?.addEventListener("click", closeHelpModal);
+  modalAdminHelp?.addEventListener("click", (e) => {
+    if (e.target === modalAdminHelp) closeHelpModal(e);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modalAdminHelp && !modalAdminHelp.classList.contains("hidden")) {
+      closeHelpModal(e);
+    }
+  });
+
+  document.querySelectorAll(".btn-jump-topic").forEach((btn) => {
+    btn.addEventListener("click", () => openHelpTopic(btn.dataset.target));
+  });
+
+  document.querySelectorAll(".btn-help-topic").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openHelpTopic(btn.dataset.topic);
+    });
+  });
+
+  document.querySelectorAll(".btn-help-inline").forEach((btn) => {
+    btn.addEventListener("click", () => openHelpTopic(btn.dataset.help));
+  });
+
+  // Executa o setup da engine completa
+  init();
+});

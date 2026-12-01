@@ -1,0 +1,3204 @@
+import { VFXManager } from "../vfx/VFXManager.js";
+
+export class GameScene extends Phaser.Scene {
+  constructor() {
+    super({ key: "GameScene" });
+    this.socket = null;
+    this.localPlayer = null;
+    this.localPlayerSprite = null;
+    this.targetSelectionSprite = null;
+    this.selectedTargetId = null;
+    this.vfx = null;
+
+    this.otherPlayers = new Map();   // id -> sprite
+    this.monsters = new Map();       // instanceId -> sprite
+    this.mapEvents = [];             // Lista de eventos interativos do mapa
+
+    this.cursors = null;
+    this.wasd = null;
+    this.lastInputTime = 0;
+    this.mobileMove = { normX: 0, normY: 0 };
+    this.mapLayers = null;
+    this._loadedMapTextureKeys = new Set();
+    this._buildingMapId = null;
+  }
+
+  create() {
+    // 1. Configuração de Câmera e Mundo (Zoom responsivo para mobile e desktop)
+    this.physics.world.setBounds(0, 0, 2048, 1600);
+    this.cameras.main.setBounds(0, 0, 2048, 1600);
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+    // No celular, zoom equilibrado entre 1.0 e 1.35; no desktop 1.4 para nitidez e imersão
+    const initialZoom = isMobile ? 1.25 : 1.4;
+    this.cameras.main.setZoom(initialZoom);
+    this.currentZoom = initialZoom;
+    this.cameras.main.roundPixels = true;
+    this.cameras.main.setRoundPixels(true);
+
+    // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX)
+    this.vfx = new VFXManager(this);
+
+    // 2. Anel de Seleção de Alvo (Dourado/Vermelho sob os pés)
+    this.targetSelectionSprite = this.add.graphics().setDepth(5).setVisible(false);
+
+    // 3. Teclado (WASD + Setas + Atalhos Numéricos 1 a 10)
+    // Desativa captura e preventDefault global do Phaser para não bloquear digitação em inputs HTML
+    if (this.input.keyboard) {
+      this.input.keyboard.preventDefault = false;
+      this.input.keyboard.clearCaptures();
+    }
+
+    this.cursors = this.input.keyboard.createCursorKeys();
+    // Garante que setas, espaço e shift não tenham captura preventDefault
+    if (this.input.keyboard) {
+      this.input.keyboard.removeCapture([
+        Phaser.Input.Keyboard.KeyCodes.UP,
+        Phaser.Input.Keyboard.KeyCodes.DOWN,
+        Phaser.Input.Keyboard.KeyCodes.LEFT,
+        Phaser.Input.Keyboard.KeyCodes.RIGHT,
+        Phaser.Input.Keyboard.KeyCodes.SPACE,
+        Phaser.Input.Keyboard.KeyCodes.SHIFT
+      ]);
+    }
+
+    this.wasd = {
+      W: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W, false),
+      A: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A, false),
+      S: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S, false),
+      D: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D, false)
+    };
+
+    // Atalhos 1 a 6 (Sinais/Habilidades), R, F, T (Consumíveis), 0 (Mochila)
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (e.repeat) return;
+      const npcDialog = document.getElementById("modal-npc-dialog");
+      if (npcDialog && !npcDialog.classList.contains("hidden")) return;
+      if (e.key >= "1" && e.key <= "6") {
+        const slot = parseInt(e.key, 10);
+        this.castSkill(slot);
+      } else if (e.key === "7" || e.key.toLowerCase() === "r") {
+        this.castSkill(7);
+      } else if (e.key === "8" || e.key.toLowerCase() === "f") {
+        this.castSkill(8);
+      } else if (e.key === "9" || e.key.toLowerCase() === "t") {
+        this.castSkill(9);
+      } else if (e.key === "0") {
+        this.castSkill(10);
+      }
+    });
+
+    // 4. Listeners Globais da UI
+    window.addEventListener("mobile_joystick_move", (e) => {
+      this.mobileMove = e.detail;
+    });
+
+    window.addEventListener("cast_skill_intent", (e) => {
+      this.castSkill(e.detail.slot || e.detail.keySlot || 1, e.detail.targetSlot);
+    });
+
+    window.addEventListener("space_action_intent", () => {
+      this.handleInteractIntent();
+    });
+
+    window.addEventListener("player_level_up", (e) => {
+      this.showLevelUpAnimation(e.detail.level);
+    });
+
+    window.addEventListener("camera_zoom_changed", (e) => {
+      if (e.detail?.zoom) {
+        this.cameras.main.setZoom(e.detail.zoom);
+      }
+    });
+
+    this.followTargetId = null;
+    this.followTargetName = null;
+    window.addEventListener("start_party_follow", (e) => {
+      this.followTargetId = e.detail?.targetId;
+      this.followTargetName = e.detail?.targetName;
+    });
+    window.addEventListener("cancel_party_follow", () => {
+      this.followTargetId = null;
+      this.followTargetName = null;
+    });
+
+    // 5. Clique no Mundo (Seleção de Alvo, Interação com Jogadores e Tiles)
+    this.input.on("pointerdown", (pointer) => {
+      // Proteção mobile: se o toque ocorreu na área do joystick virtual (canto inferior esquerdo), ignora
+      const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+      const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+      const cvsH = this.scale.height || window.innerHeight;
+      if (isMobile && pointer.x < 180 && pointer.y > cvsH - 180) {
+        return;
+      }
+      const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      this.handleWorldClick(worldPoint.x, worldPoint.y, pointer.x, pointer.y);
+    });
+
+    // 6. Prompt 2: Sistema Leve de Partículas Ambientais (Poeira e Folhas Secas com Vento)
+    this.setupAmbientAtmosphere();
+  }
+
+  setSocket(socket, localPlayerData, mapData = null) {
+    this.socket = socket;
+    this.localPlayer = localPlayerData;
+
+    // 1. Constrói o Mapa a partir do JSON da base de dados
+    if (mapData) {
+      this.buildMapFromData(mapData);
+    } else {
+      this.buildFallbackMap();
+    }
+
+    // 2. Limpa sprite anterior se estiver trocando de herói
+    if (this.localPlayerSprite) {
+      this.localPlayerSprite.destroy();
+      this.localPlayerSprite = null;
+    }
+    if (this.localPlayerNameText) {
+      this.localPlayerNameText.destroy();
+      this.localPlayerNameText = null;
+    }
+    if (this.localPlayerShadow) {
+      this.localPlayerShadow.destroy();
+      this.localPlayerShadow = null;
+    }
+
+    // Sprite do Jogador Local (Autêntico Witcher HD com sombra e profundidade dinâmicas)
+    const initialSprite = localPlayerData.sprite || "geralt";
+    const initLocalDepth = 100 + Math.floor(localPlayerData.y);
+
+    // Garante filtro com mipmap para texturas em alta definição (ex.: Geralt 256x256)
+    if (this.textures.exists(initialSprite)) {
+      if (window.enableHeroMipmap) {
+        window.enableHeroMipmap(initialSprite);
+      } else {
+        this.textures.get(initialSprite)?.setFilter(Phaser.Textures.FilterMode.LINEAR);
+      }
+    }
+
+    // Sombra oval escura semitransparente (alpha 0.35) exatamente nos pés do personagem
+    this.localPlayerShadow = this.add.ellipse(localPlayerData.x, localPlayerData.y, 28, 10, 0x000000, 0.35);
+    this.localPlayerShadow.setDepth(initLocalDepth - 1);
+
+    this.localPlayerSprite = this.add.sprite(localPlayerData.x, localPlayerData.y, initialSprite, 0);
+    this.applyHeroAppearance(this.localPlayerSprite, initialSprite, localPlayerData.facing || "down");
+    this.localPlayerSprite.setDepth(initLocalDepth);
+
+    this.localPlayerNameText = this.add.text(localPlayerData.x, localPlayerData.y - this.localPlayerSprite.displayHeight - 6, localPlayerData.name, {
+      fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+      fontSize: "11px",
+      fontStyle: "bold",
+      color: "#f6e05e",
+      stroke: "#000000",
+      strokeThickness: 3,
+      resolution: 3
+    }).setOrigin(0.5).setDepth(initLocalDepth + 1);
+
+    // 2.1 Câmera Dinâmica Cinematográfica com Interpolação Suave
+    this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+    this.cameras.main.setFollowOffset(0, -35);
+    this.cameras.main.setDeadzone(30, 24);
+    this.camLookAhead = { x: 0, y: 0 };
+
+    // 2.2 Sistema de Zoom Dinâmico com Controle por Botão, Roda do Mouse e Pinch Touch
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+    const defaultInitialZoom = isMobile ? 1.25 : 1.35;
+    this.currentZoom = defaultInitialZoom;
+    this.cameras.main.setZoom(defaultInitialZoom);
+    this.setGameZoom = (targetZoom, animate = true) => {
+      const minZ = this.calculateMinZoom();
+      const maxZ = 2.5;
+      this.currentZoom = Phaser.Math.Clamp(Math.round(targetZoom * 100) / 100, minZ, maxZ);
+      if (animate) {
+        this.cameras.main.zoomTo(this.currentZoom, 280, 'Cubic.easeOut');
+      } else {
+        this.cameras.main.setZoom(this.currentZoom);
+      }
+      window.dispatchEvent(new CustomEvent("game_zoom_updated", { detail: { zoom: this.currentZoom, minZoom: minZ, maxZoom: maxZ } }));
+    };
+    this.setGameZoom(defaultInitialZoom, false);
+
+    // Redimensionamento de tela (resize) recalcula limites da câmera e minZoom dinamicamente
+    this.scale.on("resize", (gameSize) => {
+      this.handleResize(gameSize);
+    });
+    window.addEventListener("resize", () => {
+      this.handleResize();
+    });
+
+    window.addEventListener("set_game_zoom", (e) => {
+      if (e.detail?.zoom !== undefined) {
+        this.setGameZoom(e.detail.zoom, true);
+      } else if (e.detail?.delta !== undefined) {
+        this.setGameZoom(this.currentZoom + e.detail.delta, true);
+      }
+    });
+
+    // Zoom via roda do mouse (desktop)
+    this.input.on("wheel", (pointer, gameObjects, deltaX, deltaY, deltaZ) => {
+      const delta = deltaY < 0 ? 0.15 : -0.15;
+      this.setGameZoom(this.currentZoom + delta, true);
+    });
+
+    // Suporte a Pinch-to-Zoom em telas touch (mobile)
+    this.input.addPointer(1);
+    this.input.on("pointermove", (pointer) => {
+      if (this.input.pointer1 && this.input.pointer2 && this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        const dist = Phaser.Math.Distance.Between(
+          this.input.pointer1.x, this.input.pointer1.y,
+          this.input.pointer2.x, this.input.pointer2.y
+        );
+        if (this.lastPinchDist) {
+          const pinchDelta = (dist - this.lastPinchDist) * 0.005;
+          if (Math.abs(pinchDelta) > 0.01) {
+            this.setGameZoom(this.currentZoom + pinchDelta, false);
+          }
+        }
+        this.lastPinchDist = dist;
+      } else {
+        this.lastPinchDist = null;
+      }
+    });
+
+    // 3. Remove ouvintes anteriores para evitar duplicação e registra os novos
+    this.socket.off("world_update");
+    this.socket.off("skill_executed");
+    this.socket.off("combat_event");
+    this.socket.off("event_actions");
+    this.socket.off("correct_position");
+
+    this.socket.on("world_update", (data) => this.handleWorldUpdate(data));
+    this.socket.on("skill_executed", (data) => this.handleSkillExecuted(data));
+    this.socket.on("combat_event", (evt) => this.handleCombatEvent(evt));
+    this.socket.on("event_actions", (data) => this.handleEventActions(data));
+    this.socket.on("correct_position", (pos) => {
+      if (this.localPlayerSprite) {
+        this.localPlayerSprite.x = pos.x;
+        this.localPlayerSprite.y = pos.y;
+        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(pos.x, pos.y);
+      }
+    });
+    this.socket.on("player_died", (data) => {
+      this.isDead = true;
+      if (this.localPlayerSprite) {
+        this.localPlayerSprite.anims.stop();
+        this.localPlayerSprite.setTint(0x718096);
+      }
+      window.dispatchEvent(new CustomEvent("local_player_died", { detail: data }));
+    });
+    this.socket.on("player_respawned", (data) => {
+      this.isDead = false;
+      if (this.localPlayerSprite) {
+        this.localPlayerSprite.clearTint();
+        this.localPlayerSprite.x = data.x;
+        this.localPlayerSprite.y = data.y;
+        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(data.x, data.y);
+        this.showRespawnProtectionEffect(this.localPlayerSprite, data.protectionSeconds || 2);
+      }
+      window.dispatchEvent(new CustomEvent("local_player_respawned", { detail: data }));
+    });
+    this.socket.on("player_respawned_world", (data) => {
+      const other = this.otherPlayers.get(data.playerId);
+      if (other && other.sprite) {
+        other.sprite.x = data.x;
+        other.sprite.y = data.y;
+        this.showRespawnProtectionEffect(other.sprite, 5);
+      }
+    });
+    this.socket.on("player_protection_ended", (data) => {
+      if (this.localPlayerSprite && data.playerId === this.localPlayerId) {
+        this.removeRespawnProtectionEffect(this.localPlayerSprite);
+      }
+    });
+
+    this.socket.on("monster_scale_updated", (data) => {
+      console.log(`[MMO] Escala do monstro '${data.code || data.sprite}' atualizada em tempo real para ${data.scale}x.`);
+      for (const [instId, mSprite] of this.monsters.entries()) {
+        const sprKey = mSprite.texture?.key;
+        if (sprKey === data.sprite || sprKey === data.code || mSprite.monsterCode === data.code || mSprite.monsterCode === data.monsterId) {
+          mSprite.setScale(data.scale);
+          const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.45));
+          const shadowH = Math.round(Math.max(10, shadowW * 0.32));
+          if (mSprite.shadow) mSprite.shadow.setSize(shadowW, shadowH);
+          if (mSprite.nameTag) mSprite.nameTag.setY(mSprite.y - mSprite.displayHeight - 14);
+        }
+      }
+    });
+
+    this.socket.on("npc_scale_updated", (data) => {
+      console.log(`[MMO] Escala do NPC '${data.name || data.sprite}' atualizada em tempo real para ${data.scale}x.`);
+      if (this.npcSprites) {
+        for (const [id, npc] of this.npcSprites.entries()) {
+          if (id === data.npcId || npc.data?.id === data.npcId || npc.sprite?.texture?.key === data.sprite) {
+            if (npc.sprite) {
+              npc.sprite.setScale(data.scale);
+              const shadowW = Math.round(Math.max(18, npc.sprite.displayWidth * 0.45));
+              const shadowH = Math.round(Math.max(6, shadowW * 0.32));
+              if (npc.shadow) npc.shadow.setSize(shadowW, shadowH);
+              if (npc.nameTag) npc.nameTag.setY(npc.sprite.y - npc.sprite.displayHeight - 16);
+              if (npc.titleTag) npc.titleTag.setY(npc.sprite.y - npc.sprite.displayHeight - 4);
+              if (npc.icon) npc.icon.setY(npc.sprite.y - npc.sprite.displayHeight - 26);
+            }
+          }
+        }
+      }
+    });
+
+    // Sincronização de Movimento de NPCs no Servidor (wander, patrol, look_at_player)
+    this.socket.on("npc_moved", (data) => {
+      if (!this.npcSprites) return;
+      const npc = this.npcSprites.get(data.npcId);
+      if (!npc || !npc.sprite) return;
+
+      const spr = npc.sprite;
+      const targetX = data.x;
+      const targetY = data.y;
+
+      if (data.isMoving) {
+        this.tweens.add({
+          targets: [spr],
+          x: targetX,
+          y: targetY,
+          duration: 120,
+          ease: "Linear",
+          onUpdate: () => {
+            const d = 100 + Math.floor(spr.y);
+            spr.setDepth(d);
+            if (npc.shadow) { npc.shadow.setPosition(spr.x, spr.y); npc.shadow.setDepth(d - 1); }
+            if (npc.nameTag) { npc.nameTag.setPosition(spr.x, spr.y - spr.displayHeight - 16); npc.nameTag.setDepth(d + 1); }
+            if (npc.titleTag) { npc.titleTag.setPosition(spr.x, spr.y - spr.displayHeight - 4); npc.titleTag.setDepth(d + 1); }
+            if (npc.icon) { npc.icon.setPosition(spr.x, spr.y - spr.displayHeight - 26); npc.icon.setDepth(d + 2); }
+          }
+        });
+
+        const sprKey = spr.texture?.key;
+        const walkKey = `${sprKey}_walk_${data.facing || "down"}`;
+        if (this.anims.exists(walkKey)) {
+          spr.play(walkKey, true);
+        }
+      } else {
+        const d = 100 + Math.floor(targetY);
+        spr.setPosition(targetX, targetY).setDepth(d);
+        if (npc.shadow) npc.shadow.setPosition(targetX, targetY).setDepth(d - 1);
+        if (npc.nameTag) npc.nameTag.setPosition(targetX, targetY - spr.displayHeight - 16).setDepth(d + 1);
+        if (npc.titleTag) npc.titleTag.setPosition(targetX, targetY - spr.displayHeight - 4).setDepth(d + 1);
+        if (npc.icon) npc.icon.setPosition(targetX, targetY - spr.displayHeight - 26).setDepth(d + 2);
+
+        const sprKey = spr.texture?.key;
+        const idleKey = `${sprKey}_idle_${data.facing || "down"}`;
+        if (this.anims.exists(idleKey)) {
+          spr.play(idleKey, true);
+        }
+      }
+    });
+
+    // Sincronização Hot-Reload do Mundo (Sem Refresh / F5)
+    this.socket.on("world_data_updated", async (data) => {
+      console.log(`[MMO] Sincronização Hot-Reload recebida: type=${data.type}, mapId=${data.mapId}`);
+      if (!data.mapId || data.mapId === this.currentMapId || (this.currentMapId && this.currentMapId.includes(data.mapId))) {
+        try {
+          const res = await fetch(`/api/maps/${this.currentMapId}`);
+          const json = await res.json();
+          if (json.ok && json.data) {
+            const mapObj = json.data.published_data ? JSON.parse(json.data.published_data) : (json.data.draft_data ? JSON.parse(json.data.draft_data) : null);
+            if (mapObj) {
+              mapObj.id = json.data.id;
+              mapObj.mapScale = json.data.map_scale || 1.0;
+              this.setupNpcs(mapObj);
+              if (typeof this.renderMapEvents === "function") {
+                this.renderMapEvents(mapObj);
+              }
+            }
+          }
+        } catch (e) {
+          console.warn("[MMO] Falha ao atualizar dados visuais do mapa:", e.message);
+        }
+      }
+    });
+
+    this.socket.on("map_collision_updated", (data) => {
+      if (data && (data.mapId === this.currentMapId || !this.currentMapId) && data.map) {
+        console.log(`[MMO] Sincronização de colisão do mapa '${data.mapId}' recebida do servidor.`);
+        this.buildMapCollisionGrid(data.map, data.mapScale || this.currentMapScale || 1.0);
+      }
+    });
+
+    // 0. Troca Rápida de Herói In-Game (Local e Remoto)
+    this.socket.on("player_hero_switched", (data) => {
+      const isLocal = this.localPlayer && (
+        data.id === this.localPlayer.id ||
+        (data.oldId && data.oldId === this.localPlayer.id) ||
+        data.socketId === this.socket?.id ||
+        (data.userId && data.userId === this.localPlayer.userId)
+      );
+
+      if (isLocal) {
+        // Limpa qualquer duplicata que tenha sido inserida em otherPlayers
+        if (data.oldId && this.otherPlayers.has(data.oldId)) {
+          const oldSp = this.otherPlayers.get(data.oldId);
+          if (oldSp.nameTag) oldSp.nameTag.destroy();
+          oldSp.destroy();
+          this.otherPlayers.delete(data.oldId);
+        }
+        if (this.otherPlayers.has(data.id)) {
+          const oldSp = this.otherPlayers.get(data.id);
+          if (oldSp.nameTag) oldSp.nameTag.destroy();
+          oldSp.destroy();
+          this.otherPlayers.delete(data.id);
+        }
+
+        this.localPlayer.id = data.id;
+        this.localPlayer.heroId = data.heroId;
+        this.localPlayer.sprite = data.spriteKey;
+        this.localPlayer.name = data.name;
+        this.localPlayer.level = data.level;
+
+        if (this.localPlayerSprite) {
+          this.applyHeroAppearance(this.localPlayerSprite, data.spriteKey, this.localPlayer.facing || data.facing || "down");
+          if (this.localPlayerNameText) {
+            this.localPlayerNameText.setText(`${data.name} [Nv.${data.level}]`);
+            this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
+          }
+        }
+      } else {
+        if (data.oldId && this.otherPlayers.has(data.oldId)) {
+          const oldSp = this.otherPlayers.get(data.oldId);
+          this.otherPlayers.delete(data.oldId);
+          this.otherPlayers.set(data.id, oldSp);
+        }
+        const otherSprite = this.otherPlayers.get(data.id);
+        if (otherSprite) {
+          otherSprite.heroKey = data.spriteKey;
+          this.applyHeroAppearance(otherSprite, data.spriteKey, data.facing || "down");
+          if (otherSprite.nameTag) {
+            otherSprite.nameTag.setText(`${data.name} [Nv.${data.level}]`);
+            otherSprite.nameTag.y = otherSprite.y - otherSprite.displayHeight - 6;
+          }
+        }
+      }
+    });
+
+    window.addEventListener("local_player_hero_switched", (e) => {
+      const p = e.detail?.player;
+      if (p && this.localPlayer) {
+        this.localPlayer.heroId = p.heroId;
+        this.localPlayer.sprite = p.sprite;
+        this.localPlayer.name = p.name;
+        this.localPlayer.level = p.level;
+
+        if (this.localPlayerSprite) {
+          this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
+          if (this.localPlayerNameText) {
+            this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
+            this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
+          }
+        }
+      }
+    });
+
+    this.socket.on("fast_travel_success", async (data) => {
+      // 1. Ativa a tela de carregamento profissional Witcher
+      if (window.WitcherLoading) {
+        window.WitcherLoading.show({
+          title: `Viagem Rápida: ${data.map.name}`,
+          subtitle: "Carregando o novo mapa e sincronizando entidades..."
+        });
+        window.WitcherLoading.progress(40);
+      }
+
+      // 2. Limpa monstros e outros jogadores da sala anterior
+      this.clearOtherEntities();
+
+      // 3. Reconstrói o mapa com Parallax ou Tilesets
+      await this.buildMapFromData(data.map);
+
+      // 4. Posiciona o jogador local no novo mapa
+      if (this.localPlayerSprite) {
+        this.localPlayerSprite.x = data.player.x;
+        this.localPlayerSprite.y = data.player.y;
+        const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
+        const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
+        this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
+        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+        this.cameras.main.setFollowOffset(0, -35);
+        this.cameras.main.setDeadzone(30, 24);
+        this.showRespawnProtectionEffect(this.localPlayerSprite, 5);
+      }
+
+      // 5. Atualiza o radar do mini-mapa
+      const regionEl = document.getElementById("minimap-region");
+      if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
+
+      // 6. Transição suave de saída da tela de carregamento após tudo renderizado
+      if (window.WitcherLoading) {
+        window.WitcherLoading.progress(100);
+        setTimeout(() => {
+          window.WitcherLoading.hide();
+        }, 500);
+      }
+    });
+  }
+
+  showRespawnProtectionEffect(sprite, durationSec = 5) {
+    if (!sprite) return;
+    this.removeRespawnProtectionEffect(sprite);
+
+    const txt = this.add.text(sprite.x, sprite.y - 55, "🛡️ Protegido (5s)", {
+      fontFamily: "Inter, sans-serif",
+      fontSize: "12px",
+      fontStyle: "bold",
+      fill: "#f6e05e",
+      stroke: "#000000",
+      strokeThickness: 3
+    }).setOrigin(0.5).setDepth(200);
+
+    const aura = this.add.circle(sprite.x, sprite.y - 16, 24, 0xffd700, 0.25).setDepth(sprite.depth - 1);
+    this.tweens.add({
+      targets: aura,
+      scaleX: 1.3,
+      scaleY: 1.3,
+      alpha: 0.1,
+      duration: 600,
+      yoyo: true,
+      repeat: Math.floor((durationSec * 1000) / 1200)
+    });
+
+    sprite._protectionFx = { txt, aura };
+    this.time.delayedCall(durationSec * 1000, () => {
+      this.removeRespawnProtectionEffect(sprite);
+    });
+  }
+
+  removeRespawnProtectionEffect(sprite) {
+    if (sprite && sprite._protectionFx) {
+      if (sprite._protectionFx.txt) sprite._protectionFx.txt.destroy();
+      if (sprite._protectionFx.aura) sprite._protectionFx.aura.destroy();
+      sprite._protectionFx = null;
+    }
+  }
+
+  clearOtherEntities() {
+    this.selectedTargetId = null;
+    this.autoAttackTargetId = null;
+    this.combatTargetId = null;
+    if (this.targetSelectionSprite) {
+      this.targetSelectionSprite.setVisible(false);
+    }
+
+    this.otherPlayers.forEach((p) => {
+      if (p.shadow) p.shadow.destroy();
+      if (p.nameTag) p.nameTag.destroy();
+      if (p.sprite) p.sprite.destroy();
+      if (p.nameText) p.nameText.destroy();
+      if (p.hpBarBg) p.hpBarBg.destroy();
+      if (p.hpBarFill) p.hpBarFill.destroy();
+      if (typeof p.destroy === "function") p.destroy();
+    });
+    this.otherPlayers.clear();
+
+    this.monsters.forEach((m) => {
+      if (m.shadow) m.shadow.destroy();
+      if (m.nameTag) m.nameTag.destroy();
+      if (m.hpBar) m.hpBar.destroy();
+      if (m.sprite) m.sprite.destroy();
+      if (m.nameText) m.nameText.destroy();
+      if (m.hpBarBg) m.hpBarBg.destroy();
+      if (m.hpBarFill) m.hpBarFill.destroy();
+      if (typeof m.destroy === "function") m.destroy();
+    });
+    this.monsters.clear();
+  }
+
+  getHeroScale(spriteKey) {
+    if (!spriteKey) return 0.28;
+    const cleanKey = spriteKey.replace(/^hero_/, "");
+    const meta = window.SPRITES_MANIFEST?.[spriteKey] || window.SPRITES_MANIFEST?.[`hero_${cleanKey}`] || window.SPRITES_MANIFEST?.[cleanKey];
+    if (meta && meta.scale) return meta.scale;
+    if (meta && meta.frameWidth && meta.frameWidth >= 128) return 0.28;
+    if (["zoltan", "canoleta", "endriuga"].includes(cleanKey)) return 1.0;
+    return 0.28;
+  }
+
+  getNeutralFrame(spriteKey, facing = "down") {
+    const cleanKey = (spriteKey || "geralt").replace(/^hero_/, "");
+    const meta = window.SPRITES_MANIFEST?.[spriteKey] || window.SPRITES_MANIFEST?.[`hero_${cleanKey}`] || window.SPRITES_MANIFEST?.[cleanKey];
+    const is1x1 = (meta && meta.pattern === "1x1") || (meta && meta.cols === 1 && meta.rows === 1);
+    if (is1x1) return 0;
+
+    const rowMap = { down: 0, left: 1, right: 2, up: 3 };
+    const row = rowMap[facing] !== undefined ? rowMap[facing] : 0;
+
+    const is3x4 = meta && (meta.pattern === "3x4" || meta.cols === 3);
+    if (is3x4) {
+      return row * 3 + 1; // Padrão RPG Maker 3x4: coluna 1 é a neutra
+    }
+
+    // Padrão 4x4:
+    // Na folha 4x4 do jogo, a postura com os dois pés apoiados no chão é a Coluna 1
+    const neutralCol = 1;
+    return row * 4 + neutralCol;
+  }
+
+  ensureHeroAnimations(key) {
+    if (!key) return;
+    const cleanKey = key.replace(/^hero_/, "");
+    let validTex = null;
+    if (this.textures.exists(key)) validTex = key;
+    else if (this.textures.exists(`hero_${cleanKey}`)) validTex = `hero_${cleanKey}`;
+    else if (this.textures.exists(cleanKey)) validTex = cleanKey;
+    if (!validTex) return;
+
+    const manifest = window.SPRITES_MANIFEST || {};
+    const meta = manifest[key] || manifest[`hero_${cleanKey}`] || manifest[cleanKey] || {};
+    const pattern = meta.pattern || (meta.cols === 3 ? "3x4" : (meta.cols === 1 ? "1x1" : "4x4"));
+
+    const animPrefixes = [key];
+    if (cleanKey !== key) animPrefixes.push(cleanKey);
+    else animPrefixes.push(`hero_${cleanKey}`);
+
+    if (pattern === "1x1") {
+      const dirs = ["down", "left", "right", "up"];
+      for (const pfx of animPrefixes) {
+        for (const d of dirs) {
+          if (!this.anims.exists(`${pfx}_walk_${d}`)) {
+            this.anims.create({
+              key: `${pfx}_walk_${d}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: [0] }),
+              frameRate: 1,
+              repeat: -1
+            });
+          }
+          if (!this.anims.exists(`${pfx}_idle_${d}`)) {
+            this.anims.create({
+              key: `${pfx}_idle_${d}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: [0] }),
+              frameRate: 1,
+              repeat: -1
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    if (pattern === "3x4") {
+      const dirs = [
+        { name: "down", frames: [0, 1, 2, 1], idle: 1, atk: [0, 2, 1] },
+        { name: "left", frames: [3, 4, 5, 4], idle: 4, atk: [3, 5, 4] },
+        { name: "right", frames: [6, 7, 8, 7], idle: 7, atk: [6, 8, 7] },
+        { name: "up", frames: [9, 10, 11, 10], idle: 10, atk: [9, 11, 10] }
+      ];
+      for (const pfx of animPrefixes) {
+        for (const d of dirs) {
+          if (!this.anims.exists(`${pfx}_walk_${d.name}`)) {
+            this.anims.create({
+              key: `${pfx}_walk_${d.name}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: d.frames }),
+              frameRate: 10,
+              repeat: -1
+            });
+          }
+          if (!this.anims.exists(`${pfx}_idle_${d.name}`)) {
+            this.anims.create({
+              key: `${pfx}_idle_${d.name}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: [d.idle] }),
+              frameRate: 1,
+              repeat: -1
+            });
+          }
+        }
+      }
+    } else {
+      // 4x4
+      const idleCol = 1;
+      const dirs = [
+        { name: "down", frames: [0, 1, 2, 3], idle: 0 * 4 + idleCol, atk: [0, 1, 2, 0] },
+        { name: "left", frames: [4, 5, 6, 7], idle: 1 * 4 + idleCol, atk: [4, 5, 6, 4] },
+        { name: "right", frames: [8, 9, 10, 11], idle: 2 * 4 + idleCol, atk: [8, 9, 10, 8] },
+        { name: "up", frames: [12, 13, 14, 15], idle: 3 * 4 + idleCol, atk: [12, 13, 14, 12] }
+      ];
+      for (const pfx of animPrefixes) {
+        for (const d of dirs) {
+          if (!this.anims.exists(`${pfx}_walk_${d.name}`)) {
+            this.anims.create({
+              key: `${pfx}_walk_${d.name}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: d.frames }),
+              frameRate: 10,
+              repeat: -1
+            });
+          }
+          if (!this.anims.exists(`${pfx}_idle_${d.name}`)) {
+            this.anims.create({
+              key: `${pfx}_idle_${d.name}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: [d.idle] }),
+              frameRate: 1,
+              repeat: -1
+            });
+          }
+          if (!this.anims.exists(`${pfx}_atk_${d.name}`)) {
+            this.anims.create({
+              key: `${pfx}_atk_${d.name}`,
+              frames: this.anims.generateFrameNumbers(validTex, { frames: d.atk }),
+              frameRate: 12,
+              repeat: 0
+            });
+          }
+        }
+      }
+    }
+  }
+
+  applyHeroAppearance(sprite, heroKey, facing = "down") {
+    if (!sprite || !heroKey) return;
+
+    // Resolve a chave correta da textura registrada no Phaser
+    let targetKey = heroKey;
+    if (!this.textures.exists(targetKey)) {
+      if (this.textures.exists(`hero_${targetKey}`)) targetKey = `hero_${targetKey}`;
+      else if (targetKey.startsWith("hero_") && this.textures.exists(targetKey.replace(/^hero_/, ""))) targetKey = targetKey.replace(/^hero_/, "");
+    }
+
+    // Registra chave aplicada no sprite para evitar re-execução desnecessária a cada tick
+    sprite._currentAppliedHeroKey = heroKey;
+    sprite._currentResolvedKey = targetKey;
+
+    // 1. Para animação ativa imediatamente para evitar frame conflitante
+    if (sprite.anims) {
+      sprite.anims.stop();
+    }
+
+    // 2. Garante que animações existam para o novo herói
+    this.ensureHeroAnimations(targetKey);
+
+    // 3. Obtém o frame neutro e aplica textura COM o frame especificado (evitando __BASE 1024x1024)
+    const neutralFrame = this.getNeutralFrame(targetKey, facing);
+    sprite.setTexture(targetKey, neutralFrame);
+
+    // 4. Mipmap linear suave e seguro (não quebra WebGL com texturas NPOT)
+    if (window.enableHeroMipmap) window.enableHeroMipmap(targetKey);
+    else this.textures.get(targetKey)?.setFilter(Phaser.Textures.FilterMode.LINEAR);
+
+    // 5. Aplica escala proporcional calibrada
+    const scale = this.getHeroScale(targetKey);
+    sprite.setScale(scale);
+
+    // 6. Redefine a ancoragem exata nos pés (0.5, 0.96) para nunca flutuar sobre a sombra
+    sprite.setOrigin(0.5, 0.96);
+
+    // 7. Garante o frame neutro selecionado
+    sprite.setFrame(neutralFrame);
+  }
+
+  calculateMinZoom() {
+    if (!this.mapWidthPx || !this.mapHeightPx || this.mapWidthPx <= 0 || this.mapHeightPx <= 0) {
+      return 0.6;
+    }
+    const cam = this.cameras.main;
+    const vpWidth = cam.width || this.scale.width || window.innerWidth;
+    const vpHeight = cam.height || this.scale.height || window.innerHeight;
+    const requiredZoomX = vpWidth / this.mapWidthPx;
+    const requiredZoomY = vpHeight / this.mapHeightPx;
+    // Zoom mínimo necessário para cobrir tanto largura quanto altura da viewport, bloqueando bordas pretas
+    const minFitZoom = Math.max(requiredZoomX, requiredZoomY);
+    return Math.max(0.6, Math.ceil(minFitZoom * 100) / 100);
+  }
+
+  handleResize(gameSize) {
+    if (this.mapWidthPx && this.mapHeightPx) {
+      this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
+      if (this.physics && this.physics.world) {
+        this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
+      }
+      const minZ = this.calculateMinZoom();
+      if (this.currentZoom < minZ) {
+        if (this.setGameZoom) this.setGameZoom(minZ, false);
+        else this.cameras.main.setZoom(minZ);
+      }
+    }
+    if (this.localPlayerSprite && this.cameras.main) {
+      this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
+    }
+  }
+
+  updateMapBounds(wPx, hPx) {
+    if (!wPx || !hPx) return;
+    this.mapWidthPx = wPx;
+    this.mapHeightPx = hPx;
+
+    this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
+    if (this.physics && this.physics.world) {
+      this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
+    }
+
+    const minZ = this.calculateMinZoom();
+    if (this.currentZoom < minZ) {
+      if (this.setGameZoom) this.setGameZoom(minZ, false);
+      else this.cameras.main.setZoom(minZ);
+    }
+  }
+
+  _isPermanentTexture(key) {
+    if (!key) return true;
+    const perm = [
+      "vizima_full_map", "bq_tiles", "vizima_base_img", "witcher_base_img",
+      "system_weapons1", "default_tiles", "skeleton", "goblin", "ogre", "deathknight"
+    ];
+    if (perm.includes(key)) return true;
+    if (key.startsWith("anim_") || key.startsWith("hero_") || key.startsWith("weapon_")) return true;
+    if (window.SPRITES_MANIFEST && window.SPRITES_MANIFEST[key]) return true;
+    return false;
+  }
+
+  _cleanupOldMapTextures(newMapId) {
+    if (!this._loadedMapTextureKeys) this._loadedMapTextureKeys = new Set();
+    const toRemove = [];
+    for (const key of this._loadedMapTextureKeys) {
+      if (!this._isPermanentTexture(key)) {
+        if (!newMapId || !key.includes(newMapId)) {
+          toRemove.push(key);
+        }
+      }
+    }
+    for (const key of toRemove) {
+      try {
+        if (this.textures.exists(key)) {
+          this.textures.remove(key);
+        }
+        this._loadedMapTextureKeys.delete(key);
+      } catch (err) {
+        console.warn(`[AntiLeak] Erro ao descarregar textura ${key}:`, err);
+      }
+    }
+  }
+
+  _renderParallaxLayer(texKey, imgUrl, depth = 0, scale = 1.0) {
+    return new Promise((resolve) => {
+      const currentBuildingId = this.currentMapId;
+      const doRender = () => {
+        if (this.currentMapId !== currentBuildingId) {
+          resolve(null);
+          return;
+        }
+        if (!this.textures.exists(texKey)) {
+          resolve(null);
+          return;
+        }
+
+        const isPixelArtMap = texKey === "vizima_full_map";
+        const filterMode = isPixelArtMap ? Phaser.Textures.FilterMode.NEAREST : Phaser.Textures.FilterMode.LINEAR;
+
+        const tex = this.textures.get(texKey);
+        if (tex) {
+          tex.setFilter(filterMode);
+          if (!isPixelArtMap && window.enableHeroMipmap) {
+            window.enableHeroMipmap(texKey);
+          }
+        }
+        const srcImg = tex?.getSourceImage();
+        const realW = srcImg?.width || tex?.source?.[0]?.width || 0;
+        const realH = srcImg?.height || tex?.source?.[0]?.height || 0;
+
+        if (realW <= 0 || realH <= 0) {
+          resolve(null);
+          return;
+        }
+
+        // WebGL Mobile Crash Protection:
+        // Texturas maiores que 2048x2048 podem travar GPUs mobile com MAX_TEXTURE_SIZE=2048
+        const gl = this.renderer.gl;
+        const maxTexSize = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 4096;
+        const safeLimit = Math.min(maxTexSize || 2048, 2048);
+
+        if ((realW > safeLimit || realH > safeLimit) && srcImg) {
+          console.log(`[Safe Parallax Chunking] Mapa '${texKey}' (${realW}x${realH}px) excede ${safeLimit}px. Renderizando em blocos de 1024x1024...`);
+          const chunkSize = 1024;
+          const cols = Math.ceil(realW / chunkSize);
+          const rows = Math.ceil(realH / chunkSize);
+
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const sx = c * chunkSize;
+              const sy = r * chunkSize;
+              const sw = Math.min(chunkSize, realW - sx);
+              const sh = Math.min(chunkSize, realH - sy);
+
+              const chunkKey = `${texKey}_chk_${c}_${r}`;
+              if (!this.textures.exists(chunkKey)) {
+                const canvas = document.createElement("canvas");
+                canvas.width = sw;
+                canvas.height = sh;
+                const ctx = canvas.getContext("2d");
+                ctx.drawImage(srcImg, sx, sy, sw, sh, 0, 0, sw, sh);
+                this.textures.addCanvas(chunkKey, canvas);
+                this._loadedMapTextureKeys.add(chunkKey);
+              }
+              const chunkTex = this.textures.get(chunkKey);
+              if (chunkTex) {
+                chunkTex.setFilter(filterMode);
+                if (!isPixelArtMap && window.enableHeroMipmap) {
+                  window.enableHeroMipmap(chunkKey);
+                }
+              }
+
+              const chunkImg = this.add.image(sx * scale, sy * scale, chunkKey).setOrigin(0).setScale(scale).setDepth(depth);
+              this.mapTileLayers.push(chunkImg);
+            }
+          }
+        } else {
+          if (tex) {
+            tex.setFilter(filterMode);
+          }
+          const fullImg = this.add.image(0, 0, texKey).setOrigin(0).setScale(scale).setDepth(depth);
+          this.mapTileLayers.push(fullImg);
+          this._loadedMapTextureKeys.add(texKey);
+        }
+
+        resolve({ width: Math.round(realW * scale), height: Math.round(realH * scale) });
+      };
+
+      if (this.textures.exists(texKey)) {
+        doRender();
+      } else {
+        let loadUrl = imgUrl;
+        if (typeof loadUrl === "string" && !loadUrl.startsWith("/") && !loadUrl.startsWith("http") && !loadUrl.startsWith("data:")) {
+          loadUrl = "/assets/maps/" + loadUrl;
+        }
+
+        // Tenta WebP preferencialmente com fallback para PNG/JPEG
+        let primaryUrl = loadUrl;
+        let fallbackUrl = null;
+        if (loadUrl.endsWith(".png")) {
+          primaryUrl = loadUrl.replace(/\.png$/, ".webp");
+          fallbackUrl = loadUrl;
+        } else if (loadUrl.endsWith(".jpeg") || loadUrl.endsWith(".jpg")) {
+          primaryUrl = loadUrl.replace(/\.jpe?g$/, ".webp");
+          fallbackUrl = loadUrl;
+        }
+
+        this.load.image(texKey, primaryUrl);
+        this.load.once(`filecomplete-image-${texKey}`, () => doRender());
+        this.load.once("loaderror", (fileObj) => {
+          if (fileObj.key === texKey && fallbackUrl && fallbackUrl !== primaryUrl) {
+            console.log(`[Parallax Fallback] ${primaryUrl} indisponível, usando fallback: ${fallbackUrl}`);
+            this.load.image(texKey, fallbackUrl);
+            this.load.once(`filecomplete-image-${texKey}`, () => doRender());
+            this.load.start();
+          } else {
+            resolve(null);
+          }
+        });
+        this.load.start();
+      }
+    });
+  }
+
+  buildMapCollisionGrid(map, mapScale = 1.0) {
+    if (!map) return;
+    const isVizima = map.id === "vizima";
+    let baseW = (map.width && map.width > 200) ? map.width : (map.width || 43) * 32;
+    let baseH = (map.height && map.height > 200) ? map.height : (map.height || 24) * 32;
+    let initWPx = Math.round(baseW * mapScale);
+    let initHPx = Math.round(baseH * mapScale);
+    let tileW = Math.ceil(initWPx / 32);
+    let tileH = Math.ceil(initHPx / 32);
+
+    this.collisionGridWidth = tileW;
+    this.collisionGridHeight = tileH;
+
+    if (isVizima) {
+      const collData = this.cache?.json?.get("vizima_collision");
+      this.collisionGrid = collData?.collisions || null;
+      return;
+    }
+
+    const grid = new Array(tileW * tileH).fill(0);
+    const mapBoxes = map.collisions || map.data?.collisions || [];
+    const layerColl = map.layers?.collision || map.data?.layers?.collision || map.data?.collision || [];
+
+    // 1. Camada de colisão pintada no editor de mapas
+    if (Array.isArray(layerColl) && layerColl.length > 0) {
+      const srcTileW = (map.data?.width && map.data.width < 200) ? map.data.width : ((map.width && map.width < 200) ? map.width : Math.round(baseW / 32));
+      const srcTileH = (map.data?.height && map.data.height < 200) ? map.data.height : ((map.height && map.height < 200) ? map.height : Math.round(baseH / 32));
+      for (let ty = 0; ty < tileH; ty++) {
+        for (let tx = 0; tx < tileW; tx++) {
+          const srcX = Math.min(srcTileW - 1, Math.floor(tx / mapScale));
+          const srcY = Math.min(srcTileH - 1, Math.floor(ty / mapScale));
+          if (layerColl[srcY * srcTileW + srcX] === 1) {
+            grid[ty * tileW + tx] = 1;
+          }
+        }
+      }
+    }
+
+    // 2. Caixas de colisão delineadas no mapa
+    if (Array.isArray(mapBoxes) && mapBoxes.length > 0) {
+      for (const box of mapBoxes) {
+        const bw = (box.w !== undefined ? box.w : (box.width !== undefined ? box.width : 32)) * mapScale;
+        const bh = (box.h !== undefined ? box.h : (box.height !== undefined ? box.height : 32)) * mapScale;
+        const bx = box.x * mapScale;
+        const by = box.y * mapScale;
+        const minTx = Math.max(0, Math.floor(bx / 32));
+        const maxTx = Math.min(tileW - 1, Math.floor((bx + bw) / 32));
+        const minTy = Math.max(0, Math.floor(by / 32));
+        const maxTy = Math.min(tileH - 1, Math.floor((by + bh) / 32));
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          for (let tx = minTx; tx <= maxTx; tx++) {
+            grid[ty * tileW + tx] = 1;
+          }
+        }
+      }
+    }
+
+    this.collisionGrid = grid;
+  }
+
+  buildMapFromData(map) {
+    // 0. Anti Memory Leak: Limpa texturas e camadas do mapa anterior
+    this._cleanupOldMapTextures(map.id);
+    this._buildingMapId = map.id;
+
+    if (this.mapTileLayers) {
+      for (const t of this.mapTileLayers) {
+        if (t && t.destroy) t.destroy();
+      }
+    }
+    this.mapTileLayers = [];
+
+    // Atualiza dinamicamente o título do minimapa de acordo com o mapa atual
+    const regionElem = document.getElementById("minimap-region");
+    if (regionElem && map && map.name) {
+      let displayName = map.name.trim().toUpperCase();
+      if (map.id === "vizima" && !displayName.includes("CAPITAL")) {
+        displayName = "VIZIMA — CAPITAL REAL";
+      }
+      regionElem.textContent = displayName;
+      if (displayName.length > 22) {
+        regionElem.style.fontSize = "0.58rem";
+      } else if (displayName.length > 15) {
+        regionElem.style.fontSize = "0.64rem";
+      } else {
+        regionElem.style.fontSize = "0.72rem";
+      }
+    }
+
+    const isVizima = map.id === "vizima";
+    const mapScale = Number(map.map_scale || map.mapScale || map.data?.map_scale) || 1.0;
+    let baseW = (map.width && map.width > 200) ? map.width : (map.width || 43) * 32;
+    let baseH = (map.height && map.height > 200) ? map.height : (map.height || 24) * 32;
+    let initWPx = Math.round(baseW * mapScale);
+    let initHPx = Math.round(baseH * mapScale);
+    let tileW = Math.ceil(initWPx / 32);
+    let tileH = Math.ceil(initHPx / 32);
+    const w = tileW;
+    const h = tileH;
+
+    this.mapEvents = map.events || [];
+    this.currentMapId = map.id;
+    this.currentMapScale = mapScale;
+    this.currentMapWidth = tileW;
+    this.currentMapHeight = tileH;
+    this.collisionGridWidth = tileW;
+    this.collisionGridHeight = tileH;
+
+    // 0. Música Ambiente (BGM) do Mapa
+    const bgmTrack = map.bgm_url || map.bgm || map.data?.bgm_url || map.data?.bgm;
+    this.playBgm(bgmTrack);
+
+    this.mapWidthPx = initWPx;
+    this.mapHeightPx = initHPx;
+
+    // Constrói malha de colisão unificada (caixas delineadas + camadas pintadas no editor)
+    this.buildMapCollisionGrid(map, mapScale);
+
+    // 1. Arquitetura Híbrida de Mapas: "parallax" (default) ou "tilemap"
+    const renderMode = map.renderMode || map.data?.renderMode || (
+      (map.tilemapData || map.tilemapUrl) ? "tilemap" : "parallax"
+    );
+
+    // MODO TILEMAP (Tiled JSON / LDtk)
+    if (renderMode === "tilemap" && (map.tilemapData || map.tilemapUrl)) {
+      const tilemapKey = `tiled_map_${map.id}`;
+      const isBq = map.tilesetId === "bq_tilesheet";
+      const tilesetKey = isBq ? "bq_tiles" : ((map.tilesetId === "witcher_base") ? "witcher_base_img" : "vizima_base_img");
+
+      const buildTiled = () => {
+        try {
+          const tmap = this.make.tilemap({ key: tilemapKey });
+          const tileset = tmap.addTilesetImage(map.tilesetName || "tileset", tilesetKey, 32, 32);
+          if (tileset) {
+            const groundL = tmap.createLayer("Ground", tileset, 0, 0)?.setDepth(1);
+            if (groundL) this.mapTileLayers.push(groundL);
+            const decorL = tmap.createLayer("Decor", tileset, 0, 0)?.setDepth(3);
+            if (decorL) this.mapTileLayers.push(decorL);
+            // Telhados / copas com depth: 50000 garantido acima de qualquer entidade
+            const overL = tmap.createLayer("Overlay", tileset, 0, 0)?.setDepth(50000);
+            if (overL) this.mapTileLayers.push(overL);
+
+            // Extrai camada de colisão do Tiled para grade 32x32
+            const collL = tmap.getLayer("Collision");
+            if (collL && collL.data) {
+              const grid = [];
+              for (let y = 0; y < tmap.height; y++) {
+                for (let x = 0; x < tmap.width; x++) {
+                  const tile = collL.data[y]?.[x];
+                  grid.push((tile && tile.index > 0) ? 1 : 0);
+                }
+              }
+              this.collisionGrid = grid;
+            }
+          }
+        } catch (tErr) {
+          console.warn("[Tilemap Mode] Aviso ao renderizar Tiled JSON:", tErr);
+        }
+      };
+
+      if (map.tilemapData) {
+        if (!this.cache.tilemap.has(tilemapKey)) {
+          this.cache.tilemap.add(tilemapKey, { format: 1, data: map.tilemapData });
+        }
+        buildTiled();
+      } else if (map.tilemapUrl) {
+        this.load.tilemapTiledJSON(tilemapKey, map.tilemapUrl);
+        this.load.once(`filecomplete-tilemapJSON-${tilemapKey}`, buildTiled);
+        this.load.start();
+      }
+    }
+
+    // MODO PARALLAX (HD Background + Overlay de Telhados + Chunks seguros se > 2048px)
+    let bgUrl = map.backgroundImage || map.bgImage || map.data?.backgroundImage || map.data?.bgImage || (isVizima && this.textures.exists("vizima_full_map") ? "vizima_full_map" : null);
+    if (map.id === "kaer_morhen" && !bgUrl) bgUrl = "/assets/maps/kaerm.jpeg";
+    if (map.id === "vizima" && !bgUrl) bgUrl = "/assets/maps/vizima_full.png";
+    if (map.id === "ilhatarrafa" && !bgUrl) bgUrl = "/assets/maps/ilhatarrafa.png";
+    if (map.id === "pomarbranco" && !bgUrl) bgUrl = "/assets/maps/pomarbranco.png";
+    if (map.id === "encruzilhadadopomar" && !bgUrl) bgUrl = "/assets/maps/encruzilhadadopomar.png";
+    if (bgUrl && !bgUrl.startsWith("/") && !bgUrl.startsWith("data:") && !bgUrl.startsWith("http") && bgUrl !== "vizima_full_map") {
+      bgUrl = "/assets/maps/" + bgUrl;
+    }
+
+    if (bgUrl) {
+      const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}`;
+      this._renderParallaxLayer(bgKey, bgUrl, 0, mapScale).then((dims) => {
+        if (dims && dims.width > 0 && dims.height > 0) {
+          this.updateMapBounds(Math.max(initWPx, dims.width), Math.max(initHPx, dims.height));
+        }
+      });
+    }
+
+    // Renderiza Camada Superior / Telhados (Overlay Parallax - Depth 50000 garantido acima de jogadores)
+    const overlayUrl = map.overlayImage || map.data?.overlayImage;
+    if (overlayUrl) {
+      const overlayKey = `map_overlay_${map.id}`;
+      this._renderParallaxLayer(overlayKey, overlayUrl, 50000, mapScale);
+    }
+
+    // Camadas em Tiles legadas (Renderizadas apenas se houver tiles > 0 ou sem Parallax)
+    const isBq = map.tilesetId === "bq_tilesheet";
+    const tilesetKey = isBq ? "bq_tiles" : ((map.tilesetId === "witcher_base") ? "witcher_base_img" : "vizima_base_img");
+
+    if (map.layers) {
+      // Camada de Chão / Piso (Ground): renderiza todos se não houver Parallax, ou pisos sobrepostos (> 0) se houver Parallax
+      if (map.layers.ground) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            const tileIdx = map.layers.ground[idx];
+            const shouldRender = bgUrl ? (tileIdx && tileIdx > 0) : (tileIdx !== undefined && tileIdx >= 0);
+            if (shouldRender) {
+              const tileImg = this.add.image(x * 32, y * 32, tilesetKey, tileIdx).setOrigin(0).setDepth(1);
+              this.mapTileLayers.push(tileImg);
+            }
+          }
+        }
+      }
+
+      // Decor layer: se houver parallax, ignora tiles <= 0
+      if (map.layers.decor) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            const decorIdx = map.layers.decor[idx];
+            const shouldRender = bgUrl ? (decorIdx && decorIdx > 0) : (decorIdx !== undefined && decorIdx >= 0);
+            if (shouldRender) {
+              const decorImg = this.add.image(x * 32, y * 32, tilesetKey, decorIdx).setOrigin(0).setDepth(3);
+              this.mapTileLayers.push(decorImg);
+            }
+          }
+        }
+      }
+
+      // Over layer: se houver parallax, ignora tiles <= 0
+      if (map.layers.over) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            const overIdx = map.layers.over[idx];
+            const shouldRender = bgUrl ? (overIdx && overIdx > 0) : (overIdx !== undefined && overIdx >= 0);
+            if (shouldRender) {
+              const overImg = this.add.image(x * 32, y * 32, tilesetKey, overIdx).setOrigin(0).setDepth(50000);
+              this.mapTileLayers.push(overImg);
+            }
+          }
+        }
+      }
+    }
+
+    this.updateMapBounds(this.mapWidthPx || (w * 32), this.mapHeightPx || (h * 32));
+
+    // Reativa o acompanhamento suave da câmera no jogador e calibra o zoom padrão
+    if (this.localPlayerSprite) {
+      this.cameras.main.startFollow(this.localPlayerSprite, true, 0.1, 0.1);
+      this.cameras.main.setFollowOffset(0, -35);
+      this.cameras.main.setDeadzone(30, 24);
+    }
+
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+    const defaultZoom = isMobile ? 1.25 : 1.4;
+    if (this.setGameZoom) {
+      this.setGameZoom(defaultZoom, false);
+    } else {
+      this.cameras.main.setZoom(defaultZoom);
+      this.currentZoom = defaultZoom;
+    }
+
+    // Indicador visual sobre eventos especiais / quests (não polui monstros nem triggers de fundo)
+    if (this.eventMarks) {
+      for (const m of this.eventMarks) {
+        if (m && m.destroy) m.destroy();
+      }
+    }
+    this.eventMarks = [];
+    for (const ev of this.mapEvents) {
+      if (!ev.isQuestGiver && !ev.showIndicator) continue;
+      const rawX = ev.x > 100 ? ev.x : (ev.x * 32 + 16);
+      const rawY = ev.y > 100 ? ev.y : (ev.y * 32 - 10);
+      const ex = Math.round(rawX * mapScale);
+      const ey = Math.round(rawY * mapScale);
+      const mark = this.add.text(ex, ey, "!", {
+        fontFamily: "Cinzel, serif",
+        fontSize: "14px",
+        fontStyle: "bold",
+        color: "#f6e05e",
+        stroke: "#000",
+        strokeThickness: 3
+      }).setOrigin(0.5).setDepth(22);
+      this.eventMarks.push(mark);
+
+      this.tweens.add({
+        targets: mark,
+        y: ey - 5,
+        duration: 700,
+        yoyo: true,
+        repeat: -1
+      });
+    }
+
+    // Prompt 2: Brilho Quente Suave (Glow Alaranjado) nas Janelas Iluminadas das Casas
+    this.setupWindowGlows(isVizima);
+
+    // Renderização e Interatividade de NPCs (Gaunter O'Dimm e outros)
+    this.setupNpcs(map);
+  }
+
+  setupNpcs(map) {
+    if (!this.npcSprites) {
+      this.npcSprites = new Map();
+    } else {
+      for (const [id, npc] of this.npcSprites.entries()) {
+        if (npc.sprite) npc.sprite.destroy();
+        if (npc.shadow) npc.shadow.destroy();
+        if (npc.nameTag) npc.nameTag.destroy();
+        if (npc.titleTag) npc.titleTag.destroy();
+        if (npc.icon) npc.icon.destroy();
+      }
+      this.npcSprites.clear();
+    }
+
+    const mapSpawns = map.spawns || map.data?.spawns || [];
+    const npcSpawns = mapSpawns.filter(sp => sp.type === "npc" || sp.npcId);
+
+    // Se o mapa for pomarbranco e não tiver o spawn do Gaunter, garante o Gaunter
+    if (map.id === "pomarbranco" && !npcSpawns.some(n => (n.npcId === "gaunter" || n.sprite === "gaunter"))) {
+      npcSpawns.push({
+        id: "spawn_gaunter",
+        npcId: "gaunter",
+        name: "Gaunter O'Dimm",
+        title: "Mestre dos Espelhos",
+        type: "npc",
+        x: 600,
+        y: 360,
+        facing: "down",
+        sprite: "gaunter",
+        scale: 0.24
+      });
+    }
+
+    const mapScale = Number(map.map_scale || map.mapScale || map.data?.map_scale) || 1.0;
+    for (const n of npcSpawns) {
+      const rawX = n.tileX !== undefined ? (n.tileX * 32 + 16) : (n.x > 100 ? n.x : (n.x * 32 + 16));
+      const rawY = n.tileY !== undefined ? (n.tileY * 32 + 16) : (n.y > 100 ? n.y : (n.y * 32 + 16));
+      const nx = Math.round(rawX * mapScale);
+      const ny = Math.round(rawY * mapScale);
+      const spriteKey = n.sprite || n.npcId || "gaunter";
+      const npcScale = n.scale || 0.24;
+      const depth = 100 + Math.floor(ny);
+
+      if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);
+
+      // Sprite do NPC com âncora exata nos pés
+      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth);
+      const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
+      spr.setFrame(neutralFrame);
+      spr.setInteractive({ useHandCursor: true });
+
+      // Sombra oval realista sob os pés dimensionada proporcionalmente
+      const shadowW = Math.round(Math.max(22, spr.displayWidth * 0.48));
+      const shadowH = Math.round(Math.max(8, shadowW * 0.34));
+      const shadow = this.add.ellipse(nx, ny, shadowW, shadowH, 0x000000, 0.35).setDepth(depth - 1);
+
+      // Placa de Nome
+      const nameTag = this.add.text(nx, ny - spr.displayHeight - 16, n.name || "NPC", {
+        fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+        fontSize: "11px",
+        fontStyle: "bold",
+        color: "#ffffff",
+        stroke: "#000000",
+        strokeThickness: 3,
+        resolution: 3
+      }).setOrigin(0.5).setDepth(depth + 1);
+
+      // Subtítulo dourado
+      let titleTag = null;
+      if (n.title) {
+        titleTag = this.add.text(nx, ny - spr.displayHeight - 4, `« ${n.title} »`, {
+          fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+          fontSize: "9px",
+          fontStyle: "italic",
+          color: "#ecc94b",
+          stroke: "#000000",
+          strokeThickness: 2,
+          resolution: 3
+        }).setOrigin(0.5).setDepth(depth + 1);
+      }
+
+      // Ícone animado "💬" sobre a cabeça
+      const icon = this.add.text(nx, ny - spr.displayHeight - (n.title ? 28 : 26), "💬", {
+        fontSize: "14px"
+      }).setOrigin(0.5).setDepth(depth + 2);
+
+      this.tweens.add({
+        targets: icon,
+        y: icon.y - 4,
+        duration: 800,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+
+      const openDialog = () => {
+        this.openNpcConversation(n);
+      };
+
+      spr.on("pointerdown", openDialog);
+
+      this.npcSprites.set(n.id || n.npcId, {
+        sprite: spr,
+        shadow: shadow,
+        nameTag: nameTag,
+        titleTag: titleTag,
+        icon: icon,
+        data: n
+      });
+    }
+  }
+
+  playBgm(bgmUrl) {
+    if (!bgmUrl) {
+      this.stopBgm();
+      return;
+    }
+
+    let resolvedUrl = bgmUrl;
+    if (!resolvedUrl.startsWith("http") && !resolvedUrl.startsWith("/")) {
+      resolvedUrl = "/assets/audio/bgm/" + resolvedUrl;
+    }
+
+    if (this.currentBgmUrl === resolvedUrl && this.currentBgmAudio && !this.currentBgmAudio.paused) {
+      return;
+    }
+
+    this.stopBgm();
+    this.currentBgmUrl = resolvedUrl;
+
+    try {
+      const audio = new Audio(resolvedUrl);
+      audio.loop = true;
+      const savedVol = localStorage.getItem("witcher_bgm_volume");
+      audio.volume = savedVol !== null ? parseFloat(savedVol) : 0.45;
+      if (localStorage.getItem("witcher_bgm_muted") === "true") {
+        audio.muted = true;
+      }
+
+      this.currentBgmAudio = audio;
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((err) => {
+          const onUserGesture = () => {
+            if (this.currentBgmAudio && this.currentBgmAudio.paused) {
+              this.currentBgmAudio.play().catch(() => {});
+            }
+            window.removeEventListener("pointerdown", onUserGesture);
+            window.removeEventListener("keydown", onUserGesture);
+          };
+          window.addEventListener("pointerdown", onUserGesture, { once: true });
+          window.addEventListener("keydown", onUserGesture, { once: true });
+        });
+      }
+
+      window.witcherBgm = {
+        audio: this.currentBgmAudio,
+        toggleMute: () => {
+          if (!this.currentBgmAudio) return false;
+          this.currentBgmAudio.muted = !this.currentBgmAudio.muted;
+          localStorage.setItem("witcher_bgm_muted", this.currentBgmAudio.muted ? "true" : "false");
+          return this.currentBgmAudio.muted;
+        },
+        setVolume: (v) => {
+          const vol = Math.max(0, Math.min(1, parseFloat(v)));
+          if (this.currentBgmAudio) this.currentBgmAudio.volume = vol;
+          localStorage.setItem("witcher_bgm_volume", String(vol));
+        },
+        isMuted: () => this.currentBgmAudio ? this.currentBgmAudio.muted : (localStorage.getItem("witcher_bgm_muted") === "true")
+      };
+    } catch (err) {
+      console.warn("[BGM] Erro ao iniciar música ambiente:", err);
+    }
+  }
+
+  stopBgm() {
+    if (this.currentBgmAudio) {
+      try {
+        this.currentBgmAudio.pause();
+        this.currentBgmAudio.currentTime = 0;
+      } catch (e) {}
+      this.currentBgmAudio = null;
+    }
+    this.currentBgmUrl = null;
+  }
+
+  async openNpcConversation(npcData) {
+    let dialogueData = null;
+    try {
+      const res = await fetch(`/api/npcs/${npcData.npcId || npcData.id}`);
+      if (res.ok) {
+        const full = await res.json();
+        dialogueData = typeof full.dialogue_data === "string" ? JSON.parse(full.dialogue_data) : full.dialogue_data;
+      }
+    } catch { dialogueData = null; }
+
+    const pages = (dialogueData && dialogueData.pages && dialogueData.pages.length > 0) ? dialogueData.pages : [
+      {
+        id: "page_intro",
+        speaker: npcData.name || "Gaunter O'Dimm",
+        title: npcData.title || "Mestre dos Espelhos",
+        text: "Saudações, viajante do tempo. Você não me reconhece? Poucos me conhecem pelo meu verdadeiro nome, mas muitos me chamam de Gaunter O'Dimm... ou o Mestre dos Espelhos. Eu realizo desejos... por um pequeno preço.",
+        avatar: "/sprites_padronizados/gaunter.png",
+        options: [
+          { text: "Quem é você exatamente?", action: "goto_page", target: "page_who" },
+          { text: "O que você tem a me oferecer?", action: "goto_page", target: "page_deal" },
+          { text: "Proponha-me um enigma.", action: "goto_page", target: "page_riddle" },
+          { text: "Não tenho tempo para charadas. Adeus.", action: "close" }
+        ]
+      },
+      {
+        id: "page_who",
+        speaker: npcData.name || "Gaunter O'Dimm",
+        title: npcData.title || "Mestre dos Espelhos",
+        text: "Um homem comum que viaja pelo mundo vendendo espelhos e concedendo às pessoas o que elas mais desejam. Mas lembre-se: deve-se tomar cuidado com o que deseja, pois o reflexo que você vê pode não ser o seu...",
+        avatar: "/sprites_padronizados/gaunter.png",
+        options: [
+          { text: "Voltar ao início", action: "goto_page", target: "page_intro" },
+          { text: "Adeus.", action: "close" }
+        ]
+      },
+      {
+        id: "page_deal",
+        speaker: npcData.name || "Gaunter O'Dimm",
+        title: npcData.title || "Mestre dos Espelhos",
+        text: "Posso lhe conceder riquezas incalculáveis, agilidade sem igual ou segredos sobre o passado e o futuro. Basta assinar o meu pacto... na encruzilhada, quando a lua cheia atingir o zênite.",
+        avatar: "/sprites_padronizados/gaunter.png",
+        options: [
+          { text: "Voltar ao início", action: "goto_page", target: "page_intro" },
+          { text: "Adeus.", action: "close" }
+        ]
+      },
+      {
+        id: "page_riddle",
+        speaker: npcData.name || "Gaunter O'Dimm",
+        title: npcData.title || "Mestre dos Espelhos",
+        text: "Eu ando com você sem nunca dar um passo. Não tenho peso, mas posso esmagar o homem mais forte. Eu tudo vejo, mas não tenho olhos. Quem sou eu? ... O TEMPO.",
+        avatar: "/sprites_padronizados/gaunter.png",
+        options: [
+          { text: "Impressionante... Voltar ao início", action: "goto_page", target: "page_intro" },
+          { text: "Adeus.", action: "close" }
+        ]
+      }
+    ];
+
+    const showPage = (pageId) => {
+      const page = pages.find(p => p.id === pageId) || pages[0];
+      window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+        detail: {
+          speaker: page.speaker || npcData.name,
+          title: page.title || npcData.title,
+          text: page.text,
+          avatar: page.avatar || npcData.avatar_url || `/sprites_padronizados/${npcData.sprite || 'gaunter'}.png`,
+          options: page.options,
+          onSelectOption: (opt) => {
+            if (opt.action === "goto_page" && opt.target) {
+              showPage(opt.target);
+            } else if (opt.action === "open_shop") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.dispatchEvent(new CustomEvent("open_market_dialog"));
+            } else {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+            }
+          }
+        }
+      }));
+    };
+
+    showPage("page_intro");
+  }
+
+  setupAmbientAtmosphere() {
+    this.ambientParticles = [];
+    const countDust = 35;
+    const countLeaves = 15;
+
+    // 1. Partículas de Poeira e Névoa Sutil
+    for (let i = 0; i < countDust; i++) {
+      const g = this.add.graphics().setDepth(24);
+      const size = Phaser.Math.Between(1, 2);
+      g.fillStyle(0xe2d9c2, Phaser.Math.FloatBetween(0.25, 0.6));
+      g.fillCircle(size, size, size);
+
+      const p = {
+        gfx: g,
+        type: 'dust',
+        x: Phaser.Math.Between(0, 1600),
+        y: Phaser.Math.Between(0, 1400),
+        vx: Phaser.Math.FloatBetween(0.08, 0.28),
+        vy: Phaser.Math.FloatBetween(0.12, 0.38),
+        swaySpeed: Phaser.Math.FloatBetween(0.001, 0.003),
+        swayAmp: Phaser.Math.FloatBetween(12, 28),
+        seed: Math.random() * 1000
+      };
+      g.setPosition(p.x, p.y);
+      this.ambientParticles.push(p);
+    }
+
+    // 2. Folhas Secas de Outono Flutuando com o Vento
+    const leafColors = [0xc26a21, 0xb45309, 0x9a3412, 0xd97706];
+    for (let i = 0; i < countLeaves; i++) {
+      const g = this.add.graphics().setDepth(24);
+      const color = Phaser.Utils.Array.GetRandom(leafColors);
+      const w = Phaser.Math.Between(3, 5);
+      const h = Phaser.Math.Between(2, 4);
+      g.fillStyle(color, Phaser.Math.FloatBetween(0.65, 0.9));
+      g.fillEllipse(w / 2, h / 2, w, h);
+
+      const p = {
+        gfx: g,
+        type: 'leaf',
+        x: Phaser.Math.Between(0, 1600),
+        y: Phaser.Math.Between(0, 1400),
+        vx: Phaser.Math.FloatBetween(0.35, 0.8),
+        vy: Phaser.Math.FloatBetween(0.3, 0.7),
+        rotSpeed: Phaser.Math.FloatBetween(-0.03, 0.03),
+        swaySpeed: Phaser.Math.FloatBetween(0.002, 0.004),
+        swayAmp: Phaser.Math.FloatBetween(20, 40),
+        seed: Math.random() * 1000
+      };
+      g.setPosition(p.x, p.y);
+      this.ambientParticles.push(p);
+    }
+  }
+
+  updateAmbientAtmosphere(time, delta) {
+    if (!this.ambientParticles) return;
+    const cam = this.cameras.main;
+    const viewL = cam.worldView.x - 50;
+    const viewR = cam.worldView.right + 50;
+    const viewT = cam.worldView.y - 50;
+    const viewB = cam.worldView.bottom + 50;
+    const width = Math.max(1024, (this.currentMapWidth || 32) * 32);
+    const height = Math.max(1024, (this.currentMapHeight || 32) * 32);
+
+    for (const p of this.ambientParticles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      const sway = Math.sin((time + p.seed) * p.swaySpeed) * p.swayAmp;
+      const currentX = p.x + sway;
+
+      if (p.type === 'leaf') {
+        p.gfx.rotation += p.rotSpeed;
+      }
+
+      if (p.y > height + 40 || p.y > viewB + 60) {
+        p.y = Math.max(0, viewT - 30);
+        p.x = Phaser.Math.Between(viewL - 50, viewR + 50);
+      }
+      if (currentX > width + 40 || currentX > viewR + 60) {
+        p.x = Math.max(0, viewL - 30);
+      }
+
+      p.gfx.setPosition(currentX, p.y);
+    }
+  }
+
+  setupWindowGlows(isVizima) {
+    if (this.windowGlows) {
+      for (const g of this.windowGlows) {
+        if (g && g.destroy) g.destroy();
+      }
+    }
+    this.windowGlows = [];
+
+    // Apenas aplica iluminação de janelas em mapas urbanos com construções (Vizima)
+    // Evita blocos ou quadrados amarelos no chão de mapas de campo aberto / ilhas
+    if (!isVizima) return;
+
+    // Coordenadas das janelas iluminadas das casas em Vizima
+    const windowPoints = [
+      { x: 236, y: 0, w: 22, h: 22, haloR: 20 },
+      { x: 766, y: 346, w: 18, h: 20, haloR: 22 },
+      { x: 796, y: 346, w: 18, h: 20, haloR: 22 },
+      { x: 486, y: 814, w: 20, h: 22, haloR: 22 }
+    ];
+
+    for (const pt of windowPoints) {
+      // Halo suave e difuso de luz quente (sem cortes retangulares ou blocos artificiais)
+      const halo = this.add.graphics().setDepth(15);
+      halo.fillStyle(0xff9922, 0.22);
+      halo.fillCircle(pt.x + pt.w / 2, pt.y + pt.h / 2, pt.haloR);
+      halo.fillStyle(0xffcc44, 0.35);
+      halo.fillCircle(pt.x + pt.w / 2, pt.y + pt.h / 2, pt.haloR * 0.55);
+      halo.setBlendMode(Phaser.BlendModes.ADD);
+      this.windowGlows.push(halo);
+
+      // Efeito sutil de cintilação de vela/lareira (pulsating glow)
+      this.tweens.add({
+        targets: halo,
+        alpha: { from: 0.4, to: 0.8 },
+        duration: Phaser.Math.Between(1400, 2400),
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      });
+    }
+  }
+
+  buildFallbackMap() {
+    for (let x = 0; x < 2048; x += 32) {
+      for (let y = 0; y < 1600; y += 32) {
+        const t = this.add.image(x, y, "witcher_base_img");
+        t.setCrop(0, 0, 32, 32);
+        t.setOrigin(0).setDepth(1);
+      }
+    }
+  }
+
+  isSolid(worldX, worldY) {
+    const maxPxX = this.mapWidthPx || ((this.currentMapWidth || 32) * 32);
+    const maxPxY = this.mapHeightPx || ((this.currentMapHeight || 24) * 32);
+    if (worldX < 0 || worldX >= maxPxX || worldY < 0 || worldY >= maxPxY) return true;
+    if (!this.collisionGrid || !Array.isArray(this.collisionGrid)) return false;
+    const stride = this.collisionGridWidth || this.currentMapWidth || 32;
+    const maxRows = this.collisionGridHeight || this.currentMapHeight || 24;
+    const tx = Math.floor(worldX / 32);
+    const ty = Math.floor(worldY / 32);
+    if (tx < 0 || tx >= stride || ty < 0 || ty >= maxRows) return true;
+    const idx = ty * stride + tx;
+    if (idx < 0 || idx >= this.collisionGrid.length) return true;
+    return this.collisionGrid[idx] === 1;
+  }
+
+  update(time, delta) {
+    this.updateAmbientAtmosphere(time, delta);
+    this.updateTargetSelectionIndicator(time);
+    if (!this.localPlayerSprite || !this.socket) return;
+    if (this.isDead) return;
+    // Não processa movimento se estiver digitando em chat ou formulários
+    if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "TEXTAREA" || document.activeElement.tagName === "SELECT")) return;
+
+    // Fail-safe anti-travamento: se o personagem estiver preso em um tile sólido, liberta para o espaço livre mais próximo
+    if (this.isSolid(this.localPlayerSprite.x, this.localPlayerSprite.y)) {
+      const curX = this.localPlayerSprite.x;
+      const curY = this.localPlayerSprite.y;
+      let freePos = null;
+      for (let r = 16; r <= 96; r += 16) {
+        const testDirs = [
+          { x: 0, y: r }, { x: 0, y: -r }, { x: r, y: 0 }, { x: -r, y: 0 },
+          { x: r, y: r }, { x: -r, y: r }, { x: r, y: -r }, { x: -r, y: -r }
+        ];
+        for (const d of testDirs) {
+          if (!this.isSolid(curX + d.x, curY + d.y)) {
+            freePos = { x: curX + d.x, y: curY + d.y };
+            break;
+          }
+        }
+        if (freePos) break;
+      }
+      if (freePos) {
+        this.localPlayerSprite.x = freePos.x;
+        this.localPlayerSprite.y = freePos.y;
+        this.socket.emit("player_move_input", { x: freePos.x, y: freePos.y });
+      }
+    }
+
+    // Velocidade ágil e fluida sincronizada 1:1 com o servidor (~210-230 px/s nos mapas HD)
+    const dt = Math.min((delta || 16.6) / 1000, 0.05);
+    // Interpolação contínua a 60 FPS para outros jogadores e monstros (zero "patinação" ou travamento)
+    this.interpolateRemoteEntities(dt);
+
+    const serverSpeed = Number(this.localPlayer?.speed) || 0;
+    const baseSpeed = serverSpeed >= 150 ? serverSpeed : Math.round((Number(this.localPlayer?.moveSpeed) || 125) * 1.75);
+    let dx = 0;
+    let dy = 0;
+
+    const isNpcDialogOpen = !document.getElementById("modal-npc-dialog")?.classList.contains("hidden");
+
+    if (!isNpcDialogOpen) {
+      if (this.cursors.left.isDown || this.wasd.A.isDown) dx -= 1;
+      if (this.cursors.right.isDown || this.wasd.D.isDown) dx += 1;
+      if (this.cursors.up.isDown || this.wasd.W.isDown) dy -= 1;
+      if (this.cursors.down.isDown || this.wasd.S.isDown) dy += 1;
+
+      if (this.mobileMove.normX !== 0 || this.mobileMove.normY !== 0) {
+        dx += this.mobileMove.normX;
+        dy += this.mobileMove.normY;
+      }
+
+      // Se o jogador pressionar qualquer movimento manual, cancela o modo Seguir Aliado e aproximação de auto-ataque
+      if (dx !== 0 || dy !== 0) {
+        if (this.followTargetId) {
+          this.followTargetId = null;
+          this.followTargetName = null;
+          window.dispatchEvent(new CustomEvent("cancel_party_follow"));
+        }
+        if (this.autoAttackTargetId) {
+          this.autoAttackTargetId = null;
+        }
+      } else if (this.autoAttackTargetId) {
+        // Modo Aproximação Automática para Ataque Base (Slot 1) via Clique / Toque
+        const targetMon = this.monsters.get(this.autoAttackTargetId);
+        if (!targetMon || !targetMon.visible || targetMon.isDying) {
+          this.autoAttackTargetId = null;
+        } else {
+          const fdx = targetMon.x - this.localPlayerSprite.x;
+          const fdy = targetMon.y - this.localPlayerSprite.y;
+          const fdist = Math.hypot(fdx, fdy);
+          const heroKey = this.localPlayer?.heroId || this.localPlayer?.sprite || "geralt";
+          const attackRange = (heroKey === "lambert") ? 350 : 65; // Lambert dispara de longa distância
+          if (fdist > attackRange) {
+            dx = fdx / fdist;
+            dy = fdy / fdist;
+          } else {
+            this.autoAttackTargetId = null;
+            this.castSkill(1);
+          }
+        }
+      } else if (this.followTargetId) {
+        // Modo Seguir Aliado automático
+        const allyObj = this.otherPlayers.get(this.followTargetId);
+        const allySprite = allyObj?.sprite || allyObj;
+        if (allySprite && allySprite.x !== undefined) {
+          const fdx = allySprite.x - this.localPlayerSprite.x;
+          const fdy = allySprite.y - this.localPlayerSprite.y;
+          const fdist = Math.hypot(fdx, fdy);
+          if (fdist > 60) {
+            dx = fdx / fdist;
+            dy = fdy / fdist;
+          }
+        } else {
+          this.followTargetId = null;
+        }
+      }
+    }
+
+    if (dx !== 0 || dy !== 0) {
+      // Normalização diagonal para velocidade constante
+      const len = Math.hypot(dx, dy);
+      const ndx = (dx / len) * baseSpeed * dt;
+      const ndy = (dy / len) * baseSpeed * dt;
+
+      let nextX = this.localPlayerSprite.x;
+      let nextY = this.localPlayerSprite.y;
+
+      // Colisão em X e Y independente permitindo deslizamento suave nas paredes
+      // Testa pontos de pé do personagem (largura 18px)
+      const canMoveX = !this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY);
+      if (canMoveX) {
+        nextX += ndx;
+      }
+
+      const canMoveY = !this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6);
+      if (canMoveY) {
+        nextY += ndy;
+      }
+
+      // Limites do mapa usando as dimensões reais do Parallax / Tiles em pixels
+      const maxW = (this.mapWidthPx || ((this.currentMapWidth || 32) * 32)) - 16;
+      const maxH = (this.mapHeightPx || ((this.currentMapHeight || 24) * 32)) - 16;
+      nextX = Math.max(16, Math.min(maxW, nextX));
+      nextY = Math.max(16, Math.min(maxH, nextY));
+
+      const targetX = nextX;
+      const targetY = nextY;
+
+      const now = Date.now();
+      if (now - this.lastInputTime > 45) {
+        this.lastInputTime = now;
+        this.socket.emit("player_move_input", { x: targetX, y: targetY });
+      }
+
+      this.localPlayerSprite.x = targetX;
+      this.localPlayerSprite.y = targetY;
+      this.localPlayerNameText.x = targetX;
+      this.localPlayerNameText.y = targetY - this.localPlayerSprite.displayHeight - 6;
+      if (this.localPlayerShadow) {
+        this.localPlayerShadow.setPosition(targetX, targetY);
+      }
+      if (this.localPlayerSprite._protectionFx?.aura) {
+        this.localPlayerSprite._protectionFx.aura.setPosition(targetX, targetY - 16);
+      }
+      if (this.localPlayerSprite._protectionFx?.txt) {
+        this.localPlayerSprite._protectionFx.txt.setPosition(targetX, targetY - 55);
+      }
+
+      // Gatilho de Passar por Cima (Player Touch / On Step)
+      const curTileX = Math.floor(targetX / 32);
+      const curTileY = Math.floor(targetY / 32);
+      if (this.lastTileX !== curTileX || this.lastTileY !== curTileY) {
+        this.lastTileX = curTileX;
+        this.lastTileY = curTileY;
+        if (this.mapEvents) {
+          const stepEvent = this.mapEvents.find(e => {
+            if (e.trigger !== 1) return false;
+            const ew = Math.max(1, e.width || e.w || 1);
+            const eh = Math.max(1, e.height || e.h || 1);
+            return curTileX >= e.x && curTileX < e.x + ew && curTileY >= e.y && curTileY < e.y + eh;
+          });
+          if (stepEvent) {
+            this.socket.emit("player_step_event", { eventId: stepEvent.id, tileX: curTileX, tileY: curTileY });
+          }
+        }
+      }
+
+      // Câmera Dinâmica Cinematográfica: Look-Ahead suave na direção do movimento (com arredondamento de pixel para nitidez HD)
+      const targetLookX = dx !== 0 ? (dx > 0 ? 50 : -50) : 0;
+      const targetLookY = dy !== 0 ? (dy > 0 ? 38 : -38) : 0;
+      if (!this.camLookAhead) this.camLookAhead = { x: 0, y: 0 };
+      this.camLookAhead.x += (targetLookX - this.camLookAhead.x) * 0.06;
+      this.camLookAhead.y += (targetLookY - this.camLookAhead.y) * 0.06;
+      this.cameras.main.setFollowOffset(-Math.round(this.camLookAhead.x), -Math.round(this.camLookAhead.y));
+
+      // Animação de caminhada com cadência suave
+      const spriteKey = this.localPlayerSprite.texture?.key || this.localPlayer.sprite || "geralt";
+      if (Math.abs(dx) > Math.abs(dy)) {
+        this.localPlayer.facing = dx > 0 ? "right" : "left";
+      } else {
+        this.localPlayer.facing = dy > 0 ? "down" : "up";
+      }
+
+      this._lastLocalMovingTime = time;
+
+      if (!this.isAttacking) {
+        this.ensureHeroAnimations(spriteKey);
+        const cleanKey = spriteKey.replace(/^hero_/, "");
+        const facing = this.localPlayer.facing || "down";
+        const animCandidates = [
+          `${spriteKey}_walk_${facing}`,
+          `hero_${cleanKey}_walk_${facing}`,
+          `${cleanKey}_walk_${facing}`
+        ];
+        const foundAnim = animCandidates.find(k => this.anims.exists(k));
+        if (foundAnim) {
+          this.localPlayerSprite.anims.timeScale = Math.max(0.85, Math.min(1.5, baseSpeed / 195));
+          this.localPlayerSprite.anims.play(foundAnim, true);
+        }
+      }
+    } else {
+      // Quando parado, a câmera volta suavemente para o centro do herói
+      if (this.camLookAhead) {
+        this.camLookAhead.x += (0 - this.camLookAhead.x) * 0.05;
+        this.camLookAhead.y += (0 - this.camLookAhead.y) * 0.05;
+        this.cameras.main.setFollowOffset(-Math.round(this.camLookAhead.x), -Math.round(this.camLookAhead.y));
+      }
+
+      // Parado - preserva a direção com postura neutra com tolerância de 100ms para evitar micro-cortes
+      if (!this.isAttacking) {
+        const timeSinceMove = time - (this._lastLocalMovingTime || 0);
+        if (timeSinceMove > 100) {
+          const spriteKey = this.localPlayerSprite.texture?.key || this.localPlayer.sprite || "geralt";
+          const facing = this.localPlayer.facing || "down";
+          if (this.localPlayerSprite.anims.isPlaying) {
+            this.localPlayerSprite.anims.stop();
+          }
+          const neutralFrame = this.getNeutralFrame(spriteKey, facing);
+          this.localPlayerSprite.setFrame(neutralFrame);
+        }
+      }
+    }
+
+    // Profundidade visual dinâmica baseada na coordenada Y (Y-Sorting estrito a partir de 100)
+    const localDepth = 100 + Math.floor(this.localPlayerSprite.y);
+    this.localPlayerSprite.setDepth(localDepth);
+    if (this.localPlayerNameText) {
+      this.localPlayerNameText.x = this.localPlayerSprite.x;
+      this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
+      this.localPlayerNameText.setDepth(localDepth + 1);
+    }
+    if (this.localPlayerShadow) {
+      this.localPlayerShadow.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y);
+      this.localPlayerShadow.setDepth(localDepth - 1);
+    }
+  }
+
+  /**
+   * Interpolação contínua a 60+ FPS (independente de frame rate) para outros jogadores e monstros,
+   * mantendo sombra nos pés, placa de nome, barra de HP e Y-Sorting sincronizados no mesmo frame.
+   */
+  interpolateRemoteEntities(dt) {
+    const lerpAlpha = 1 - Math.exp(-12 * Math.max(0.001, dt));
+
+    // 1. Outros Jogadores
+    for (const pSprite of this.otherPlayers.values()) {
+      if (pSprite._targetX !== undefined && pSprite._targetY !== undefined) {
+        const oldX = pSprite.x;
+        const oldY = pSprite.y;
+        pSprite.x = Phaser.Math.Linear(pSprite.x, pSprite._targetX, lerpAlpha);
+        pSprite.y = Phaser.Math.Linear(pSprite.y, pSprite._targetY, lerpAlpha);
+
+        const moveDist = Math.hypot(pSprite.x - oldX, pSprite.y - oldY);
+        const speedPxSec = moveDist / Math.max(0.008, dt);
+        if (pSprite.anims && pSprite.anims.isPlaying) {
+          pSprite.anims.timeScale = Math.max(0.75, Math.min(1.5, speedPxSec / 190));
+        }
+
+        const opDepth = 100 + Math.floor(pSprite.y);
+        pSprite.setDepth(opDepth);
+        if (pSprite.shadow) {
+          pSprite.shadow.setPosition(pSprite.x, pSprite.y);
+          pSprite.shadow.setDepth(opDepth - 1);
+        }
+        if (pSprite.nameTag) {
+          pSprite.nameTag.x = pSprite.x;
+          pSprite.nameTag.y = pSprite.y - pSprite.displayHeight - 6;
+          pSprite.nameTag.setDepth(opDepth + 1);
+        }
+      }
+    }
+
+    // 2. Monstros
+    for (const mSprite of this.monsters.values()) {
+      if (!mSprite.visible || mSprite.isDying) continue;
+      if (mSprite._targetX !== undefined && mSprite._targetY !== undefined) {
+        const oldX = mSprite.x;
+        const oldY = mSprite.y;
+        mSprite.x = Phaser.Math.Linear(mSprite.x, mSprite._targetX, lerpAlpha);
+        mSprite.y = Phaser.Math.Linear(mSprite.y, mSprite._targetY, lerpAlpha);
+
+        const moveDist = Math.hypot(mSprite.x - oldX, mSprite.y - oldY);
+        const speedPxSec = moveDist / Math.max(0.008, dt);
+        if (mSprite.anims && mSprite.anims.isPlaying) {
+          mSprite.anims.timeScale = Math.max(0.65, Math.min(1.45, speedPxSec / 105));
+        }
+
+        const mDepth = 100 + Math.floor(mSprite.y);
+        mSprite.setDepth(mDepth);
+        if (mSprite.shadow) {
+          mSprite.shadow.setPosition(mSprite.x, mSprite.y);
+          mSprite.shadow.setDepth(mDepth - 1);
+        }
+        const isBoss = !!mSprite._isBoss;
+        if (mSprite.nameTag) {
+          mSprite.nameTag.x = mSprite.x;
+          mSprite.nameTag.y = mSprite.y - mSprite.displayHeight - (isBoss ? 24 : 14);
+          mSprite.nameTag.setDepth(mDepth + 1);
+        }
+        if (mSprite.hpBar && mSprite._hp !== undefined && mSprite._maxHp) {
+          this.drawMonsterHpBar(mSprite, mSprite._hp, mSprite._maxHp, isBoss, mDepth);
+        }
+      }
+    }
+  }
+
+  drawMonsterHpBar(mSprite, hp, maxHp, isBoss, mDepth) {
+    if (!mSprite.hpBar) return;
+    mSprite.hpBar.clear();
+    mSprite.hpBar.setDepth(mDepth + 1);
+    const barW = isBoss ? 64 : 36;
+    const barH = isBoss ? 7 : 5;
+    const barY = mSprite.y - mSprite.displayHeight - (isBoss ? 10 : 6);
+
+    if (isBoss) {
+      mSprite.hpBar.fillStyle(0x000000, 0.85);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2 - 3, barY - 2, barW + 6, barH + 4);
+      mSprite.hpBar.lineStyle(2, 0xd4af37, 1);
+      mSprite.hpBar.strokeRect(mSprite.x - barW / 2 - 2, barY - 1, barW + 4, barH + 2);
+      mSprite.hpBar.fillStyle(0xf1c40f, 1);
+      mSprite.hpBar.fillTriangle(mSprite.x - 5, barY - 1, mSprite.x + 5, barY - 1, mSprite.x, barY - 6);
+    } else {
+      mSprite.hpBar.fillStyle(0x000000, 0.95);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2 - 1, barY - 1, barW + 2, barH + 2);
+    }
+
+    mSprite.hpBar.fillStyle(0x221111, 0.9);
+    mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, barW, barH);
+
+    const hpPercent = Math.max(0, hp / maxHp);
+    const fillW = Math.round(barW * hpPercent);
+    if (fillW > 0) {
+      mSprite.hpBar.fillStyle(isBoss ? 0xc53030 : 0xe53e3e, 1);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, fillW, barH);
+      mSprite.hpBar.fillStyle(isBoss ? 0xfbd38d : 0xff8888, 0.7);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, fillW, isBoss ? 2 : 1);
+    }
+  }
+
+  handleWorldUpdate(data) {
+    window.dispatchEvent(new CustomEvent("world_entities_update", {
+      detail: { players: data.players, monsters: data.monsters }
+    }));
+
+    // 1. Sincroniza outros jogadores
+    const activePIds = new Set();
+    for (const p of data.players) {
+      const isLocal = this.localPlayer && (
+        p.id === this.localPlayer.id ||
+        (this.socket && p.socketId === this.socket.id) ||
+        (p.userId && p.userId === this.localPlayer.userId)
+      );
+      if (isLocal) {
+        window.dispatchEvent(new CustomEvent("local_player_update", { detail: p }));
+        if (p.speed) this.localPlayer.speed = p.speed;
+        if (p.moveSpeed) this.localPlayer.moveSpeed = p.moveSpeed;
+        if (this.localPlayerSprite) {
+          if (p.sprite && this.localPlayerSprite._currentAppliedHeroKey !== p.sprite) {
+            this.localPlayer.sprite = p.sprite;
+            this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
+          }
+          // Reconciliação suave com o servidor apenas se houver desvio > 24px (predição local responsiva)
+          const drift = Math.hypot(p.x - this.localPlayerSprite.x, p.y - this.localPlayerSprite.y);
+          if (drift > 180) {
+            this.localPlayerSprite.x = p.x;
+            this.localPlayerSprite.y = p.y;
+          } else if (drift > 24) {
+            this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.25);
+            this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.25);
+          }
+        }
+        continue;
+      }
+      activePIds.add(p.id);
+      let pSprite = this.otherPlayers.get(p.id);
+
+      if (!pSprite) {
+        const pKey = p.sprite || "geralt";
+        const initialPDepth = 100 + Math.floor(p.y);
+        pSprite = this.add.sprite(p.x, p.y, pKey, 0);
+        this.applyHeroAppearance(pSprite, pKey, p.facing || "down");
+        pSprite.setDepth(initialPDepth);
+        pSprite.shadow = this.add.ellipse(p.x, p.y, 28, 10, 0x000000, 0.35).setDepth(initialPDepth - 1);
+        pSprite.nameTag = this.add.text(p.x, p.y - pSprite.displayHeight - 6, p.name, {
+          fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+          fontSize: "11px",
+          fontStyle: "bold",
+          color: "#ffffff",
+          stroke: "#000000",
+          strokeThickness: 3,
+          resolution: 3
+        }).setOrigin(0.5).setDepth(initialPDepth + 1);
+        pSprite.setInteractive({ useHandCursor: true });
+        pSprite.playerId = p.id;
+        pSprite.playerName = p.name;
+        pSprite._targetX = p.x;
+        pSprite._targetY = p.y;
+        this.otherPlayers.set(p.id, pSprite);
+      }
+
+      // Define alvo de interpolação contínua (processada a 60 FPS no update())
+      pSprite._targetX = p.x;
+      pSprite._targetY = p.y;
+      if (Math.hypot(p.x - pSprite.x, p.y - pSprite.y) > 180) {
+        pSprite.x = p.x;
+        pSprite.y = p.y;
+      }
+
+      const pKey = p.sprite || "geralt";
+      if (pSprite._currentAppliedHeroKey !== pKey) {
+        pSprite.heroKey = pKey;
+        this.applyHeroAppearance(pSprite, pKey, p.facing || "down");
+      }
+      const actualPKey = pSprite.texture?.key || pKey;
+      if (p.isMoving) {
+        pSprite._lastMoveTime = Date.now();
+        this.ensureHeroAnimations(actualPKey);
+        const cleanPKey = actualPKey.replace(/^hero_/, "");
+        const facing = p.facing || "down";
+        const animCandidates = [
+          `${actualPKey}_walk_${facing}`,
+          `hero_${cleanPKey}_walk_${facing}`,
+          `${cleanPKey}_walk_${facing}`
+        ];
+        const foundAnim = animCandidates.find(k => this.anims.exists(k));
+        if (foundAnim) {
+          pSprite.anims.play(foundAnim, true);
+        }
+      } else {
+        const timeSinceMove = Date.now() - (pSprite._lastMoveTime || 0);
+        if (timeSinceMove > 120) {
+          if (pSprite.anims.isPlaying) {
+            pSprite.anims.stop();
+          }
+          const neutralFrame = this.getNeutralFrame(actualPKey, p.facing || 'down');
+          pSprite.setFrame(neutralFrame);
+        }
+      }
+    }
+
+    for (const [id, sprite] of this.otherPlayers.entries()) {
+      if (!activePIds.has(id)) {
+        if (sprite.nameTag) sprite.nameTag.destroy();
+        if (sprite.shadow) sprite.shadow.destroy();
+        sprite.destroy();
+        this.otherPlayers.delete(id);
+      }
+    }
+
+    // 2. Sincroniza Monstros
+    for (const m of data.monsters) {
+      let mSprite = this.monsters.get(m.instanceId);
+
+      if (!mSprite) {
+        const mKey = m.sprite || "endriuga";
+        const initialMDepth = 100 + Math.floor(m.y);
+        if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
+        mSprite = this.add.sprite(m.x, m.y, mKey, 0).setOrigin(0.5, 0.96).setDepth(initialMDepth);
+        const mMeta = window.SPRITES_MANIFEST?.[mKey];
+        const monScale = (m.scale !== undefined && m.scale !== null && Number(m.scale) > 0)
+          ? Number(m.scale)
+          : ((mMeta && mMeta.scale) ? mMeta.scale : (m.isBoss ? 0.48 : 0.34));
+        mSprite.setScale(monScale);
+        const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.48));
+        const shadowH = Math.round(Math.max(10, shadowW * 0.34));
+        mSprite.shadow = this.add.ellipse(m.x, m.y, shadowW, shadowH, 0x000000, 0.35).setDepth(initialMDepth - 1);
+        mSprite.hpBar = this.add.graphics().setDepth(initialMDepth + 1);
+        mSprite._targetX = m.x;
+        mSprite._targetY = m.y;
+
+        const monsterLevel = m.level || 1;
+        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`;
+        mSprite.nameTag = this.add.text(m.x, m.y - mSprite.displayHeight - 14, displayName, {
+          fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+          fontSize: m.isBoss ? "12px" : "10px",
+          fontStyle: "bold",
+          color: m.isBoss ? "#f6e05e" : "#fc8181",
+          stroke: "#000000",
+          strokeThickness: 3,
+          resolution: 3
+        }).setOrigin(0.5).setDepth(initialMDepth + 1);
+
+        mSprite.setInteractive({ useHandCursor: true });
+        mSprite.instanceId = m.instanceId;
+        mSprite.monsterCode = m.templateId || m.code || m.name?.toLowerCase();
+        mSprite.on("pointerdown", () => this.handleWorldClick(mSprite.x, mSprite.y - (mSprite.displayHeight * 0.4), 0, 0));
+        this.monsters.set(m.instanceId, mSprite);
+      }
+
+      if (m.state === "DEAD") {
+        this.handleMonsterDeath(m.instanceId, mSprite);
+      } else {
+        if (mSprite.isDying) return;
+        mSprite.setVisible(true);
+        if (!mSprite.input || !mSprite.input.enabled) {
+          mSprite.setInteractive({ useHandCursor: true });
+        }
+
+        const currentMonScale = (m.scale !== undefined && m.scale !== null && Number(m.scale) > 0)
+          ? Number(m.scale)
+          : ((window.SPRITES_MANIFEST?.[m.sprite]?.scale) || (m.isBoss ? 0.48 : 0.34));
+        if (Math.abs(mSprite.scaleX - currentMonScale) > 0.005) {
+          mSprite.setScale(currentMonScale);
+          const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.45));
+          const shadowH = Math.round(Math.max(10, shadowW * 0.32));
+          if (mSprite.shadow) {
+            mSprite.shadow.setSize(shadowW, shadowH);
+          }
+          if (mSprite.nameTag) {
+            mSprite.nameTag.setY(m.y - mSprite.displayHeight - 14);
+          }
+        }
+
+        if (mSprite.shadow) {
+          mSprite.shadow.setVisible(true);
+          mSprite.shadow.setPosition(mSprite.x, mSprite.y + 1);
+        }
+        mSprite.hpBar.setVisible(true);
+        mSprite.nameTag.setVisible(true);
+
+        const monsterLevel = m.level || 1;
+        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`;
+        if (mSprite.nameTag && mSprite.nameTag.text !== displayName) {
+          mSprite.nameTag.setText(displayName);
+        }
+
+        // Passiva Especial IA: Invisibilidade (Alfa 0.22)
+        const targetAlpha = m.isInvisible ? 0.22 : 1;
+        mSprite.alpha = targetAlpha;
+        if (mSprite.nameTag) mSprite.nameTag.alpha = targetAlpha;
+        if (mSprite.hpBar) mSprite.hpBar.alpha = targetAlpha;
+
+        // Passiva Especial IA: Teletransporte ou Salto Brusco
+        const distToTarget = Math.hypot(mSprite.x - m.x, mSprite.y - m.y);
+        if (m.teleported || distToTarget > 180) {
+          mSprite.x = m.x;
+          mSprite.y = m.y;
+          mSprite._targetX = m.x;
+          mSprite._targetY = m.y;
+          if (m.teleported) {
+            this.showFloatingText(m.x, m.y - 20, "TELEPORTE!", "#bd93f9", false);
+            mSprite.setTint(0xbd93f9);
+            this.time.delayedCall(220, () => mSprite.clearTint());
+          }
+        } else {
+          // Interpolação contínua processada a 60 FPS no update()
+          mSprite._targetX = m.x;
+          mSprite._targetY = m.y;
+        }
+        mSprite._hp = m.hp;
+        mSprite._maxHp = m.maxHp;
+        mSprite._isBoss = !!m.isBoss;
+
+        const mDepth = 100 + Math.floor(mSprite.y);
+        mSprite.setDepth(mDepth);
+        if (mSprite.shadow) {
+          mSprite.shadow.setPosition(mSprite.x, mSprite.y);
+          mSprite.shadow.setDepth(mDepth - 1);
+        }
+        if (mSprite.nameTag) {
+          mSprite.nameTag.x = mSprite.x;
+          mSprite.nameTag.y = mSprite.y - mSprite.displayHeight - (mSprite._isBoss ? 24 : 14);
+          mSprite.nameTag.setDepth(mDepth + 1);
+        }
+        this.drawMonsterHpBar(mSprite, m.hp, m.maxHp, mSprite._isBoss, mDepth);
+
+        const sKey = mSprite.texture?.key || m.sprite || "endriuga";
+        this.ensureHeroAnimations(sKey);
+        if (m.isMoving) {
+          mSprite._lastMoveTime = Date.now();
+          const cleanMKey = sKey.replace(/^hero_/, "");
+          const mFacing = m.facing || 'down';
+          const animCandidates = [
+            `${sKey}_walk_${mFacing}`,
+            `hero_${cleanMKey}_walk_${mFacing}`,
+            `${cleanMKey}_walk_${mFacing}`
+          ];
+          const foundAnim = animCandidates.find(k => this.anims.exists(k));
+          if (foundAnim) {
+            mSprite.anims.play(foundAnim, true);
+          }
+        } else {
+          const timeSinceMove = Date.now() - (mSprite._lastMoveTime || 0);
+          if (timeSinceMove > 150) {
+            if (mSprite.anims.isPlaying) {
+              mSprite.anims.stop();
+            }
+            const neutralFrame = this.getNeutralFrame(sKey, m.facing || 'down');
+            mSprite.setFrame(neutralFrame);
+          }
+        }
+      }
+    }
+  }
+
+  handleWorldClick(worldX, worldY, screenX, screenY) {
+    // 1. Prioridade: Toque / Clique em monstros (Tap-to-Target para Mobile e Desktop)
+    for (const [id, sprite] of this.monsters.entries()) {
+      if (sprite.visible && !sprite.isDying) {
+        const bodyCenterY = sprite.y - (sprite.displayHeight * 0.4);
+        const hitRadius = Math.max(36, sprite.displayWidth * 0.6);
+        if (Math.hypot(worldX - sprite.x, worldY - bodyCenterY) <= hitRadius) {
+          this.selectedTargetId = id;
+          this.combatTargetId = id;
+          this.updateTargetRing(sprite.x, sprite.y);
+          window.dispatchEvent(new CustomEvent("monster_target_selected", {
+            detail: { id, sprite: sprite.texture?.key, x: sprite.x, y: sprite.y }
+          }));
+
+          // Item 4: Clique normal ou toque executa o ataque base (Slot 1)
+          const distToMon = Math.hypot(sprite.x - this.localPlayerSprite.x, sprite.y - this.localPlayerSprite.y);
+          const heroKey = this.localPlayer?.heroId || this.localPlayer?.sprite || "geralt";
+          const attackRange = (heroKey === "lambert") ? 350 : 65;
+          if (distToMon <= attackRange) {
+            this.autoAttackTargetId = null;
+            this.castSkill(1);
+          } else {
+            this.autoAttackTargetId = id;
+          }
+          return;
+        }
+      }
+    }
+
+    // Clique no chão desmarca o alvo anterior e cancela auto-ataque
+    this.autoAttackTargetId = null;
+    if (this.selectedTargetId) {
+      this.selectedTargetId = null;
+      if (this.targetSelectionSprite) this.targetSelectionSprite.setVisible(false);
+      window.dispatchEvent(new CustomEvent("monster_target_deselected"));
+    }
+
+    // 2. Verifica clique em outros jogadores para Menu de Interação Social
+    for (const [id, sprite] of this.otherPlayers.entries()) {
+      if (Math.hypot(worldX - sprite.x, worldY - sprite.y) <= 30) {
+        window.dispatchEvent(new CustomEvent("player_clicked", {
+          detail: { id, name: sprite.playerName, screenX, screenY }
+        }));
+        return;
+      }
+    }
+
+    // 3. Efeito visual de clique no chão (Anel rúnico pulsante)
+    this.showClickMarker(worldX, worldY);
+
+    // 4. Verifica clique em eventos do mapa (Leiloeiro, Correio, Placas, Áreas de Teleporte)
+    const tileX = Math.floor(worldX / 32);
+    const tileY = Math.floor(worldY / 32);
+    const clickedEvent = this.mapEvents.find((e) => {
+      const ew = Math.max(1, e.width || e.w || 1);
+      const eh = Math.max(1, e.height || e.h || 1);
+      return (tileX >= e.x && tileX < e.x + ew && tileY >= e.y && tileY < e.y + eh) ||
+             (Math.abs(e.x - tileX) <= 1 && Math.abs(e.y - tileY) <= 1);
+    });
+    if (clickedEvent) {
+      this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+    }
+  }
+
+  handleInteractIntent() {
+    if (!this.localPlayerSprite || !this.socket) return;
+    const px = Math.floor(this.localPlayerSprite.x / 32);
+    const py = Math.floor(this.localPlayerSprite.y / 32);
+    const ev = this.mapEvents.find((e) => {
+      const ew = Math.max(1, e.width || e.w || 1);
+      const eh = Math.max(1, e.height || e.h || 1);
+      return (px >= e.x - 1 && px <= e.x + ew && py >= e.y - 1 && py <= e.y + eh) ||
+             (Math.abs(e.x - px) <= 1.5 && Math.abs(e.y - py) <= 1.5);
+    });
+    if (ev) {
+      this.socket.emit("tile_interact", { tileX: ev.x, tileY: ev.y });
+    } else {
+      this.socket.emit("tile_interact", { tileX: px, tileY: py });
+    }
+  }
+
+  showClickMarker(x, y) {
+    // Destrói qualquer indicador anterior para evitar acúmulo visual ou disparos em loop
+    if (this.currentClickMarker && this.currentClickMarker.destroy) {
+      this.currentClickMarker.destroy();
+      this.currentClickMarker = null;
+    }
+
+    const ring = this.add.graphics().setDepth(7);
+    ring.setPosition(x, y); // Fixa a coordenada exata no mundo
+    ring.lineStyle(2, 0x50fa7b, 0.9);
+    ring.strokeEllipse(0, 0, 22, 11); // Centralizado no ponto de clique
+    this.currentClickMarker = ring;
+
+    this.tweens.add({
+      targets: ring,
+      alpha: 0,
+      duration: 300,
+      ease: "Cubic.easeOut",
+      onComplete: () => {
+        if (this.currentClickMarker === ring) {
+          this.currentClickMarker = null;
+        }
+        ring.destroy();
+      }
+    });
+  }
+
+  showRangeCircle(x, y, radius) {
+    const circle = this.add.graphics().setDepth(6);
+    circle.lineStyle(1.5, 0xe5c378, 0.6);
+    circle.strokeCircle(x, y, radius);
+    this.tweens.add({
+      targets: circle,
+      alpha: 0,
+      duration: 400,
+      onComplete: () => circle.destroy()
+    });
+  }
+
+  handleMonsterDeath(monsterId, mSprite = null) {
+    if (!mSprite) mSprite = this.monsters.get(monsterId);
+
+    // 1. Limpa seleção imediata se o monstro derrotado for o alvo ativo
+    if (this.selectedTargetId === monsterId) {
+      this.selectedTargetId = null;
+      if (this.combatTargetId === monsterId) this.combatTargetId = null;
+      if (this.targetSelectionSprite) this.targetSelectionSprite.setVisible(false);
+      window.dispatchEvent(new CustomEvent("monster_target_deselected"));
+      window.dispatchEvent(new CustomEvent("clear_target_hud"));
+    }
+    if (this.autoAttackTargetId === monsterId) {
+      this.autoAttackTargetId = null;
+    }
+
+    if (!mSprite) return;
+    if (mSprite.isDying || !mSprite.visible) return;
+    mSprite.isDying = true;
+    mSprite.disableInteractive();
+    if (mSprite.anims && mSprite.anims.isPlaying) mSprite.anims.stop();
+    if (mSprite.shadow) mSprite.shadow.setVisible(false);
+    if (mSprite.hpBar) {
+      mSprite.hpBar.clear();
+      mSprite.hpBar.setVisible(false);
+    }
+    if (mSprite.nameTag) mSprite.nameTag.setVisible(false);
+
+    // 2. Desaparecimento rápido e limpo (220ms com colapso vertical suave)
+    mSprite.setTint(0xff2222);
+    const origScaleY = mSprite.scaleY;
+    this.tweens.add({
+      targets: mSprite,
+      alpha: 0,
+      scaleY: 0.05,
+      y: mSprite.y + 4,
+      duration: 220,
+      ease: "Quad.easeIn",
+      onComplete: () => {
+        mSprite.setVisible(false);
+        mSprite.isDying = false;
+        mSprite.clearTint();
+        mSprite.setScale(mSprite.scaleX, origScaleY);
+        mSprite.alpha = 1;
+      }
+    });
+  }
+
+  updateTargetSelectionIndicator(time = 0) {
+    if (!this.targetSelectionSprite) return;
+
+    if (this.selectedTargetId) {
+      const mon = this.monsters.get(this.selectedTargetId);
+      if (mon && mon.visible && !mon.isDying) {
+        this.targetSelectionSprite.setVisible(true);
+        this.targetSelectionSprite.clear();
+
+        const rW = Math.max(36, (mon.displayWidth || 36) * 0.55);
+        const rH = Math.max(16, rW * 0.45);
+        const cx = mon.x;
+        const cy = mon.y;
+        const pulse = 1 + Math.sin((time || Date.now()) * 0.007) * 0.08;
+        const effW = rW * pulse;
+        const effH = rH * pulse;
+
+        // Anel rúnico dourado sob os pés
+        this.targetSelectionSprite.lineStyle(2, 0xd4af37, 0.95);
+        this.targetSelectionSprite.strokeEllipse(cx, cy, effW, effH);
+
+        // 4 ponteiros indicadores de mira nos eixos
+        const distY = effH * 0.5 + 4;
+        const distX = effW * 0.5 + 4;
+        this.targetSelectionSprite.fillStyle(0xe53e3e, 0.95);
+        this.targetSelectionSprite.fillTriangle(cx - 3, cy - distY - 5, cx + 3, cy - distY - 5, cx, cy - distY);
+        this.targetSelectionSprite.fillTriangle(cx - 3, cy + distY + 5, cx + 3, cy + distY + 5, cx, cy + distY);
+        this.targetSelectionSprite.fillTriangle(cx - distX - 5, cy - 3, cx - distX - 5, cy + 3, cx - distX, cy);
+        this.targetSelectionSprite.fillTriangle(cx + distX + 5, cy - 3, cx + distX + 5, cy + 3, cx + distX, cy);
+
+        this.targetSelectionSprite.setDepth(mon.depth ? mon.depth - 1 : 99);
+      } else {
+        this.targetSelectionSprite.setVisible(false);
+        this.selectedTargetId = null;
+        if (this.combatTargetId === this.selectedTargetId) this.combatTargetId = null;
+      }
+    } else {
+      this.targetSelectionSprite.setVisible(false);
+    }
+  }
+
+  showAoETelegraph(x, y, radius, duration = 280, color = 0xd4af37) {
+    const gfx = this.add.graphics().setDepth(6);
+    gfx.setPosition(x, y);
+
+    // Destaca no solo a sombra de todos os inimigos que estão dentro do raio da habilidade
+    this.monsters.forEach((mon) => {
+      if (mon.visible && !mon.isDying) {
+        const d = Math.hypot(mon.x - x, mon.y - y);
+        if (d <= radius + 24) {
+          const monRing = this.add.graphics().setDepth(mon.depth ? mon.depth - 1 : 7);
+          monRing.lineStyle(2, 0xff4444, 0.85);
+          monRing.fillStyle(0xff2222, 0.22);
+          const rW = Math.max(28, (mon.displayWidth || 32) * 0.52);
+          monRing.fillEllipse(mon.x, mon.y, rW, rW * 0.45);
+          monRing.strokeEllipse(mon.x, mon.y, rW, rW * 0.45);
+          this.tweens.add({
+            targets: monRing,
+            alpha: 0,
+            duration: Math.max(220, duration),
+            onComplete: () => monRing.destroy()
+          });
+        }
+      }
+    });
+
+    // Decal de área expansivo e pulsante no solo
+    gfx.lineStyle(2, color, 0.85);
+    gfx.fillStyle(color, 0.12);
+    gfx.fillCircle(0, 0, radius);
+    gfx.strokeCircle(0, 0, radius);
+    gfx.setScale(0.35);
+
+    this.tweens.add({
+      targets: gfx,
+      scale: 1.0,
+      duration: Math.round(duration * 0.45),
+      ease: "Quad.easeOut",
+      onComplete: () => {
+        this.tweens.add({
+          targets: gfx,
+          alpha: 0,
+          duration: Math.round(duration * 0.55),
+          ease: "Quad.easeIn",
+          onComplete: () => gfx.destroy()
+        });
+      }
+    });
+  }
+
+  updateTargetRing(x, y) {
+    this.updateTargetSelectionIndicator();
+  }
+
+  castSkill(slot, targetSkillSlot = null) {
+    if (!this.socket || this.isDead) return;
+    if (slot === 10 || slot === 0) {
+      window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+      return;
+    }
+    if (slot === 9) {
+      window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+      return;
+    }
+
+    // Validação de Alcance Visual se houver monstro travado
+    if (this.selectedTargetId && this.localPlayerSprite) {
+      const targetMon = this.monsters.get(this.selectedTargetId);
+      if (targetMon && targetMon.visible && !targetMon.isDying) {
+        const dist = Math.hypot(targetMon.x - this.localPlayerSprite.x, targetMon.y - this.localPlayerSprite.y);
+        const heroKey = this.localPlayer?.heroId || this.localPlayer?.sprite || "geralt";
+        const skillMeta = window.uiManager?.currentHeroSkills?.[slot - 1];
+        const skillRange = Number(skillMeta?.range) || ((heroKey === "lambert" && slot === 1) ? 380 : (Number(slot) === 1 ? 85 : 240));
+        const maxRange = Math.max(skillRange, 100);
+        if (dist > maxRange + 40) {
+          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 40, "Alvo Fora de Alcance!", "#ffaa44", false);
+          this.showAoETelegraph(this.localPlayerSprite.x, this.localPlayerSprite.y, maxRange, 350, 0xffaa44);
+        }
+      } else {
+        this.selectedTargetId = null;
+        this.autoAttackTargetId = null;
+        if (this.targetSelectionSprite) this.targetSelectionSprite.setVisible(false);
+      }
+    }
+
+    const pointer = this.input.activePointer;
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+
+    // Vira o personagem em direção ao alvo APENAS se houver monstro selecionado ou mira intencional
+    // Se o jogador estiver andando de frente (movimento ativo), PRESERVA a direção para não virar de costas
+    const isActivelyMoving = (this.cursors.left.isDown || this.wasd.A.isDown ||
+                              this.cursors.right.isDown || this.wasd.D.isDown ||
+                              this.cursors.up.isDown || this.wasd.W.isDown ||
+                              this.cursors.down.isDown || this.wasd.S.isDown ||
+                              this.mobileMove.normX !== 0 || this.mobileMove.normY !== 0);
+
+    let aimX = null;
+    let aimY = null;
+    let aimAngle = null;
+    let activeTargetId = null;
+
+    if (this.selectedTargetId) {
+      const targetMon = this.monsters.get(this.selectedTargetId);
+      if (targetMon && targetMon.visible && !targetMon.isDying) {
+        aimX = targetMon.x;
+        aimY = targetMon.y;
+        activeTargetId = this.selectedTargetId;
+      }
+    }
+
+    if (this.localPlayerSprite) {
+      if (aimX !== null && aimY !== null) {
+        // Mira exata no alvo selecionado: calcula o ângulo direto até (target.x, target.y) e vira o sprite para o alvo
+        const dx = aimX - this.localPlayerSprite.x;
+        const dy = aimY - this.localPlayerSprite.y;
+        aimAngle = Math.atan2(dy, dx);
+        if (Math.abs(dx) > Math.abs(dy)) {
+          this.localPlayer.facing = dx > 0 ? "right" : "left";
+        } else if (Math.abs(dy) > 0.01) {
+          this.localPlayer.facing = dy > 0 ? "down" : "up";
+        }
+      } else {
+        // Sem alvo selecionado: dispara estritamente na direção em que o personagem está olhando (facing)
+        const facing = this.localPlayer?.facing || "down";
+        const projDist = 280;
+        aimX = this.localPlayerSprite.x + (facing === "right" ? projDist : facing === "left" ? -projDist : 0);
+        aimY = this.localPlayerSprite.y + (facing === "down" ? projDist : facing === "up" ? -projDist : 0);
+        aimAngle = Math.atan2(aimY - this.localPlayerSprite.y, aimX - this.localPlayerSprite.x);
+      }
+
+      const spriteKey = this.localPlayer.sprite || "geralt";
+      const isMage = ["keira", "yennefer", "triss"].includes(spriteKey);
+
+      // Executa animação de ataque/cast
+      const atkKey = `${spriteKey}_atk_${this.localPlayer.facing}`;
+      if (this.anims.exists(atkKey)) {
+        this.isAttacking = true;
+        this.localPlayerSprite.anims.play(atkKey, true);
+        this.localPlayerSprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+          this.isAttacking = false;
+          if (!this.localPlayer?.isMoving && this.localPlayerSprite) {
+            if (this.localPlayerSprite.anims.isPlaying) {
+              this.localPlayerSprite.anims.stop();
+            }
+            const neutralFrame = this.getNeutralFrame(spriteKey, this.localPlayer.facing || "down");
+            this.localPlayerSprite.setFrame(neutralFrame);
+          }
+        });
+      }
+
+      if (Number(slot) === 1 && !isMage) {
+        this.playWeaponSwing(this.localPlayerSprite, spriteKey, this.localPlayer.facing);
+      }
+    }
+
+    const actualSlot = targetSkillSlot || window.uiManager?.hotbarSlotSkillMapping?.[slot] || slot;
+    this.socket.emit("player_cast_skill", {
+      slot: Number(actualSlot),
+      targetData: {
+        x: aimX !== null ? aimX : worldPoint.x,
+        y: aimY !== null ? aimY : worldPoint.y,
+        targetId: activeTargetId,
+        angle: aimAngle,
+        facing: this.localPlayer?.facing || "down"
+      }
+    });
+  }
+
+  handleSkillExecuted(data) {
+    // 0. Notifica a HUD para iniciar o Cooldown visual no slot
+    if (data.playerId === this.localPlayer?.id) {
+      window.dispatchEvent(new CustomEvent("skill_cooldown_start", {
+        detail: { slot: data.slot, cooldownMs: data.cooldownMs || 1000 }
+      }));
+    }
+
+    // 1. Pose do Conjurador com avanço no sentido correto da mira
+    if (data.playerId === this.localPlayer?.id && this.localPlayerSprite) {
+      if (data.castAnim === "lunge") {
+        if (Number(data.slot) !== 1) {
+          const facing = this.localPlayer.facing || "down";
+          const origX = this.localPlayerSprite.x;
+          const origY = this.localPlayerSprite.y;
+          let lungeDx = 0;
+          let lungeDy = 0;
+          if (facing === "up") lungeDy = -6;
+          else if (facing === "down") lungeDy = 6;
+          else if (facing === "left") lungeDx = -6;
+          else if (facing === "right") lungeDx = 6;
+
+          this.tweens.add({
+            targets: this.localPlayerSprite,
+            x: origX + lungeDx,
+            y: origY + lungeDy,
+            duration: 80,
+            yoyo: true,
+            onComplete: () => {
+              if (this.localPlayerSprite) {
+                this.localPlayerSprite.x = origX;
+                this.localPlayerSprite.y = origY;
+              }
+            }
+          });
+        }
+      } else if (data.castAnim === "spin") {
+        this.tweens.add({
+          targets: this.localPlayerSprite,
+          angle: 360,
+          duration: 250,
+          onComplete: () => { this.localPlayerSprite.angle = 0; }
+        });
+      } else if (data.castAnim === "cast" || ["keira", "yennefer", "triss", "filippa", "fringilla"].includes(this.localPlayer?.sprite)) {
+        // Pulso Arcano suave proporcional ao tamanho real do herói (+6% apenas)
+        const baseScale = this.getHeroScale(this.localPlayer?.sprite || "geralt");
+        this.tweens.add({
+          targets: this.localPlayerSprite,
+          scaleX: baseScale * 1.06,
+          scaleY: baseScale * 1.06,
+          duration: 120,
+          yoyo: true,
+          ease: "Quad.easeOut",
+          onComplete: () => {
+            if (this.localPlayerSprite) {
+              this.localPlayerSprite.setScale(baseScale);
+            }
+          }
+        });
+      }
+    } else if (data.playerId && Number(data.slot) === 1) {
+      // Efeito de arma para outros jogadores atacando
+      const otherSprite = this.otherPlayers.get(data.playerId);
+      if (otherSprite) {
+        this.playWeaponSwing(otherSprite, otherSprite.heroKey || otherSprite.texture?.key, data.facing || "down");
+      }
+    }
+
+    // 2. Executa Efeitos Visuais Procedurais em Tempo Real (VFXManager)
+    if (this.vfx) {
+      this.vfx.playSkillEffect(data);
+    }
+
+    // 2.1 Executa a Animação RPG Maker com parâmetros dinâmicos (Origem, Offset, Rotação, Escala, Estilo)
+    const animKey = data.animationId || "anim_slash";
+    const animCleanKey = animKey.replace(/^anim_/, "");
+    const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
+    const rawImpactX = data.targetX || data.x;
+    const rawImpactY = data.targetY || data.y;
+    const isBasicAttack = (Number(data.slot) === 1);
+
+    if (!isBasicAttack && this.anims.exists(animKey)) {
+      // 1. Alinhamento de Altura: centro do tronco do alvo (displayHeight * 0.5) em vez dos pés
+      let target = null;
+      if (data.targetId) {
+        target = this.monsters.get(data.targetId) || this.otherPlayers.get(data.targetId);
+        if (!target && this.localPlayerSprite?.playerId === data.targetId) {
+          target = this.localPlayerSprite;
+        }
+      }
+      const targetHeight = target?.displayHeight || (target?.height ? target.height * (target.scaleY || 1) : 48);
+      const centerY = rawImpactY - (targetHeight * 0.5);
+
+      // 2. Offset direcional de ~18px para ataques corpo a corpo na direção em que o atacante está virado
+      const facing = data.facing || this.localPlayer?.facing || "down";
+      const isMelee = (animKey.includes("slash") || animKey.includes("hit") || animKey.includes("thrust") || animKey.includes("claw") || animKey.includes("heavy"));
+      let dirOffX = 0;
+      let dirOffY = 0;
+      if (isMelee) {
+        if (facing === "right") dirOffX = 18;
+        else if (facing === "left") dirOffX = -18;
+        else if (facing === "up") dirOffY = -18;
+        else if (facing === "down") dirOffY = 18;
+      }
+
+      // Origem dinâmica do configurador VFX
+      let basePosX = rawImpactX;
+      let basePosY = centerY;
+      const originMode = animMeta.origin || "target";
+
+      if (originMode === "caster" || originMode === "caster_allies_area") {
+        basePosX = data.x || rawImpactX;
+        basePosY = (data.y || rawImpactY) - 24;
+      } else if (originMode === "ground") {
+        basePosX = rawImpactX;
+        basePosY = rawImpactY;
+      } else if (originMode === "allies_area") {
+        basePosX = (data.x || rawImpactX) + 20;
+        basePosY = (data.y || rawImpactY) - 24;
+      }
+
+      const finalOffX = Number(animMeta.offsetX || animMeta.offset_x) || 0;
+      const finalOffY = Number(animMeta.offsetY || animMeta.offset_y) || 0;
+      const finalX = basePosX + dirOffX + finalOffX;
+      const finalY = basePosY + dirOffY + finalOffY;
+
+      const animSprite = this.add.sprite(finalX, finalY, animKey);
+      animSprite.setOrigin(0.5, 0.5);
+      const vfxDepth = (target?.depth || (100 + Math.floor(finalY))) + 5;
+      animSprite.setDepth(vfxDepth);
+
+      // 3. Rotação dinâmica (auto ou manual)
+      if (animMeta.autoRotateToTarget || animMeta.auto_rotate_to_target) {
+        const rad = Phaser.Math.Angle.Between(data.x || rawImpactX, data.y || rawImpactY, rawImpactX, rawImpactY);
+        animSprite.setRotation(rad);
+      } else if (animMeta.rotation) {
+        animSprite.setAngle(Number(animMeta.rotation));
+      }
+
+      // 4. Escala proporcional inteligente baseada no configurador ou tamanho de frame
+      const metric = window.ANIMATION_METRICS?.[animCleanKey];
+      const fw = metric?.frameWidth || 96;
+      let targetScale = Number(animMeta.scale) || 0.65;
+      if (!animMeta.scale) {
+        if (fw >= 192) targetScale = 0.38;
+        else if (fw <= 64) targetScale = 0.90;
+        else targetScale = 0.65;
+      }
+
+      animSprite.setScale(targetScale);
+      animSprite.play(animKey);
+      animSprite.on("animationcomplete", () => animSprite.destroy());
+
+      // 5. Suporte a Área de Aliados (origem em grupo)
+      if (originMode === "caster_allies_area" && this.otherPlayers) {
+        this.otherPlayers.forEach((other) => {
+          const dist = Phaser.Math.Distance.Between(data.x, data.y, other.x, other.y);
+          if (dist < 180) {
+            const allyDepth = (other.depth || (100 + Math.floor(other.y))) + 5;
+            const allySprite = this.add.sprite(other.x, other.y - 20, animKey);
+            allySprite.setOrigin(0.5, 0.5).setDepth(allyDepth).setScale(targetScale * 0.85).setAlpha(0.8);
+            allySprite.play(animKey);
+            allySprite.on("animationcomplete", () => allySprite.destroy());
+          }
+        });
+      }
+    }
+
+    // 3. Processamento de Eventos de Dano e Números Flutuantes
+    if (data.events && data.events.length > 0) {
+      const combatHits = data.events.filter(ev => ev.type === "combat_hit");
+      if (combatHits.length > 1) {
+        // Indicador visual no centro do impacto de quantos inimigos foram atingidos
+        this.showFloatingText(rawImpactX, rawImpactY - 48, `🎯 ${combatHits.length} ALVOS ATINGIDOS!`, "#f6e05e", true);
+      }
+
+      // Telegraph de área no solo mostrando o raio da habilidade
+      if (combatHits.length > 0) {
+        const areaRadius = Math.max(70, combatHits.length > 1 ? 120 : 80);
+        this.showAoETelegraph(rawImpactX, rawImpactY, areaRadius, 260, 0xd4af37);
+      }
+
+      for (const ev of data.events) {
+        if (ev.type === "combat_hit") {
+          const mSprite = this.monsters.get(ev.targetId);
+          const monX = ev.x || mSprite?.x || rawImpactX;
+          const monY = ev.y || mSprite?.y || rawImpactY;
+
+          if (ev.immune) {
+            this.showFloatingText(monX, monY - 25, "IMUNE", "#00d2ff", true);
+            if (mSprite) {
+              mSprite.setTint(0x00d2ff);
+              this.time.delayedCall(160, () => mSprite.clearTint());
+            }
+          } else if (ev.isReflected) {
+            this.showFloatingText(monX, monY - 35, `REFLETIDO! -${ev.damage}`, "#ff79c6", true);
+            if (this.localPlayerSprite && ev.targetId === this.localPlayer?.id) {
+              this.localPlayerSprite.setTint(0xff79c6);
+              this.time.delayedCall(150, () => this.localPlayerSprite.clearTint());
+            }
+          } else {
+            const hitText = ev.isCrit ? `CRÍTICO! -${ev.damage}` : `-${ev.damage}`;
+            const hitColor = ev.isCrit ? "#ecc94b" : "#ff3333";
+            this.showFloatingText(monX, monY - 25, hitText, hitColor, ev.isCrit);
+
+            if (mSprite && mSprite.visible && !mSprite.isDying) {
+              // 1. Flash duplo de impacto (Branco relâmpago 50ms -> Vermelho vivo 80ms)
+              mSprite.setTint(0xffffff);
+              this.time.delayedCall(50, () => {
+                if (mSprite.visible && !mSprite.isDying) {
+                  mSprite.setTint(0xff2222);
+                  this.time.delayedCall(80, () => {
+                    if (!mSprite.isDying) mSprite.clearTint();
+                  });
+                } else {
+                  mSprite.clearTint();
+                }
+              });
+
+              // 2. Animação de impacto / corte localizada no monstro
+              const impactKey = this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null);
+              if (impactKey) {
+                const targetH = mSprite.displayHeight || 40;
+                const hitVfx = this.add.sprite(monX, monY - targetH * 0.45, impactKey)
+                  .setOrigin(0.5, 0.5)
+                  .setDepth((mSprite.depth || 100) + 4)
+                  .setScale(0.65);
+                hitVfx.play(impactKey);
+                hitVfx.on("animationcomplete", () => hitVfx.destroy());
+              }
+            }
+          }
+
+          // Se o golpe derrotou o monstro, libera seleção e anima morte imediatamente
+          if (ev.isDead) {
+            this.handleMonsterDeath(ev.targetId, mSprite);
+          }
+        } else if (ev.type === "heal") {
+          this.showFloatingText(data.x, data.y - 35, `+${ev.amount} HP`, "#48bb78", false);
+        } else if (ev.type === "player_transformed") {
+          const targetSprite = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
+          if (targetSprite && ev.sprite) {
+            targetSprite.setTexture(ev.sprite);
+            if (window.enableHeroMipmap) window.enableHeroMipmap(ev.sprite);
+            const scale = this.getHeroScale(ev.sprite);
+            targetSprite.setScale(scale);
+            this.showFloatingText(targetSprite.x, targetSprite.y - 45, "TRANSFORMAÇÃO!", "#ff5555", true);
+            targetSprite.setTint(0xff2222);
+            this.time.delayedCall(300, () => targetSprite.clearTint());
+          }
+        }
+      }
+    }
+  }
+
+  handleCombatEvent(evt) {
+    if (evt.type === "monster_attack") {
+      const isLocal = !evt.targetPlayerId || evt.targetPlayerId === this.localPlayer?.id;
+      const targetSprite = isLocal ? this.localPlayerSprite : this.otherPlayers.get(evt.targetPlayerId);
+
+      if (isLocal) {
+        if (evt.monsterId) {
+          this.combatTargetId = evt.monsterId;
+          this.lastCombatTime = Date.now();
+        }
+        if (this.localPlayerSprite) {
+          // Dano tomado pelo jogador: texto flutuante em vermelho vivo com pop
+          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, `-${evt.damage}`, "#ff3333", false);
+          // Flash vermelho tátil no próprio herói
+          this.localPlayerSprite.setTint(0xff3333);
+          this.time.delayedCall(120, () => this.localPlayerSprite.clearTint());
+        }
+        // Vinheta suave nas bordas da tela (ZERO tremor de tela)
+        const vignette = document.getElementById("witcher-vignette-overlay");
+        if (vignette) {
+          vignette.classList.add("damage-pulse");
+          setTimeout(() => vignette.classList.remove("damage-pulse"), 160);
+        }
+      } else if (targetSprite) {
+        this.showFloatingText(targetSprite.x, targetSprite.y - 30, `-${evt.damage}`, "#fc8181", false);
+        targetSprite.setTint(0xff3333);
+        this.time.delayedCall(120, () => targetSprite.clearTint());
+      }
+
+      // Animação de ataque do monstro: avanço físico rápido (lunge) e golpe de garra/impacto
+      if (evt.monsterId && targetSprite) {
+        const mSprite = this.monsters.get(evt.monsterId);
+        if (mSprite && mSprite.visible && !mSprite.isDying) {
+          const angle = Phaser.Math.Angle.Between(mSprite.x, mSprite.y, targetSprite.x, targetSprite.y);
+          this.tweens.add({
+            targets: mSprite,
+            x: mSprite.x + Math.cos(angle) * 14,
+            y: mSprite.y + Math.sin(angle) * 14,
+            duration: 80,
+            yoyo: true,
+            ease: "Quad.easeOut"
+          });
+        }
+        const clawAnim = this.anims.exists("anim_claw") ? "anim_claw" : (this.anims.exists("anim_hit") ? "anim_hit" : "anim_slash");
+        if (clawAnim && this.anims.exists(clawAnim)) {
+          const claw = this.add.sprite(targetSprite.x, targetSprite.y - 20, clawAnim)
+            .setOrigin(0.5, 0.5)
+            .setDepth(targetSprite.depth + 2)
+            .setScale(0.7)
+            .setTint(0xff4444);
+          claw.play(clawAnim);
+          claw.on("animationcomplete", () => claw.destroy());
+        }
+      }
+    } else if (evt.type === "combat_hit") {
+      if (evt.targetId) {
+        this.combatTargetId = evt.targetId;
+        this.lastCombatTime = Date.now();
+      }
+      // NENHUM camera shake! Imagem 100% estável e nítida
+      if (this.anims.exists("anim_hit")) {
+        const hitAnim = this.add.sprite(evt.x, evt.y - 24, "anim_hit").setOrigin(0.5, 0.5).setDepth((100 + Math.floor(evt.y)) + 5).setScale(0.65);
+        hitAnim.play("anim_hit");
+        hitAnim.on("animationcomplete", () => hitAnim.destroy());
+      }
+    }
+  }
+
+  handleEventActions(data) {
+    if (data.actions) {
+      for (const act of data.actions) {
+        if (act.type === "show_text") {
+          window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+            detail: { speaker: act.speaker, text: act.text }
+          }));
+        } else if (act.type === "open_market") {
+          window.dispatchEvent(new CustomEvent("open_market_dialog"));
+        } else if (act.type === "reward_received") {
+          const gold = act.gold || 0;
+          const exp = act.exp || 0;
+          if (gold > 0) this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 45, `+${gold} Coroas`, "#ecc94b", false);
+          if (exp > 0) this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 65, `+${exp} EXP`, "#63b3ed", false);
+        } else if (act.type === "open_mail") {
+          window.dispatchEvent(new CustomEvent("open_mail_dialog"));
+        } else if (act.type === "teleport") {
+          if (act.x !== undefined && act.y !== undefined && this.localPlayerSprite) {
+            this.localPlayerSprite.x = act.x;
+            this.localPlayerSprite.y = act.y;
+            this.socket.emit("player_move_input", { x: act.x, y: act.y });
+            this.showFloatingText(act.x, act.y - 30, "Teleportado!", "#8be9fd", false);
+          }
+        } else if (act.type === "heal") {
+          const amt = act.amount || 100;
+          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 35, `+${amt} HP (Restaurado)`, "#50fa7b", false);
+          if (this.anims.exists("anim_heal")) {
+            const hAnim = this.add.sprite(this.localPlayerSprite.x, this.localPlayerSprite.y, "anim_heal").setDepth((this.localPlayerSprite.depth || 100) + 5);
+            hAnim.play("anim_heal");
+            hAnim.on("animationcomplete", () => hAnim.destroy());
+          }
+        } else if (act.type === "play_anim") {
+          const aKey = act.animKey || "anim_heal";
+          if (this.anims.exists(aKey) && this.localPlayerSprite) {
+            const aSpr = this.add.sprite(this.localPlayerSprite.x, this.localPlayerSprite.y, aKey).setDepth((this.localPlayerSprite.depth || 100) + 5);
+            aSpr.play(aKey);
+            aSpr.on("animationcomplete", () => aSpr.destroy());
+          }
+        }
+      }
+    }
+  }
+
+  showLevelUpAnimation(level) {
+    if (!this.localPlayerSprite) return;
+    const px = this.localPlayerSprite.x;
+    const py = this.localPlayerSprite.y;
+
+    // 1. Animação de Luz Dourada Rúnica
+    if (this.anims.exists("anim_meditate")) {
+      const aura = this.add.sprite(px, py - 10, "anim_meditate").setDepth((this.localPlayerSprite.depth || 100) + 5).setTint(0xffd700);
+      aura.play("anim_meditate");
+      aura.on("animationcomplete", () => aura.destroy());
+    }
+
+    // 2. Texto Flutuante Dourado "LEVEL UP! Nv. X"
+    const lvlText = this.add.text(px, py - 50, `⭐ LEVEL UP! NÍVEL ${level} ⭐`, {
+      fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+      fontSize: "14px",
+      fontStyle: "bold",
+      color: "#ffd700",
+      stroke: "#000000",
+      strokeThickness: 4,
+      resolution: 3
+    }).setOrigin(0.5).setDepth(60000);
+
+    this.tweens.add({
+      targets: lvlText,
+      y: py - 95,
+      scale: 1.25,
+      alpha: 0,
+      duration: 1800,
+      ease: "Cubic.easeOut",
+      onComplete: () => lvlText.destroy()
+    });
+
+    this.cameras.main.flash(300, 255, 215, 0, false);
+  }
+
+  playWeaponSwing(heroSprite, heroKey, facing = "down") {
+    if (!heroSprite) return;
+
+    // 1. Lambert: O disparo de virote é renderizado uma única vez em handleSkillExecuted -> VFXManager.playCrossbowBolt
+    // com a trajetória exata validada pelo servidor até o alvo selecionado (evita disparo duplicado ou torto).
+    if (heroKey === "lambert") {
+      return;
+    }
+
+    // 2. Dandelion: Pancada contundente com o Alaúde no Oponente
+    if (heroKey === "dandelion") {
+      let hitX = heroSprite.x + (facing === "right" ? 20 : facing === "left" ? -20 : 0);
+      let hitY = heroSprite.y + (facing === "down" ? 16 : facing === "up" ? -20 : -4);
+      if (this.vfx?.playSonicBlade) {
+        this.vfx.playSonicBlade(heroSprite.x, heroSprite.y, hitX, hitY);
+      }
+      return;
+    }
+
+    const isMage = ["keira", "yennefer", "triss", "filippa", "fringilla"].includes(heroKey);
+    if (isMage) return;
+
+    // Lunge físico ágil de 4px na direção do golpe para sensação de impacto tátil
+    const origHeroX = heroSprite.x;
+    const origHeroY = heroSprite.y;
+    let lungeDx = 0;
+    let lungeDy = 0;
+    if (facing === "left") lungeDx = -4;
+    else if (facing === "right") lungeDx = 4;
+    else if (facing === "up") lungeDy = -4;
+    else if (facing === "down") lungeDy = 4;
+
+    this.tweens.add({
+      targets: heroSprite,
+      x: origHeroX + lungeDx,
+      y: origHeroY + lungeDy,
+      duration: 65,
+      yoyo: true,
+      ease: "Quad.easeOut",
+      onComplete: () => {
+        if (heroSprite) {
+          heroSprite.x = origHeroX;
+          heroSprite.y = origHeroY;
+        }
+      }
+    });
+
+    // Animação visual de corte limpa (sem espada flutuante sobreposta)
+    let cutTargetX = heroSprite.x + (facing === "right" ? 26 : facing === "left" ? -26 : 0);
+    let cutTargetY = heroSprite.y + (facing === "down" ? 20 : facing === "up" ? -20 : 0);
+    if (this.selectedTargetId) {
+      const tgt = this.monsters.get(this.selectedTargetId);
+      if (tgt && tgt.visible) {
+        cutTargetX = tgt.x;
+        cutTargetY = tgt.y;
+      }
+    }
+    if (this.vfx) {
+      if (heroKey === "ciri") {
+        this.vfx.playZireaelSlash(heroSprite.x, heroSprite.y, cutTargetX, cutTargetY);
+      } else {
+        this.vfx.playSwordSlash(heroSprite.x, heroSprite.y, cutTargetX, cutTargetY, false);
+      }
+    }
+  }
+
+  showFloatingText(x, y, text, color, isCrit) {
+    const jitterX = x + (Math.random() * 24 - 12);
+    const txt = this.add.text(jitterX, y, text, {
+      fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+      fontSize: isCrit ? "16px" : "13px",
+      fontStyle: "bold",
+      color,
+      stroke: "#000000",
+      strokeThickness: isCrit ? 4 : 3,
+      resolution: 3
+    }).setOrigin(0.5).setDepth(60000).setScale(0.7);
+
+    // Efeito de impacto tátil: cresce rapidamente (pop) e sobe desvanecendo suavemente
+    this.tweens.add({
+      targets: txt,
+      scale: isCrit ? 1.35 : 1.15,
+      duration: 80,
+      ease: "Back.easeOut",
+      onComplete: () => {
+        this.tweens.add({
+          targets: txt,
+          y: y - 38,
+          scale: 1.0,
+          alpha: 0,
+          duration: 750,
+          ease: "Quad.easeOut",
+          onComplete: () => txt.destroy()
+        });
+      }
+    });
+  }
+}

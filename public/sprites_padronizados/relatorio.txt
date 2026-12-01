@@ -1,0 +1,105 @@
+================================================================================
+RELATÓRIO DE PADRONIZAÇÃO DE SPRITESHEETS - WITCHER MMO
+================================================================================
+Data e Hora           : 2026-11-19 16:26:06
+Imagem de Referência  : D:\witchermmo\Ikki de Fênix.png
+Resolução Padrão      : 128x192 px
+Estrutura de Grade    : 4 colunas x 4 linhas
+Dimensão por Célula   : 32x48 px
+Diretório de Destino  : D:\witchermmo\public\sprites_padronizados
+Tempo Total Execução  : 282.51s
+--------------------------------------------------------------------------------
+#   Personagem   Orig (px)    Final (px)   Célula   Grade/Layout           Método Remoção 
+--------------------------------------------------------------------------------
+1   triss        1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+2   yennefer     1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+3   zoltan       1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+4   canoleta     1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+5   ciri         1686x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+6   dandelion    1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+7   eskel        1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+8   geralt       1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+9   keira        1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+10  lambert      1696x2528    128x192      32x48    4x4 (16 frames)        rembg (IA)     
+================================================================================
+DETALHES INDIVIDUAIS:
+--------------------------------------------------------------------------------
+[1] triss.jpeg -> triss.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[2] yennefer.jpeg -> yennefer.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[3] zoltan.jpeg -> zoltan.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[4] canoleta.jpeg -> canoleta.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[5] ciri.jpeg -> ciri.png
+    - Resolução Original  : 1686x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[6] dandelion.jpeg -> dandelion.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[7] eskel.jpeg -> eskel.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[8] geralt.jpeg -> geralt.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[9] keira.jpeg -> keira.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum
+
+[10] lambert.jpeg -> lambert.png
+    - Resolução Original  : 1696x2528
+    - Resolução Final     : 128x192 (RGBA com transparência limpa)
+    - Tamanho por Célula  : 32x48 (16 quadros)
+    - Status da Grade     : Compatível 100% (Grade 4x4, proporção 2:3 padrão)
+    - Método de Fundo     : rembg (IA)
+    - Avisos/Observações  : Nenhum

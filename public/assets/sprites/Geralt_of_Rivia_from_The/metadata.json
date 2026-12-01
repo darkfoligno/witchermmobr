@@ -1,0 +1,36 @@
+{
+  "group_id": "e8bf5ffa-5393-4edb-b8f4-ef7d28ad106f",
+  "states": [
+    {
+      "character": {
+        "id": "9b3f6ffa-a91d-4e72-be00-1d64789ba203",
+        "name": "Idle",
+        "prompt": "Geralt of Rivia from The Witcher 3, white hair tied back, short white beard stubble, vertical scar over left eye, dark grey and brown leather armor with silver chainmail shoulders and belly, crossed brown leather chest straps with silver wolf medallion, dark brown leather gauntlets, brown leather belt, grey-brown trousers with brown knee guards, tall dark charcoal leather boots, dark medieval fantasy RPG character",
+        "size": {
+          "width": 48,
+          "height": 48
+        },
+        "template_id": "mannequin",
+        "directions": 8,
+        "view": "low top-down",
+        "created_at": "2026-11-27T06:56:09.836616+00:00"
+      },
+      "folder": "Idle",
+      "frames": {
+        "rotations": {
+          "south": "Idle/rotations/south.png",
+          "south-east": "Idle/rotations/south-east.png",
+          "east": "Idle/rotations/east.png",
+          "north-east": "Idle/rotations/north-east.png",
+          "north": "Idle/rotations/north.png",
+          "north-west": "Idle/rotations/north-west.png",
+          "west": "Idle/rotations/west.png",
+          "south-west": "Idle/rotations/south-west.png"
+        },
+        "animations": {}
+      }
+    }
+  ],
+  "export_version": "3.1",
+  "export_date": "2026-11-27T17:25:00.871408"
+}

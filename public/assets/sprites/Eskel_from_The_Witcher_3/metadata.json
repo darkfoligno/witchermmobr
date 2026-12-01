@@ -1,0 +1,36 @@
+{
+  "group_id": "a3956f35-3867-4b97-8bd5-120f36f695ae",
+  "states": [
+    {
+      "character": {
+        "id": "a677ff99-db0b-4d14-bafe-36567c4609df",
+        "name": "Idle",
+        "prompt": "Eskel from The Witcher 3, tall slender man, dark brown hair parted in middle, facial scar on right cheek, crimson red and dark grey striped padded jacket with tan collar and rolled cuffs over light grey undershirt, diagonal black leather chest strap with silver wolf medallion, black fingerless leather gloves, brown leather belt, black leather pants with brown knee guards, tall dark brown leather boots, two swords strapped diagonally on back, dark medieval fantasy RPG character",
+        "size": {
+          "width": 48,
+          "height": 48
+        },
+        "template_id": "mannequin",
+        "directions": 8,
+        "view": "low top-down",
+        "created_at": "2026-11-27T07:31:56.934478+00:00"
+      },
+      "folder": "Idle",
+      "frames": {
+        "rotations": {
+          "south": "Idle/rotations/south.png",
+          "south-east": "Idle/rotations/south-east.png",
+          "east": "Idle/rotations/east.png",
+          "north-east": "Idle/rotations/north-east.png",
+          "north": "Idle/rotations/north.png",
+          "north-west": "Idle/rotations/north-west.png",
+          "west": "Idle/rotations/west.png",
+          "south-west": "Idle/rotations/south-west.png"
+        },
+        "animations": {}
+      }
+    }
+  ],
+  "export_version": "3.1",
+  "export_date": "2026-11-27T17:25:26.085071"
+}

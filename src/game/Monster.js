@@ -1,0 +1,661 @@
+import { MONSTERS_DATA } from "./data/monsters.js";
+
+export class Monster {
+  constructor(instanceId, templateId, spawnX, spawnY, mapId, dbTemplate = null, mapManager = null) {
+    this.instanceId = instanceId;
+    this.template = dbTemplate || MONSTERS_DATA[templateId] || MONSTERS_DATA.m_drowner;
+    this.templateId = templateId;
+    this.mapManager = mapManager;
+
+    this.mapId = mapId;
+    this.spawnX = spawnX;
+    this.spawnY = spawnY;
+    this.lastSpawnX = spawnX;
+    this.lastSpawnY = spawnY;
+    this.x = spawnX;
+    this.y = spawnY;
+    this.facing = "down";
+
+    this.hp = this.template.max_hp || this.template.maxHp || 150;
+    this.maxHp = this.hp;
+    this.attack = this.template.attack_power || this.template.attack || 20;
+    this.defense = this.template.defense || 6;
+    this.speed = (this.template.move_speed || this.template.speed || 85) * 1.15; // Proporcional à movimentação fluida dos jogadores
+    this.aggroRadius = this.template.aggro_radius || this.template.aggroRadius || 160;
+    this.attackRange = this.template.attack_range || this.template.attackRange || 35;
+    this.attackCooldown = this.template.attack_cooldown_ms || this.template.attackCooldown || 1400;
+    this.exp = this.template.exp_reward || this.template.exp || 30;
+
+    // MMO Padrão de Ouro: 'passive' por padrão (só ataca se atacado) ou 'aggressive' (chefes)
+    this.behavior = this.template.behavior || "passive";
+    this.isBoss = !!this.template.is_boss;
+    this.scale = (this.template.scale !== undefined && this.template.scale !== null && Number(this.template.scale) > 0)
+      ? Number(this.template.scale)
+      : (this.isBoss ? 0.48 : 0.34);
+    this.frameW = this.template.frame_w || 32;
+    this.frameH = this.template.frame_h || 48;
+    this.level = Number(this.template.level) || 1;
+    this.sprite = this.template.sprite_key || this.template.sprite || "endriuga";
+    this.iconUrl = this.template.icon_url || "/assets/icons/it_brain.png";
+    this.respawnSec = this.template.respawn_sec || 15;
+
+    // FSM: 'IDLE', 'CHASE', 'ATTACK', 'RETURNING', 'DEAD'
+    this.state = "IDLE";
+    this.targetPlayerId = null;
+    this.lastAttackTime = 0;
+    this.respawnAt = 0;
+
+    // Patrulha orgânica no ninho + Detector Anti-Stuck
+    this.idleTimer = 1500 + Math.random() * 2500;
+    this.isMoving = false;
+    this.targetWanderX = spawnX;
+    this.targetWanderY = spawnY;
+    this._stuckTimer = 0;
+    this._stuckCheckX = spawnX;
+    this._stuckCheckY = spawnY;
+
+    // Timers de Controle de Grupo (CC)
+    this.ccEffects = new Map(); // 'slow', 'stun', 'root', 'freeze' -> expiresAt
+
+    // Registro de dano por jogador (Combate Compartilhado & Last Hit)
+    this.damageContributors = new Map(); // playerId -> totalDamageDealt
+    this.leashRange = this.template.leash_range || this.template.leashRange || 450;
+
+    // Passivas & Comportamentos Especiais (IA Gemini)
+    let sb = null;
+    if (this.template.special_behaviors) {
+      if (typeof this.template.special_behaviors === "object") {
+        sb = this.template.special_behaviors;
+      } else {
+        try {
+          sb = JSON.parse(this.template.special_behaviors);
+        } catch (e) {
+          sb = null;
+        }
+      }
+    }
+    this.specialBehaviors = sb || {};
+    this.isInvisible = false;
+    this.isFleeing = false;
+    this.teleported = false;
+    this.lastTeleportTime = 0;
+    this.lastInvisTime = 0;
+    this.lastDamageTime = 0;
+  }
+
+  isPositionBlocked(wx, wy) {
+    if (!this.mapManager) return false;
+    return (
+      this.mapManager.isBlocked(this.mapId, wx, wy) ||
+      this.mapManager.isBlocked(this.mapId, wx - 8, wy) ||
+      this.mapManager.isBlocked(this.mapId, wx + 8, wy)
+    );
+  }
+
+  /**
+   * Move resolvendo colisão separadamente em X e Y (Sliding Collision)
+   * para contornar árvores, cercas e bordas sem nunca travar.
+   */
+  moveWithSliding(dx, dy, step) {
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.001 || step <= 0) return 0;
+
+    const mx = (dx / dist) * step;
+    const my = (dy / dist) * step;
+    const oldX = this.x;
+    const oldY = this.y;
+
+    // Eixo X independente
+    const candX = this.x + mx;
+    if (!this.isPositionBlocked(candX, this.y)) {
+      this.x = candX;
+    }
+
+    // Eixo Y independente
+    const candY = this.y + my;
+    if (!this.isPositionBlocked(this.x, candY)) {
+      this.y = candY;
+    }
+
+    // Clamp seguro nos limites do mapa
+    if (this.mapManager) {
+      const m = this.mapManager.getMap(this.mapId);
+      if (m) {
+        this.x = Math.max(24, Math.min((m.width || 1024) - 24, this.x));
+        this.y = Math.max(24, Math.min((m.height || 768) - 24, this.y));
+      }
+    }
+
+    return Math.hypot(this.x - oldX, this.y - oldY);
+  }
+
+  pickNewWanderTarget() {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const wanderDist = 28 + Math.random() * 56;
+      const candX = this.spawnX + Math.cos(angle) * wanderDist;
+      const candY = this.spawnY + Math.sin(angle) * wanderDist;
+      if (!this.isPositionBlocked(candX, candY)) {
+        this.targetWanderX = candX;
+        this.targetWanderY = candY;
+        return;
+      }
+    }
+    this.targetWanderX = this.spawnX;
+    this.targetWanderY = this.spawnY;
+  }
+
+  checkAntiStuck(dt) {
+    if (!this.isMoving) {
+      this._stuckTimer = 0;
+      this._stuckCheckX = this.x;
+      this._stuckCheckY = this.y;
+      return;
+    }
+    const movedSinceCheck = Math.hypot(this.x - this._stuckCheckX, this.y - this._stuckCheckY);
+    if (movedSinceCheck >= 6) {
+      this._stuckTimer = 0;
+      this._stuckCheckX = this.x;
+      this._stuckCheckY = this.y;
+      return;
+    }
+
+    this._stuckTimer += dt;
+    if (this._stuckTimer >= 1500) {
+      this._stuckTimer = 0;
+      // Se o próprio monstro estiver dentro de um tile bloqueado, libera para o tile livre mais próximo
+      if (this.mapManager && this.isPositionBlocked(this.x, this.y)) {
+        const free = this.mapManager.findNearestWalkable(this.mapId, this.x, this.y, 10);
+        this.x = free.x;
+        this.y = free.y;
+      }
+      if (this.state === "IDLE") {
+        this.pickNewWanderTarget();
+        this.idleTimer = 2500 + Math.random() * 2500;
+      } else if (this.state === "RETURNING") {
+        // Se preso ao retornar, realoca suavemente no spawn livre
+        const freeSpawn = this.mapManager
+          ? this.mapManager.findNearestWalkable(this.mapId, this.spawnX, this.spawnY, 10)
+          : { x: this.spawnX, y: this.spawnY };
+        this.x = freeSpawn.x;
+        this.y = freeSpawn.y;
+        this.state = "IDLE";
+        this.isMoving = false;
+      } else if (this.state === "CHASE") {
+        // Desvia lateralmente (contorno tático) ou desiste se muito bloqueado
+        const angle = Math.random() * Math.PI * 2;
+        const nudgeX = this.x + Math.cos(angle) * 28;
+        const nudgeY = this.y + Math.sin(angle) * 28;
+        if (!this.isPositionBlocked(nudgeX, nudgeY)) {
+          this.x = nudgeX;
+          this.y = nudgeY;
+        } else {
+          this.targetPlayerId = null;
+          this.state = "RETURNING";
+        }
+      }
+      this._stuckCheckX = this.x;
+      this._stuckCheckY = this.y;
+    }
+  }
+
+  /**
+   * Atualização a cada tick da máquina de estados do monstro.
+   */
+  update(dt, playersMap, onMonsterAttack) {
+    const now = Date.now();
+
+    // 1. Estado MORTO: contagem regressiva para respawn anti-macro
+    if (this.state === "DEAD") {
+      if (now >= this.respawnAt) {
+        this.respawn();
+      }
+      return;
+    }
+
+    const dtSec = dt / 1000;
+
+    // Executa Passiva de Regeneração de HP
+    if (this.specialBehaviors.regenPerSec && this.specialBehaviors.regenPerSec > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * dtSec));
+    }
+
+    // Executa Passiva de Invisibilidade
+    const invisDur = this.specialBehaviors.invisibilityDurationMs || 0;
+    const invisCd = this.specialBehaviors.invisibilityCooldownMs || 15000;
+    if (invisDur > 0) {
+      if (!this.lastInvisTime) this.lastInvisTime = now;
+      const cycle = (now - this.lastInvisTime) % (invisDur + invisCd);
+      this.isInvisible = cycle < invisDur;
+    } else {
+      this.isInvisible = false;
+    }
+
+    // 2. Limpeza de CCs expirados
+    for (const [effect, expiresAt] of this.ccEffects.entries()) {
+      if (now >= expiresAt) {
+        this.ccEffects.delete(effect);
+      }
+    }
+
+    // Se estiver atordoado (stun) ou congelado (freeze), não se move nem ataca
+    if (this.ccEffects.has("stun") || this.ccEffects.has("freeze")) {
+      this.isMoving = false;
+      return;
+    }
+
+    // 3. Validação do Alvo Atual
+    let target = this.targetPlayerId ? playersMap.get(this.targetPlayerId) : null;
+
+    // Se o alvo morreu ou saiu do mapa, limpa imediatamente aggro e dano
+    if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId) {
+      if (this.targetPlayerId) {
+        this.targetPlayerId = null;
+        this.damageContributors.clear();
+      }
+      target = null;
+
+      // Monstros agressivos procuram alvos no raio de aggro.
+      // Monstros passivos/neutros NUNCA procuram alvos por proximidade — apenas atacam se forem atacados!
+      const isAggro = (this.behavior === "aggressive" || (this.isBoss && this.behavior !== "passive" && this.behavior !== "neutral"));
+      if (isAggro) {
+        let closestDist = this.aggroRadius;
+        for (const player of playersMap.values()) {
+          if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
+          const dist = Math.hypot(player.x - this.x, player.y - this.y);
+          if (dist <= closestDist) {
+            closestDist = dist;
+            target = player;
+          }
+        }
+        if (target) {
+          this.targetPlayerId = target.id;
+          this.state = "CHASE";
+          target.lastCombatTime = now;
+        }
+      }
+
+      // Se não há alvo e não está em retorno/descanso, volta ao spawn imediatamente
+      if (!target && this.state !== "RETURNING" && this.state !== "IDLE" && this.state !== "DEAD") {
+        this.targetPlayerId = null;
+        this.damageContributors.clear();
+        this.state = "RETURNING";
+        this.isMoving = true;
+      }
+    }
+
+    // Avalia regras dinâmicas da IA Gemini por tick
+    this.evaluateRules("onTimer", { playersMap, dtSec });
+    if (target) {
+      this.evaluateRules("onHpBelow", { player: target, playersMap, dtSec });
+      this.evaluateRules("onTargetDistance", { player: target, playersMap, dtSec });
+    }
+
+    // Executa Fuga quando HP estiver abaixo do limiar (ex: 30%)
+    const fleeThreshold = this.specialBehaviors.fleeBelowHpPercent || 0;
+    const shouldFlee = (fleeThreshold > 0 && target && (this.hp / this.maxHp) <= (fleeThreshold / 100));
+    this.isFleeing = shouldFlee || (this.fleeUntil && now < this.fleeUntil);
+    if (this.isFleeing && target && !this.ccEffects.has("root")) {
+      const fx = this.x - target.x;
+      const fy = this.y - target.y;
+      const step = this.speed * 1.15 * dtSec;
+      this.moveWithSliding(fx, fy, step);
+      this.facing = Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? "right" : "left") : (fy > 0 ? "down" : "up");
+      this.isMoving = true;
+      this.checkAntiStuck(dt);
+      return;
+    }
+
+    // Executa Teletransporte tático para perto do alvo
+    const tpCd = this.specialBehaviors.teleportCooldownMs || 0;
+    if (tpCd > 0 && target && this.state === "CHASE") {
+      if (!this.lastTeleportTime) this.lastTeleportTime = now;
+      if (now - this.lastTeleportTime >= tpCd) {
+        this.lastTeleportTime = now;
+        const angle = Math.random() * Math.PI * 2;
+        const offset = 40 + Math.random() * 30;
+        const rawTx = target.x + Math.cos(angle) * offset;
+        const rawTy = target.y + Math.sin(angle) * offset;
+        const freeTp = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, rawTx, rawTy, 6) : { x: rawTx, y: rawTy };
+        this.x = freeTp.x;
+        this.y = freeTp.y;
+        this.teleported = true;
+      } else {
+        this.teleported = false;
+      }
+    } else {
+      this.teleported = false;
+    }
+
+    // 4. Execução dos Comportamentos da FSM
+    if (this.state === "CHASE" && target) {
+      const dx = target.x - this.x;
+      const dy = target.y - this.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Verificação de Limite de Perseguição (Leash): ao ultrapassar o raio máximo do spawn, desiste e retorna
+      const distFromSpawn = Math.hypot(this.x - this.spawnX, this.y - this.spawnY);
+      const maxLeashDist = Math.max(600, this.leashRange * 1.5);
+      if (distFromSpawn > maxLeashDist) {
+        this.targetPlayerId = null;
+        this.damageContributors.clear();
+        this.state = "RETURNING";
+        this.isMoving = true;
+        return;
+      }
+
+      // Direção do sprite
+      if (Math.abs(dx) > Math.abs(dy)) {
+        this.facing = dx > 0 ? "right" : "left";
+      } else {
+        this.facing = dy > 0 ? "down" : "up";
+      }
+
+      // Ao alcance de ataque: desfere golpe quando o cooldown permitir
+      if (dist <= this.attackRange) {
+        this.isMoving = false;
+        if (now - this.lastAttackTime >= this.attackCooldown) {
+          this.lastAttackTime = now;
+          this.evaluateRules("onAttack", { player: target });
+          if (onMonsterAttack) {
+            onMonsterAttack(this, target);
+          }
+        }
+      } else if (!this.ccEffects.has("root")) {
+        // Persegue em direção ao jogador com colisão deslizante (X e Y independentes)
+        let currentSpeed = this.speed * 0.82;
+        if (this.ccEffects.has("slow")) currentSpeed *= 0.5;
+
+        const step = currentSpeed * dtSec;
+        this.moveWithSliding(dx, dy, step);
+        this.isMoving = true;
+      } else {
+        this.isMoving = false;
+      }
+    } else if (this.state === "RETURNING") {
+      // Retorna ao ninho com regeneração gradual (apenas se não estiver em combate ativo nos últimos 3.5 segundos)
+      const dx = this.spawnX - this.x;
+      const dy = this.spawnY - this.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (now - this.lastDamageTime >= 3500) {
+        this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * 0.15) * dtSec);
+      }
+
+      if (dist < 15) {
+        this.x = this.spawnX;
+        this.y = this.spawnY;
+        if (now - this.lastDamageTime >= 3500) {
+          this.hp = this.maxHp;
+        }
+        this.state = "IDLE";
+        this.isMoving = false;
+        this.targetPlayerId = null;
+        this.damageContributors.clear();
+      } else {
+        const step = this.speed * 0.95 * dtSec;
+        this.moveWithSliding(dx, dy, step);
+        this.isMoving = true;
+        this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+      }
+    } else if (this.state === "IDLE") {
+      // Patrulha orgânica suave ao redor do ninho com validação de colisão
+      this.idleTimer -= dt;
+      if (this.idleTimer <= 0) {
+        this.idleTimer = 2500 + Math.random() * 3500;
+        this.pickNewWanderTarget();
+      }
+
+      const dx = this.targetWanderX - this.x;
+      const dy = this.targetWanderY - this.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 4) {
+        const step = (this.speed * 0.35) * dtSec;
+        const moved = this.moveWithSliding(dx, dy, step);
+        if (moved < 0.05) {
+          // Bloqueado no caminho do wander: sorteia imediatamente outro destino livre
+          this.pickNewWanderTarget();
+          this.isMoving = false;
+        } else {
+          this.isMoving = true;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            this.facing = dx > 0 ? "right" : "left";
+          } else {
+            this.facing = dy > 0 ? "down" : "up";
+          }
+        }
+      } else {
+        this.isMoving = false;
+      }
+    }
+
+    // Detector Anti-Stuck: impede qualquer monstro de ficar travado > 1.5s em árvores/bordas
+    this.checkAntiStuck(dt);
+  }
+
+  takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical") {
+    if (this.state === "DEAD") {
+      return { damageTaken: 0, isDead: false };
+    }
+
+    // Validação de Imunidades Especiais (Passivas IA)
+    const immunities = this.specialBehaviors.immunities || [];
+    if (immunities.length > 0) {
+      if (isMagic && immunities.includes("magic")) {
+        return { damageTaken: 0, immune: true, isDead: false };
+      }
+      if (immunities.includes("physical") && (!isMagic || damageType === "physical")) {
+        return { damageTaken: 0, immune: true, isDead: false };
+      }
+      if (attackerPlayer?.weaponType && immunities.includes(attackerPlayer.weaponType)) {
+        return { damageTaken: 0, immune: true, isDead: false };
+      }
+    }
+
+    // Redução de dano pela defesa do monstro
+    const reduction = this.defense / (this.defense + 70);
+    const netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
+
+    this.hp -= netDamage;
+    this.lastDamageTime = Date.now();
+
+    // Registra contribuição de dano do jogador atacante (Combate Compartilhado)
+    if (attackerPlayer) {
+      const prev = this.damageContributors.get(attackerPlayer.id) || 0;
+      this.damageContributors.set(attackerPlayer.id, prev + netDamage);
+    }
+
+    // Passiva de Dano Refletido (Retaliação / Espelho)
+    let reflectedDamage = 0;
+    if (this.specialBehaviors.reflectDamagePercent && this.specialBehaviors.reflectDamagePercent > 0 && attackerPlayer) {
+      reflectedDamage = Math.round(netDamage * (this.specialBehaviors.reflectDamagePercent / 100));
+      if (reflectedDamage > 0) {
+        attackerPlayer.takeDamage(reflectedDamage);
+      }
+    }
+
+    // Regra Ouro MMO: Ao tomar dano fora do estado DEAD, atrai aggro imediato para o agressor
+    if (attackerPlayer && this.state !== "DEAD") {
+      this.targetPlayerId = attackerPlayer.id;
+      this.state = "CHASE";
+    }
+
+    this.evaluateRules("onHit", { player: attackerPlayer, damage: netDamage });
+
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.state = "DEAD";
+      this.isMoving = false;
+      this.evaluateRules("onDeath", { player: attackerPlayer });
+
+      // Tempo de respawn com variação de ±20%
+      const jitter = (Math.random() * 0.4 - 0.2) * this.respawnSec;
+      const finalSec = Math.max(5, this.respawnSec + jitter);
+      this.respawnAt = Date.now() + finalSec * 1000;
+
+      return { damageTaken: netDamage, isDead: true, reflected: reflectedDamage };
+    }
+
+    return { damageTaken: netDamage, isDead: false, reflected: reflectedDamage };
+  }
+
+  executeActions(actions, context) {
+    if (!Array.isArray(actions)) return;
+    const { player, playersMap } = context || {};
+    const now = Date.now();
+    for (const act of actions) {
+      if (!act || !act.type) continue;
+      switch (act.type) {
+        case "teleport": {
+          const tgt = player || (this.targetPlayerId ? playersMap?.get(this.targetPlayerId) : null);
+          if (tgt) {
+            const angle = Math.random() * Math.PI * 2;
+            const offset = 45;
+            this.x = tgt.x + Math.cos(angle) * offset;
+            this.y = tgt.y + Math.sin(angle) * offset;
+            this.teleported = true;
+          }
+          break;
+        }
+        case "invisibility": {
+          const dur = act.durationMs || 3000;
+          this.isInvisible = true;
+          this.lastInvisTime = now;
+          break;
+        }
+        case "flee": {
+          this.isFleeing = true;
+          this.fleeUntil = now + (act.durationMs || 4000);
+          break;
+        }
+        case "healPercent": {
+          const amt = (this.maxHp * (act.amount || 10)) / 100;
+          this.hp = Math.min(this.maxHp, this.hp + amt);
+          break;
+        }
+        case "shout": {
+          this.latestShout = { text: act.text || "...", time: now };
+          break;
+        }
+        case "applyEffect": {
+          if (player && act.effect && typeof player.applyCC === "function") {
+            player.applyCC(act.effect, act.durationMs || 3000);
+          }
+          break;
+        }
+        case "explode": {
+          const rad = act.radius || 100;
+          const dmg = act.damage || 50;
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId === this.mapId && !p.isDead && Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
+                p.takeDamage(dmg);
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  evaluateRules(trigger, context) {
+    const rules = this.specialBehaviors?.rules;
+    if (!Array.isArray(rules) || rules.length === 0) return;
+    const now = Date.now();
+    for (const rule of rules) {
+      if (rule.trigger !== trigger) continue;
+      if (rule._executedOnce && rule.once) continue;
+
+      if (rule.trigger === "onHpBelow") {
+        const threshold = rule.threshold || rule.condition?.hpPercentBelow || 30;
+        if ((this.hp / this.maxHp) * 100 > threshold) continue;
+      }
+      if (rule.trigger === "onTimer") {
+        const interval = rule.intervalMs || rule.condition?.intervalMs || 8000;
+        if (!rule._lastTriggerTime) rule._lastTriggerTime = now;
+        if (now - rule._lastTriggerTime < interval) continue;
+        rule._lastTriggerTime = now;
+      }
+      if (rule.trigger === "onHit") {
+        const chance = rule.chance || rule.condition?.chance || 1.0;
+        if (Math.random() > chance) continue;
+      }
+      if (rule.trigger === "onAttack") {
+        const chance = rule.chance || rule.condition?.chance || 1.0;
+        if (Math.random() > chance) continue;
+      }
+      if (rule.trigger === "onTargetDistance") {
+        const tgt = context?.player || (this.targetPlayerId ? context?.playersMap?.get(this.targetPlayerId) : null);
+        if (!tgt) continue;
+        const d = Math.hypot(tgt.x - this.x, tgt.y - this.y);
+        if (rule.condition?.distanceAbove && d <= rule.condition.distanceAbove) continue;
+        if (rule.condition?.distanceBelow && d >= rule.condition.distanceBelow) continue;
+      }
+
+      this.executeActions(rule.actions, context);
+      if (rule.once) rule._executedOnce = true;
+    }
+  }
+
+  applyCC(effectType, durationMs) {
+    this.ccEffects.set(effectType, Date.now() + durationMs);
+  }
+
+  /**
+   * Respawn Anti-Macro:
+   * NUNCA respawna na exata mesma coordenada anterior (mínimo 1 tile / 32px de diferença).
+   */
+  respawn() {
+    const angle = Math.random() * Math.PI * 2;
+    const offset = 35 + Math.random() * 45; // Entre 35px e 80px do centro
+
+    const rawX = Math.round(this.spawnX + Math.cos(angle) * offset);
+    const rawY = Math.round(this.spawnY + Math.sin(angle) * offset);
+    const freePos = this.mapManager
+      ? this.mapManager.findNearestWalkable(this.mapId, rawX, rawY, 10)
+      : { x: rawX, y: rawY };
+
+    this.x = freePos.x;
+    this.y = freePos.y;
+    this.lastSpawnX = this.x;
+    this.lastSpawnY = this.y;
+    this._stuckTimer = 0;
+    this._stuckCheckX = this.x;
+    this._stuckCheckY = this.y;
+
+    this.hp = this.maxHp;
+    this.state = "IDLE";
+    this.targetPlayerId = null;
+    this.isMoving = false;
+    this.ccEffects.clear();
+    this.damageContributors.clear();
+  }
+
+  toSnapshot() {
+    return {
+      instanceId: this.instanceId,
+      templateId: this.templateId,
+      name: this.template.name,
+      type: this.template.type,
+      sprite: this.sprite,
+      frameW: this.frameW,
+      frameH: this.frameH,
+      scale: this.scale,
+      isBoss: this.isBoss,
+      level: this.level,
+      x: Math.round(this.x),
+      y: Math.round(this.y),
+      facing: this.facing,
+      isMoving: this.isMoving,
+      hp: Math.round(this.hp),
+      maxHp: this.maxHp,
+      state: this.state,
+      isInvisible: !!this.isInvisible,
+      isFleeing: !!this.isFleeing,
+      teleported: !!this.teleported,
+      shout: (this.latestShout && (Date.now() - this.latestShout.time < 3500)) ? this.latestShout.text : null
+    };
+  }
+}

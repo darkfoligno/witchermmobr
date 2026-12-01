@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>HUD Mana Curve QA Test</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <style>
+    body {
+      background: #0a0a0f;
+      color: #fff;
+      font-family: sans-serif;
+      padding: 30px;
+    }
+    .test-controls {
+      margin-bottom: 25px;
+      display: flex;
+      gap: 15px;
+      align-items: center;
+    }
+    .test-btn {
+      padding: 10px 20px;
+      font-size: 16px;
+      font-weight: bold;
+      background: #8c734b;
+      color: #fff;
+      border: 1px solid #e0b84c;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .test-btn:hover {
+      background: #b8985c;
+    }
+    .hud-wrapper {
+      position: relative;
+      width: 520px;
+      height: 250px;
+      background: rgba(0, 0, 0, 0.4);
+      padding: 20px;
+      border: 1px solid #333;
+    }
+  </style>
+</head>
+<body>
+  <h1>Teste de Validação da Curva de Mana / Vigor (SVG + Frame)</h1>
+  <div class="test-controls">
+    <button id="btn-mana-100" class="test-btn" onclick="setMana(100)">Mana 100% (260 / 260)</button>
+    <button id="btn-mana-50" class="test-btn" onclick="setMana(50)">Mana 50% (130 / 260)</button>
+    <button id="btn-mana-0" class="test-btn" onclick="setMana(0)">Mana 0% (0 / 260)</button>
+    <span id="current-status" style="font-size: 18px; color: #e0b84c; font-weight: bold;">Estado: 100%</span>
+  </div>
+
+  <div class="hud-wrapper">
+    <div class="player-hud-frame fantasy-pixel-hud" style="position: static; margin: 0; padding: 0; background: none; border: none; box-shadow: none;">
+      <div class="fantasy-hud-stage" style="width: 440px; height: 187px;">
+        <!-- 1. Portrait do Personagem -->
+        <div class="fantasy-medallion-slot">
+          <div id="hud-portrait" class="fantasy-portrait-img" style="background-image: url('/assets/portraits/geralt_bust.png');"></div>
+        </div>
+
+        <!-- CAMADA 1: Barras SVG Dinâmicas -->
+        <svg id="fantasy-hud-svg" class="fantasy-hud-svg-bars" viewBox="0 0 3168 1344" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="hp-gradient" x1="0%" y1="0%" x2="0%" y2="1%">
+              <stop offset="0%" stop-color="#ff4d4d" />
+              <stop offset="55%" stop-color="#c51414" />
+              <stop offset="100%" stop-color="#7a0606" />
+            </linearGradient>
+            <linearGradient id="exp-gradient" x1="0%" y1="0%" x2="1%" y2="0%">
+              <stop offset="0%" stop-color="#996e1b" />
+              <stop offset="60%" stop-color="#d4af37" />
+              <stop offset="100%" stop-color="#ffd700" />
+            </linearGradient>
+            <linearGradient id="mana-grad-vigor" x1="0%" y1="0%" x2="1%" y2="1%">
+              <stop offset="0%" stop-color="#ecc94b" />
+              <stop offset="50%" stop-color="#d69e2e" />
+              <stop offset="100%" stop-color="#744210" />
+            </linearGradient>
+            <linearGradient id="mana-grad-chaos" x1="0%" y1="0%" x2="1%" y2="1%">
+              <stop offset="0%" stop-color="#c084fc" />
+              <stop offset="50%" stop-color="#9333ea" />
+              <stop offset="100%" stop-color="#581c87" />
+            </linearGradient>
+            <clipPath id="hp-clip-path">
+              <polygon points="920,365 2940,365 3105,492 2940,620 920,620" />
+            </clipPath>
+            <clipPath id="exp-clip-path">
+              <polygon points="1080,785 2420,785 2520,856 2420,925 1080,925" />
+            </clipPath>
+          </defs>
+
+          <!-- GRUPO 1: BARRA DE VIDA (HP) -->
+          <g id="svg-hp-group" clip-path="url(#hp-clip-path)">
+            <rect x="920" y="365" width="2185" height="255" fill="#140404" />
+            <rect id="svg-hp-fill" x="920" y="365" width="2185" height="255" fill="url(#hp-gradient)" />
+          </g>
+
+          <!-- GRUPO 2: BARRA DE EXPERIÊNCIA (EXP) -->
+          <g id="svg-exp-group" clip-path="url(#exp-clip-path)">
+            <rect x="1080" y="785" width="1440" height="140" fill="#120e06" />
+            <rect id="svg-exp-fill" x="1080" y="785" width="0" height="140" fill="url(#exp-gradient)" />
+          </g>
+
+          <!-- GRUPO 3: BARRA CURVA DE MANA / VIGOR -->
+          <g id="svg-mana-group">
+            <path id="svg-mana-bg" d="M 85 887 A 588 588 0 0 0 934 1040" fill="none" stroke="#090d0a" stroke-width="96" stroke-linecap="butt" />
+            <path id="svg-mana-fill" d="M 85 887 A 588 588 0 0 0 934 1040" fill="none" stroke="url(#mana-grad-chaos)" stroke-width="96" stroke-linecap="butt" pathLength="100" stroke-dasharray="100" stroke-dashoffset="0" />
+          </g>
+        </svg>
+
+        <!-- CAMADA 2: Moldura Medieval Real HUD Sobreposta -->
+        <img src="/assets/UI/hud_witcher_v2.png" class="fantasy-hud-frame-img" alt="Witcher HUD Frame" />
+
+        <!-- CAMADA 3: Textos e Badges -->
+        <div class="fantasy-level-badge" id="hud-player-level">Lv. 1</div>
+        <span id="hud-hp-text" class="fantasy-bar-text fantasy-hp-text-overlay">550 / 550</span>
+        <span id="hud-exp-text" class="fantasy-exp-text fantasy-exp-text-overlay">EXP 0%</span>
+        <div id="hud-vigor-hitbox" class="fantasy-vigor-hitbox fantasy-vigor-cavity" title="Vigor / Mana"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function setMana(percent) {
+      const fill = document.getElementById('svg-mana-fill');
+      const offset = 100 - percent;
+      fill.setAttribute('stroke-dashoffset', offset.toFixed(1));
+      document.getElementById('current-status').textContent = `Estado: ${percent}% (stroke-dashoffset=${offset.toFixed(1)})`;
+    }
+  </script>
+</body>
+</html>

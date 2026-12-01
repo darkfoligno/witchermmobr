@@ -1,0 +1,233 @@
+// Sistema de Internacionalização (i18n) - The Witcher MMO 2D
+// Suporte nativo a Português, Inglês, Espanhol, Polonês e Japonês
+
+const I18N_DICTIONARY = {
+  pt: {
+    game_title: "THE WITCHER",
+    game_subtitle: "O CONTINENTE • MMORPG",
+    ambient_audio: "Som Ambiente",
+    user_label: "USUÁRIO / E-MAIL",
+    user_placeholder: "Digite seu usuário ou e-mail...",
+    email_label: "ENDEREÇO DE E-MAIL",
+    email_placeholder: "seu-email@dominio.com",
+    pwd_label: "SENHA SECRETA",
+    pwd_placeholder: "Digite sua senha...",
+    confirm_pwd_label: "CONFIRME A SENHA",
+    confirm_pwd_placeholder: "Repita sua senha...",
+    btn_enter: "ENTRAR NO CONTINENTE",
+    btn_create_account: "Criar Nova Conta",
+    btn_have_account: "Já possuo uma conta (Fazer Login)",
+    quick_login_hint: "Login Rápido Salvo:",
+    forgot_pwd: "Esqueceu a Senha?",
+    confirm_email: "Confirmar E-mail",
+    server_status: "Servidor Online",
+    select_hero: "SELEÇÃO DE PERSONAGEM",
+    start_adventure: "INICIAR AVENTURA",
+    nav_char: "Personagem",
+    nav_inv: "Inventário",
+    nav_talents: "Talentos",
+    nav_diary: "Quadro de Avisos",
+    nav_map: "Mapa",
+    nav_guild: "Guilda",
+    nav_market: "Loja",
+    nav_config: "Config.",
+    nav_news: "Novidades",
+    news_title: "Novidades & Atualizações do Continente",
+    discord_btn: "🎮 Comunidade Discord Oficial",
+    discord_coming_soon: "🎮 Comunidade Oficial do Discord em breve! Fique atento às novidades e eventos.",
+    respawn_protected: "🛡️ Proteção de Renascimento Ativa (5s)"
+  },
+  en: {
+    game_title: "THE WITCHER",
+    game_subtitle: "THE CONTINENT • MMORPG",
+    ambient_audio: "Ambient Sound",
+    user_label: "USERNAME / EMAIL",
+    user_placeholder: "Enter username or email...",
+    email_label: "EMAIL ADDRESS",
+    email_placeholder: "your-email@domain.com",
+    pwd_label: "PASSWORD",
+    pwd_placeholder: "Enter your password...",
+    confirm_pwd_label: "CONFIRM PASSWORD",
+    confirm_pwd_placeholder: "Confirm your password...",
+    btn_enter: "ENTER THE CONTINENT",
+    btn_create_account: "Create New Account",
+    btn_have_account: "Already have an account? (Log In)",
+    quick_login_hint: "Saved Quick Login:",
+    forgot_pwd: "Forgot Password?",
+    confirm_email: "Confirm Email",
+    server_status: "Server Online",
+    select_hero: "HERO SELECTION",
+    start_adventure: "START ADVENTURE",
+    nav_char: "Character",
+    nav_inv: "Inventory",
+    nav_talents: "Talents",
+    nav_diary: "Journal",
+    nav_map: "Map",
+    nav_guild: "Guild",
+    nav_market: "Shop",
+    nav_config: "Settings",
+    nav_news: "News",
+    news_title: "Continent News & Patch Notes",
+    discord_btn: "🎮 Official Discord Community",
+    discord_coming_soon: "🎮 Official Discord Community coming soon! Stay tuned for updates and events.",
+    respawn_protected: "🛡️ Respawn Protection Active (5s)"
+  },
+  es: {
+    game_title: "THE WITCHER",
+    game_subtitle: "EL CONTINENTE • MMORPG",
+    ambient_audio: "Sonido Ambiental",
+    user_label: "USUARIO / CORREO",
+    user_placeholder: "Introduce tu usuario o correo...",
+    email_label: "DIRECCIÓN DE CORREO",
+    email_placeholder: "tu-correo@dominio.com",
+    pwd_label: "CONTRASEÑA",
+    pwd_placeholder: "Introduce tu contraseña...",
+    confirm_pwd_label: "CONFIRMAR CONTRASEÑA",
+    confirm_pwd_placeholder: "Repite tu contraseña...",
+    btn_enter: "ENTRAR AL CONTINENTE",
+    btn_create_account: "Crear Nueva Cuenta",
+    btn_have_account: "Ya tengo una cuenta (Iniciar Sesión)",
+    quick_login_hint: "Acceso Rápido Guardado:",
+    forgot_pwd: "¿Olvidaste la Contraseña?",
+    confirm_email: "Confirmar Correo",
+    server_status: "Servidor En Línea",
+    select_hero: "SELECCIÓN DE HÉROE",
+    start_adventure: "INICIAR AVENTURA",
+    nav_char: "Personaje",
+    nav_inv: "Inventario",
+    nav_talents: "Talentos",
+    nav_diary: "Diario",
+    nav_map: "Mapa",
+    nav_guild: "Gremio",
+    nav_market: "Tienda",
+    nav_config: "Ajustes",
+    nav_news: "Novedades",
+    news_title: "Novedades y Actualizaciones del Continente",
+    discord_btn: "🎮 Comunidad Oficial de Discord",
+    discord_coming_soon: "🎮 ¡Comunidad Oficial de Discord muy pronto! Mantente al tanto de novedades.",
+    respawn_protected: "🛡️ Protección de Renacimiento Activa (5s)"
+  },
+  pl: {
+    game_title: "WIEDŹMIN",
+    game_subtitle: "KONTYNENT • MMORPG",
+    ambient_audio: "Dźwięk Otoczenia",
+    user_label: "UŻYTKOWNIK / E-MAIL",
+    user_placeholder: "Wpisz nazwę użytkownika lub e-mail...",
+    email_label: "ADRES E-MAIL",
+    email_placeholder: "twoj-email@domena.pl",
+    pwd_label: "HASŁO",
+    pwd_placeholder: "Wpisz swoje hasło...",
+    confirm_pwd_label: "POTWIERDŹ HASŁO",
+    confirm_pwd_placeholder: "Powtórz hasło...",
+    btn_enter: "WEJDŹ NA KONTYNENT",
+    btn_create_account: "Utwórz Nowe Konto",
+    btn_have_account: "Mam już konto (Zaloguj się)",
+    quick_login_hint: "Zapisane Logowanie:",
+    forgot_pwd: "Nie pamiętasz hasła?",
+    confirm_email: "Potwierdź E-mail",
+    server_status: "Serwer Online",
+    select_hero: "WYBÓR BOHATERA",
+    start_adventure: "ROZPOCZNIJ PRZYGODĘ",
+    nav_char: "Postać",
+    nav_inv: "Ekwipunek",
+    nav_talents: "Talenty",
+    nav_diary: "Dziennik",
+    nav_map: "Mapa",
+    nav_guild: "Gildia",
+    nav_market: "Sklep",
+    nav_config: "Ustawienia",
+    nav_news: "Nowości",
+    news_title: "Nowości i Aktualizacje Kontynentu",
+    discord_btn: "🎮 Oficjalna Społeczność Discord",
+    discord_coming_soon: "🎮 Oficjalny serwer Discord już wkrótce! Bądź na bieżąco z wydarzeniami.",
+    respawn_protected: "🛡️ Ochrona Odrodzenia Aktywna (5s)"
+  },
+  ja: {
+    game_title: "ウィッチャー",
+    game_subtitle: "大陸 • MMORPG",
+    ambient_audio: "環境音",
+    user_label: "ユーザー名 / メール",
+    user_placeholder: "ユーザー名またはメールを入力...",
+    email_label: "メールアドレス",
+    email_placeholder: "your-email@domain.com",
+    pwd_label: "パスワード",
+    pwd_placeholder: "パスワードを入力...",
+    confirm_pwd_label: "パスワード確認",
+    confirm_pwd_placeholder: "もう一度パスワードを入力...",
+    btn_enter: "大陸へ旅立つ",
+    btn_create_account: "新規アカウント作成",
+    btn_have_account: "ログイン画面へ戻る",
+    quick_login_hint: "保存されたログイン:",
+    forgot_pwd: "パスワードをお忘れですか？",
+    confirm_email: "メール認証",
+    server_status: "サーバー稼働中",
+    select_hero: "英雄選択",
+    start_adventure: "冒険を始める",
+    nav_char: "キャラクター",
+    nav_inv: "インベントリ",
+    nav_talents: "才能",
+    nav_diary: "日誌",
+    nav_map: "地図",
+    nav_guild: "ギルド",
+    nav_market: "市場",
+    nav_config: "設定",
+    nav_news: "新着情報",
+    news_title: "大陸の新着情報とパッチノート",
+    discord_btn: "🎮 公式Discordコミュニティ",
+    discord_coming_soon: "🎮 公式Discordコミュニティ近日公開！最新情報をお楽しみに。",
+    respawn_protected: "🛡️ リスポーン保護有効 (5秒)"
+  }
+};
+
+let currentLang = localStorage.getItem("witcher_mmo_lang") || "pt";
+
+function t(key) {
+  const dict = I18N_DICTIONARY[currentLang] || I18N_DICTIONARY.pt;
+  return dict[key] || I18N_DICTIONARY.pt[key] || key;
+}
+
+function setLanguage(lang) {
+  if (!I18N_DICTIONARY[lang]) lang = "pt";
+  currentLang = lang;
+  localStorage.setItem("witcher_mmo_lang", lang);
+
+  // Atualiza botões de idioma
+  document.querySelectorAll(".lang-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.lang === lang);
+  });
+
+  // Atualiza elementos com data-i18n
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const key = el.dataset.i18n;
+    if (key && t(key)) el.innerText = t(key);
+  });
+
+  // Atualiza placeholders com data-i18n-ph
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => {
+    const key = el.dataset.i18nPh;
+    if (key && t(key)) el.setAttribute("placeholder", t(key));
+  });
+
+  // Atualiza títulos com data-i18n-title
+  document.querySelectorAll("[data-i18n-title]").forEach(el => {
+    const key = el.dataset.i18nTitle;
+    if (key && t(key)) el.setAttribute("title", t(key));
+  });
+}
+
+// Inicializa no carregamento do DOM
+document.addEventListener("DOMContentLoaded", () => {
+  setLanguage(currentLang);
+  document.querySelectorAll(".lang-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      setLanguage(btn.dataset.lang);
+    });
+  });
+});
+
+window.WitcherI18n = {
+  t,
+  setLanguage,
+  getLanguage: () => currentLang,
+  dictionary: I18N_DICTIONARY
+};

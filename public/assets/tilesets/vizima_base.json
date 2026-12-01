@@ -1,0 +1,16 @@
+{
+  "id": "vizima_base",
+  "name": "Vizima - Capital Real de Teméria",
+  "image": "/assets/tilesets/vizima_base.png",
+  "tileSize": 32,
+  "columns": 32,
+  "count": 1536,
+  "passability": {},
+  "overhead": {},
+  "names": {
+    "0": "Paralelepípedo de Vizima",
+    "1": "Pedra Real",
+    "2": "Pátio do Palácio",
+    "3": "Piso de Mármore Temeriano"
+  }
+}

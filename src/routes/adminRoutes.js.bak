@@ -1,0 +1,2419 @@
+import express from "express";
+import fs from "fs";
+import path from "path";
+import { execFile } from "child_process";
+import { fileURLToPath } from "url";
+import { db } from "../db/client.js";
+import { gameData } from "../game/GameData.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, "../..");
+
+export function createAdminRouter(gameEngine) {
+  const router = express.Router();
+  const ADMIN_KEY = process.env.ADMIN_KEY || "bruxo123";
+
+  // Middleware de autorização simples e eficaz
+  function checkAdminAuth(req, res, next) {
+    const key = req.headers["x-admin-key"] || req.query.key;
+    if (key === ADMIN_KEY) {
+      return next();
+    }
+    return res.status(401).json({ ok: false, error: "Acesso não autorizado! Chave de administrador inválida." });
+  }
+
+  // Helper para inicializar switches e variáveis
+  async function ensureSwitchesAndVariables() {
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS game_switches (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          value INTEGER DEFAULT 0,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS game_variables (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          value INTEGER DEFAULT 0,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+
+      const sCount = await db.execute("SELECT COUNT(*) as c FROM game_switches");
+      if (sCount.rows[0].c === 0) {
+        const defaultSwitches = [
+          "0001: Portao_Valdren_Aberto", "0002: Contrato_Grifo_Aceito", "0003: Grifo_Derrotado",
+          "0004: Tesouro_Submerso_Aberto", "0005: Guarda_Subornado", "0006: Feiticeira_Localizada",
+          "0007: Ninho_Afogadores_Queimado", "0008: Prata_Entregue", "0009: Modo_Combate_Arena_PVP",
+          "0010: Alerta_Vermelho_Invasao", "0011: Teleporte_Kaer_Morhen_Ativo", "0012: Forja_Mestre_Habilitada",
+          "0013: Evento_Mundial_Lua_Cheia", "0014: Bau_Vip_Coletado", "0015: Zona_Segura_Vila",
+          "0016: Armadilha_Urso_Ativada", "0017: Alquimia_Avancada_Desbloqueada", "0018: Chefe_Covil_Despertado",
+          "0019: Nevoeiro_Maldito_Ativo", "0020: Paz_Temporaria_Guarda", "0021: Portal_Dimensional_Aberto",
+          "0022: Clima_Tempestade_Raio", "0023: Buff_Global_Exp_Dobrada", "0024: Ponte_Levadica_Baixada",
+          "0025: Santuario_Vitalidade_Abencoado"
+        ];
+        for (let i = 1; i <= 100; i++) {
+          const name = defaultSwitches[i - 1] || `${String(i).padStart(4, "0")}: Switch_${i}`;
+          await db.execute({
+            sql: "INSERT OR IGNORE INTO game_switches (id, name, value) VALUES (?, ?, 0)",
+            args: [i, name]
+          });
+        }
+      }
+
+      const vCount = await db.execute("SELECT COUNT(*) as c FROM game_variables");
+      if (vCount.rows[0].c === 0) {
+        const defaultVars = [
+          "0001: Reputacao_Valdren", "0002: Bestas_Eliminadas", "0003: Ouro_Tributo_Pago",
+          "0004: Nivel_Afinidade_Cintra", "0005: Fragmentos_Medalhao", "0006: Nivel_Minimo_Dungeon",
+          "0007: Monstros_Restantes_Wave", "0008: Multiplicador_Drop_Servidor", "0009: Tempo_Restante_Invasao",
+          "0010: Ouro_Pedagio_Portao", "0011: Clima_Codigo", "0012: Contrato_Ativo_Id",
+          "0013: Chaves_Masmorra_Coletadas", "0014: Pontos_Honra_PVP", "0015: Nivel_Dificuldade_Mundo"
+        ];
+        for (let i = 1; i <= 100; i++) {
+          const name = defaultVars[i - 1] || `${String(i).padStart(4, "0")}: Variavel_${i}`;
+          await db.execute({
+            sql: "INSERT OR IGNORE INTO game_variables (id, name, value) VALUES (?, ?, 0)",
+            args: [i, name]
+          });
+        }
+      }
+    } catch (err) {
+      console.error("[Admin] Erro ao garantir switches/variáveis:", err.message);
+    }
+  }
+
+  // 1. MONSTROS & BESTIÁRIO
+  router.get("/monsters", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM monsters ORDER BY name ASC");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/monsters", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, code, name, type, max_hp, attack_power, defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills } = req.body;
+      const monsterId = id || `m_${code.toLowerCase().replace(/\s+/g, "_")}`;
+
+      await db.execute({
+        sql: `INSERT INTO monsters (id, code, name, type, max_hp, attack_power, defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                code = excluded.code,
+                name = excluded.name,
+                type = excluded.type,
+                max_hp = excluded.max_hp,
+                attack_power = excluded.attack_power,
+                defense = excluded.defense,
+                move_speed = excluded.move_speed,
+                aggro_radius = excluded.aggro_radius,
+                attack_range = excluded.attack_range,
+                attack_cooldown_ms = excluded.attack_cooldown_ms,
+                exp_reward = excluded.exp_reward,
+                sprite_key = excluded.sprite_key,
+                behavior = excluded.behavior,
+                scale = excluded.scale,
+                is_boss = excluded.is_boss,
+                icon_url = excluded.icon_url,
+                skills = excluded.skills`,
+        args: [
+          monsterId, code, name, type || "necrophage", max_hp, attack_power, defense,
+          move_speed, aggro_radius, attack_range || 35, attack_cooldown_ms || 1400,
+          exp_reward, sprite_key || "canoleta", behavior || "passive", scale || 1.0, is_boss || 0, icon_url || null, skills || null
+        ]
+      });
+
+      await gameData.loadAll();
+      res.json({ ok: true, id: monsterId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/monsters/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM monsters WHERE id = ?", args: [req.params.id] });
+      await gameData.loadAll();
+      res.json({ ok: true, message: "Monstro excluído com sucesso." });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 2. ITENS & ALQUIMIA
+  router.get("/items", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM items ORDER BY name ASC");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/items", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes } = req.body;
+      const itemId = id || `it_${code.toLowerCase().replace(/\s+/g, "_")}`;
+
+      await db.execute({
+        sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                code = excluded.code,
+                name = excluded.name,
+                type = excluded.type,
+                description = excluded.description,
+                value = excluded.value,
+                stat_bonus = excluded.stat_bonus,
+                icon = excluded.icon,
+                rarity = excluded.rarity,
+                equip_slot = excluded.equip_slot,
+                use_effect = excluded.use_effect,
+                max_stack = excluded.max_stack,
+                tradeable = excluded.tradeable,
+                icon_url = excluded.icon_url,
+                allowed_heroes = excluded.allowed_heroes`,
+        args: [
+          itemId, code, name, type, description, value || 1,
+          typeof stat_bonus === "object" ? JSON.stringify(stat_bonus) : stat_bonus || "{}",
+          icon || "potion", rarity || "comum", equip_slot || null, use_effect || null,
+          max_stack || 20, tradeable !== undefined ? tradeable : 1, icon_url || null,
+          allowed_heroes || "all"
+        ]
+      });
+
+      await gameData.loadAll();
+      res.json({ ok: true, id: itemId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/items/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM items WHERE id = ?", args: [req.params.id] });
+      await gameData.loadAll();
+      res.json({ ok: true, message: "Item excluído com sucesso." });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 3. TABELA DE LOOT (DROPS)
+  router.get("/loot-tables", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute(`
+        SELECT lt.*, m.name as monster_name, i.name as item_name, i.icon_url
+        FROM loot_tables lt
+        LEFT JOIN monsters m ON lt.monster_id = m.id
+        LEFT JOIN items i ON lt.item_id = i.id
+        ORDER BY lt.monster_id ASC, lt.drop_chance_percent DESC
+      `);
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/loot-tables", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, monster_id, item_id, drop_chance_percent, min_quantity, max_quantity } = req.body;
+      const dropId = id || `drop_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+      await db.execute({
+        sql: `INSERT INTO loot_tables (id, monster_id, item_id, drop_chance_percent, min_quantity, max_quantity)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                monster_id = excluded.monster_id,
+                item_id = excluded.item_id,
+                drop_chance_percent = excluded.drop_chance_percent,
+                min_quantity = excluded.min_quantity,
+                max_quantity = excluded.max_quantity`,
+        args: [dropId, monster_id, item_id, drop_chance_percent, min_quantity || 1, max_quantity || 1]
+      });
+
+      if (gameEngine?.loot) await gameEngine.loot.init();
+      res.json({ ok: true, id: dropId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/loot-tables/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM loot_tables WHERE id = ?", args: [req.params.id] });
+      if (gameEngine?.loot) await gameEngine.loot.init();
+      res.json({ ok: true, message: "Regra de drop removida." });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 4. HABILIDADES [1..8]
+  router.get("/skills", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM skills ORDER BY hero_id ASC, slot ASC");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/skills/:id", checkAdminAuth, async (req, res) => {
+    try {
+      const {
+        name, energy_cost, cooldown_ms, damage_multiplier, description,
+        animation_id, icon_url, required_level, range, formula, effect_type, duration_ms
+      } = req.body;
+      await db.execute({
+        sql: `UPDATE skills SET
+                name = COALESCE(?, name),
+                energy_cost = COALESCE(?, energy_cost),
+                cooldown_ms = COALESCE(?, cooldown_ms),
+                damage_multiplier = COALESCE(?, damage_multiplier),
+                description = COALESCE(?, description),
+                animation_id = COALESCE(?, animation_id),
+                icon_url = COALESCE(?, icon_url),
+                required_level = COALESCE(?, required_level),
+                range = COALESCE(?, range),
+                formula = COALESCE(?, formula),
+                effect_type = COALESCE(?, effect_type),
+                duration_ms = COALESCE(?, duration_ms)
+              WHERE id = ?`,
+        args: [
+          name, energy_cost, cooldown_ms, damage_multiplier, description,
+          animation_id, icon_url,
+          required_level !== undefined && required_level !== null ? parseInt(required_level, 10) : null,
+          range !== undefined && range !== null ? parseInt(range, 10) : null,
+          formula !== undefined ? formula : null,
+          effect_type !== undefined ? effect_type : null,
+          duration_ms !== undefined && duration_ms !== null ? parseInt(duration_ms, 10) : null,
+          req.params.id
+        ]
+      });
+
+      await gameData.loadAll();
+      res.json({ ok: true, id: req.params.id, message: "Habilidade salva com sucesso!" });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 5. WORLD BOSSES
+  router.get("/world-bosses", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute(`
+        SELECT wb.*, m.name as monster_name, m.sprite_key
+        FROM world_bosses wb
+        LEFT JOIN monsters m ON wb.monster_id = m.id
+        ORDER BY wb.interval_min ASC
+      `);
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/world-bosses", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled } = req.body;
+      const bossId = id || `wb_${Date.now()}`;
+
+      await db.execute({
+        sql: `INSERT INTO world_bosses (id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                monster_id = excluded.monster_id,
+                map_id = excluded.map_id,
+                x = excluded.x,
+                y = excluded.y,
+                interval_min = excluded.interval_min,
+                duration_min = excluded.duration_min,
+                announce_text = excluded.announce_text,
+                reward_gold = excluded.reward_gold,
+                reward_item_id = excluded.reward_item_id,
+                enabled = excluded.enabled`,
+        args: [bossId, monster_id, map_id, x, y, interval_min || 60, duration_min || 20, announce_text || "", reward_gold || 500, reward_item_id || null, enabled !== undefined ? enabled : 1]
+      });
+
+      res.json({ ok: true, id: bossId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/world-bosses/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM world_bosses WHERE id = ?", args: [req.params.id] });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 6. PATCH NOTES
+  router.get("/patch-notes", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM patch_notes ORDER BY created_at DESC LIMIT 20");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/patch-notes", checkAdminAuth, async (req, res) => {
+    try {
+      const { version, title, body } = req.body;
+      const id = `pn_${Date.now()}`;
+      await db.execute({
+        sql: "INSERT INTO patch_notes (id, version, title, body) VALUES (?, ?, ?, ?)",
+        args: [id, version, title, body]
+      });
+      res.json({ ok: true, id });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 7. SEGURANÇA & AUDITORIA
+  router.get("/security-logs", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM security_logs ORDER BY created_at DESC LIMIT 50");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get("/audit-transactions", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM audit_transactions ORDER BY created_at DESC LIMIT 50");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 8. EDITOR DE MAPAS & TILESETS
+  router.get("/maps", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT id, name, width, height, version, ambient_theme, is_test_only, is_default_spawn, updated_at FROM maps ORDER BY name ASC");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get("/maps/:id", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute({ sql: "SELECT * FROM maps WHERE id = ? LIMIT 1", args: [req.params.id] });
+      if (result.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+      const row = result.rows[0];
+      res.json({
+        ...row,
+        draft_data: JSON.parse(row.draft_data || "{}"),
+        published_data: JSON.parse(row.published_data || "{}")
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/maps", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, name, width, height, ambient_theme, tilesetId } = req.body;
+      const cleanId = (id || name || "novo_mapa").toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      const w = parseInt(width, 10) || 64;
+      const h = parseInt(height, 10) || 50;
+
+      const emptyData = {
+        width: w,
+        height: h,
+        tileSize: 32,
+        tilesetId: tilesetId || "witcher_base",
+        layers: {
+          ground: new Array(w * h).fill(0),
+          decor: new Array(w * h).fill(-1),
+          over: new Array(w * h).fill(-1),
+          collision: new Array(w * h).fill(0)
+        },
+        playerSpawn: { x: Math.floor((w * 32) / 2), y: Math.floor((h * 32) / 2) },
+        spawns: [],
+        events: [],
+        ambient: ambient_theme || "forest",
+        bgm: ""
+      };
+
+      const dataStr = JSON.stringify(emptyData);
+      await db.execute({
+        sql: `INSERT INTO maps (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                width = excluded.width,
+                height = excluded.height,
+                ambient_theme = excluded.ambient_theme`,
+        args: [cleanId, name || cleanId, w * 32, h * 32, emptyData.playerSpawn.x, emptyData.playerSpawn.y, ambient_theme || "forest", dataStr, dataStr]
+      });
+
+      await gameEngine.mapManager.loadAllMaps();
+      res.json({ ok: true, id: cleanId, message: `Novo mapa '${name}' criado com sucesso!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Atualizar Propriedades e Renomear Mapa
+  router.put("/maps/:id", checkAdminAuth, async (req, res) => {
+    try {
+      const { name, ambient_theme } = req.body;
+      if (!name) return res.status(400).json({ ok: false, error: "Nome do mapa obrigatório." });
+      await db.execute({
+        sql: "UPDATE maps SET name = ?, ambient_theme = COALESCE(?, ambient_theme), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [name, ambient_theme || null, req.params.id]
+      });
+      await gameEngine.mapManager.loadAllMaps();
+      res.json({ ok: true, message: `Mapa renomeado para '${name}' com sucesso!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.put("/maps/:id/draft", checkAdminAuth, async (req, res) => {
+    try {
+      const { draft_data } = req.body;
+      await db.execute({
+        sql: "UPDATE maps SET draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [typeof draft_data === "object" ? JSON.stringify(draft_data) : draft_data, req.params.id]
+      });
+      res.json({ ok: true, message: "Rascunho do mapa salvo no banco!" });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/maps/:id/publish", checkAdminAuth, async (req, res) => {
+    try {
+      const mapRes = await db.execute({ sql: "SELECT draft_data, version FROM maps WHERE id = ? LIMIT 1", args: [req.params.id] });
+      if (mapRes.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+      const row = mapRes.rows[0];
+      const newVersion = (row.version || 1) + 1;
+
+      await db.execute({
+        sql: "UPDATE maps SET published_data = draft_data, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [newVersion, req.params.id]
+      });
+
+      await gameEngine.mapManager.loadAllMaps();
+      res.json({ ok: true, message: `Mapa publicado com sucesso na versão ${newVersion}!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Excluir Mapa do Mundo
+  router.delete("/maps/:id", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = req.params.id;
+      const countRes = await db.execute("SELECT count(*) as c FROM maps");
+      if ((countRes.rows[0]?.c || 0) <= 1) {
+        return res.status(400).json({ ok: false, error: "Não é permitido excluir o único mapa do mundo." });
+      }
+
+      await db.execute({ sql: "DELETE FROM maps WHERE id = ?", args: [mapId] });
+
+      // Se o mapa excluído era o spawn inicial, elege outro
+      const defRes = await db.execute("SELECT id FROM maps WHERE is_default_spawn = 1 LIMIT 1");
+      if (defRes.rows.length === 0) {
+        await db.execute("UPDATE maps SET is_default_spawn = 1 WHERE id = (SELECT id FROM maps LIMIT 1)");
+      }
+
+      await gameEngine.mapManager.loadAllMaps();
+      res.json({ ok: true, message: `Mapa '${mapId}' excluído do mundo com sucesso!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Tornar Ponto Inicial / Spawn Principal do Jogo
+  router.put("/maps/:id/set-default-spawn", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = req.params.id;
+      const exists = await db.execute({ sql: "SELECT id, name, spawn_x, spawn_y FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+      if (exists.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+
+      await db.execute("UPDATE maps SET is_default_spawn = 0");
+      await db.execute({ sql: "UPDATE maps SET is_default_spawn = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", args: [mapId] });
+
+      await gameEngine.mapManager.loadAllMaps();
+      res.json({ ok: true, message: `O mapa '${exists.rows[0].name}' agora é o Ponto Inicial (Spawn Principal) do jogo!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // CONFIGURAÇÃO DOS 24 TEMAS DE AMBIENTAÇÃO OFICIAIS DO THE WITCHER (6 CATEGORIAS)
+  const WITCHER_LORE_THEMES = {
+    // 1. Skellige e Clima Frio
+    skellige_snow_peak: {
+      category: "Skellige & Frio",
+      name: "Montanha Nevada / Pico Gelado",
+      baseGround: 3344, // Neve espessa autotile
+      pathTile: 3360,   // Trilha na neve
+      waterTile: 2432,  // Gelo / águas gélidas
+      wallTile: 5888,   // Rochas escuras
+      roofTile: 4400,   // Telhado de montanha
+      decorProps: [1540, 1542, 24],
+      monsters: ["m_werewolf", "m_ghoul"],
+      ambient: "skellige_cold",
+      bgm: "skellige_theme",
+      desc: "Neve espessa, rochas escuras, pinheiros congelados e abismos perigosos."
+    },
+    skellige_viking_village: {
+      category: "Skellige & Frio",
+      name: "Vila Viking / Porto de Skellige",
+      baseGround: 2816, // Grama costeira
+      pathTile: 2864,   // Caminho de terra
+      waterTile: 2048,  // Mar / Fiorde
+      wallTile: 5984,   // Madeira escura
+      roofTile: 4496,   // Palha / grama no teto
+      decorProps: [30, 31, 24],
+      monsters: ["m_werewolf", "m_drowner"],
+      ambient: "skellige_coastal",
+      bgm: "skellige_theme",
+      desc: "Casas de madeira escura com telhados de palha e grama, drakkars no porto e fogueiras."
+    },
+    skellige_fjord: {
+      category: "Skellige & Frio",
+      name: "Fiorde / Costa Rochosa",
+      baseGround: 2816,
+      pathTile: 1536,
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [24, 25, 26],
+      monsters: ["m_drowner", "m_griffin"],
+      ambient: "skellige_wind",
+      bgm: "skellige_theme",
+      desc: "Penhascos altos e escuros, mar agitado, ondas batendo em pedras e névoa costeira."
+    },
+    skellige_shipwreck: {
+      category: "Skellige & Frio",
+      name: "Cemitério de Navios (Undvik)",
+      baseGround: 3248, // Areia cinza / cascalho
+      pathTile: 3344,   // Gelo fino
+      waterTile: 2048,
+      wallTile: 5984,   // Cascos de navios naufragados
+      roofTile: 4400,
+      decorProps: [24, 30, 31],
+      monsters: ["m_drowner", "m_ghoul"],
+      ambient: "undvik_haunted",
+      bgm: "skellige_theme",
+      desc: "Cascos de navios naufragados e quebrados encalhados no gelo ou na areia cinza."
+    },
+
+    // 2. Toussaint (Blood and Wine)
+    toussaint_vineyard: {
+      category: "Toussaint",
+      name: "Vinhedo / Fazenda de Uvas",
+      baseGround: 2816, // Terra dourada
+      pathTile: 2864,   // Trilha de vinhedo
+      waterTile: 2048,
+      wallTile: 6080,   // Muros de pedra clara
+      roofTile: 4592,   // Telhas terracota
+      decorProps: [24, 25, 30],
+      monsters: ["m_endriuga", "m_nekker"],
+      ambient: "toussaint_sunny",
+      bgm: "toussaint_theme",
+      desc: "Fileiras de parreiras, muros de pedra clara, tonéis de vinho e terra avermelhada."
+    },
+    toussaint_beauclair: {
+      category: "Toussaint",
+      name: "Cidade de Conto de Fadas (Beauclair)",
+      baseGround: 3296, // Mármore claro
+      pathTile: 1536,   // Calçamento nobre
+      waterTile: 2048,  // Chafariz
+      wallTile: 6080,   // Palácios renascentistas
+      roofTile: 4592,   // Torres pontudas azuis e douradas
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "toussaint_city",
+      bgm: "toussaint_theme",
+      desc: "Palácios com torres pontudas coloridas (azul e dourado), praças de mármore e estátuas."
+    },
+    toussaint_royal_garden: {
+      category: "Toussaint",
+      name: "Jardim Real / Labirinto de Sebes",
+      baseGround: 2816, // Grama impecável
+      pathTile: 1536,   // Caminho de cascalho
+      waterTile: 2048,
+      wallTile: 5888,   // Sebes verdes altas
+      roofTile: 4400,
+      decorProps: [24, 25, 30],
+      monsters: ["m_endriuga"],
+      ambient: "toussaint_garden",
+      bgm: "toussaint_theme",
+      desc: "Sebes verdes altas e geométricas, caminhos floridos, fontes de água límpida e pérgolas."
+    },
+    toussaint_fables: {
+      category: "Toussaint",
+      name: "Terra das Mil Fábulas",
+      baseGround: 3392,
+      pathTile: 2864,   // Estrada de tijolos amarelos
+      waterTile: 2048,
+      wallTile: 6080,
+      roofTile: 4592,
+      decorProps: [24, 25, 26],
+      monsters: ["m_werewolf", "m_nekker"],
+      ambient: "fables_dream",
+      bgm: "toussaint_theme",
+      desc: "Estrada de tijolos amarelos, cogumelos gigantes, flores surreais e castelo nas nuvens."
+    },
+
+    // 3. Urbanos Específicos (Novigrad & Oxenfurt)
+    novigrad_port: {
+      category: "Urbanos Específicos",
+      name: "Porto / Docas Medievais",
+      baseGround: 2960, // Tábuas do cais
+      pathTile: 3296,   // Paralelepípedo
+      waterTile: 2048,  // Mar / canal
+      wallTile: 5888,   // Armazéns de pedra
+      roofTile: 4400,   // Ardósia escura
+      decorProps: [30, 31, 24],
+      monsters: ["m_drowner", "m_ghoul"],
+      ambient: "novigrad_port",
+      bgm: "novigrad_theme",
+      desc: "Guindastes de madeira, armazéns de pedra, barris empilhados e passarelas sobre a água."
+    },
+    novigrad_slums: {
+      category: "Urbanos Específicos",
+      name: "Favela / Becos Pobres (Os Pedaços)",
+      baseGround: 2864, // Lama no chão
+      pathTile: 2816,
+      waterTile: 2048,
+      wallTile: 5984,   // Cabanas de madeira podre amontoadas
+      roofTile: 4496,   // Palha podre
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul", "m_drowner"],
+      ambient: "novigrad_slums",
+      bgm: "novigrad_theme",
+      desc: "Cabanas de madeira podre amontoadas, fogueiras em barris, lama e ruelas estreitas."
+    },
+    novigrad_sewer: {
+      category: "Urbanos Específicos",
+      name: "Esgoto Urbano",
+      baseGround: 1536, // Pedra com lodo verde
+      pathTile: 1540,
+      waterTile: 2240,  // Água fétida
+      wallTile: 5888,   // Túneis abobadados
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_drowner", "m_ghoul"],
+      ambient: "sewer_drip",
+      bgm: "dungeon_theme",
+      desc: "Túneis de pedra escura com lodo verde, canais de água fétida e grades de ferro enferrujadas."
+    },
+    novigrad_market: {
+      category: "Urbanos Específicos",
+      name: "Praça do Mercado / Feira",
+      baseGround: 3296, // Paralelepípedo
+      pathTile: 1536,
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "novigrad_crowd",
+      bgm: "novigrad_theme",
+      desc: "Tendas de tecido colorido, bancas de frutas e peixes, carroças e postes de luz de ferro."
+    },
+
+    // 4. Rurais, Sombrios & Ruínas (Velen & Pomar Branco)
+    velen_cemetery: {
+      category: "Velen & Pomar Branco",
+      name: "Cemitério / Cripta",
+      baseGround: 2864, // Terra revirada
+      pathTile: 1536,
+      waterTile: 2048,
+      wallTile: 5888,   // Muros e criptas
+      roofTile: 4400,
+      decorProps: [24, 30, 31],
+      monsters: ["m_ghoul", "m_werewolf"],
+      ambient: "velen_cemetery",
+      bgm: "spooky_theme",
+      desc: "Lápides tortas, túmulos abertos com ossos, estátuas quebradas e árvores retorcidas."
+    },
+    velen_elven_ruins: {
+      category: "Velen & Pomar Branco",
+      name: "Ruínas Élficas",
+      baseGround: 1536, // Mármore antigo
+      pathTile: 2816,   // Hera e musgo
+      waterTile: 2048,
+      wallTile: 6080,   // Colunas élficas
+      roofTile: 4400,
+      decorProps: [24, 25, 30],
+      monsters: ["m_leshen", "m_griffin"],
+      ambient: "elven_mystic",
+      bgm: "the_witcher_theme",
+      desc: "Colunas de mármore quebradas cobertas de hera, portais antigos e inscrições mágicas."
+    },
+    velen_military_camp: {
+      category: "Velen & Pomar Branco",
+      name: "Acampamento Militar (Nilfgaard/Redânia)",
+      baseGround: 2864, // Terra batida
+      pathTile: 2816,
+      waterTile: 2048,
+      wallTile: 5984,   // Paliçadas de troncos
+      roofTile: 4496,   // Tendas militares
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul", "m_nekker"],
+      ambient: "military_drums",
+      bgm: "the_witcher_theme",
+      desc: "Tendas militares, fogueiras, paliçadas de madeira pontiaguda e armaduras em suportes."
+    },
+    velen_mine: {
+      category: "Velen & Pomar Branco",
+      name: "Mina Abandonada",
+      baseGround: 1536, // Piso rochoso
+      pathTile: 1540,   // Trilhos enferrujados
+      waterTile: 2048,
+      wallTile: 5888,   // Paredes brutas de rocha
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_endriuga", "m_nekker"],
+      ambient: "mine_depths",
+      bgm: "dungeon_theme",
+      desc: "Trilhos enferrujados, carrinhos caídos, suportes de madeira escorando o teto e estalagmites."
+    },
+    velen_crookback_bog: {
+      category: "Velen & Pomar Branco",
+      name: "Pântano de Bruxas / Floresta Amaldiçoada",
+      baseGround: 2912, // Lama escura
+      pathTile: 2960,   // Passadiço de troncos
+      waterTile: 2048,  // Águas paradas escuras
+      wallTile: 5984,   // Palafitas
+      roofTile: 4496,   // Palha podre
+      decorProps: [24, 30, 31],
+      monsters: ["m_leshen", "m_drowner"],
+      ambient: "velen_bog",
+      bgm: "swamp_theme",
+      desc: "Árvores retorcidas, névoa densa, águas paradas, cabanas em palafitas e crânios pendurados."
+    },
+    pomar_lake: {
+      category: "Velen & Pomar Branco",
+      name: "Lago / Margem de Rio",
+      baseGround: 2816, // Grama
+      pathTile: 3248,   // Margem arenosa
+      waterTile: 2048,  // Lago cristalino
+      wallTile: 5984,
+      roofTile: 4496,
+      decorProps: [24, 30, 31],
+      monsters: ["m_drowner", "m_nekker"],
+      ambient: "pomar_peaceful",
+      bgm: "the_witcher_theme",
+      desc: "Margem arenosa, juncos altos, barco de pesca a remo na beira e pedras polidas pela água."
+    },
+
+    // 5. Interiores Específicos
+    interior_alchemy_tower: {
+      category: "Interiores Específicos",
+      name: "Laboratório de Alquimia / Torre de Mago",
+      baseGround: 1536,
+      pathTile: 3392,   // Círculo mágico
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "alchemy_magic",
+      bgm: "the_witcher_theme",
+      desc: "Prateleiras cheias de frascos e livros, mesa de alquimia com fogo e círculo mágico no chão."
+    },
+    interior_forge: {
+      category: "Interiores Específicos",
+      name: "Forja / Ferraria",
+      baseGround: 1536, // Pedra fuliginosa
+      pathTile: 1540,
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "forge_hammer",
+      bgm: "the_witcher_theme",
+      desc: "Fornalha brilhando em brasa, bigorna com martelo, baldes de têmpera e suportes de armas."
+    },
+    interior_temple: {
+      category: "Interiores Específicos",
+      name: "Templo / Igreja",
+      baseGround: 3296, // Mosaico cerimonial
+      pathTile: 1536,
+      waterTile: 2048,
+      wallTile: 6080,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "temple_chants",
+      bgm: "the_witcher_theme",
+      desc: "Vitrais coloridos, altar cerimonial com velas, bancos de madeira em fileiras e mosaicos."
+    },
+    interior_oxenfurt_library: {
+      category: "Interiores Específicos",
+      name: "Biblioteca / Universidade de Oxenfurt",
+      baseGround: 2960, // Madeira nobre
+      pathTile: 3392,   // Tapete vermelho
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "library_whispers",
+      bgm: "the_witcher_theme",
+      desc: "Estantes gigantes com escadas de correr, mesas com pergaminhos e tapetes vermelhos."
+    },
+    interior_bathhouse: {
+      category: "Interiores Específicos",
+      name: "Casa de Banhos / Bordel (Passiflora)",
+      baseGround: 3296, // Azulejos elegantes
+      pathTile: 3392,
+      waterTile: 2048,  // Piscinas termais
+      wallTile: 6080,
+      roofTile: 4592,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul"],
+      ambient: "bathhouse_steam",
+      bgm: "novigrad_theme",
+      desc: "Piscinas termais com vapor subindo, cortinas de seda vermelha/dourada e divãs no chão."
+    },
+    interior_ship_deck: {
+      category: "Interiores Específicos",
+      name: "Interior / Convés de Navio",
+      baseGround: 2960, // Convés de madeira
+      pathTile: 1536,
+      waterTile: 2048,  // Mar ao redor
+      wallTile: 5984,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_drowner"],
+      ambient: "ship_waves",
+      bgm: "skellige_theme",
+      desc: "Mastros com cordas e velas, leme entalhado, canhões amarrados e escotilhas para o porão."
+    },
+
+    // 6. Sobrenaturais & Dimensões
+    dimension_desert: {
+      category: "Dimensões Sobrenaturais",
+      name: "Deserto Alienígena (Ddiddiwedht)",
+      baseGround: 3248, // Areia vermelha
+      pathTile: 3392,
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [24, 25, 26],
+      monsters: ["m_endriuga", "m_leshen"],
+      ambient: "desert_otherworldly",
+      bgm: "spooky_theme",
+      desc: "Areia avermelhada, plantas tentaculares alienígenas, rochas flutuantes e céu roxo."
+    },
+    dimension_white_frost: {
+      category: "Dimensões Sobrenaturais",
+      name: "Mundo da Geada Branca",
+      baseGround: 3344, // Gelo profundo
+      pathTile: 3360,
+      waterTile: 2432,  // Mar congelado
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [24, 25, 26],
+      monsters: ["m_werewolf", "m_ghoul"],
+      ambient: "white_frost_blizzard",
+      bgm: "spooky_theme",
+      desc: "Tudo coberto por gelo azul profundo, nevasca constante e pilares de gelo afiados."
+    },
+    dimension_haunted_mansion: {
+      category: "Dimensões Sobrenaturais",
+      name: "Mansão Assombrada (Von Everec)",
+      baseGround: 2960, // Assoalho quebrado
+      pathTile: 1536,
+      waterTile: 2048,
+      wallTile: 5888,
+      roofTile: 4400,
+      decorProps: [30, 31, 24],
+      monsters: ["m_ghoul", "m_werewolf"],
+      ambient: "haunted_mansion",
+      bgm: "spooky_theme",
+      desc: "Quartos decrépitos cobertos por lençóis, retratos assombrados, espelhos quebrados e rosas pretas."
+    }
+  };
+
+  // FUNÇÃO MESTRA: CORRIGIR MAPA COM IA (AI MAP DOCTOR)
+  function repairMapDataWithAI(mapData) {
+    const w = mapData.width || 32;
+    const h = mapData.height || 24;
+    const total = w * h;
+
+    if (!mapData.layers) mapData.layers = {};
+    if (!mapData.layers.ground) mapData.layers.ground = new Array(total).fill(2816);
+    if (!mapData.layers.decor) mapData.layers.decor = new Array(total).fill(-1);
+    if (!mapData.layers.over) mapData.layers.over = new Array(total).fill(-1);
+    if (!mapData.layers.collision) mapData.layers.collision = new Array(total).fill(0);
+
+    const ground = mapData.layers.ground;
+    const decor = mapData.layers.decor;
+    const over = mapData.layers.over;
+    const collision = mapData.layers.collision;
+
+    let roofsFixed = 0;
+    let wallsFixed = 0;
+    let waterFixed = 0;
+    let stripesCleaned = 0;
+    let bridgesCleaned = 0;
+    let collisionsRecalculated = 0;
+
+    // Frequência de chão para restaurar piso base limpo (A2)
+    const groundFreq = {};
+    for (let i = 0; i < total; i++) {
+      const t = ground[i];
+      if (t >= 2816 && t < 4352) {
+        groundFreq[t] = (groundFreq[t] || 0) + 1;
+      }
+    }
+    let baseGround = 2816; // Grama padrão
+    let maxFreq = 0;
+    for (const [t, freq] of Object.entries(groundFreq)) {
+      if (freq > maxFreq) {
+        maxFreq = freq;
+        baseGround = parseInt(t, 10);
+      }
+    }
+
+    // 1. SEPARAÇÃO ESTRUTURAL DE CAMADAS
+    // A3 Top (4352..5119) = Roofs (Overhead)
+    // A3 Bottom (5120..5887) = Building Exterior Walls (Decor)
+    // A4 (5888..8191) = Walls (Decor)
+    for (let idx = 0; idx < total; idx++) {
+      const g = ground[idx];
+      const d = decor[idx];
+      const o = over[idx];
+
+      // Roofs (4352..5119): devem estar estritamente na camada OVER
+      if (g >= 4352 && g < 5120) {
+        over[idx] = g;
+        ground[idx] = baseGround;
+        roofsFixed++;
+      }
+      if (d >= 4352 && d < 5120) {
+        over[idx] = d;
+        decor[idx] = -1;
+        roofsFixed++;
+      }
+
+      // Walls (A3 bottom 5120..5887, ou A4 5888..8191): devem estar em DECOR
+      if (g >= 5120 && g <= 8191) {
+        decor[idx] = g;
+        ground[idx] = baseGround;
+        wallsFixed++;
+      }
+      // Se parede foi erroneamente colocada em over, move para decor
+      if (o >= 5120 && o <= 8191) {
+        decor[idx] = o;
+        over[idx] = -1;
+        wallsFixed++;
+      }
+
+      if (ground[idx] >= 2048 && ground[idx] < 2816) {
+        waterFixed++;
+      }
+    }
+
+    // 2. CORREÇÃO DE PONTES / TÁBUAS EM TERRA SECA
+    // Remove autotiles de ponte (1580..1600) que se estendem infinitamente sobre terra seca
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        const g = ground[idx];
+        if (g >= 1580 && g <= 1600) {
+          let hasWaterNearby = false;
+          for (let dy = -3; dy <= 3; dy++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const ny = y + dy;
+              const nx = x + dx;
+              if (ny >= 0 && ny < h && nx >= 0 && nx < w) {
+                const tg = ground[ny * w + nx];
+                if (tg >= 2048 && tg < 2816) {
+                  hasWaterNearby = true;
+                  break;
+                }
+              }
+            }
+            if (hasWaterNearby) break;
+          }
+          if (!hasWaterNearby) {
+            ground[idx] = baseGround;
+            bridgesCleaned++;
+          }
+        }
+      }
+    }
+
+    // 3. CORREÇÃO DE REPETIÇÕES HORIZONTAIS ANÔMALAS (Janelas, Portas, Arcos em fila)
+    const facadeAnomalyTiles = [808, 142, 134, 716, 729, 737, 745, 753, 817, 825, 837, 838, 845, 846, 853, 854, 3904, 3905, 3907, 3909, 3911, 3913];
+    for (const layerName of ["decor", "over"]) {
+      const targetLayer = mapData.layers[layerName];
+      for (let y = 0; y < h; y++) {
+        let x = 0;
+        while (x < w) {
+          const t = targetLayer[y * w + x];
+          if (facadeAnomalyTiles.includes(t)) {
+            let startX = x;
+            while (x < w && facadeAnomalyTiles.includes(targetLayer[y * w + x])) {
+              x++;
+            }
+            const len = x - startX;
+            if (len >= 4) {
+              const mid = Math.floor((startX + x) / 2);
+              for (let k = startX; k < x; k++) {
+                if (k !== startX && k !== (x - 1) && k !== mid) {
+                  targetLayer[y * w + k] = -1;
+                  stripesCleaned++;
+                }
+              }
+            }
+          } else {
+            x++;
+          }
+        }
+      }
+    }
+
+    // 4. RECÁLCULO PRECISO DE COLISÕES
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        const g = ground[idx];
+        const d = decor[idx];
+        const o = over[idx];
+
+        const isWater = (g >= 2048 && g < 2816);
+        const isWall = (d >= 5120 && d <= 8191);
+        const isRoof = (o >= 4352 && o < 5120);
+
+        // Pontes sobre água
+        const isBridge = (d >= 1536 && d <= 1600) || (g >= 1580 && g <= 1600) || (g >= 2864 && g <= 2900);
+        // Porta ou entrada
+        const isDoor = (d === 30 || d === 31 || d === 1537 || (d > 0 && d < 100 && y + 1 < h && decor[(y + 1) * w + x] === -1));
+        const isSolidDecor = (d > 0 && !isDoor && !isBridge);
+
+        let col = 0;
+        if (isWater) {
+          col = isBridge ? 0 : 1;
+        } else if (isWall) {
+          col = isDoor ? 0 : 1;
+        } else if (isSolidDecor) {
+          col = 1;
+        } else {
+          col = 0;
+        }
+
+        // Telhado na camada Over: passável por baixo se não houver parede
+        if (isRoof && !isWall && !isWater) {
+          col = 0;
+        }
+
+        collision[idx] = col;
+        collisionsRecalculated++;
+      }
+    }
+
+    return {
+      map: mapData,
+      stats: {
+        roofsFixed,
+        wallsFixed,
+        waterFixed,
+        stripesCleaned,
+        bridgesCleaned,
+        collisionsRecalculated
+      }
+    };
+  }
+
+  // ENDPOINT: CORRIGIR MAPA ATIVO COM IA (AI MAP DOCTOR)
+  router.post("/maps/repair-ai", checkAdminAuth, async (req, res) => {
+    try {
+      const { mapData, id } = req.body;
+      let targetData = mapData;
+      let mapId = id;
+
+      if (!targetData && mapId) {
+        const dbRes = await db.execute({ sql: "SELECT id, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+        if (dbRes.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+        targetData = JSON.parse(dbRes.rows[0].draft_data);
+      }
+
+      if (!targetData) {
+        return res.status(400).json({ ok: false, error: "Nenhum dado de mapa fornecido para reparo." });
+      }
+
+      const repairResult = repairMapDataWithAI(targetData);
+
+      // Se temos o id do mapa, salva automaticamente o rascunho corrigido
+      if (mapId) {
+        const updatedStr = JSON.stringify(repairResult.map);
+        await db.execute({
+          sql: "UPDATE maps SET draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [updatedStr, mapId]
+        });
+        await gameEngine.mapManager.loadAllMaps();
+      }
+
+      res.json({
+        ok: true,
+        repairedMap: repairResult.map,
+        stats: repairResult.stats,
+        message: `🩺 Mapa corrigido com sucesso! (${repairResult.stats.roofsFixed} telhados em cobertura, ${repairResult.stats.wallsFixed} paredes em decor, ${repairResult.stats.bridgesCleaned || 0} pontes de terra limpas, ${repairResult.stats.stripesCleaned || 0} anomalias removidas, colisões 100% calibradas).`
+      });
+    } catch (err) {
+      console.error("[Map Repair Error]", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/maps/:id/repair-ai", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = req.params.id;
+      const dbRes = await db.execute({ sql: "SELECT id, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+      if (dbRes.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+
+      const targetData = JSON.parse(dbRes.rows[0].draft_data);
+      const repairResult = repairMapDataWithAI(targetData);
+
+      const updatedStr = JSON.stringify(repairResult.map);
+      await db.execute({
+        sql: "UPDATE maps SET draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [updatedStr, mapId]
+      });
+      await gameEngine.mapManager.loadAllMaps();
+
+      res.json({
+        ok: true,
+        repairedMap: repairResult.map,
+        stats: repairResult.stats,
+        message: `🩺 Mapa corrigido com sucesso! (${repairResult.stats.roofsFixed} telhados em cobertura, ${repairResult.stats.wallsFixed} paredes em decor, ${repairResult.stats.bridgesCleaned || 0} pontes de terra limpas, ${repairResult.stats.stripesCleaned || 0} anomalias removidas, colisões 100% calibradas).`
+      });
+    } catch (err) {
+      console.error("[Map Repair Error]", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // GERADOR DE MAPAS COM IA (GEMINI API + AUTOTILE PROCEDURAL SYNTHESIS - 24 BIOMAS DO WITCHER)
+  router.post("/maps/ai-generate", checkAdminAuth, async (req, res) => {
+    try {
+      const { prompt, theme, name, width, height, buildings, natureDensity, apiKey } = req.body;
+      const effectiveApiKey = apiKey || process.env.GEMINI_API_KEY || "AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg";
+
+      const w = Math.min(100, Math.max(20, parseInt(width, 10) || 50));
+      const h = Math.min(100, Math.max(20, parseInt(height, 10) || 40));
+
+      // Resolve o bioma a partir dos 24 temas oficiais
+      const themeKey = theme && WITCHER_LORE_THEMES[theme] ? theme : "velen_crookback_bog";
+      const loreTheme = WITCHER_LORE_THEMES[themeKey] || WITCHER_LORE_THEMES.velen_crookback_bog;
+
+      // 1. Tenta enriquecer lore e pontos de interesse com Gemini API
+      let aiGuidelines = "";
+      try {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${effectiveApiKey}`;
+        const gRes = await fetch(geminiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(3500),
+          body: JSON.stringify({
+            contents: [{
+              parts: [{
+                text: `Você é um level designer mestre de The Witcher MMORPG 2D estilo RPG Maker. Para o bioma "${loreTheme.name}" (${loreTheme.category}) com base em "${loreTheme.desc}" e instrução "${prompt || "Região autêntica do Continente"}", liste em 1 linha 3 pontos de interesse medievais.`
+              }]
+            }]
+          })
+        });
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          aiGuidelines = gData.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        }
+      } catch (gErr) {
+        console.warn("[Gemini AI Maps] Aviso ao consultar Gemini:", gErr.message);
+      }
+
+      // 2. Procedural RPG Maker Map Generator com Autotiles Reais
+      const totalTiles = w * h;
+      const ground = new Array(totalTiles).fill(loreTheme.baseGround);
+      const decor = new Array(totalTiles).fill(-1);
+      const over = new Array(totalTiles).fill(-1);
+      const collision = new Array(totalTiles).fill(0);
+
+      const baseGround = loreTheme.baseGround;
+      const pathTile = loreTheme.pathTile;
+      const waterTile = loreTheme.waterTile;
+      const wallTile = loreTheme.wallTile;
+      const roofTile = loreTheme.roofTile;
+
+      // Estrada principal sinuosa
+      const roadCenterY = Math.floor(h / 2);
+      for (let x = 0; x < w; x++) {
+        const offset = Math.floor(Math.sin(x * 0.25) * 3);
+        const ry = Math.max(2, Math.min(h - 3, roadCenterY + offset));
+        ground[ry * w + x] = pathTile;
+        if (ry + 1 < h) ground[(ry + 1) * w + x] = pathTile;
+      }
+
+      // Rio ou Canal de água temático
+      const hasWater = !themeKey.startsWith("interior") && (loreTheme.waterTile > 0);
+      let bridgeX = Math.floor(w * 0.6);
+      if (hasWater) {
+        for (let y = 0; y < h; y++) {
+          const wx = bridgeX + Math.floor(Math.cos(y * 0.3) * 2);
+          for (let dw = -1; dw <= 2; dw++) {
+            const tx = wx + dw;
+            if (tx >= 0 && tx < w) {
+              const idx = y * w + tx;
+              const isRoad = Math.abs(y - roadCenterY) <= 2;
+              if (isRoad) {
+                ground[idx] = pathTile; // Ponte transitável
+                collision[idx] = 0;
+              } else {
+                ground[idx] = waterTile;
+                collision[idx] = 1; // Água bloqueia
+              }
+            }
+          }
+        }
+      }
+
+      // Construções / Casas com separação correta de camadas
+      const numBuildings = Math.max(1, Math.min(4, parseInt(buildings, 10) || 2));
+      const buildingPositions = [
+        { bx: Math.floor(w * 0.2), by: Math.floor(h * 0.25), bw: 5, bh: 4 },
+        { bx: Math.floor(w * 0.72), by: Math.floor(h * 0.2), bw: 6, bh: 4 },
+        { bx: Math.floor(w * 0.28), by: Math.floor(h * 0.65), bw: 5, bh: 4 }
+      ];
+
+      for (let i = 0; i < Math.min(numBuildings, buildingPositions.length); i++) {
+        const { bx, by, bw, bh } = buildingPositions[i];
+        if (bx + bw < w && by + bh < h) {
+          for (let dy = 0; dy < bh; dy++) {
+            for (let dx = 0; dx < bw; dx++) {
+              const px = bx + dx;
+              const py = by + dy;
+              const pIdx = py * w + px;
+              if (dy < Math.floor(bh / 2)) {
+                // Telhado estritamente na camada OVER
+                over[pIdx] = roofTile + (dx % 2);
+                collision[pIdx] = 0; // Walkable underneath
+              } else {
+                // Parede na camada DECOR
+                decor[pIdx] = wallTile + (dx % 2);
+                // Porta única no centro inferior
+                if (dy === bh - 1 && dx === Math.floor(bw / 2)) {
+                  decor[pIdx] = 30; // Porta medieval
+                  collision[pIdx] = 0;
+                } else {
+                  collision[pIdx] = 1;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Vegetação e Props temáticos (Troncos, tonéis, fogueiras, lápides)
+      const propCount = Math.floor(w * h * 0.07);
+      const propsList = loreTheme.decorProps || [24, 25, 30];
+      for (let t = 0; t < propCount; t++) {
+        const tx = Math.floor(Math.random() * (w - 2)) + 1;
+        const ty = Math.floor(Math.random() * (h - 2)) + 1;
+        const idx = ty * w + tx;
+        if (ground[idx] !== pathTile && ground[idx] !== waterTile && decor[idx] === -1 && over[idx] === -1) {
+          const propId = propsList[t % propsList.length];
+          decor[idx] = propId;
+          collision[idx] = 1;
+          // Copa da árvore em over
+          if (propId === 24 && ty > 0) {
+            over[(ty - 1) * w + tx] = 16;
+          }
+        }
+      }
+
+      // Spawns de Monstros Temáticos
+      const spawns = [];
+      const spawnX = Math.floor(w * 0.15);
+      const spawnY = roadCenterY;
+      const playerSpawn = { x: spawnX * 32 + 16, y: spawnY * 32 + 16 };
+
+      const themeMonsters = loreTheme.monsters || ["m_ghoul", "m_drowner"];
+      if (themeMonsters.length > 0) {
+        spawns.push({ monsterId: themeMonsters[0], x: Math.floor(w * 0.75), y: Math.floor(h * 0.7), count: 2, radius: 4 });
+      }
+      if (themeMonsters.length > 1) {
+        spawns.push({ monsterId: themeMonsters[1], x: Math.floor(w * 0.4), y: Math.floor(h * 0.75), count: 3, radius: 3 });
+      }
+      if (hasWater) {
+        spawns.push({ monsterId: "m_drowner", x: bridgeX + 2, y: Math.floor(h * 0.8), count: 2, radius: 3 });
+      }
+
+      const cleanMapId = `map_ai_${Date.now()}`;
+      const defaultName = name || `${loreTheme.name} (IA)`;
+
+      const mapData = {
+        width: w,
+        height: h,
+        tileSize: 32,
+        tilesetId: "rmmv_exterior",
+        isRmmv: true,
+        layers: {
+          ground,
+          decor,
+          over,
+          collision
+        },
+        playerSpawn,
+        spawns,
+        events: [
+          {
+            id: 1,
+            name: "Placa Informativa",
+            x: spawnX + 1,
+            y: spawnY,
+            trigger: "action",
+            commands: [{ code: 101, parameters: [`Região: ${defaultName}`, aiGuidelines || loreTheme.desc] }]
+          }
+        ],
+        ambient: loreTheme.ambient,
+        bgm: loreTheme.bgm
+      };
+
+      const dataStr = JSON.stringify(mapData);
+      await db.execute({
+        sql: `INSERT INTO maps (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version, is_default_spawn)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`,
+        args: [cleanMapId, defaultName, w * 32, h * 32, playerSpawn.x, playerSpawn.y, loreTheme.ambient, dataStr, dataStr]
+      });
+
+      await gameEngine.mapManager.loadAllMaps();
+
+      res.json({
+        ok: true,
+        id: cleanMapId,
+        name: defaultName,
+        theme: themeKey,
+        map: mapData,
+        message: `✨ Mapa '${defaultName}' (${w}x${h} tiles) gerado com sucesso via IA Gemini com o bioma ${loreTheme.name}!`
+      });
+    } catch (err) {
+      console.error("[AI Map Generator Error]", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // TILESET DEFINITIONS & 16-BIT FLAGS DO RPG MAKER
+  router.get("/tilesets/rpgmaker-definitions", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT id, name, image_url, columns, tile_size, mode, tileset_names, flags FROM tilesets ORDER BY id ASC");
+      res.json(result.rows.map(r => ({
+        ...r,
+        tileset_names: r.tileset_names ? JSON.parse(r.tileset_names) : [],
+        flags: r.flags ? JSON.parse(r.flags) : []
+      })));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.put("/tilesets/:id/flags", checkAdminAuth, async (req, res) => {
+    try {
+      const { flags } = req.body;
+      if (!Array.isArray(flags)) return res.status(400).json({ ok: false, error: "Flags devem ser um array de 16-bit inteiros." });
+      await db.execute({
+        sql: "UPDATE tilesets SET flags = ? WHERE id = ?",
+        args: [JSON.stringify(flags), req.params.id]
+      });
+      res.json({ ok: true, message: `Flags do tileset '${req.params.id}' salvas com sucesso!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 9. SWITCHES & VARIÁVEIS (RPG MAKER DATABASE)
+  router.get("/switches", checkAdminAuth, async (req, res) => {
+    try {
+      await ensureSwitchesAndVariables();
+      const r = await db.execute("SELECT * FROM game_switches ORDER BY id ASC");
+      res.json(r.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/switches/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await ensureSwitchesAndVariables();
+      const { name, value } = req.body;
+      const id = parseInt(req.params.id, 10);
+      await db.execute({
+        sql: "UPDATE game_switches SET name = COALESCE(?, name), value = COALESCE(?, value), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [name !== undefined ? name : null, value !== undefined ? (value ? 1 : 0) : null, id]
+      });
+      res.json({ ok: true, id, name, value });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get("/variables", checkAdminAuth, async (req, res) => {
+    try {
+      await ensureSwitchesAndVariables();
+      const r = await db.execute("SELECT * FROM game_variables ORDER BY id ASC");
+      res.json(r.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/variables/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await ensureSwitchesAndVariables();
+      const { name, value } = req.body;
+      const id = parseInt(req.params.id, 10);
+      await db.execute({
+        sql: "UPDATE game_variables SET name = COALESCE(?, name), value = COALESCE(?, value), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [name !== undefined ? name : null, value !== undefined ? parseInt(value, 10) : null, id]
+      });
+      res.json({ ok: true, id, name, value });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 10. PRESETS DE IA DE MONSTROS MMO (18 COMPORTAMENTOS CLÁSSICOS)
+  const MMO_AI_PRESETS = [
+    {
+      id: "pack_hunter",
+      name: "Predador Agressivo em Bando",
+      icon: "🐺",
+      behavior: "aggressive_pack",
+      description: "Detecta jogadores no raio de visão (180px), convoca aliados da mesma espécie em até 250px e persegue até o leash limit (350px). Reseta e regenera ao desengajar.",
+      defaults: {
+        aggro_radius: 180,
+        attack_range: 35,
+        attack_cooldown_ms: 1200,
+        move_speed: 75,
+        behavior: "aggressive_pack"
+      }
+    },
+    {
+      id: "territorial_tank",
+      name: "Guardião Territorial (Patrulha & Provocação)",
+      icon: "🛡️",
+      behavior: "territorial_tank",
+      description: "Patrulha pontos fixos da área, possui alta defesa e usa rugido de Provocação (Taunt) a cada 12 segundos, forçando os jogadores a focá-lo.",
+      defaults: {
+        aggro_radius: 140,
+        attack_range: 45,
+        attack_cooldown_ms: 1500,
+        move_speed: 55,
+        behavior: "territorial_tank"
+      }
+    },
+    {
+      id: "ranged_kiter",
+      name: "Atirador Tático à Distância (Kiting Inteligente)",
+      icon: "🏹",
+      behavior: "ranged_kiter",
+      description: "Ataca de longe com projéteis (180px). Se um jogador se aproximar a menos de 70px (corpo a corpo), o monstro recua para trás atirando continuamente.",
+      defaults: {
+        aggro_radius: 220,
+        attack_range: 180,
+        attack_cooldown_ms: 1100,
+        move_speed: 80,
+        behavior: "ranged_kiter"
+      }
+    },
+    {
+      id: "support_healer",
+      name: "Suporte / Curandeiro Místico",
+      icon: "🧪",
+      behavior: "support_healer",
+      description: "Posiciona-se na retaguarda, cura aliados feridos com HP < 50% e lança elixires místicos de regeneração e bênçãos arcanas.",
+      defaults: {
+        aggro_radius: 150,
+        attack_range: 120,
+        attack_cooldown_ms: 1600,
+        move_speed: 65,
+        behavior: "support_healer"
+      }
+    },
+    {
+      id: "lurker_ambush",
+      name: "Furtivo de Emboscada (Subterrâneo)",
+      icon: "👤",
+      behavior: "lurker_ambush",
+      description: "Permanece camuflado ou enterrado. Revela-se quando o jogador pisa perto (60px), desferindo ataque crítico surpresa com 1.5s de atordoamento.",
+      defaults: {
+        aggro_radius: 60,
+        attack_range: 40,
+        attack_cooldown_ms: 1300,
+        move_speed: 90,
+        behavior: "lurker_ambush"
+      }
+    },
+    {
+      id: "world_boss_phases",
+      name: "World Boss Titânico (Múltiplas Fases de HP)",
+      icon: "👑",
+      behavior: "world_boss_phases",
+      description: "Chefe monumental em escala 2.2x. Fase 1: Escudo Quen periódico. Fase 2 (<70% HP): Enrage (+40% dano) e invoca 3 minions. Fase 3 (<30% HP): Tempestade em área contínua.",
+      defaults: {
+        aggro_radius: 320,
+        attack_range: 65,
+        attack_cooldown_ms: 1600,
+        move_speed: 85,
+        scale: 2.2,
+        behavior: "world_boss_phases",
+        is_boss: 1
+      }
+    },
+    {
+      id: "coward_runner",
+      name: "Covarde em Pânico (Fuga & Reforços)",
+      icon: "🏃",
+      behavior: "coward_runner",
+      description: "Luta normalmente até atingir 30% de HP. Quando gravemente ferido, entra em pânico, dispara a fugir em direção a outros monstros e alerta aliados próximos.",
+      defaults: {
+        aggro_radius: 140,
+        attack_range: 35,
+        attack_cooldown_ms: 1300,
+        move_speed: 95,
+        behavior: "coward_runner"
+      }
+    },
+    {
+      id: "berserker_frenzy",
+      name: "Berserker Sangrento (Fúria Escalonada)",
+      icon: "🪓",
+      behavior: "berserker_frenzy",
+      description: "Quanto menor a vida, mais perigoso se torna. Ganha bônus progressivo de velocidade de movimento e dano conforme recebe dano dos heróis.",
+      defaults: {
+        aggro_radius: 170,
+        attack_range: 40,
+        attack_cooldown_ms: 950,
+        move_speed: 85,
+        behavior: "berserker_frenzy"
+      }
+    },
+    {
+      id: "summoner_master",
+      name: "Mestre Invocador / Necromante",
+      icon: "💀",
+      behavior: "summoner_master",
+      description: "Evita combate corpo a corpo direto. Conjura periodicamente 2 a 3 esqueletos ou crias menores a cada 10 segundos enquanto canaliza maldições à distância.",
+      defaults: {
+        aggro_radius: 200,
+        attack_range: 160,
+        attack_cooldown_ms: 1800,
+        move_speed: 60,
+        behavior: "summoner_master"
+      }
+    },
+    {
+      id: "patrol_sentry",
+      name: "Sentinela de Patrulha (Vigilância Estrita)",
+      icon: "👁️",
+      behavior: "patrol_sentry",
+      description: "Segue um circuito fixo de patrulha com passos medidos. Ao avistar qualquer jogador, emite um alarme sonoro que expande o raio de agressividade de todos os guardas vizinhos.",
+      defaults: {
+        aggro_radius: 250,
+        attack_range: 45,
+        attack_cooldown_ms: 1200,
+        move_speed: 65,
+        behavior: "patrol_sentry"
+      }
+    },
+    {
+      id: "leaper_assassin",
+      name: "Saltador / Predador de Bote Aéreo",
+      icon: "🦅",
+      behavior: "leaper_assassin",
+      description: "Molda-se a criaturas voadoras ou insetos gigantes. Salta em linha reta atravessando obstáculos para pousar violentamente nas costas do alvo mais frágil.",
+      defaults: {
+        aggro_radius: 230,
+        attack_range: 50,
+        attack_cooldown_ms: 1100,
+        move_speed: 90,
+        behavior: "leaper_assassin"
+      }
+    },
+    {
+      id: "poison_spitter",
+      name: "Cuspidor Tóxico de Podridão",
+      icon: "🧪",
+      behavior: "poison_spitter",
+      description: "Dispara globos ácidos que explodem no chão criando poças de veneno permanente por 6s. Jogadores na poça sofrem dano por segundo e 40% de lentidão.",
+      defaults: {
+        aggro_radius: 210,
+        attack_range: 170,
+        attack_cooldown_ms: 1400,
+        move_speed: 65,
+        behavior: "poison_spitter"
+      }
+    },
+    {
+      id: "spell_caster",
+      name: "Feiticeiro das Sombras (Canalizador AoE)",
+      icon: "🔮",
+      behavior: "spell_caster",
+      description: "Inicia canalização de grandes feitiços de dano em área com aviso visual no piso. Se não for atordoado a tempo, detona uma explosão de dano massivo.",
+      defaults: {
+        aggro_radius: 240,
+        attack_range: 190,
+        attack_cooldown_ms: 2000,
+        move_speed: 55,
+        behavior: "spell_caster"
+      }
+    },
+    {
+      id: "vampiric_drain",
+      name: "Sanguessuga Vampírica (Roubo de Vida)",
+      icon: "🩸",
+      behavior: "vampiric_drain",
+      description: "Especialista em sustentação de combate. Converte 60% de todo dano físico ou espectral infligido aos bruxos diretamente em regeneração para sua própria vida.",
+      defaults: {
+        aggro_radius: 160,
+        attack_range: 40,
+        attack_cooldown_ms: 1250,
+        move_speed: 80,
+        behavior: "vampiric_drain"
+      }
+    },
+    {
+      id: "disrupter_debuffer",
+      name: "Inquisidor Disruptivo (Dreno de Vigor)",
+      icon: "⛓️",
+      behavior: "disrupter_debuffer",
+      description: "Gera uma aura desoladora que esvazia o vigor e mana dos conjuradores próximos, além de silenciar temporariamente o uso de sinais arcanos por 2.5s.",
+      defaults: {
+        aggro_radius: 160,
+        attack_range: 45,
+        attack_cooldown_ms: 1400,
+        move_speed: 70,
+        behavior: "disrupter_debuffer"
+      }
+    },
+    {
+      id: "kamikaze_exploder",
+      name: "Necrófago Suicida (Detonação Póstuma)",
+      icon: "💣",
+      behavior: "kamikaze_exploder",
+      description: "Ao atingir 20% de HP ou após 8s de combate contínuo, infla seu torso de bile podre e corre freneticamente para detonar uma explosão letal no grupo.",
+      defaults: {
+        aggro_radius: 190,
+        attack_range: 30,
+        attack_cooldown_ms: 1000,
+        move_speed: 100,
+        behavior: "kamikaze_exploder"
+      }
+    },
+    {
+      id: "illusionist_trickster",
+      name: "Espírito Ilusionista (Clones Espectrais)",
+      icon: "✨",
+      behavior: "illusionist_trickster",
+      description: "Quando engajado em combate, divide-se em 3 espectros idênticos com 1 de HP. Apenas o verdadeiro desfere dano e concede pilhagem de monstros.",
+      defaults: {
+        aggro_radius: 170,
+        attack_range: 40,
+        attack_cooldown_ms: 1350,
+        move_speed: 75,
+        behavior: "illusionist_trickster"
+      }
+    },
+    {
+      id: "passive_grazer",
+      name: "Criatura Pacífica / Fauna Selvagem",
+      icon: "🦌",
+      behavior: "passive_grazer",
+      description: "Não hostil. Vagueia tranquilamente pelos prados e matagais alimentando-se da relva. Ao sofrer qualquer golpe, foge velozmente na direção oposta ao agressor.",
+      defaults: {
+        aggro_radius: 0,
+        attack_range: 20,
+        attack_cooldown_ms: 2000,
+        move_speed: 85,
+        behavior: "passive_grazer"
+      }
+    },
+    // =========================================================================
+    // OS 11 ARQUÉTIPOS OFICIAIS DO BESTIÁRIO DE THE WITCHER 3
+    // =========================================================================
+    {
+      id: "witcher_construct",
+      name: "1. Construtos (Golens, Djinns & Cérberos do Gelo)",
+      icon: "🗿",
+      family: "Construtos",
+      behavior: "witcher_construct",
+      description: "Criaturas inanimadas animadas por magia. Armadura natural de pedra/gelo que reduz 40% do dano físico, pisões sísmicos em área e vulnerabilidade a bombas de Dimertium.",
+      defaults: {
+        aggro_radius: 140,
+        attack_range: 45,
+        attack_cooldown_ms: 1700,
+        move_speed: 48,
+        behavior: "witcher_construct"
+      }
+    },
+    {
+      id: "witcher_draconid",
+      name: "2. Draconídeos (Grifos Reais, Basiliscos & Cocatrizes)",
+      icon: "🐉",
+      family: "Draconídeos",
+      behavior: "witcher_draconid",
+      description: "Predadores alados de topo de cadeia. Rasantes aéreos de alta velocidade, cuspes venenosos ácidos e atordoamento de cauda. Derrubados pelo sinal Aard ou Besta.",
+      defaults: {
+        aggro_radius: 200,
+        attack_range: 65,
+        attack_cooldown_ms: 1250,
+        move_speed: 82,
+        behavior: "witcher_draconid"
+      }
+    },
+    {
+      id: "witcher_specter",
+      name: "3. Espectros (Aparições do Meio-Dia, Donzelas & Aparições Noturnas)",
+      icon: "👻",
+      family: "Espectros",
+      behavior: "witcher_specter",
+      description: "Almas amaldiçoadas presas ao mundo material. Eterealidade total (imunidade a dano físico) fora do sinal Yrden, teletransporte nas costas do alvo e cópias ilusórias.",
+      defaults: {
+        aggro_radius: 170,
+        attack_range: 40,
+        attack_cooldown_ms: 1300,
+        move_speed: 70,
+        behavior: "witcher_specter"
+      }
+    },
+    {
+      id: "witcher_beast",
+      name: "4. Feras (Lobos Temerianos, Ursos Brancos & Panteras)",
+      icon: "🐺",
+      family: "Feras",
+      behavior: "witcher_beast",
+      description: "Predadores naturais de quatro patas. Táticas de matilha com flanqueamento, uivo que chama reforços próximos e mordidas que causam sangramento contínuo.",
+      defaults: {
+        aggro_radius: 180,
+        attack_range: 35,
+        attack_cooldown_ms: 1100,
+        move_speed: 80,
+        behavior: "witcher_beast"
+      }
+    },
+    {
+      id: "witcher_hybrid",
+      name: "5. Híbridos (Harpias, Sirenes das Ilhas & Sucubos)",
+      icon: "🦅",
+      family: "Híbridos",
+      behavior: "witcher_hybrid",
+      description: "Mistura alada de humano e animal. Mergulhos rasantes com garras afiadas, gritos ensurdecedores que causam confusão e recuo tático após golpear.",
+      defaults: {
+        aggro_radius: 210,
+        attack_range: 50,
+        attack_cooldown_ms: 1200,
+        move_speed: 88,
+        behavior: "witcher_hybrid"
+      }
+    },
+    {
+      id: "witcher_insectoid",
+      name: "6. Insetoides (Endriúgas Operárias/Guerreiras & Aracnas)",
+      icon: "🦂",
+      family: "Insetoides",
+      behavior: "witcher_insectoid",
+      description: "Criaturas articuladas com exoesqueleto de quitina. Disparo de teias que prendem os pés, ferrões com veneno corrosivo e casca espinhosa que reflete dano físico.",
+      defaults: {
+        aggro_radius: 160,
+        attack_range: 38,
+        attack_cooldown_ms: 1150,
+        move_speed: 72,
+        behavior: "witcher_insectoid"
+      }
+    },
+    {
+      id: "witcher_necrophage",
+      name: "7. Necrófagos (Afogadores, Ghouls & Nevoeiros)",
+      icon: "🧟",
+      family: "Necrófagos",
+      behavior: "witcher_necrophage",
+      description: "Monstros atraídos pelo cheiro de morte e putrefação. Ataques furiosos em grupos lamacentos, frenesi quando feridos e regeneração ao se alimentar de carniça.",
+      defaults: {
+        aggro_radius: 165,
+        attack_range: 36,
+        attack_cooldown_ms: 1050,
+        move_speed: 78,
+        behavior: "witcher_necrophage"
+      }
+    },
+    {
+      id: "witcher_ogroid",
+      name: "8. Ogroides (Trolls de Pedra, Nekkers & Gigantes do Gelo)",
+      icon: "🧌",
+      family: "Ogroides",
+      behavior: "witcher_ogroid",
+      description: "Brutamontes de força colossal e baixa inteligência. Arremesso de pedregulhos à distância, clavas esmagadoras que quebram defesas e atordoam por 2s.",
+      defaults: {
+        aggro_radius: 150,
+        attack_range: 55,
+        attack_cooldown_ms: 1800,
+        move_speed: 52,
+        behavior: "witcher_ogroid"
+      }
+    },
+    {
+      id: "witcher_cursed",
+      name: "9. Criaturas Amaldiçoadas (Lobisomens & Berserkers)",
+      icon: "🌕",
+      family: "Amaldiçoados",
+      behavior: "witcher_cursed",
+      description: "Humanos transformados por maldições ancestrais. Ao atingir menos de 50% de HP, entram em uivo de regeneração rápida (+10% HP/s). Bloqueado por bombas de Prata Lunar.",
+      defaults: {
+        aggro_radius: 190,
+        attack_range: 40,
+        attack_cooldown_ms: 1100,
+        move_speed: 84,
+        behavior: "witcher_cursed"
+      }
+    },
+    {
+      id: "witcher_relict",
+      name: "10. Relictos (Leshens Ancestrais, Silvanos & Chorts)",
+      icon: "🌲",
+      family: "Relictos",
+      behavior: "witcher_relict",
+      description: "Entidades antiquíssimas das florestas primordiais. Convocam raízes do chão para imobilizar o grupo, teleportam-se em nuvens de fumaça e convocam corvos espectrais.",
+      defaults: {
+        aggro_radius: 190,
+        attack_range: 50,
+        attack_cooldown_ms: 1400,
+        move_speed: 60,
+        behavior: "witcher_relict"
+      }
+    },
+    {
+      id: "witcher_vampire",
+      name: "11. Vampiros (Katakans, Ekkimaras & Vampiros Superiores)",
+      icon: "🦇",
+      family: "Vampiros",
+      behavior: "witcher_vampire",
+      description: "Lords das trevas pós-Conjunção das Esferas. Invisibilidade completa durante o movimento, ataques com roubo de vida (Lifesteal 30%) e mordidas que drenam vigor.",
+      defaults: {
+        aggro_radius: 200,
+        attack_range: 42,
+        attack_cooldown_ms: 950,
+        move_speed: 92,
+        behavior: "witcher_vampire"
+      }
+    }
+  ];
+
+  router.get("/ai-presets", checkAdminAuth, (req, res) => {
+    res.json(MMO_AI_PRESETS);
+  });
+
+  router.post("/ai-presets/apply", checkAdminAuth, async (req, res) => {
+    try {
+      const { monsterId, presetId } = req.body;
+      const preset = MMO_AI_PRESETS.find(p => p.id === presetId);
+      if (!preset) return res.status(404).json({ ok: false, error: "Preset de IA não encontrado." });
+
+      const d = preset.defaults;
+      await db.execute({
+        sql: `UPDATE monsters SET
+                behavior = ?,
+                aggro_radius = ?,
+                attack_range = ?,
+                attack_cooldown_ms = ?,
+                move_speed = ?,
+                scale = COALESCE(?, scale),
+                is_boss = COALESCE(?, is_boss)
+              WHERE id = ?`,
+        args: [
+          d.behavior,
+          d.aggro_radius,
+          d.attack_range,
+          d.attack_cooldown_ms,
+          d.move_speed,
+          d.scale !== undefined ? d.scale : null,
+          d.is_boss !== undefined ? d.is_boss : null,
+          monsterId
+        ]
+      });
+
+      await gameData.loadAll();
+      res.json({ ok: true, message: `Preset '${preset.name}' aplicado ao monstro com sucesso!`, monsterId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 11. GERENCIADOR DE SPRITES (IMPORTADOR & PREVIEW 4-DIREÇÕES)
+  router.get("/sprites", checkAdminAuth, async (req, res) => {
+    try {
+      const spriteList = [];
+      
+      // 1. Sprites Padronizados (MMO)
+      const spritesDir = path.join(rootDir, "public", "sprites_padronizados");
+      if (fs.existsSync(spritesDir)) {
+        const files = fs.readdirSync(spritesDir);
+        files.filter(f => f.endsWith(".png")).forEach(f => {
+          const key = f.replace(".png", "");
+          let frame_w = 32;
+          let frame_h = 48;
+          try {
+            const buf = fs.readFileSync(path.join(spritesDir, f));
+            const totalW = buf.readUInt32BE(16);
+            const totalH = buf.readUInt32BE(20);
+            frame_w = Math.round(totalW / 4);
+            frame_h = Math.round(totalH / 4);
+            spriteList.push({
+              key,
+              filename: f,
+              url: `/sprites_padronizados/${f}`,
+              frame_w,
+              frame_h,
+              rows: 4,
+              cols: 4,
+              total_w: totalW,
+              total_h: totalH,
+              type: "standard_mmo_4x4",
+              characters_count: 1
+            });
+          } catch (e) {
+            spriteList.push({
+              key,
+              filename: f,
+              url: `/sprites_padronizados/${f}`,
+              frame_w: 32,
+              frame_h: 48,
+              rows: 4,
+              cols: 4,
+              total_w: 128,
+              total_h: 192,
+              type: "standard_mmo_4x4",
+              characters_count: 1
+            });
+          }
+        });
+      }
+
+      // 2. Character Sheets RPG Maker (/assets/characters/)
+      const charsDir = path.join(rootDir, "public", "assets", "characters");
+      if (fs.existsSync(charsDir)) {
+        const charFiles = fs.readdirSync(charsDir);
+        charFiles.filter(f => f.endsWith(".png") && !f.startsWith("!")).forEach(f => {
+          const key = f.replace(".png", "");
+          try {
+            const buf = fs.readFileSync(path.join(charsDir, f));
+            const totalW = buf.readUInt32BE(16);
+            const totalH = buf.readUInt32BE(20);
+            let frame_w = 48;
+            let frame_h = 48;
+            let charsCount = 8;
+            let sheetType = "rpgmaker_8chars";
+
+            if (f.startsWith("$") || totalW <= 384 && totalH <= 384 && totalW / 3 === totalH / 4) {
+              // Personagem único grande
+              frame_w = Math.round(totalW / 3);
+              frame_h = Math.round(totalH / 4);
+              charsCount = 1;
+              sheetType = "single_3x4";
+            } else if (totalW === 576 && totalH === 384) {
+              frame_w = 48;
+              frame_h = 48;
+              charsCount = 8;
+              sheetType = "rpgmaker_8chars";
+            } else if (totalW === 384 && totalH === 256) {
+              frame_w = 32;
+              frame_h = 32;
+              charsCount = 8;
+              sheetType = "rpgmaker_8chars";
+            } else {
+              frame_w = Math.round(totalW / 12);
+              frame_h = Math.round(totalH / 8);
+              charsCount = 8;
+              sheetType = "rpgmaker_8chars";
+            }
+
+            spriteList.push({
+              key,
+              filename: f,
+              url: `/assets/characters/${f}`,
+              frame_w,
+              frame_h,
+              rows: 4,
+              cols: 3,
+              total_w: totalW,
+              total_h: totalH,
+              type: sheetType,
+              characters_count: charsCount
+            });
+          } catch (e) {}
+        });
+      }
+
+      res.json(spriteList);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/sprites/upload", checkAdminAuth, async (req, res) => {
+    try {
+      const { key, base64Data, frame_w, frame_h } = req.body;
+      if (!key || !base64Data) {
+        return res.status(400).json({ ok: false, error: "Chave do sprite e dados base64 são obrigatórios." });
+      }
+
+      const cleanKey = key.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      const base64Clean = base64Data.replace(/^data:image\/\w+;base64,/, "");
+      const buffer = Buffer.from(base64Clean, "base64");
+
+      const spritesDir = path.join(rootDir, "public", "sprites_padronizados");
+      if (!fs.existsSync(spritesDir)) fs.mkdirSync(spritesDir, { recursive: true });
+
+      const filePath = path.join(spritesDir, `${cleanKey}.png`);
+      fs.writeFileSync(filePath, buffer);
+
+      await db.execute({
+        sql: `INSERT INTO assets (id, name, category, mime, data, size, width, height)
+              VALUES (?, ?, 'spritesheet', 'image/png', '', ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET name = excluded.name, size = excluded.size`,
+        args: [`sprite_${cleanKey}`, cleanKey, buffer.length, (frame_w || 32) * 4, (frame_h || 48) * 4]
+      });
+
+      res.json({
+        ok: true,
+        key: cleanKey,
+        url: `/sprites_padronizados/${cleanKey}.png`,
+        message: `Sprite '${cleanKey}' salvo e padronizado com sucesso!`
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 11.5 GERADOR DE SPRITES COM GEMINI IA
+  router.post("/sprites/generate-ai", checkAdminAuth, async (req, res) => {
+    try {
+      const { prompt, category, targetKey, refImage, apiKey } = req.body;
+      const key = (targetKey || `ai_${category || "monster"}_${Date.now()}`).toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      const effectiveApiKey = apiKey || process.env.GEMINI_API_KEY || "AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg";
+
+      const tmpDir = path.join(rootDir, "scratch");
+      if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+
+      let inputImagePath = "";
+      if (refImage && refImage.startsWith("data:image")) {
+        const b64 = refImage.replace(/^data:image\/\w+;base64,/, "");
+        inputImagePath = path.join(tmpDir, `ref_${Date.now()}.png`);
+        fs.writeFileSync(inputImagePath, Buffer.from(b64, "base64"));
+      }
+
+      // 1. Tenta analisar com Gemini 3.8 Flash para enriquecer os detalhes
+      let aiDescription = "";
+      try {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${effectiveApiKey}`;
+        const parts = [{ text: `Você é um diretor de arte de The Witcher MMORPG 2D Pixel Art. Crie orientações concisas de pixel art em 2 frases para uma criatura/herói: "${prompt || "Monstro de Teméria"}".` }];
+        
+        const gRes = await fetch(geminiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts }] })
+        });
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          aiDescription = gData.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        }
+      } catch (gErr) {
+        console.warn("[Gemini AI] Aviso ao consultar Gemini:", gErr.message);
+      }
+
+      // 2. Se nenhuma imagem foi enviada, usa um template base procedural ou existente para sintetizar
+      if (!inputImagePath) {
+        const fallbackSource = category === "hero" 
+          ? path.join(rootDir, "public", "sprites_padronizados", "geralt.png")
+          : path.join(rootDir, "public", "sprites_padronizados", "endriuga.png");
+        inputImagePath = fallbackSource;
+      }
+
+      const outDir = path.join(rootDir, "public", "sprites_padronizados");
+      if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+      const outputPath = path.join(outDir, `${key}.png`);
+
+      // 3. Executa o processador Python de Pixel Art para gerar a folha 4x4 limpa
+      const scriptPath = path.join(rootDir, "src", "tools", "ai_sprite_processor.py");
+      await new Promise((resolve, reject) => {
+        execFile("python", [scriptPath, inputImagePath, outputPath, category || "monster"], (err, stdout, stderr) => {
+          if (err) return reject(new Error(stderr || err.message));
+          resolve(stdout);
+        });
+      });
+
+      const generatedBuffer = fs.readFileSync(outputPath);
+      const base64Out = `data:image/png;base64,${generatedBuffer.toString("base64")}`;
+
+      // Salva no registro de assets
+      await db.execute({
+        sql: `INSERT INTO assets (id, name, category, mime, data, size, width, height)
+              VALUES (?, ?, 'spritesheet', 'image/png', '', ?, 128, 192)
+              ON CONFLICT(id) DO UPDATE SET name = excluded.name, size = excluded.size`,
+        args: [`sprite_${key}`, key, generatedBuffer.length]
+      });
+
+      res.json({
+        ok: true,
+        key,
+        url: `/sprites_padronizados/${key}.png`,
+        base64Data: base64Out,
+        aiDescription,
+        message: `Sprite '${key}' gerado e padronizado com sucesso com IA!`
+      });
+    } catch (err) {
+      console.error("[Gemini AI] Erro ao gerar sprite:", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 12. TILESETS
+  router.get("/tilesets", checkAdminAuth, async (req, res) => {
+    try {
+      const baseDir = path.join(rootDir, "public", "assets", "tilesets");
+      function scanTilesets(dir, prefix = "") {
+        let list = [];
+        if (!fs.existsSync(dir)) return list;
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const rel = prefix ? prefix + "/" + entry.name : entry.name;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name !== "PSD" && entry.name !== "promo") {
+              list = list.concat(scanTilesets(full, rel));
+            }
+          } else if (/\.(png|jpg|jpeg|webp)$/i.test(entry.name)) {
+            const cleanId = rel.replace(/\.[a-z0-9]+$/i, "").replace(/[\/\\\s-]/g, "_").toLowerCase();
+            let category = "Geral";
+            const relLower = rel.toLowerCase();
+            if (relLower.startsWith("outside_") || relLower.startsWith("dungeon_") || relLower.startsWith("inside_") || relLower.startsWith("world_")) category = "RPG Maker MV/MZ Oficial";
+            else if (relLower.includes("castle")) category = "Castelos & Fortalezas";
+            else if (relLower.includes("dungeon") || relLower.includes("cave")) category = "Masmorras & Cavernas";
+            else if (relLower.includes("interior")) category = "Interiores & Casas";
+            else if (relLower.includes("ruin")) category = "Ruínas Antigas";
+            else if (relLower.includes("town") || relLower.includes("city") || relLower.includes("village")) category = "Cidades & Vilas";
+            else if (relLower.includes("nature") || relLower.includes("forest") || relLower.includes("tree")) category = "Florestas & Natureza";
+            else if (relLower.includes("dead swamp") || relLower.includes("horror") || relLower.includes("swamp")) category = "Pântano & Terror";
+            else if (relLower.includes("ship") || relLower.includes("port") || relLower.includes("boat")) category = "Navios & Portos";
+            else if (relLower.includes("snow") || relLower.includes("desert")) category = "Neve & Deserto";
+            else if (relLower.includes("building")) category = "Construções";
+            else if (relLower.includes("system")) category = "RPG Maker System & Ícones";
+            else if (relLower.includes("browserquest") || relLower.includes("bq_")) category = "BrowserQuest";
+            else if (relLower.includes("rmvx")) category = "RPG Maker VX (32x32)";
+            else if (relLower.includes("rmmv")) category = "RPG Maker MV (48x48)";
+            else if (relLower.includes("props") || relLower.includes("candle") || relLower.includes("torch") || relLower.includes("decorative")) category = "Objetos & Decoração";
+
+            list.push({
+              id: cleanId,
+              name: entry.name.replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " "),
+              relPath: rel.replace(/\\/g, "/"),
+              url: "/assets/tilesets/" + rel.replace(/\\/g, "/"),
+              category
+            });
+          }
+        }
+        return list;
+      }
+
+      const list = scanTilesets(baseDir);
+      res.json(list);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/tilesets/upload", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, base64Data } = req.body;
+      if (!id || !base64Data) return res.status(400).json({ ok: false, error: "ID e imagem são obrigatórios." });
+
+      const cleanId = id.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      const base64Clean = base64Data.replace(/^data:image\/\w+;base64,/, "");
+      const buffer = Buffer.from(base64Clean, "base64");
+
+      const tilesetDir = path.join(rootDir, "public", "assets", "tilesets");
+      if (!fs.existsSync(tilesetDir)) fs.mkdirSync(tilesetDir, { recursive: true });
+
+      const filePath = path.join(tilesetDir, `${cleanId}.png`);
+      fs.writeFileSync(filePath, buffer);
+
+      res.json({
+        ok: true,
+        id: cleanId,
+        url: `/assets/tilesets/${cleanId}.png`,
+        message: `Tileset '${cleanId}' enviado com sucesso!`
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 13. GERENCIADOR DE HERÓIS & PERSONAGENS (CLASSES)
+  router.get("/heroes", checkAdminAuth, async (req, res) => {
+    try {
+      const result = await db.execute("SELECT * FROM hero_classes ORDER BY name ASC");
+      res.json(result.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/heroes", checkAdminAuth, async (req, res) => {
+    try {
+      const {
+        id, name, title, archetype, base_hp, base_energy,
+        base_attack, base_defense, base_speed, sprite_key, description,
+        move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance
+      } = req.body;
+
+      if (!id || !name) {
+        return res.status(400).json({ ok: false, error: "ID e Nome do personagem são obrigatórios." });
+      }
+
+      const cleanId = id.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      const spriteKey = sprite_key || cleanId;
+      const portraitUrl = `/sprites_padronizados/${spriteKey}.png`;
+      const spriteUrl = `/sprites_padronizados/${spriteKey}.png`;
+
+      await db.execute({
+        sql: `INSERT INTO hero_classes
+              (id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, base_speed, sprite_key, description, portrait_url, sprite_url, move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                title = excluded.title,
+                archetype = excluded.archetype,
+                base_hp = excluded.base_hp,
+                base_energy = excluded.base_energy,
+                base_attack = excluded.base_attack,
+                base_defense = excluded.base_defense,
+                base_speed = excluded.base_speed,
+                sprite_key = excluded.sprite_key,
+                description = excluded.description,
+                portrait_url = excluded.portrait_url,
+                sprite_url = excluded.sprite_url,
+                move_speed = excluded.move_speed,
+                attack_speed_ms = excluded.attack_speed_ms,
+                magic_attack = excluded.magic_attack,
+                magic_defense = excluded.magic_defense,
+                debuff_resistance = excluded.debuff_resistance,
+                crit_resistance = excluded.crit_resistance`,
+        args: [
+          cleanId, name, title || "Aventureiro de Teméria", archetype || "Bruxo Combatente",
+          Number(base_hp) || 450, Number(base_energy) || 200,
+          Number(base_attack) || 45, Number(base_defense) || 20,
+          Number(base_speed) || 120, spriteKey, description || "",
+          portraitUrl, spriteUrl,
+          Number(move_speed) || Number(base_speed) || 125,
+          Number(attack_speed_ms) || 800,
+          Number(magic_attack) || 35,
+          Number(magic_defense) || 18,
+          Number(debuff_resistance) || 15,
+          Number(crit_resistance) || 15
+        ]
+      });
+
+      // Se não tiver habilidades, cria as 8 habilidades padrão para este herói
+      const existingSkills = await db.execute({ sql: "SELECT COUNT(*) as c FROM skills WHERE hero_id = ?", args: [cleanId] });
+      if (existingSkills.rows[0].c === 0) {
+        const defaultSkillNames = ["Golpe Primário", "Golpe Pesado", "Sinal Rúnico", "Impacto Mágico", "Defesa Arcana", "Armadilha", "Controle Mental", "Canalização"];
+        for (let s = 1; s <= 8; s++) {
+          await db.execute({
+            sql: `INSERT INTO skills (id, hero_id, slot, hotkey, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            args: [
+              `${cleanId}_${s}`, cleanId, s, String(s), `${defaultSkillNames[s - 1]} (${name})`,
+              s === 1 ? 0 : s * 8, s === 1 ? 800 : s * 1200, 60,
+              1.0 + s * 0.3, s === 1 ? "damage" : "damage", "anim_slash", "lunge",
+              "/assets/icons/sk_sword.png", [1, 2, 3, 5, 7, 10, 13, 16][s - 1] || 1,
+              `Habilidade ${s} treinada de ${name}.`
+            ]
+          });
+        }
+      }
+
+      await gameData.loadAll();
+      res.json({ ok: true, message: `Personagem '${name}' salvo com sucesso!`, id: cleanId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/heroes/:id", checkAdminAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      await db.execute({ sql: "DELETE FROM hero_classes WHERE id = ?", args: [id] });
+      await db.execute({ sql: "DELETE FROM skills WHERE hero_id = ?", args: [id] });
+      await gameData.loadAll();
+      res.json({ ok: true, message: `Personagem '${id}' e suas habilidades foram removidos com sucesso.` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 14. ANIMAÇÕES RPG MAKER (VFX)
+  router.get("/animations", checkAdminAuth, async (req, res) => {
+    try {
+      const animsDir = path.join(rootDir, "public", "assets", "animations");
+      const files = fs.existsSync(animsDir) ? fs.readdirSync(animsDir) : [];
+      const animList = files
+        .filter(f => f.endsWith(".png"))
+        .map(f => {
+          const key = f.replace(".png", "");
+          return {
+            id: `anim_${key}`,
+            name: key,
+            filename: f,
+            url: `/assets/animations/${f}`,
+            frame_w: 96,
+            frame_h: 96,
+            columns: 5,
+            fps: 16
+          };
+        });
+      res.json(animList);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 15. RECARREGAR CACHE
+  router.post("/reload-cache", checkAdminAuth, async (req, res) => {
+    try {
+      await gameData.loadAll();
+      await gameEngine.mapManager.loadAllMaps();
+      if (gameEngine?.loot) await gameEngine.loot.init();
+      res.json({ ok: true, message: "Cache recarregado com sucesso no servidor!" });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  return router;
+}

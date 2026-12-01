@@ -1,0 +1,2387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
+  <link rel="stylesheet" href="/css/admin.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body class="rpg-maker-desktop">
+
+  <!-- 1. BARRA DE MENU SUPERIOR CLÁSSICA DO RPG MAKER MV -->
+  <header class="rpg-menubar">
+    <div class="rpg-menubar-left">
+      <div class="engine-logo">
+        <span class="wolf-icon">🐺</span>
+        <span class="engine-title">RPG MAKER MMO STUDIO — THE WITCHER</span>
+      </div>
+
+      <nav class="top-dropdown-menus">
+        <div class="menu-item">
+          <span class="menu-label">Arquivo</span>
+          <div class="dropdown-content">
+            <button id="menu-save-draft">💾 Salvar Rascunho (Ctrl+S)</button>
+            <button id="menu-publish-map">🚀 Publicar Mapa Oficial</button>
+            <div class="dropdown-divider"></div>
+            <button id="menu-sync-server">⚡ Sincronizar Cache com Servidor</button>
+          </div>
+        </div>
+
+        <div class="menu-item">
+          <span class="menu-label">Modo</span>
+          <div class="dropdown-content">
+            <button id="menu-mode-tiles" class="active-mode">🎨 Modo de Camadas / Tiles (F5)</button>
+            <button id="menu-mode-events">⚡ Modo de Eventos & Gatilhos (F6)</button>
+          </div>
+        </div>
+
+        <div class="menu-item">
+          <span class="menu-label">Ferramentas</span>
+          <div class="dropdown-content">
+            <button data-open-tab="tab-switches">🎛️ Switches Globais (0001..0100)</button>
+            <button data-open-tab="tab-variables">🔢 Variáveis de Jogo (0001..0100)</button>
+            <button data-open-tab="tab-ai-presets">🧠 IAs de Monstros MMO (Presets Prontos)</button>
+            <button data-open-tab="tab-sprite-manager">📦 Importador de Sprites & Tilesets</button>
+            <a href="/diagnostico.html" target="_blank" style="text-decoration: none;"><button type="button">🔬 Diagnóstico de Pixels (Auditoria 32x48)</button></a>
+            <div class="dropdown-divider"></div>
+            <button data-open-tab="tab-monsters">👹 Banco de Dados: Bestiário (F9)</button>
+            <button data-open-tab="tab-skills">⚔️ Habilidades [1..8]</button>
+            <button data-open-tab="tab-items">🗡️ Itens & Alquimia</button>
+            <button data-open-tab="tab-loot">🎁 Tabela de Drops</button>
+            <button data-open-tab="tab-security">🛡️ Auditoria Anti-Cheat</button>
+          </div>
+        </div>
+
+        <div class="menu-item">
+          <span class="menu-label">Ajuda</span>
+          <div class="dropdown-content">
+            <button id="btn-show-shortcuts">⌨️ Atalhos de Teclado</button>
+            <button id="btn-show-mmo-docs">📖 Padrão do MMO (Grade 4x4, 32x48)</button>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <div class="rpg-menubar-right">
+      <div class="auth-box">
+        <label for="admin-key-input">Chave Admin:</label>
+        <input type="password" id="admin-key-input" value="bruxo123" placeholder="Senha do painel">
+        <button id="btn-load-db" class="btn-rpg-icon" title="Reconectar / Atualizar Dados">🔄</button>
+      </div>
+      <a href="/" target="_blank" class="btn-playtest" title="Abrir cliente MMO em nova aba">▶️ Testar Jogo Online</a>
+    </div>
+  </header>
+
+  <!-- 2. BARRA DE FERRAMENTAS / TOOLBAR DO RPG MAKER (AÇÕES RÁPIDAS) -->
+  <section class="rpg-quick-toolbar">
+    <div class="tool-section">
+      <button id="tb-save" class="tb-btn" title="Salvar Rascunho do Mapa (Ctrl+S)">💾</button>
+      <button id="tb-publish" class="tb-btn highlight" title="Publicar Mapa Oficial no Servidor">🚀 Publicar</button>
+      <div class="tb-divider"></div>
+      <button id="tb-undo" class="tb-btn" title="Desfazer (Ctrl+Z)">↩️</button>
+      <button id="tb-redo" class="tb-btn" title="Refazer (Ctrl+Y)">↪️</button>
+    </div>
+
+    <div class="tool-section mode-toggle-section">
+      <button id="btn-mode-tiles" class="tb-toggle-btn active" title="Modo de Desenho de Tiles (F5)">🎨 Tiles (F5)</button>
+      <button id="btn-mode-events" class="tb-toggle-btn event-glow" title="Modo de Eventos e NPCs (F6)">⚡ Eventos (F6)</button>
+    </div>
+
+    <div class="tool-section draw-tools-section" id="draw-tools-group">
+      <span class="tb-section-label">Pintura:</span>
+      <button class="draw-tool-btn active" data-tool="pencil" title="Lápis [P]">✏️ Lápis</button>
+      <button class="draw-tool-btn" data-tool="rect" title="Retângulo [R]">⬛ Retângulo</button>
+      <button class="draw-tool-btn" data-tool="fill" title="Balde de Preenchimento [B]">🪣 Balde</button>
+      <button class="draw-tool-btn" data-tool="eraser" title="Borracha [E]">🧹 Borracha</button>
+    </div>
+
+    <div class="tool-section layers-section" id="layers-group">
+      <span class="tb-section-label">Camada:</span>
+      <button class="layer-btn active" data-layer="ground" title="Camada 1: Chão / Terreno">1: Chão</button>
+      <button class="layer-btn" data-layer="decor" title="Camada 2: Decorações / Paredes">2: Decor</button>
+      <button class="layer-btn" data-layer="over" title="Camada 3: Cobertura / Telhados (Overhead)">3: Cobertura</button>
+      <button class="layer-btn collision-btn" data-layer="collision" title="Camada de Colisão (Bloqueio de Passagem 🚫)">🚫 Colisão</button>
+    </div>
+
+    <!-- Ferramentas Avançadas de Agilidade / IA & RPG Maker -->
+    <div class="tool-section fullmap-tools-section" style="display: flex; gap: 4px; align-items: center; border-left: 1px solid #4a3828; padding-left: 8px;">
+      <span class="tb-section-label" style="color: #68d391; font-weight: bold;">⚡ Agilidade:</span>
+      <button id="btn-ai-repair-map" class="tb-btn highlight" style="background: #244b35; border-color: #48bb78; color: #a7f3d0; font-weight: bold;" title="IA Map Doctor: Corrige camadas, telhados sobrepostos, paredes, água e calibra 100% das colisões">🩺 Corrigir Mapa IA</button>
+      <button id="btn-ai-generate-map" class="tb-btn highlight" style="background: #3b284e; border-color: #b794f4; color: #e9d8fd; font-weight: bold;" title="Gerar Mapa Completo com IA Gemini e Biomas Reais">✨ Gerar Mapa IA</button>
+      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="IA / Heurística: Detectar e preencher colisões automaticamente em telhados, paredes e água">✨ Auto-Colisão IA</button>
+      <button id="btn-load-full-map-bg" class="tb-btn" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;" title="Carregar uma imagem inteira de mapa como fundo (sem montar bloco a bloco)">🖼️ Fundo Completo</button>
+      <button id="btn-fill-entire-layer" class="tb-btn" title="Preencher toda a camada ativa com o tile selecionado">🌊 Preencher Camada</button>
+      <button id="btn-import-rpgmaker-map" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Importar mapa do RPG Maker (.json como Map001.json)">📥 Importar RPG Maker</button>
+      <input type="file" id="input-rpgmaker-json-file" accept=".json" style="display: none;">
+      <input type="file" id="input-full-bg-image-file" accept="image/*" style="display: none;">
+      <select id="sel-brush-size" class="zoom-select" title="Tamanho do Pincel (1x1, 2x2, 3x3, 4x4)" style="width: 82px;">
+        <option value="1">Pincel 1x1</option>
+        <option value="2">Pincel 2x2</option>
+        <option value="3">Pincel 3x3</option>
+        <option value="4">Pincel 4x4</option>
+      </select>
+      <button id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar paleta lateral)">◀/▶ Tela Ampla</button>
+    </div>
+
+    <!-- Seção de Nome Editável do Mapa & Teste Rápido no Jogo -->
+    <div class="tool-section map-quick-edit-section" style="display: flex; gap: 6px; align-items: center; border-left: 1px solid #4a3828; padding-left: 8px;">
+      <span class="tb-section-label" style="color: #ecc94b; font-weight: bold;">Mapa:</span>
+      <input type="text" id="map-quick-name-input" placeholder="Nome do Mapa..." style="background: #14110e; border: 1px solid #705335; color: #fff; padding: 3px 8px; border-radius: 3px; font-size: 0.76rem; width: 170px;" title="Nome editável do mapa ativo (salva automaticamente)">
+      <button id="btn-quick-playtest-map" class="tb-btn highlight" style="background: #5b21b6; border-color: #a78bfa; color: #f5f3ff; font-weight: bold;" title="Salvar Rascunho, Publicar e Testar este Mapa no Jogo Agora">🎮 Testar no Jogo</button>
+    </div>
+
+    <div class="tool-section zoom-grid-section">
+      <label class="grid-checkbox-label">
+        <input type="checkbox" id="chk-grid" checked> Grade 32x32
+      </label>
+      <select id="sel-zoom" class="zoom-select" title="Nível de Zoom">
+        <option value="0.5">Zoom 50%</option>
+        <option value="1.0" selected>Zoom 100%</option>
+        <option value="1.5">Zoom 150%</option>
+        <option value="2.0">Zoom 200%</option>
+      </select>
+    </div>
+
+    <div class="tool-section database-shortcuts">
+      <button class="btn-db-quick" data-open-tab="tab-switches" title="Switches Globais">🎛️ Switches</button>
+      <button class="btn-db-quick" data-open-tab="tab-variables" title="Variáveis do Jogo">🔢 Variáveis</button>
+      <button class="btn-db-quick" data-open-tab="tab-ai-presets" title="Presets de IA de MMO">🧠 IAs MMO</button>
+      <button class="btn-db-quick" data-open-tab="tab-sprite-manager" title="Importar Sprites 4x4">📦 Sprites</button>
+    </div>
+  </section>
+
+    <!-- =========================================================================
+         0. ABA DO EDITOR DE MAPAS & TILESETS ESTILO RPG MAKER MV
+         ========================================================================= -->
+    <section id="tab-map-editor" class="engine-tab-content active">
+      <div class="rpg-editor-layout">
+
+        <!-- LADO ESQUERDO: PALETA DE TILESET (SUPERIOR) + ÁRVORE DE MAPAS (INFERIOR) -->
+        <aside class="rpg-left-dock">
+
+          <!-- 1. PALETA DE TILESETS ESTILO RPG MAKER (A, B, C, D, E, R) -->
+          <div class="tileset-palette-card">
+            <div class="palette-card-header" style="display: flex; justify-content: space-between; align-items: center; padding: 3px 6px;">
+              <div class="palette-tabs" style="display: flex; gap: 3px;">
+                <button class="pal-tab active" data-paltab="A">A</button>
+                <button class="pal-tab" data-paltab="B">B</button>
+                <button class="pal-tab" data-paltab="C">C</button>
+                <button class="pal-tab" data-paltab="D">D</button>
+                <button class="pal-tab" data-paltab="E">E</button>
+                <button class="pal-tab" data-paltab="R">R</button>
+              </div>
+            </div>
+            <!-- Linha Exclusiva de Acesso a Biblioteca e Templates -->
+            <div class="palette-aux-row" style="display: flex; gap: 4px; padding: 3px 6px; background: #16110c; border-bottom: 1px solid #3d2c1c;">
+              <button id="btn-open-tileset-library" class="btn-micro" style="flex: 1; text-align: center;" title="Ver todos os 419 tilesets disponíveis na pasta do projeto">📁 Biblioteca</button>
+              <button id="btn-open-map-templates" class="btn-micro" title="Carregar um modelo de mapa pronto sem montar bloco a bloco" style="flex: 1; text-align: center; background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;">🗺️ Templates</button>
+            </div>
+
+            <!-- Sub-abas da Aba A (A1..A5) -->
+            <div id="palette-subtabs-a" class="palette-subtabs" style="display: flex; gap: 3px; padding: 3px 6px; background: #140f0b; border-bottom: 1px solid #3d2c1c;">
+              <button class="pal-subtab active" data-subtab="A1" style="flex: 1; font-size: 0.68rem; padding: 2px 4px; background: #261e16; color: #ecc94b; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A1 (Água)</button>
+              <button class="pal-subtab" data-subtab="A2" style="flex: 1; font-size: 0.68rem; padding: 2px 4px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A2 (Chão)</button>
+              <button class="pal-subtab" data-subtab="A3" style="flex: 1; font-size: 0.68rem; padding: 2px 4px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A3 (Telhado)</button>
+              <button class="pal-subtab" data-subtab="A4" style="flex: 1; font-size: 0.68rem; padding: 2px 4px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A4 (Muro)</button>
+              <button class="pal-subtab" data-subtab="A5" style="flex: 1; font-size: 0.68rem; padding: 2px 4px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A5 (Normal)</button>
+            </div>
+
+            <!-- Modos de Flags 16-bit (Passagem, 4-Direções, Escada, Arbusto, Balcão, Dano, Terreno) -->
+            <div class="palette-flag-modes" style="display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 6px; background: #1c150e; border-bottom: 1px solid #4a3828; font-size: 0.66rem; align-items: center;">
+              <span style="color: #c89b3c; font-weight: bold; margin-right: 2px;">Modo:</span>
+              <button class="btn-flag-mode active" data-flagmode="none" style="padding: 1px 4px; background: #4a3828; color: #fff; border: 1px solid #705335; border-radius: 2px; cursor: pointer;">Pintar</button>
+              <button class="btn-flag-mode" data-flagmode="passage" title="Passagem: ○ Passável / × Bloqueado / ★ Estrela Overhead" style="padding: 1px 4px; background: #261e16; color: #ecc94b; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">○/×/★</button>
+              <button class="btn-flag-mode" data-flagmode="passage4dir" title="Passagem 4 Direções (▲▼◄►)" style="padding: 1px 4px; background: #261e16; color: #63b3ed; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">4-Dir</button>
+              <button class="btn-flag-mode" data-flagmode="ladder" title="Escada (sprite trava virado para cima)" style="padding: 1px 4px; background: #261e16; color: #f6ad55; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">🪜 Escada</button>
+              <button class="btn-flag-mode" data-flagmode="bush" title="Arbusto (base semitransparente)" style="padding: 1px 4px; background: #261e16; color: #68d391; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">🌿 Arbusto</button>
+              <button class="btn-flag-mode" data-flagmode="counter" title="Balcão (interação através de 1 tile)" style="padding: 1px 4px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">🪵 Balcão</button>
+              <button class="btn-flag-mode" data-flagmode="damage" title="Piso de Dano (espinhos/lava)" style="padding: 1px 4px; background: #261e16; color: #fc8181; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">⚡ Dano</button>
+              <button class="btn-flag-mode" data-flagmode="terrain" title="Marcador de Terreno (0..7)" style="padding: 1px 4px; background: #261e16; color: #b794f4; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">🏷️ Terreno</button>
+            </div>
+
+            <!-- Seletor Rápido de Tileset da Biblioteca -->
+            <div class="tileset-selector-row" style="padding: 4px 8px; background: #16110c; border-bottom: 1px solid #423223; display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+              <span style="font-size: 0.72rem; color: #c89b3c; font-weight: bold;">Tileset:</span>
+              <select id="select-active-tileset" style="flex: 1; font-size: 0.74rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px 4px; outline: none;">
+                <option value="witcher_base">witcher_base.png (Padrão 32x32)</option>
+                <option value="vizima_base">vizima_base.png (Vizima Nobre)</option>
+              </select>
+              <button id="btn-refresh-tilesets" class="btn-micro" title="Recarregar e listar todos os tilesets da pasta">🔄</button>
+              <input type="file" id="input-import-tileset-file" accept="image/*" style="display: none;">
+              <button id="btn-import-tileset-file" class="btn-micro" style="background: #23384e; border-color: #61afef; color: #61afef;" title="Importar arquivo de tileset da sua máquina">+ Importar</button>
+            </div>
+
+            <!-- Grade com os Tiles Renderizados -->
+            <div class="tileset-scrollable-viewport">
+              <div class="tileset-relative-container">
+                <canvas id="tileset-palette-canvas" width="256" height="512"></canvas>
+                <div id="tileset-selection-rect" class="tile-cursor-box"></div>
+              </div>
+            </div>
+
+            <!-- Rodapé do Tileset com Prévia do Tile Selecionado -->
+            <div class="palette-card-footer">
+              <div class="active-tile-preview-cluster">
+                <canvas id="active-tile-preview" width="32" height="32"></canvas>
+                <div class="active-tile-labels">
+                  <span id="active-tile-info" class="tile-code">Tile #0 (Grama)</span>
+                  <span id="active-tile-coords" class="tile-coords-label">Col: 0, Linha: 0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. ÁRVORE HIERÁRQUICA DE MAPAS ESTILO RPG MAKER (MAP TREE) -->
+          <div class="map-tree-card">
+            <div class="map-tree-header">
+              <span>Árvore de Mapas <button type="button" class="btn-help-topic" data-topic="maps" title="Ajuda sobre Mapas & Tilesets">?</button></span>
+              <button id="btn-new-map-modal" class="btn-micro" title="Criar Novo Mapa">+ Novo</button>
+            </div>
+            <div class="map-tree-scroll" id="map-tree-list">
+              <!-- Renderizado dinamicamente: Map001 Pomar Branco, Map002 Kaer Morhen -->
+            </div>
+            <div class="map-tree-footer">
+              <button id="btn-edit-map-props" class="btn-small-link">Propriedades</button>
+              <button id="btn-duplicate-map" class="btn-small-link">Duplicar</button>
+            </div>
+          </div>
+
+        </aside>
+
+        <!-- LADO CENTRAL / DIREITO: CANVAS INTERATIVO DE PINTURA E EVENTOS -->
+        <section class="rpg-canvas-viewport" id="canvas-container-viewport">
+          <div class="canvas-scroll-wrapper" id="canvas-scroll-wrapper">
+            <div class="canvas-layers-stack" id="canvas-layers-stack">
+              <canvas id="map-editor-canvas" width="2048" height="1600"></canvas>
+              <canvas id="map-grid-canvas" width="2048" height="1600"></canvas>
+              <canvas id="map-events-overlay-canvas" width="2048" height="1600"></canvas>
+              <div id="editor-mouse-reticle" class="editor-reticle"></div>
+            </div>
+          </div>
+
+          <!-- Barra de Status Inferior do Editor de Mapas -->
+          <footer class="canvas-status-bar">
+            <div class="status-cell" id="status-cursor-coords">Tile X: 0, Y: 0 (0, 0 px)</div>
+            <div class="status-cell" id="status-active-layer">Camada: 1: Chão</div>
+            <div class="status-cell" id="status-editor-mode">Modo: 🎨 Tiles (F5)</div>
+            <div class="status-cell" id="status-map-dimensions">Tamanho: 64 x 50 Tiles (2048 x 1600 px)</div>
+            <div class="status-cell right" id="status-events-count">Eventos: 0</div>
+          </footer>
+        </section>
+
+      </div>
+    </section>
+
+    <!-- =========================================================================
+         0.5 ABA GERENCIADOR DE MAPAS DO MUNDO & PONTO INICIAL (SPAWN)
+         ========================================================================= -->
+    <section id="tab-world-maps" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <div>
+            <h2>🗺️ Gerenciador de Mapas & Organização do Mundo de Teméria</h2>
+            <p class="section-desc">Gerencie todos os mapas criados no servidor, defina o <b>Ponto Inicial (Spawn Principal)</b> onde novos jogadores nascem, renomeie, exclua ou crie mapas com <b>IA Gemini</b>.</p>
+          </div>
+          <div class="header-actions" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <input type="text" id="filter-world-maps" class="filter-input" placeholder="🔍 Filtrar mapas por nome ou ID..." style="width: 200px;">
+            <button id="btn-world-map-ai" class="btn-action" style="background: #3b284e; border-color: #b794f4; color: #e9d8fd; font-weight: bold;">✨ Criar com IA (Gemini)</button>
+            <button id="btn-world-map-import" class="btn-action" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;">📥 Importar RPG Maker</button>
+            <button id="btn-world-map-new" class="btn-action" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;">➕ Novo Mapa</button>
+            <button id="btn-world-map-refresh" class="btn-action">🔄 Atualizar</button>
+          </div>
+        </div>
+
+        <!-- Grade com Cards dos Mapas Criados -->
+        <div id="world-maps-cards-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; margin-bottom: 24px;">
+          <!-- Preenchido via JavaScript -->
+        </div>
+
+        <!-- Painel de Conexões de Viagem Rápida & Placas do Continente -->
+        <div class="fast-travel-network-panel" style="background: #18120d; border: 1px solid #4a3828; border-radius: 6px; padding: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #4a3828; padding-bottom: 8px;">
+            <h3 style="color: #f6e05e; margin: 0; font-size: 0.98rem;">🧭 Rede de Placas de Viagem Rápida & Portais de Teméria</h3>
+            <span style="font-size: 0.76rem; color: #a0aec0;">Jogadores só podem viajar entre regiões interagindo com placas ou portais</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px;">
+            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
+              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">🏰 Portão Real de Vizima ➔ Pomar Branco</div>
+              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 1 • Custo: 0 Orens (Gratuito) • Status: Ativo</div>
+            </div>
+            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
+              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">🌲 Estrada do Vale do Rio ➔ Kaer Morhen</div>
+              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 5 • Custo: 15 Orens • Status: Ativo</div>
+            </div>
+            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
+              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">⚓ Porto Fluvial ➔ Skellige / Ilhas</div>
+              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 10 • Custo: 50 Orens • Status: Ativo</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  <!-- 3. ABAS DE NAVEGAÇÃO DA ENGINE -->
+  <nav class="engine-tabs-bar">
+    <button class="engine-tab-btn active" data-tab="tab-map-editor">🎨 Editor de Mapas (RPG Maker)</button>
+    <button class="engine-tab-btn" data-tab="tab-world-maps">🗺️ Mundo & Mapas</button>
+    <button class="engine-tab-btn" data-tab="tab-switches">🎛️ Switches (0001..0100)</button>
+    <button class="engine-tab-btn" data-tab="tab-variables">🔢 Variáveis (0001..0100)</button>
+    <button class="engine-tab-btn" data-tab="tab-ai-presets">🧠 IAs de MMO (Presets Prontos)</button>
+    <button class="engine-tab-btn" data-tab="tab-sprite-manager">📦 Editor de Sprites & Tilesets</button>
+    <button class="engine-tab-btn" data-tab="tab-animations">🎬 Animações RPG Maker (VFX)</button>
+    <button class="engine-tab-btn" data-tab="tab-monsters">👹 Monstros & Bestiário</button>
+    <button class="engine-tab-btn" data-tab="tab-skills">⚔️ Habilidades [1..8]</button>
+    <button class="engine-tab-btn" data-tab="tab-bosses">👑 World Bosses</button>
+    <button class="engine-tab-btn" data-tab="tab-map-events">🗺️ Lista de Eventos</button>
+    <button class="engine-tab-btn" data-tab="tab-loot">🎁 Drops (Loot)</button>
+    <button class="engine-tab-btn" data-tab="tab-items">🗡️ Itens & Alquimia</button>
+    <button class="engine-tab-btn" data-tab="tab-classes">🧙‍♂️ Personagens & Heróis</button>
+    <button class="engine-tab-btn" data-tab="tab-security">🛡️ Auditoria</button>
+    <button id="btn-engine-help-index" class="engine-tab-btn help-tab" style="margin-left: auto; background: #3d2c1c; color: #f6e05e; font-weight: bold; border-left: 1px solid #705335;">❓ Manual & Índice (?)</button>
+  </nav>
+
+  <!-- 4. CONTEÚDO PRINCIPAL DAS ABAS -->
+  <main class="engine-viewport-container">
+
+    
+
+    <!-- =========================================================================
+         1. ABA SWITCHES GLOBAIS (0001..0100) - DATABASE RPG MAKER
+         ========================================================================= -->
+    <section id="tab-switches" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <div>
+            <h2>🎛️ Gerenciador de Switches Globais (0001 a 0100) <button type="button" class="btn-help-topic" data-topic="switches" title="Ajuda sobre Switches">?</button></h2>
+            <p class="section-desc">Controle o estado de portas, contratos aceitos, chefes derrotados e gatilhos da história do MMO em tempo real.</p>
+          </div>
+          <div class="header-actions">
+            <input type="text" id="filter-switches" class="filter-input" placeholder="🔍 Filtrar switches...">
+            <button id="btn-refresh-switches" class="btn-action">🔄 Recarregar</button>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table class="rpg-table" id="table-switches">
+            <thead>
+              <tr>
+                <th style="width: 80px;">ID</th>
+                <th>Nome do Switch</th>
+                <th style="width: 140px;">Status Atual</th>
+                <th style="width: 220px;">Ações Rápidas</th>
+              </tr>
+            </thead>
+            <tbody id="switches-table-body">
+              <!-- Linhas geradas via JavaScript -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         2. ABA VARIÁVEIS DE JOGO (0001..0100) - DATABASE RPG MAKER
+         ========================================================================= -->
+    <section id="tab-variables" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <div>
+            <h2>🔢 Gerenciador de Variáveis do Jogo (0001 a 0100) <button type="button" class="btn-help-topic" data-topic="switches" title="Ajuda sobre Variáveis">?</button></h2>
+            <p class="section-desc">Monitore e configure contadores de abates, reputação com facções, etapas de quests e parâmetros numéricos de progressão.</p>
+          </div>
+          <div class="header-actions">
+            <input type="text" id="filter-variables" class="filter-input" placeholder="🔍 Filtrar variáveis...">
+            <button id="btn-refresh-variables" class="btn-action">🔄 Recarregar</button>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table class="rpg-table" id="table-variables">
+            <thead>
+              <tr>
+                <th style="width: 80px;">ID</th>
+                <th>Nome da Variável</th>
+                <th style="width: 120px;">Valor Numérico</th>
+                <th style="width: 280px;">Ajustar Valor</th>
+              </tr>
+            </thead>
+            <tbody id="variables-table-body">
+              <!-- Linhas geradas via JavaScript -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         3. ABA PRESETS DE IA DE MONSTROS MMO (COMPORTAMENTOS PADRÃO)
+         ========================================================================= -->
+    <section id="tab-ai-presets" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <div>
+            <h2>🧠 Presets de IA de Monstros MMO (18 Comportamentos) <button type="button" class="btn-help-topic" data-topic="ai" title="Ajuda sobre Presets de IA">?</button></h2>
+            <p class="section-desc">Selecione comportamentos táticos consagrados de MMORPG e aplique com 1 clique a qualquer monstro do seu mundo.</p>
+          </div>
+        </div>
+
+        <div class="ai-presets-grid" id="ai-presets-cards-container">
+          <!-- 6 Cards de IA gerados dinamicamente: Pack Hunter, Territorial Tank, Ranged Kiter, Support/Healer, Lurker/Ambush, World Boss -->
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         4. ABA IMPORTADOR & GERENCIADOR DE SPRITES (PADRÃO MMO 4x4)
+         ========================================================================= -->
+    <section id="tab-sprite-manager" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <div>
+            <h2>📦 Importador & Gerenciador de Spritesheets (Padrão MMO 4x4) <button type="button" class="btn-help-topic" data-topic="sprites" title="Ajuda sobre Sprites & Tilesets">?</button></h2>
+            <p class="section-desc">Suba sprites em PNG/JPEG. O sistema valida automaticamente o padrão de 4 colunas x 4 linhas (32x48 px por frame) e exibe a animação de caminhada em tempo real nas 4 direções.</p>
+          </div>
+        </div>
+
+        <div class="sprite-importer-layout">
+          <!-- Painel Esquerdo: Formulário de Upload e Validação -->
+          <div class="sprite-upload-panel">
+            <h3 class="panel-subtitle">1. Carregar Novo Spritesheet</h3>
+            
+            <div class="drop-zone" id="sprite-drop-zone">
+              <span class="drop-icon">📁</span>
+              <p>Arraste uma imagem PNG/JPEG aqui ou</p>
+              <label class="btn-file-select">
+                Escolher Arquivo
+                <input type="file" id="sprite-file-input" accept="image/png,image/jpeg" style="display: none;">
+              </label>
+              <span class="file-hint">Dimensão recomendada: 128x192 px (Grade 4x4, 32x48 por frame)</span>
+            </div>
+
+            <div class="form-grid-compact" style="margin-top: 15px;">
+              <div class="field">
+                <label>Chave do Sprite (ID Único):</label>
+                <input type="text" id="new-sprite-key" placeholder="ex: bruxo_lobo, guarda_elite">
+              </div>
+              <div class="field">
+                <label>Categoria:</label>
+                <select id="new-sprite-category">
+                  <option value="hero">Herói Jogável</option>
+                  <option value="npc">NPC Humanoide / Aldeão</option>
+                  <option value="monster">Monstro / Criatura</option>
+                  <option value="boss">World Boss</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="validation-status-box" id="sprite-validation-box">
+              <span class="val-icon">ℹ️</span>
+              <span class="val-text" id="sprite-validation-text">Nenhum arquivo carregado ainda.</span>
+            </div>
+
+            <button id="btn-save-uploaded-sprite" class="btn-action save full-width" disabled>💾 Salvar Sprite no Jogo</button>
+          </div>
+
+          <!-- Painel Central: Testador de Animação 4-Direções Interativo -->
+          <div class="sprite-preview-panel">
+            <h3 class="panel-subtitle">2. Teste de Animação ao Vivo (4 Direções)</h3>
+            
+            <div class="anim-direction-tabs">
+              <button class="dir-tab active" data-dir="0">⬇️ Baixo (Row 0)</button>
+              <button class="dir-tab" data-dir="1">⬅️ Esquerda (Row 1)</button>
+              <button class="dir-tab" data-dir="2">➡️ Direita (Row 2)</button>
+              <button class="dir-tab" data-dir="3">⬆️ Cima (Row 3)</button>
+            </div>
+
+            <div class="anim-canvas-wrapper">
+              <canvas id="sprite-anim-canvas" width="128" height="192"></canvas>
+            </div>
+
+            <div class="anim-controls">
+              <label>Velocidade da Animação: <span id="fps-label">6 FPS</span></label>
+              <input type="range" id="anim-fps-slider" min="2" max="16" value="6" step="1">
+            </div>
+          </div>
+
+          <!-- Painel Direito: Lista de Sprites Cadastrados no MMO -->
+          <div class="sprite-library-panel">
+            <h3 class="panel-subtitle">3. Sprites Ativos no Jogo (<span id="sprite-count-badge">0</span>)</h3>
+            <div class="sprite-cards-scroll" id="sprite-library-list">
+              <!-- Lista renderizada dinamicamente -->
+            </div>
+            <div class="sprite-pagination" style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-top: 6px; border-top: 1px solid #3d2c1c;">
+              <button type="button" id="btn-sprite-prev" class="btn-micro">◀ Ant.</button>
+              <span id="sprite-page-indicator" style="font-size: 0.72rem; color: #ecc94b;">Pág 1 / 1</span>
+              <button type="button" id="btn-sprite-next" class="btn-micro">Próx ▶</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painel Inferior: Gerador Gemini IA & Ferramentas Avançadas de Pixel Art (Recortar, Mover, Mudar Cor, Desenhar) -->
+        <div class="sprite-editor-workbench" style="margin-top: 15px; background: #16120e; border: 2px solid #5a452e; border-radius: 8px; padding: 14px;">
+          
+          <!-- SEÇÃO A: GERADOR & CONVERSOR IA GEMINI PIXEL ART -->
+          <div style="background: linear-gradient(135deg, #241c14 0%, #17130f 100%); border: 1px solid #c89b3c; border-radius: 6px; padding: 12px; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <h3 style="color: #ecc94b; margin: 0; font-size: 0.95rem; display: flex; align-items: center; gap: 8px;">
+                <span>🤖</span> Gerador & Conversor de Sprites com Gemini IA (Pixel Art The Witcher)
+              </h3>
+              <span style="font-size: 0.72rem; color: #a89f91;">Converte imagens ou gera spritesheets 4x4 animados automaticamente</span>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 10px; align-items: end;">
+              <div class="field">
+                <label style="color: #f6e05e; font-size: 0.75rem;">Chave de API Gemini:</label>
+                <input type="password" id="gemini-api-key-input" value="AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg" style="width: 100%; font-size: 0.75rem; background: #110e0a; border: 1px solid #5a452e; color: #ecc94b; padding: 4px 6px; border-radius: 4px;">
+              </div>
+              <div class="field">
+                <label style="color: #f6e05e; font-size: 0.75rem;">Carregar Imagem para Converter (Opcional):</label>
+                <input type="file" id="gemini-ref-image-input" accept="image/png,image/jpeg,image/webp" style="font-size: 0.75rem; color: #d0c0a0;">
+              </div>
+              <div class="field">
+                <label style="color: #f6e05e; font-size: 0.75rem;">Prompt / Descrição do Monstro ou Herói:</label>
+                <div style="display: flex; gap: 6px;">
+                  <input type="text" id="gemini-prompt-input" placeholder="ex: Endriúga insetoide carapaça vermelha escura" style="flex: 1; font-size: 0.75rem; background: #110e0a; border: 1px solid #5a452e; color: #f6e05e; padding: 4px 6px; border-radius: 4px;">
+                  <button type="button" id="btn-run-gemini-ai" class="btn-micro" style="padding: 5px 12px; font-weight: bold; background: #4a3418; color: #f6e05e; border: 1px solid #c89b3c; white-space: nowrap;">
+                    ✨ Gerar com IA
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div id="gemini-ai-status-msg" style="display: none; margin-top: 6px; font-size: 0.74rem; color: #ecc94b; font-style: italic;"></div>
+          </div>
+
+          <!-- SEÇÃO B: FERRAMENTAS DO EDITOR (RECORTAR, MOVER, MUDAR COR & ENGINE DE DESENHO) -->
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #4a3828; padding-bottom: 8px; margin-bottom: 10px;">
+            <h3 style="color: #ecc94b; margin: 0; font-size: 0.95rem; display: flex; align-items: center; gap: 8px;">
+              <span>🛠️</span> Engine de Pixel Art RPG Maker: Recorte, Mover, Paleta de Cores & Desenho
+            </h3>
+            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <span style="font-size: 0.75rem; color: #d0c0a0;">Grade:</span>
+              <button type="button" class="btn-micro" id="btn-grid-32">🔲 32x48</button>
+              <button type="button" class="btn-micro" id="btn-grid-48">🔲 48x48</button>
+              <button type="button" class="btn-micro" id="btn-grid-off">🚫 Ocultar</button>
+              <span style="font-size: 0.75rem; color: #d0c0a0; margin-left: 6px;">Zoom:</span>
+              <button type="button" class="btn-micro btn-sheet-zoom" data-zoom="1">1x</button>
+              <button type="button" class="btn-micro btn-sheet-zoom" data-zoom="2">2x</button>
+              <button type="button" class="btn-micro btn-sheet-zoom active" data-zoom="3">3x</button>
+              <button type="button" class="btn-micro btn-sheet-zoom" data-zoom="4">4x</button>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+            <!-- Controles de Edição e Ferramentas -->
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              
+              <!-- 1. Paleta & Substituição de Cores (Mudar Cor / Tint) -->
+              <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
+                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                  🎨 1. Mudar Cores & Substituição de Paleta (Recolor / Tint):
+                </label>
+                <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <span style="font-size: 0.75rem; color: #d0c0a0;">Cor Origem:</span>
+                    <input type="color" id="recolor-source" value="#9b2226" style="cursor: pointer; width: 32px; height: 24px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <span style="font-size: 0.75rem; color: #d0c0a0;">Nova Cor:</span>
+                    <input type="color" id="recolor-target" value="#2b9348" style="cursor: pointer; width: 32px; height: 24px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 4px; flex: 1;">
+                    <span style="font-size: 0.75rem; color: #d0c0a0;">Tol.:</span>
+                    <input type="range" id="recolor-tolerance" min="0" max="100" value="20" style="flex: 1;">
+                    <span id="recolor-tol-val" style="font-size: 0.72rem; color: #ecc94b; min-width: 25px;">20%</span>
+                  </div>
+                  <button type="button" id="btn-apply-recolor" class="btn-micro" style="padding: 4px 8px; font-weight: bold; background: #3b2c18; color: #f6e05e; border: 1px solid #c89b3c;">
+                    🔄 Trocar Cor
+                  </button>
+                </div>
+
+                <!-- Sliders Globais de Matiz (Hue Shift) e Saturação -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-top: 1px dashed #3a2a1d; padding-top: 6px; margin-top: 6px;">
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <span style="font-size: 0.72rem; color: #d0c0a0;">🌈 Matiz (Hue):</span>
+                    <input type="range" id="slider-hue-rotate" min="-180" max="180" value="0" style="flex: 1;">
+                    <span id="val-hue-rotate" style="font-size: 0.72rem; color: #ecc94b; min-width: 28px;">0°</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <span style="font-size: 0.72rem; color: #d0c0a0;">💡 Saturação:</span>
+                    <input type="range" id="slider-saturation" min="0" max="200" value="100" style="flex: 1;">
+                    <span id="val-saturation" style="font-size: 0.72rem; color: #ecc94b; min-width: 28px;">100%</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. Remoção de Fundo & Limpeza -->
+              <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
+                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                  ✨ 2. Remoção de Fundo (Chroma Key & Falso Xadrez):
+                </label>
+                <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 6px;">
+                  <span style="font-size: 0.76rem; color: #d0c0a0;">Cor de Fundo:</span>
+                  <input type="color" id="chroma-target-color" value="#ffffff" style="cursor: pointer; width: 32px; height: 24px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
+                  <span style="font-size: 0.76rem; color: #d0c0a0;">Tolerância:</span>
+                  <input type="range" id="chroma-tolerance" min="0" max="100" value="25" style="flex: 1;">
+                  <span id="chroma-tol-val" style="font-size: 0.76rem; color: #ecc94b; min-width: 25px;">25%</span>
+                </div>
+                <div style="display: flex; gap: 8px;">
+                  <button type="button" id="btn-apply-chroma" class="btn-micro" style="flex: 1; padding: 5px; font-weight: bold; background: #3b2c18; color: #ecc94b; border: 1px solid #c89b3c;">
+                    ✨ Limpar Fundo Selecionado
+                  </button>
+                  <button type="button" id="btn-remove-checkerboard" class="btn-micro" style="flex: 1; padding: 5px; background: #2a2016; color: #d0c0a0; border: 1px solid #5a452e;" title="Remove o falso quadriculado cinza e branco">
+                    🏁 Remover Falso Xadrez
+                  </button>
+                </div>
+              </div>
+
+              <!-- 3. Mover, Recortar & Ajuste Fino de Posição -->
+              <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
+                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                  📐 3. Mover Posição, Recortar (Crop) & Espelhamento:
+                </label>
+                <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 0.75rem; color: #d0c0a0;">Mover:</span>
+                  <button type="button" id="btn-shift-up" class="btn-micro" title="Mover 2px para cima">⬆️ Cima</button>
+                  <button type="button" id="btn-shift-down" class="btn-micro" title="Mover 2px para baixo">⬇️ Baixo</button>
+                  <button type="button" id="btn-shift-left" class="btn-micro" title="Mover 2px para esquerda">⬅️ Esq.</button>
+                  <button type="button" id="btn-shift-right" class="btn-micro" title="Mover 2px para direita">➡️ Dir.</button>
+                  <button type="button" id="btn-flip-sprite-h" class="btn-micro" style="padding: 4px 8px;">↔️ Espelhar H</button>
+                  <button type="button" id="btn-crop-selection" class="btn-micro" style="background: #422d17; color: #f6e05e; border: 1px solid #c89b3c;" title="Recortar seleção ou ajustar na célula">✂️ Recortar Área</button>
+                  <button type="button" id="btn-reset-sprite-edits" class="btn-micro" style="padding: 4px 8px;">🔄 Resetar</button>
+                </div>
+
+                <!-- Ferramentas de Desenho Pixel Art RPG Maker -->
+                <div style="display: flex; gap: 8px; align-items: center; border-top: 1px dashed #3a2a1d; padding-top: 6px;">
+                  <span style="font-size: 0.75rem; color: #ecc94b; font-weight: bold;">Pincel:</span>
+                  <button type="button" id="btn-tool-pencil" class="btn-micro active" style="padding: 3px 6px;">✏️ Lápis</button>
+                  <button type="button" id="btn-tool-eraser" class="btn-micro" style="padding: 3px 6px;">🧼 Borracha</button>
+                  <button type="button" id="btn-tool-fill" class="btn-micro" style="padding: 3px 6px;">🪣 Balde</button>
+                  <button type="button" id="btn-tool-picker" class="btn-micro" style="padding: 3px 6px;">🧪 Conta-gotas</button>
+                  <input type="color" id="pixel-brush-color" value="#d4af37" style="cursor: pointer; width: 28px; height: 22px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
+                  <button type="button" id="btn-undo-pixel" class="btn-micro" style="padding: 3px 6px;">↩️ Desfazer</button>
+                </div>
+              </div>
+
+              <!-- Salvar no Jogo -->
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="btn-export-edited-sprite" class="btn-action save full-width" style="padding: 8px; font-weight: bold;">
+                  💾 Salvar Sprite Tratado no Servidor (public/sprites_padronizados/)
+                </button>
+              </div>
+            </div>
+
+            <!-- Canvas da Folha Completa com Linhas de Grade Tracejadas & Interação de Desenho -->
+            <div style="background: #0f0c09; padding: 10px; border-radius: 6px; border: 1px solid #423223; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+              <div style="display: flex; justify-content: space-between; width: 100%; margin-bottom: 6px;">
+                <span style="font-size: 0.74rem; color: #ecc94b; font-weight: bold;">Bancada Pixel Art (Grade 4x4 / 32x48 px):</span>
+                <span id="sheet-cursor-coord" style="font-size: 0.72rem; color: #a89f91;">X: 0 | Y: 0</span>
+              </div>
+              <div id="sheet-canvas-container" style="max-height: 380px; max-width: 100%; overflow: auto; border: 1px solid #5a452e; background-image: repeating-linear-gradient(45deg, #1c1c1c 25%, transparent 25%, transparent 75%, #1c1c1c 75%, #1c1c1c), repeating-linear-gradient(45deg, #1c1c1c 25%, #121212 25%, #121212 75%, #1c1c1c 75%, #1c1c1c); background-position: 0 0, 8px 8px; background-size: 16px 16px;">
+                <canvas id="sprite-editor-sheet-canvas" width="128" height="192" style="cursor: crosshair; image-rendering: pixelated; display: block;"></canvas>
+              </div>
+              <span style="font-size: 0.70rem; color: #887b6c; margin-top: 6px;">Dica: Clique com o Lápis/Borracha para desenhar diretamente nos pixels; ou use Conta-gotas para capturar cores.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         4.5 ABA ANIMAÇÕES RPG MAKER (VFX)
+         ========================================================================= -->
+    <section id="tab-animations" class="engine-tab-content">
+      <div class="split-view">
+        <aside class="sidebar-list">
+          <div class="list-controls">
+            <span class="list-title">Biblioteca VFX (18 Animações)</span>
+          </div>
+          <div class="entity-list" id="animations-list"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5a452e; padding-bottom: 8px; margin-bottom: 12px;">
+            <h2 class="pane-title" id="anim-editor-title" style="margin: 0;">Configurador & Testador de Animações RPG Maker <button type="button" class="btn-help-topic" data-topic="vfx" title="Ajuda sobre VFX RPG Maker">?</button></h2>
+            <button type="button" class="btn-help-inline" data-help="animations" title="Ajuda sobre Animações">❓</button>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px;">
+            <!-- Painel de Configurações da Animação -->
+            <form id="anim-config-form" class="editor-form">
+              <div class="form-grid">
+                <div class="form-field full-width">
+                  <label>ID da Animação:</label>
+                  <input type="text" id="vfx-id" readonly>
+                </div>
+                <div class="form-field full-width">
+                  <label>Nome Amigável:</label>
+                  <input type="text" id="vfx-name">
+                </div>
+                <div class="form-field">
+                  <label>Velocidade (FPS):</label>
+                  <input type="number" id="vfx-fps" min="6" max="30" value="16">
+                </div>
+                <div class="form-field">
+                  <label>Escala Visual:</label>
+                  <select id="vfx-scale">
+                    <option value="0.75">0.75x (Compacto)</option>
+                    <option value="1.0" selected>1.0x (Padrão 96x96)</option>
+                    <option value="1.5">1.5x (Amplo)</option>
+                    <option value="2.0">2.0x (Área Grande / Boss)</option>
+                  </select>
+                </div>
+                <div class="form-field full-width">
+                  <label>Ponto de Origem no Jogo:</label>
+                  <select id="vfx-origin">
+                    <option value="target">No Alvo (Centro do Monstro / Inimigo)</option>
+                    <option value="caster">No Conjurador (Ao redor do Herói)</option>
+                    <option value="ground">No Chão / Pés do Alvo</option>
+                    <option value="screen">Tela Inteira (Cataclismo Global)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Offset X da Arma/Corte (px):</label>
+                  <input type="number" id="vfx-offset-x" min="-60" max="60" value="0">
+                </div>
+                <div class="form-field">
+                  <label>Offset Y da Arma/Corte (px):</label>
+                  <input type="number" id="vfx-offset-y" min="-60" max="60" value="0">
+                </div>
+                <div class="form-field full-width">
+                  <label>Estilo Visual de Golpe de Arma (Composer):</label>
+                  <select id="vfx-weapon-style">
+                    <option value="silver">Espada de Prata (Prateado / Aço Nobre)</option>
+                    <option value="steel">Espada de Aço (Corte de Sangue / Físico)</option>
+                    <option value="igni_blade">Lâmina Ardente (Chamas Igni)</option>
+                    <option value="poison_blade">Lâmina Envenenada (Verde Tóxico)</option>
+                    <option value="arcane_pulse">Pulso Arcano / Feitiçaria (Roxo)</option>
+                    <option value="bardo_song">Onda Sonora de Alaúde (Dourado Bardo)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-actions" style="margin-top: 15px;">
+                <button type="button" id="btn-trigger-vfx-test" class="btn-action save" style="background: #a2741d; color: #fff; font-weight: bold; padding: 10px;">
+                  ▶️ Testar Efeito Visual ao Vivo
+                </button>
+              </div>
+            </form>
+
+            <!-- Testador ao Vivo com Manequim de Treino -->
+            <div style="background: #0d0a08; border: 2px solid #5a452e; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative;">
+              <span style="position: absolute; top: 8px; left: 10px; font-size: 0.72rem; color: #a89f91; font-weight: bold;">
+                Simulador de Campo de Batalha (Phaser Simulation)
+              </span>
+              <canvas id="anim-test-canvas" width="280" height="280" style="border: 1px solid #33261a; background: #16120e; border-radius: 4px; margin-top: 20px;"></canvas>
+              <div style="margin-top: 10px; display: flex; gap: 8px; align-items: center;">
+                <span id="anim-frame-counter" style="font-size: 0.76rem; color: #ecc94b;">Frame: 0 / 25</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         5. ABA BESTIÁRIO & MONSTROS (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-monsters" class="engine-tab-content">
+      <div class="split-view">
+        <aside class="sidebar-list">
+          <div class="list-controls">
+            <span class="list-title">Monstros Cadastrados</span>
+            <button id="btn-new-monster" class="btn-micro">+ Novo</button>
+          </div>
+          <div class="monster-filter-pills" style="display:flex; gap:4px; margin: 4px 0 8px 0;">
+            <button type="button" class="btn-micro active" id="filter-monsters-all" style="flex:1; padding:3px 0;">Todos</button>
+            <button type="button" class="btn-micro" id="filter-monsters-common" style="flex:1; padding:3px 0;">Comuns</button>
+            <button type="button" class="btn-micro" id="filter-monsters-boss" style="flex:1; padding:3px 0; background:#3b1d1d; color:#feb2b2;">👑 Bosses</button>
+          </div>
+          <div class="entity-list" id="monsters-list"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <h2 class="pane-title" id="monster-editor-title">Editar Monstro <button type="button" class="btn-help-topic" data-topic="monsters" title="Ajuda sobre Bestiário & Monstros">?</button></h2>
+          <form id="monster-form" class="editor-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label>ID Único:</label>
+                <input type="text" id="m-id" required readonly placeholder="m_afogador">
+              </div>
+              <div class="form-field">
+                <label>Código Interno:</label>
+                <input type="text" id="m-code" required placeholder="afogador">
+              </div>
+              <div class="form-field">
+                <label>Nome Visível:</label>
+                <input type="text" id="m-name" required placeholder="Afogador do Pântano">
+              </div>
+              <div class="form-field">
+                <label>Tipo de Monstro:</label>
+                <select id="m-type">
+                  <option value="construct">Construtos</option>
+                  <option value="draconid">Draconídeos</option>
+                  <option value="specter">Espectros</option>
+                  <option value="beast">Feras</option>
+                  <option value="hybrid">Híbridos</option>
+                  <option value="insectoid">Insectoides</option>
+                  <option value="necrophage">Necrófagos</option>
+                  <option value="ogroid">Ogroides</option>
+                  <option value="cursed">Os Amaldiçoados</option>
+                  <option value="relict">Relictos</option>
+                  <option value="vampire">Vampiros</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Comportamento de IA (18 Presets):</label>
+                <select id="m-behavior">
+                  <option value="passive">1. Passivo (Só ataca se atacado)</option>
+                  <option value="aggressive">2. Agressivo (Ataca ao avistar)</option>
+                  <option value="pack_hunter">3. Bando / Matilha (Chama aliados num raio de 300px)</option>
+                  <option value="territorial_tank">4. Guardião Territorial (Tank / Alta Mitigação)</option>
+                  <option value="ranged_kiter">5. Atirador Ranged (Mantém distância e atira)</option>
+                  <option value="support_healer">6. Suporte / Curador de Lacaios</option>
+                  <option value="lurker_ambush">7. Emboscada / Salto Furtivo Crítico</option>
+                  <option value="coward_flee">8. Covarde (Foge em disparada quando HP < 30%)</option>
+                  <option value="berserker_rage">9. Berserker (Ataque duplica quando sangrando)</option>
+                  <option value="patrol_sentry">10. Sentinela em Rota de Patrulha Fixa</option>
+                  <option value="summoner_necromancer">11. Invocador / Ressuscita Afogados</option>
+                  <option value="caster_elemental">12. Conjurador de Magias / Sinais</option>
+                  <option value="life_drain_vampire">13. Drenador Vampírico (Cura com dano)</option>
+                  <option value="teleporter_phantom">14. Espectro Teleportador (Blink)</option>
+                  <option value="swarm_disruptor">15. Enxame Desestabilizador de Vigor</option>
+                  <option value="shield_guardian">16. Protetor com Escudo Frontal</option>
+                  <option value="suicide_bomber">17. Suicida Explosivo (Dano em Área ao morrer)</option>
+                  <option value="world_boss_phases">18. World Boss (Fases, Fúria e AoE)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Escala Visual (1.0 = Normal, 2.2 = Boss):</label>
+                <input type="number" id="m-scale" step="0.1" min="0.5" max="3.0" value="1.0">
+              </div>
+              <div class="form-field">
+                <label>Vida Máxima (HP):</label>
+                <input type="number" id="m-hp" required min="10" value="150">
+              </div>
+              <div class="form-field">
+                <label>Poder de Ataque:</label>
+                <input type="number" id="m-attack" required min="1" value="20">
+              </div>
+              <div class="form-field">
+                <label>Defesa / Mitigação:</label>
+                <input type="number" id="m-defense" required min="0" value="6">
+              </div>
+              <div class="form-field">
+                <label>Velocidade (px/s):</label>
+                <input type="number" id="m-speed" required min="20" max="250" value="65">
+              </div>
+              <div class="form-field">
+                <label>Raio de Aggro (px):</label>
+                <input type="number" id="m-aggro" required min="50" max="600" value="160">
+              </div>
+              <div class="form-field">
+                <label>Alcance de Ataque (px):</label>
+                <input type="number" id="m-range" required min="20" max="300" value="35">
+              </div>
+              <div class="form-field">
+                <label>Cooldown de Ataque (ms):</label>
+                <input type="number" id="m-cooldown" required min="500" max="5000" value="1400">
+              </div>
+              <div class="form-field">
+                <label>EXP Recompensa:</label>
+                <input type="number" id="m-exp" required min="1" value="30">
+              </div>
+              <div class="form-field">
+                <label>Sprite Key (Spritesheet):</label>
+                <select id="m-sprite" class="sprite-selector-dropdown">
+                  <option value="endriuga">endriuga (Endriúga Insetoide 32x48)</option>
+                  <option value="canoleta">canoleta (Padrão 32x48)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Ícone / Retrato:</label>
+                <input type="text" id="m-icon" placeholder="/assets/icons/it_brain.png">
+              </div>
+              <div class="form-field">
+                <label>Debuff Aplicado ao Atacar:</label>
+                <select id="m-debuff-type">
+                  <option value="none">Nenhum</option>
+                  <option value="bleed">Sangramento (Dano contínuo)</option>
+                  <option value="poison">Veneno Tóxico</option>
+                  <option value="burn">Incineração (Chamas)</option>
+                  <option value="stun">Atordoamento (Paralisia Axii)</option>
+                  <option value="freeze">Congelamento (Imobilizado)</option>
+                  <option value="slow">Lentidão (Yrden -40% vel)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Chance do Debuff (%):</label>
+                <input type="number" id="m-debuff-chance" min="0" max="100" value="0">
+              </div>
+              <div class="form-field">
+                <label>Duração do Debuff (seg):</label>
+                <input type="number" id="m-debuff-duration" min="1" max="30" value="3">
+              </div>
+
+              <!-- Habilidades da Criatura (Fórmulas RPG Maker e Efeitos VFX) -->
+              <div class="form-field full-width" style="background:#14110e; border:1px solid #705335; border-radius:6px; padding:10px; margin-top:8px;">
+                <h3 style="color:#ecc94b; font-size:0.88rem; margin:0 0 8px 0; display:flex; align-items:center; gap:6px;">
+                  <span>⚔️</span> Habilidades de Combate da Criatura (Fórmulas RPG Maker)
+                </h3>
+                
+                <div style="background:#1c1712; border:1px solid #4a3828; border-radius:4px; padding:8px; margin-bottom:8px;">
+                  <div style="font-weight:bold; color:#f6e05e; font-size:0.8rem; margin-bottom:6px;">Habilidade 1 (Ataque Especial):</div>
+                  <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:6px;">
+                    <div>
+                      <label style="font-size:0.72rem;">Nome:</label>
+                      <input type="text" id="m-skill1-name" placeholder="Investida Feroz" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Fórmula de Dano:</label>
+                      <input type="text" id="m-skill1-formula" placeholder="a.atk * 1.5 - b.def" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Cooldown (ms):</label>
+                      <input type="number" id="m-skill1-cooldown" value="3000" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Alcance (px):</label>
+                      <input type="number" id="m-skill1-range" value="60" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Animação VFX:</label>
+                      <select id="m-skill1-vfx" style="font-size:0.75rem;">
+                        <option value="slash">Slash (Corte Espada)</option>
+                        <option value="heavy_slash">Heavy Slash (Golpe Pesado)</option>
+                        <option value="hit">Hit (Impacto Físico)</option>
+                        <option value="fire">Fire (Incineração Igni)</option>
+                        <option value="lightning">Lightning (Relâmpago)</option>
+                        <option value="aard">Aard (Onda Telecinética)</option>
+                        <option value="vines">Vines (Vinhas / Espinhos)</option>
+                        <option value="ice">Ice (Gelo Profundo)</option>
+                        <option value="blink">Blink (Teleporte Espectral)</option>
+                        <option value="whirl">Whirl (Turbilhão Cortante)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Status / Efeito:</label>
+                      <select id="m-skill1-status" style="font-size:0.75rem;">
+                        <option value="none">Nenhum</option>
+                        <option value="bleed">Sangramento</option>
+                        <option value="poison">Veneno</option>
+                        <option value="burn">Incineração</option>
+                        <option value="stun">Atordoamento</option>
+                        <option value="freeze">Congelamento</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="background:#1c1712; border:1px solid #4a3828; border-radius:4px; padding:8px;">
+                  <div style="font-weight:bold; color:#fc8181; font-size:0.8rem; margin-bottom:6px;">Habilidade 2 (Ultimate / Golpe Fatal de Chefe):</div>
+                  <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:6px;">
+                    <div>
+                      <label style="font-size:0.72rem;">Nome:</label>
+                      <input type="text" id="m-skill2-name" placeholder="Explosão Ácida em Área" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Fórmula de Dano:</label>
+                      <input type="text" id="m-skill2-formula" placeholder="a.atk * 2.2 - b.def * 0.5" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Cooldown (ms):</label>
+                      <input type="number" id="m-skill2-cooldown" value="8000" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Alcance (px):</label>
+                      <input type="number" id="m-skill2-range" value="120" style="font-size:0.75rem;">
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Animação VFX:</label>
+                      <select id="m-skill2-vfx" style="font-size:0.75rem;">
+                        <option value="fire">Fire (Incineração Igni)</option>
+                        <option value="lightning">Lightning (Relâmpago)</option>
+                        <option value="aard">Aard (Onda de Choque)</option>
+                        <option value="heavy_slash">Heavy Slash (Corte Devastador)</option>
+                        <option value="vines">Vines (Raízes Espinhosas)</option>
+                        <option value="ice">Ice (Geada Explosiva)</option>
+                        <option value="arcane">Arcane (Pulso Arcano)</option>
+                        <option value="whirl">Whirl (Vórtice Cortante)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:0.72rem;">Status / Efeito:</label>
+                      <select id="m-skill2-status" style="font-size:0.75rem;">
+                        <option value="none">Nenhum</option>
+                        <option value="stun">Atordoamento</option>
+                        <option value="burn">Incineração</option>
+                        <option value="poison">Veneno Mortal</option>
+                        <option value="freeze">Congelamento</option>
+                        <option value="bleed">Hemorragia Profunda</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              
+              <div class="form-field full-width" style="background:#14110e; border:1px solid #5a452e; border-radius:6px; padding:10px; margin-top:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <span style="color:#ecc94b; font-weight:bold; font-size:0.82rem;">⚔️ Simulador de Combate DPS (Player Médio vs Monstro)</span>
+                  <button type="button" id="btn-simulate-monster-combat" class="btn-micro" style="background:#4a3418; color:#f6e05e; border:1px solid #c89b3c; padding:3px 10px;">Calcular Equilíbrio</button>
+                </div>
+                <div id="monster-sim-results" style="font-size:0.75rem; color:#d0c0a0; line-height:1.5;">
+                  Simula tempo para abater (TTK), número de golpes necessários e dano sofrido por um Bruxo nível 3 (HP: 480, ATK: 48, DEF: 22).
+                </div>
+              </div>
+              <div class="form-field full-width" style="margin-top: 14px; border-top: 1px solid #4a3828; padding-top: 10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <h3 style="color:#ecc94b; font-size:0.88rem; margin:0; display:flex; align-items:center; gap:6px;">
+                    <span>🎁</span> Tabela de Drops deste Monstro
+                  </h3>
+                  <button type="button" id="btn-add-monster-drop" class="btn-micro" style="padding:3px 8px; font-size:0.75rem;">+ Adicionar Drop</button>
+                </div>
+                <div id="monster-drops-container" style="display:flex; flex-direction:column; gap:6px; max-height:160px; overflow-y:auto; padding-right:4px;">
+                  <!-- Injetado dinamicamente via admin.js -->
+                </div>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-action save">💾 Salvar Monstro no Turso</button>
+              <button type="button" id="btn-delete-monster" class="btn-action delete">🗑️ Excluir</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         6. ABA HABILIDADES [1..8] (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-skills" class="engine-tab-content">
+      <div class="split-view">
+        <aside class="sidebar-list">
+          <div class="list-controls">
+            <span class="list-title">Habilidades (72 Total)</span>
+            <input type="text" id="filter-skills" class="filter-input-micro" placeholder="🔍 Buscar...">
+          </div>
+          <div class="entity-list" id="skills-list"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <h2 class="pane-title" id="skill-editor-title">Editar Habilidade do Sistema <button type="button" class="btn-help-topic" data-topic="skills" title="Ajuda sobre Habilidades & Fórmulas">?</button></h2>
+          <form id="skill-form" class="editor-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label>ID da Habilidade:</label>
+                <input type="text" id="sk-id" readonly>
+              </div>
+              <div class="form-field">
+                <label>Nome:</label>
+                <input type="text" id="sk-name" required>
+              </div>
+              <div class="form-field">
+                <label>Slot da Hotbar (1 a 8):</label>
+                <input type="number" id="sk-slot" min="1" max="8" required>
+              </div>
+              <div class="form-field">
+                <label>Custo de Vigor / Energia:</label>
+                <input type="number" id="sk-cost" min="0" value="15">
+              </div>
+              <div class="form-field">
+                <label>Recarga / Cooldown (ms):</label>
+                <input type="number" id="sk-cd" min="200" max="60000" value="1800">
+              </div>
+              <div class="form-field">
+                <label>Nível de Desbloqueio (Lock Level):</label>
+                <input type="number" id="sk-level" min="1" max="100" value="1">
+              </div>
+              <div class="form-field">
+                <label>Multiplicador de Dano Base:</label>
+                <input type="number" id="sk-dmg" step="0.1" min="0" max="10" value="1.5">
+              </div>
+              <div class="form-field">
+                <label>Alcance / Range (pixels):</label>
+                <input type="number" id="sk-range" min="10" max="800" value="65" placeholder="65">
+              </div>
+              <div class="form-field">
+                <label>Preset de Alcance Rápido:</label>
+                <select id="sk-range-preset">
+                  <option value="custom">Personalizado...</option>
+                  <option value="40">Melee / Curto (40 px)</option>
+                  <option value="80">Estocada / Médio-Curto (80 px)</option>
+                  <option value="150">Médio / Sinais Mágicos (150 px)</option>
+                  <option value="250">Longo / Arco e Besta (250 px)</option>
+                  <option value="400">Tela Inteira / Cataclismo (400 px)</option>
+                  <option value="120">AoE Circular Conjurador (120 px)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Modo de Alvo (Target):</label>
+                <select id="sk-target-mode">
+                  <option value="single_enemy">Inimigo Único (Alvo Selecionado)</option>
+                  <option value="area_target">Área de Impacto (AoE no Cursor)</option>
+                  <option value="self">Próprio Personagem (Self / Buff)</option>
+                  <option value="ally">Aliado Selecionado (Cura / Suporte)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Personagem / Dono da Skill:</label>
+                <select id="sk-owner-hero">
+                  <option value="geralt">Geralt de Rívia</option>
+                  <option value="ciri">Cirilla de Cintra</option>
+                  <option value="triss">Triss Merigold</option>
+                  <option value="yennefer">Yennefer de Vengerberg</option>
+                  <option value="keira">Keira Metz</option>
+                  <option value="dandelion">Dandelion (Jaskier)</option>
+                  <option value="eskel">Eskel</option>
+                  <option value="lambert">Lambert</option>
+                  <option value="zoltan">Zoltan Chivay</option>
+                  <option value="generic">Genérico / Todos os Bruxos</option>
+                </select>
+              </div>
+              <div class="form-field full-width">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                  <label style="margin:0;">Fórmula de Dano / Cura RPG Maker:</label>
+                  <button type="button" id="btn-toggle-formula-helper" class="btn-micro" style="padding: 2px 8px; color: #ecc94b; border: 1px solid #c89b3c;">📐 Ajuda de Fórmulas</button>
+                </div>
+                <input type="text" id="sk-formula" placeholder="ex: a.atk * 4 - b.def * 2 ou a.atk * 2.2 + 30">
+                <div id="formula-helper-box" style="display:none; background:#18130e; border:1px solid #5a452e; border-radius:4px; padding:8px; margin-top:6px;">
+                  <span style="font-size:0.73rem; color:#d0c0a0; display:block; margin-bottom:6px;">
+                    <b>Variáveis disponíveis:</b> <span style="color:#ecc94b;">a.atk</span> (ATK Físico), <span style="color:#63b3ed;">a.mat</span> (Poder Mágico), <span style="color:#ecc94b;">b.def</span> (DEF Física), <span style="color:#63b3ed;">b.mdf</span> (DEF Mágica), <span style="color:#48bb78;">a.level</span> (Nível).<br>
+                    Clique em uma fórmula pré-definida para inseri-la:
+                  </span>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="a.atk * 3.5 - b.def * 1.5">⚔️ Dano Físico Puro (a.atk vs b.def)</button>
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="a.mat * 4.0 - b.mdf * 2.0">✨ Dano Mágico Puro (a.mat vs b.mdf)</button>
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="(a.atk * 2.0 - b.def) + (a.mat * 2.0 - b.mdf)">🔮 Híbrido Espada + Sinal</button>
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="a.atk * 2.5 + 40">🗡️ Perfurante (Ignora Defesa)</button>
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="a.mat * 2.5 + 80">💚 Cura Mágica Restaurativa</button>
+                    <button type="button" class="btn-micro btn-formula-preset" data-formula="a.atk * 5.0 - b.def * 2.5">💥 Golpe Crítico Devastador</button>
+                  </div>
+                </div>
+              </div>
+              <div class="form-field">
+                <label>Efeito de Status / Debuff:</label>
+                <select id="sk-effect-type">
+                  <option value="damage">Dano Direto Normal</option>
+                  <option value="burn">Incineração (Fogo Contínuo / Igni)</option>
+                  <option value="bleed">Sangramento (Corte Profundo DoT)</option>
+                  <option value="poison">Veneno (Dano Contínuo Venenoso)</option>
+                  <option value="stun">Atordoamento (Paralisia Total / Axii)</option>
+                  <option value="freeze">Congelamento (Imobilizado / Gelo)</option>
+                  <option value="slow">Lentidão (-50% Vel / Yrden)</option>
+                  <option value="knockback">Repulsão (Empurrão / Aard)</option>
+                  <option value="shield">Escudo Absorvedor (Quen)</option>
+                  <option value="meditate">Meditação / Regeneração</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Duração do Status (ms):</label>
+                <input type="number" id="sk-dur" min="0" max="60000" value="3000" placeholder="3000">
+              </div>
+              <div class="form-field">
+                <label>Animação de Impacto RPG Maker:</label>
+                <select id="sk-anim">
+                  <option value="anim_slash">anim_slash (Corte Espada)</option>
+                  <option value="anim_heavy_slash">anim_heavy_slash (Golpe Pesado)</option>
+                  <option value="anim_hit">anim_hit (Impacto Direto)</option>
+                  <option value="anim_fire">anim_fire (Sinal Igni / Fogo)</option>
+                  <option value="anim_lightning">anim_lightning (Raio de Alzur)</option>
+                  <option value="anim_aard">anim_aard (Sinal Aard / Vento)</option>
+                  <option value="anim_quen">anim_quen (Sinal Quen / Escudo)</option>
+                  <option value="anim_yrden">anim_yrden (Círculo Yrden / Runa)</option>
+                  <option value="anim_axii">anim_axii (Sinal Axii / Mente)</option>
+                  <option value="anim_ice">anim_ice (Gelo / Congelamento)</option>
+                  <option value="anim_heal">anim_heal (Cura / Regeneração)</option>
+                  <option value="anim_whirl">anim_whirl (Turbilhão / Espadas)</option>
+                  <option value="anim_blink">anim_blink (Lampejo / Ciri)</option>
+                  <option value="anim_vines">anim_vines (Vinhas / Keira)</option>
+                  <option value="anim_song">anim_song (Canção / Dandelion)</option>
+                  <option value="anim_arrow">anim_arrow (Disparo de Virote)</option>
+                  <option value="anim_meditate">anim_meditate (Meditação)</option>
+                  <option value="anim_arcane">anim_arcane (Arcano)</option>
+                </select>
+              </div>
+              <div class="form-field full-width">
+                <label>Ícone Pixel Art:</label>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <img id="sk-icon-preview" src="/assets/icons/sk_aard.png" style="width:32px; height:32px; image-rendering:pixelated; border:1px solid #6b5336; border-radius:4px; background:#12100d;">
+                  <select id="sk-icon-select" style="flex:1;">
+                    <option value="/assets/icons/sk_aard.png">sk_aard (Sinal Aard / Vento)</option>
+                    <option value="/assets/icons/sk_igni.png">sk_igni (Sinal Igni / Fogo)</option>
+                    <option value="/assets/icons/sk_quen.png">sk_quen (Sinal Quen / Escudo)</option>
+                    <option value="/assets/icons/sk_yrden.png">sk_yrden (Sinal Yrden / Runa)</option>
+                    <option value="/assets/icons/sk_axii.png">sk_axii (Sinal Axii / Mente)</option>
+                    <option value="/assets/icons/sk_sword.png">sk_sword (Ataque com Espada)</option>
+                    <option value="/assets/icons/sk_heavy_slash.png">sk_heavy_slash (Golpe Pesado)</option>
+                    <option value="/assets/icons/sk_whirl.png">sk_whirl (Turbilhão)</option>
+                    <option value="/assets/icons/sk_crossbow.png">sk_crossbow (Disparo de Virote)</option>
+                    <option value="/assets/icons/sk_heal.png">sk_heal (Cura / Regeneração)</option>
+                    <option value="/assets/icons/sk_lightning.png">sk_lightning (Raio Alzur)</option>
+                    <option value="/assets/icons/sk_meteor.png">sk_meteor (Meteoro)</option>
+                    <option value="/assets/icons/sk_ice_bomb.png">sk_ice_bomb (Bomba de Gelo)</option>
+                    <option value="/assets/icons/sk_blink.png">sk_blink (Lampejo / Teleporte Ciri)</option>
+                    <option value="/assets/icons/sk_vines.png">sk_vines (Vinhas Mágicas Keira)</option>
+                    <option value="/assets/icons/sk_lute.png">sk_lute (Balada de Bardo Dandelion)</option>
+                    <option value="/assets/icons/sk_satire.png">sk_satire (Sátira Dilacerante)</option>
+                    <option value="/assets/icons/sk_war_cry.png">sk_war_cry (Grito de Guerra Zoltan)</option>
+                    <option value="/assets/icons/sk_axe.png">sk_axe (Fúria do Machado)</option>
+                    <option value="/assets/icons/sk_taunt.png">sk_taunt (Provocação Lambert)</option>
+                    <option value="/assets/icons/sk_meditate.png">sk_meditate (Meditação Eskel)</option>
+                    <option value="/assets/icons/sk_potion.png">sk_potion (Poção / Alquimia)</option>
+                    <option value="/assets/icons/sk_portal.png">sk_portal (Portal do Espaço)</option>
+                    <option value="/assets/icons/sk_ravens.png">sk_ravens (Revoada de Corvos Yennefer)</option>
+                  </select>
+                  <input type="text" id="sk-icon" style="flex:1;" placeholder="/assets/icons/sk_aard.png">
+                </div>
+              </div>
+              <div class="form-field full-width">
+                <label>Descrição Detalhada do Efeito:</label>
+                <textarea id="sk-desc" rows="3"></textarea>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-action save">💾 Atualizar Habilidade no Turso</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         7. ABA WORLD BOSSES (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-bosses" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>Agendador de Chefes Mundiais (World Bosses) <button type="button" class="btn-help-topic" data-topic="bosses" title="Ajuda sobre World Bosses">?</button></h2>
+          <button id="btn-new-boss" class="btn-action">+ Novo Boss</button>
+        </div>
+        <div class="table-container">
+          <table class="rpg-table" id="bosses-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Nome do Boss</th>
+                <th>Mapa</th>
+                <th>Coords (X, Y)</th>
+                <th>Intervalo (min)</th>
+                <th>Duração (min)</th>
+                <th>Recompensa Ouro</th>
+                <th>Status</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Modal de Criação / Edição de World Boss -->
+      <div id="modal-boss-editor" class="rpg-dialog-overlay hidden">
+        <div class="rpg-dialog-window medieval-panel" style="max-width: 520px; width: 90%;">
+          <div class="rpg-dialog-header" style="display:flex; justify-content:space-between; align-items:center; padding: 10px 14px; border-bottom: 1px solid #4a3828;">
+            <span class="dialog-title" id="boss-modal-title" style="color:#ecc94b; font-weight:bold;">👑 Configurar Chefe Mundial (World Boss)</span>
+            <button type="button" id="btn-close-boss-modal" class="modal-close-btn">&times;</button>
+          </div>
+          <form id="boss-form" style="padding: 16px;">
+            <div class="form-grid">
+              <div class="form-field">
+                <label>ID do Boss:</label>
+                <input type="text" id="wb-id" required placeholder="wb_griffin">
+              </div>
+              <div class="form-field">
+                <label>Nome do Boss:</label>
+                <input type="text" id="wb-name" required placeholder="Grifo Real Alado">
+              </div>
+              <div class="form-field">
+                <label>Mapa de Spawn:</label>
+                <select id="wb-map">
+                  <option value="vizima">Vizima (Capital Real de Teméria)</option>
+                  <option value="kaer_morhen">Kaer Morhen (Fortaleza)</option>
+                  <option value="pomar_branco">Pomar Branco</option>
+                  <option value="velen">Terra de Ninguém (Velen)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Coordenada X (px):</label>
+                <input type="number" id="wb-x" value="480">
+              </div>
+              <div class="form-field">
+                <label>Coordenada Y (px):</label>
+                <input type="number" id="wb-y" value="320">
+              </div>
+              <div class="form-field">
+                <label>Intervalo de Respawn (min):</label>
+                <input type="number" id="wb-interval" min="1" value="30">
+              </div>
+              <div class="form-field">
+                <label>Duração do Evento (min):</label>
+                <input type="number" id="wb-duration" min="1" value="15">
+              </div>
+              <div class="form-field">
+                <label>Recompensa em Ouro:</label>
+                <input type="number" id="wb-gold" min="10" value="500">
+              </div>
+            </div>
+            <div class="form-actions" style="margin-top: 14px; display:flex; justify-content:flex-end; gap:8px;">
+              <button type="button" id="btn-cancel-boss" class="btn-action">Cancelar</button>
+              <button type="submit" class="btn-action save">💾 Salvar World Boss</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         8. ABA LISTA DE EVENTOS DO MAPA (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-map-events" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>Lista de Todos os Eventos do Mapa Ativo</h2>
+        </div>
+        <div class="table-container">
+          <table class="rpg-table" id="map-events-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Nome do Evento / NPC</th>
+                <th>Tile X</th>
+                <th>Tile Y</th>
+                <th>Gatilho (Trigger)</th>
+                <th>Comandos</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         9. ABA TABELA DE DROPS (LOOT) (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-loot" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>Tabela de Drops de Criaturas (loot_tables)</h2>
+          <button id="btn-new-loot" class="btn-action">+ Nova Regra de Drop</button>
+        </div>
+        <div class="table-container">
+          <table class="rpg-table" id="loot-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Monstro</th>
+                <th>Item Dropado</th>
+                <th>Chance (%)</th>
+                <th>Qtd Mín</th>
+                <th>Qtd Máx</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         10. ABA ITENS & ALQUIMIA (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-items" class="engine-tab-content">
+      <div class="split-view">
+        <aside class="sidebar-list">
+          <div class="list-controls">
+            <span class="list-title">Itens Cadastrados</span>
+            <button id="btn-new-item" class="btn-micro">+ Novo</button>
+          </div>
+          <div class="entity-list" id="items-list"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <h2 class="pane-title" id="item-editor-title">Editar Item <button type="button" class="btn-help-topic" data-topic="items" title="Ajuda sobre Itens & Passivas">?</button></h2>
+          <form id="item-form" class="editor-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label>ID do Item:</label>
+                <input type="text" id="it-id" required readonly placeholder="it_pocao_cura">
+              </div>
+              <div class="form-field">
+                <label>Código Interno:</label>
+                <input type="text" id="it-code" required placeholder="pocao_andorinha">
+              </div>
+              <div class="form-field">
+                <label>Nome:</label>
+                <input type="text" id="it-name" required placeholder="Elixir de Andorinha">
+              </div>
+              <div class="form-field">
+                <label>Tipo Geral:</label>
+                <select id="it-type">
+                  <option value="equipment">Equipamento / Vestimenta</option>
+                  <option value="weapon">Arma / Espada</option>
+                  <option value="armor">Armadura / Vestimenta</option>
+                  <option value="potion">Poção Alquímica / Consumível</option>
+                  <option value="oil">Óleo de Bruxo para Espadas</option>
+                  <option value="bomb">Bomba de Bruxo</option>
+                  <option value="material">Material / Reagente Alquímico</option>
+                  <option value="quest">Item de Missão / Contrato</option>
+                  <option value="currency">Moeda / Ouro</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Slot de Equipamento:</label>
+                <select id="it-equip-slot">
+                  <option value="none">Não Equipável (Consumível/Material)</option>
+                  <option value="weapon_main">Arma Principal (Espada de Aço / Cajado / Machado)</option>
+                  <option value="arma_primaria">Arma Principal (Legado)</option>
+                  <option value="weapon_off">Arma Secundária (Espada de Prata / Tomo / Escudo)</option>
+                  <option value="arma_secundaria">Arma Secundária (Legado)</option>
+                  <option value="weapon_ranged">Arma de Longo Alcance (Besta / Arco)</option>
+                  <option value="arma_alcance">Arma de Longo Alcance (Legado)</option>
+                  <option value="armor">Vestimenta (Armadura / Robe / Gibão)</option>
+                  <option value="vestimenta">Vestimenta (Legado)</option>
+                  <option value="accessory">Acessório (Medalhão / Anel / Troféu - 3 Slots)</option>
+                  <option value="acessorio_1">Acessório 1 (Legado)</option>
+                  <option value="acessorio_2">Acessório 2 (Legado)</option>
+                  <option value="acessorio_3">Acessório 3 (Legado)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Restrição de Personagem / Herói:</label>
+                <select id="it-allowed-heroes">
+                  <option value="all">Todos os Personagens</option>
+                  <option value="witchers">Apenas Bruxos (Geralt, Eskel, Lambert, Ciri)</option>
+                  <option value="mages">Apenas Feiticeiras (Keira, Yennefer, Triss)</option>
+                  <option value="melee">Apenas Guerreiros / Melee (Geralt, Eskel, Zoltan, Ciri)</option>
+                  <option value="geralt">Exclusivo: Geralt de Rívia</option>
+                  <option value="ciri">Exclusivo: Cirilla (Ciri)</option>
+                  <option value="yennefer">Exclusivo: Yennefer de Vengerberg</option>
+                  <option value="triss">Exclusivo: Triss Merigold</option>
+                  <option value="keira">Exclusivo: Keira Metz</option>
+                  <option value="zoltan">Exclusivo: Zoltan Chivay</option>
+                  <option value="dandelion">Exclusivo: Dandelion (Jaskier)</option>
+                  <option value="eskel">Exclusivo: Eskel</option>
+                  <option value="lambert">Exclusivo: Lambert</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Raridade do Item:</label>
+                <select id="it-rarity">
+                  <option value="comum">Comum (Cinza)</option>
+                  <option value="incomum">Incomum (Verde)</option>
+                  <option value="raro">Raro (Azul)</option>
+                  <option value="magico">Mágico / Feiticeira (Roxo)</option>
+                  <option value="épico">Épico (Roxo Real)</option>
+                  <option value="bruxo">Obra-Prima do Bruxo (Dourado)</option>
+                  <option value="lendário">Lendário (Dourado Ancestral)</option>
+                  <option value="reliquia">Relíquia Ancestral (Laranja)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Valor em Coroas:</label>
+                <input type="number" id="it-value" required min="1" value="50">
+              </div>
+              <div class="form-field">
+                <label>Nível Mínimo Exigido:</label>
+                <input type="number" id="it-req-level" min="1" max="100" value="1">
+              </div>
+              <div class="form-field">
+                <label>Preço Mínimo no Mercado:</label>
+                <input type="number" id="it-auction-min" min="1" value="10">
+              </div>
+              <div class="form-field">
+                <label>Preço Máximo no Mercado:</label>
+                <input type="number" id="it-auction-max" min="1" value="50000">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Ataque Físico (+ATK):</label>
+                <input type="number" id="it-bonus-atk" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Ataque Mágico (+MATK):</label>
+                <input type="number" id="it-bonus-magic-atk" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Defesa Física (+DEF):</label>
+                <input type="number" id="it-bonus-def" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Defesa Mágica (+MDEF):</label>
+                <input type="number" id="it-bonus-magic-def" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Vida (+HP):</label>
+                <input type="number" id="it-bonus-hp" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Bônus de Energia (+Vigor):</label>
+                <input type="number" id="it-bonus-energy" min="0" value="0">
+              </div>
+              <div class="form-field">
+                <label>Resistência a Debuffs (%):</label>
+                <input type="number" id="it-res-debuff" min="0" max="100" value="0">
+              </div>
+              <div class="form-field">
+                <label>Resistência a Crítico (%):</label>
+                <input type="number" id="it-res-crit" min="0" max="100" value="0">
+              </div>
+              <div class="form-field full-width">
+                <label>Bônus Passivo Funcional:</label>
+                <select id="it-passive">
+                  <option value="none">Sem Passiva</option>
+                  <option value="exp_10">+10% Ganho de EXP</option>
+                  <option value="gold_15">+15% Ganho de Ouro em Drops</option>
+                  <option value="lifesteal_5">+5% Roubo de Vida ao Atacar</option>
+                  <option value="crit_8">+8% Chance de Crítico</option>
+                  <option value="crit_dmg_20">+20% Multiplicador de Dano Crítico</option>
+                  <option value="movespeed_15">+15 Velocidade de Corrida</option>
+                  <option value="regen_energy_10">+10% Regeneração de Energia por segundo</option>
+                  <option value="cooldown_12">-12% Recarga de Habilidades</option>
+                  <option value="igni_burn_10">10% de Chance de Incinerar o Alvo</option>
+                  <option value="spirit_shield">Escudo Espiritual (Barreira Protetora)</option>
+                </select>
+              </div>
+              <div class="form-field full-width">
+                <label>Ícone URL:</label>
+                <input type="text" id="it-icon" value="/assets/icons/it_potion_red.png">
+              </div>
+              <div class="form-field full-width">
+                <label>Descrição do Item:</label>
+                <textarea id="it-desc" rows="3"></textarea>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-action save">💾 Salvar Item no Turso</button>
+              <button type="button" id="btn-delete-item" class="btn-action delete">🗑️ Excluir</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         11. ABA PERSONAGENS & HERÓIS (CLASSES CUSTOMIZÁVEIS)
+         ========================================================================= -->
+    <section id="tab-classes" class="engine-tab-content">
+      <div class="split-view">
+        <aside class="sidebar-list">
+          <div class="list-controls">
+            <span class="list-title">Personagens do Jogo</span>
+            <button id="btn-new-hero" class="btn-micro" title="Criar Novo Personagem">+ Novo</button>
+          </div>
+          <div class="entity-list" id="classes-list"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5a452e; padding-bottom: 8px; margin-bottom: 12px;">
+            <h2 class="pane-title" id="class-editor-title" style="margin: 0;">Ficha & Atributos do Personagem <button type="button" class="btn-help-topic" data-topic="heroes" title="Ajuda sobre Heróis & Atributos">?</button></h2>
+            <button type="button" class="btn-help-inline" data-help="heroes" title="Ajuda sobre Personagens">❓</button>
+          </div>
+          <form id="class-form" class="editor-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label>ID do Personagem (Único):</label>
+                <input type="text" id="cl-id" required placeholder="ex: vesemir">
+              </div>
+              <div class="form-field">
+                <label>Nome Completo:</label>
+                <input type="text" id="cl-name" required placeholder="ex: Vesemir de Kaer Morhen">
+              </div>
+              <div class="form-field">
+                <label>Título Honorífico:</label>
+                <input type="text" id="cl-title" required placeholder="ex: O Mais Antigo dos Bruxos">
+              </div>
+              <div class="form-field">
+                <label>Arquétipo / Especialidade:</label>
+                <input type="text" id="cl-archetype" required placeholder="ex: Mestre Espadachim Veterano">
+              </div>
+              <div class="form-field">
+                <label>Sprite Visual (Spritesheet):</label>
+                <select id="cl-sprite" class="sprite-selector-dropdown">
+                  <option value="geralt">Geralt (32x48)</option>
+                  <option value="ciri">Ciri (32x48)</option>
+                  <option value="triss">Triss (32x48)</option>
+                  <option value="yennefer">Yennefer (32x48)</option>
+                  <option value="keira">Keira (32x48)</option>
+                  <option value="dandelion">Dandelion (32x48)</option>
+                  <option value="lambert">Lambert (32x48)</option>
+                  <option value="eskel">Eskel (32x48)</option>
+                  <option value="zoltan">Zoltan (32x48)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>HP Base:</label>
+                <input type="number" id="cl-hp" required min="100" value="500">
+              </div>
+              <div class="form-field">
+                <label>Energia / Vigor Base:</label>
+                <input type="number" id="cl-energy" required min="50" value="200">
+              </div>
+              <div class="form-field">
+                <label>Poder de Ataque Físico (a.atk):</label>
+                <input type="number" id="cl-attack" required min="5" value="48">
+              </div>
+              <div class="form-field">
+                <label>Poder Mágico / Sinais (a.mat):</label>
+                <input type="number" id="cl-magic-attack" required min="5" value="35">
+              </div>
+              <div class="form-field">
+                <label>Defesa Física / Armadura (b.def):</label>
+                <input type="number" id="cl-defense" required min="5" value="22">
+              </div>
+              <div class="form-field">
+                <label>Defesa Mágica / Elemental (b.mdf):</label>
+                <input type="number" id="cl-magic-defense" required min="5" value="18">
+              </div>
+              <div class="form-field">
+                <label>Velocidade Movimento Sprite (px/s):</label>
+                <input type="number" id="cl-move-speed" required min="50" max="250" value="125" placeholder="Velocidade no mapa">
+              </div>
+              <div class="form-field">
+                <label>Velocidade de Combate / Recarga (ms):</label>
+                <input type="number" id="cl-attack-speed" required min="200" max="3000" value="800" placeholder="Cooldown entre golpes">
+              </div>
+              <div class="form-field">
+                <label>Resistência a Debuffs (%):</label>
+                <input type="number" id="cl-res-debuff" min="0" max="90" value="20" placeholder="Reduz stun, freeze, burn">
+              </div>
+              <div class="form-field">
+                <label>Resistência a Dano Crítico (%):</label>
+                <input type="number" id="cl-res-crit" min="0" max="90" value="15" placeholder="Reduz chance/dano crítico recebido">
+              </div>
+              <div class="form-field">
+                <label>Chance Crítica (%):</label>
+                <input type="number" id="cl-crit-rate" min="0" max="100" value="10">
+              </div>
+              <div class="form-field">
+                <label>Dano Crítico (%):</label>
+                <input type="number" id="cl-crit-dmg" min="100" max="400" value="150">
+              </div>
+              <div class="form-field">
+                <label>Esquiva (%):</label>
+                <input type="number" id="cl-dodge" min="0" max="75" value="8">
+              </div>
+              <div class="form-field">
+                <label>Regeneração HP (por seg):</label>
+                <input type="number" id="cl-hp-regen" min="0" max="100" value="5">
+              </div>
+              <div class="form-field">
+                <label>Regen. Energia (por seg):</label>
+                <input type="number" id="cl-energy-regen" min="0" max="100" value="8">
+              </div>
+              <div class="form-field">
+                <label>Resistência Física (%):</label>
+                <input type="number" id="cl-res-phys" min="0" max="80" value="15">
+              </div>
+              <div class="form-field">
+                <label>Resistência Elemental (%):</label>
+                <input type="number" id="cl-res-elem" min="0" max="80" value="10">
+              </div>
+              <div class="form-field full-width">
+                <label>Restrições de Equipamento:</label>
+                <select id="cl-equip-restrict">
+                  <option value="witcher_all">Todas as Espadas de Bruxo & Armaduras Médias</option>
+                  <option value="sorceress">Cajados Arcanos, Grimórios & Túnicas Leves</option>
+                  <option value="dwarf_warrior">Machados de Guerra, Martelos & Armaduras Pesadas</option>
+                  <option value="bard">Alaúdes, Adagas & Vestes Nobres</option>
+                  <option value="elder_blood">Espadas Lendárias & Movimentação Dimensional</option>
+                </select>
+              </div>
+              <div class="form-field full-width">
+                <label>História, Biografia & Lore:</label>
+                <textarea id="cl-desc" rows="3" placeholder="Biografia do herói..."></textarea>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-action save">💾 Salvar Personagem no Jogo</button>
+              <button type="button" id="btn-delete-hero" class="btn-action delete">🗑️ Excluir</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+    <!-- =========================================================================
+         12. ABA AUDITORIA ANTI-CHEAT (DATABASE F9)
+         ========================================================================= -->
+    <section id="tab-security" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>Auditoria Anti-Cheat em Tempo Real (security_logs)</h2>
+          <button id="btn-refresh-security" class="btn-action">🔄 Atualizar Logs</button>
+        </div>
+        <div class="table-container">
+          <table class="rpg-table" id="security-table">
+            <thead>
+              <tr>
+                <th>Data/Hora</th>
+                <th>Tipo do Evento</th>
+                <th>Personagem</th>
+                <th>IP</th>
+                <th>Detalhes Técnicos da Violação</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+
+  </main>
+
+  <!-- =========================================================================
+       MODAL 1: EDITOR DE EVENTO COMPLETO ESTILO RPG MAKER MV
+       ========================================================================= -->
+  <div id="modal-event-editor" class="rpg-modal hidden">
+    <div class="rpg-modal-backdrop"></div>
+    <div class="rpg-modal-window large-modal">
+      <div class="rpg-modal-header">
+        <h3 id="ev-modal-title">⚡ Propriedades do Evento (RPG Maker MV)</h3>
+        <button id="btn-close-event-modal" class="modal-close-btn">&times;</button>
+      </div>
+
+      <div class="rpg-modal-body">
+        <form id="event-editor-form">
+
+          <!-- Barra de Identificação do Evento -->
+          <div class="event-id-bar">
+            <div class="id-item">
+              <label>Nome:</label>
+              <input type="text" id="ev-name" required placeholder="Ex: EV001_Guarda_Portao">
+            </div>
+            <div class="id-item">
+              <label>ID:</label>
+              <input type="text" id="ev-id" readonly>
+            </div>
+            <div class="id-item">
+              <label>Coords Tile:</label>
+              <div class="coords-pair">
+                <span>X:</span><input type="number" id="ev-x" readonly style="width: 50px;">
+                <span>Y:</span><input type="number" id="ev-y" readonly style="width: 50px;">
+              </div>
+            </div>
+          </div>
+
+          <!-- Abas de Páginas do Evento -->
+          <div class="event-pages-bar">
+            <div class="pages-tabs" id="event-pages-container">
+              <button type="button" class="page-tab active" data-page="0">1</button>
+            </div>
+            <div class="pages-actions">
+              <button type="button" id="btn-new-event-page" class="btn-micro" title="Criar Nova Página">+ Nova Página</button>
+              <button type="button" id="btn-del-event-page" class="btn-micro danger" title="Excluir Página Atual">- Excluir</button>
+            </div>
+          </div>
+
+          <!-- Grade Principal com 3 Colunas: Condições, Gráfico/Gatilho, Comandos -->
+          <div class="event-body-grid">
+
+            <!-- Coluna 1: Condições de Execução da Página -->
+            <div class="event-col conditions-box">
+              <h4 class="col-title">Condições</h4>
+              
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-switch1"> Switch</label>
+                <select id="sel-cond-switch1" class="select-cond">
+                  <!-- Carregado com 100 switches -->
+                </select>
+                <span class="cond-suffix">é ON</span>
+              </div>
+
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-variable"> Variável</label>
+                <select id="sel-cond-variable" class="select-cond">
+                  <!-- Carregado com 100 variáveis -->
+                </select>
+                <span class="cond-suffix">&gt;=</span>
+                <input type="number" id="val-cond-variable" value="1" class="cond-val-input">
+              </div>
+
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-selfswitch"> Self-Switch</label>
+                <select id="sel-cond-selfswitch" class="select-cond-small">
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="C">C</option>
+                  <option value="D">D</option>
+                </select>
+                <span class="cond-suffix">é ON</span>
+              </div>
+
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-level"> Nível Mínimo</label>
+                <input type="number" id="val-cond-level" value="5" class="cond-val-input">
+              </div>
+
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-item"> Item no Inventário</label>
+                <select id="sel-cond-item" class="select-cond">
+                  <option value="it_silver_sword">Espada de Prata</option>
+                  <option value="it_steel_sword">Espada de Aço</option>
+                  <option value="it_amulet">Medalhão do Lobo</option>
+                  <option value="it_potion_red">Extrato de Andorinha</option>
+                  <option value="it_potion_blue">Poção de Maribor</option>
+                  <option value="it_oil">Óleo de Necrófago</option>
+                  <option value="it_gold">Moeda de Ouro Antiga</option>
+                </select>
+                <span class="cond-suffix">&gt;=</span>
+                <input type="number" id="val-cond-item-qty" value="1" min="1" class="cond-val-input" style="width: 50px;">
+              </div>
+
+              <div class="cond-row">
+                <label><input type="checkbox" id="chk-cond-gold"> Ouro Mínimo</label>
+                <input type="number" id="val-cond-gold" value="50" min="0" class="cond-val-input" style="width: 70px;">
+                <span class="cond-suffix">Coroas</span>
+              </div>
+            </div>
+
+            <!-- Coluna 2: Gráfico / Sprite e Gatilho (Trigger) -->
+            <div class="event-col graphic-trigger-box">
+              <h4 class="col-title">Gráfico (Sprite)</h4>
+              <div class="graphic-preview-box" id="ev-graphic-preview-box">
+                <canvas id="ev-graphic-canvas" width="64" height="96"></canvas>
+                <select id="ev-graphic" class="sprite-selector-dropdown">
+                  <option value="none">-- Sem Gráfico (Invisível) --</option>
+                  <option value="canoleta" selected>canoleta (NPC Guarda / Humano)</option>
+                  <option value="geralt">geralt (Geralt de Rívia)</option>
+                  <option value="dandelion">dandelion (Bardo)</option>
+                  <option value="zoltan">zoltan (Anão)</option>
+                  <option value="keira">keira (Feiticeira)</option>
+                  <option value="triss">triss (Triss Merigold)</option>
+                  <option value="yennefer">yennefer (Yennefer de Vengerberg)</option>
+                  <option value="ciri">ciri (Ciri de Cintra)</option>
+                  <option value="eskel">eskel (Bruxo Eskel)</option>
+                  <option value="lambert">lambert (Bruxo Lambert)</option>
+                </select>
+                <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; width: 100%;">
+                  <input type="file" id="ev-upload-file-input" accept="image/png,image/jpeg" style="display: none;">
+                  <button type="button" id="btn-ev-upload-sprite" class="btn-sm btn-action" style="width: 100%; font-size: 0.8rem; background: #2e7d32; border: 1px solid #4caf50; cursor: pointer;">
+                    📁 Carregar Sprite do Computador...
+                  </button>
+                  <span style="font-size: 0.7rem; color: #abb2bf; text-align: center;">Formatos: 128x192 (4x4) ou 32x48</span>
+                </div>
+              </div>
+
+              <h4 class="col-title" style="margin-top: 15px;">Gatilho (Trigger)</h4>
+              <div class="triggers-list">
+                <label class="radio-label">
+                  <input type="radio" name="ev-trigger" value="ACTION_BUTTON" checked>
+                  <span>Botão de Ação (Clique / Tecla [E])</span>
+                </label>
+                <label class="radio-label">
+                  <input type="radio" name="ev-trigger" value="PLAYER_TOUCH">
+                  <span>Ao Tocar o Jogador (Player Touch)</span>
+                </label>
+                <label class="radio-label">
+                  <input type="radio" name="ev-trigger" value="AUTORUN">
+                  <span>Início Automático (Autorun)</span>
+                </label>
+                <label class="radio-label">
+                  <input type="radio" name="ev-trigger" value="PARALLEL">
+                  <span>Processo Paralelo (Parallel)</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Coluna 3: Lista de Comandos de Evento (RPG Maker Command Tree) -->
+            <div class="event-col commands-box">
+              <div class="commands-header-row">
+                <h4 class="col-title">Conteúdo dos Comandos</h4>
+                <button type="button" id="btn-insert-command" class="btn-micro highlight">+ Inserir Comando</button>
+              </div>
+
+              <div class="commands-viewport" id="ev-commands-tree">
+                <!-- Comandos estilo árvore do RPG Maker: ◆ Mostrar Texto, ◆ Controle de Switches, etc. -->
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Rodapé do Modal com Ações Salvar / Excluir -->
+          <div class="rpg-modal-footer">
+            <button type="button" id="btn-delete-event" class="btn-action delete">Excluir Evento</button>
+            <div class="footer-right">
+              <button type="button" id="btn-cancel-event" class="btn-action">Cancelar</button>
+              <button type="submit" class="btn-action save">Salvar Evento</button>
+            </div>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 2: PALETA DE COMANDOS DO RPG MAKER (+ Inserir Comando)
+       ========================================================================= -->
+  <div id="modal-command-palette" class="rpg-modal hidden">
+    <div class="rpg-modal-backdrop"></div>
+    <div class="rpg-modal-window">
+      <div class="rpg-modal-header">
+        <h3>Inserir Comando de Evento (RPG Maker MV)</h3>
+        <button id="btn-close-cmd-palette" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="rpg-modal-body">
+        
+        <div class="cmd-category-tabs">
+          <button class="cmd-tab active" data-cmdcat="msg">Mensagens</button>
+          <button class="cmd-tab" data-cmdcat="prog">Switches & Variáveis</button>
+          <button class="cmd-tab" data-cmdcat="flow">Condicionais</button>
+          <button class="cmd-tab" data-cmdcat="move">Teleporte & Mundo</button>
+          <button class="cmd-tab" data-cmdcat="mmo">Mecânicas MMO</button>
+        </div>
+
+        <div class="cmd-options-grid" id="cmd-options-list">
+          <!-- Renderizado dinamicamente -->
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL 3: NOVO MAPA / PROPRIEDADES DO MAPA
+       ========================================================================= -->
+  <div id="modal-map-props" class="rpg-modal hidden">
+    <div class="rpg-modal-backdrop"></div>
+    <div class="rpg-modal-window">
+      <div class="rpg-modal-header">
+        <h3 id="map-props-title">Criar Novo Mapa</h3>
+        <button id="btn-close-map-props" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="rpg-modal-body">
+        <form id="form-map-props">
+          <div class="form-grid-compact">
+            <div class="field">
+              <label>ID do Mapa:</label>
+              <input type="text" id="prop-map-id" required placeholder="ex: bosque_valk">
+            </div>
+            <div class="field">
+              <label>Nome Visível:</label>
+              <input type="text" id="prop-map-name" required placeholder="ex: Bosque dos Afogadores">
+            </div>
+            <div class="field">
+              <label>Largura (Tiles):</label>
+              <input type="number" id="prop-map-width" value="64" min="20" max="200">
+            </div>
+            <div class="field">
+              <label>Altura (Tiles):</label>
+              <input type="number" id="prop-map-height" value="50" min="20" max="200">
+            </div>
+            <div class="field">
+              <label>Tema Ambiental:</label>
+              <select id="prop-map-ambient">
+                <option value="forest">Floresta / Temeria</option>
+                <option value="swamp">Pântano / Afogadores</option>
+                <option value="mountains_blue">Montanhas / Kaer Morhen</option>
+                <option value="city">Cidade / Valdren</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Tileset Base:</label>
+              <select id="prop-map-tileset">
+                <option value="witcher_base">witcher_base.png (Padrão)</option>
+              </select>
+            </div>
+          </div>
+          <div class="rpg-modal-footer">
+            <button type="button" id="btn-cancel-map-props" class="btn-action">Cancelar</button>
+            <button type="submit" class="btn-action save">Confirmar Mapa</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DA BIBLIOTECA DE TILESETS (419 ARQUIVOS DA PASTA DO PROJETO) -->
+  <div id="modal-tileset-library" class="rpg-dialog-overlay hidden">
+    <div class="rpg-dialog-window medieval-panel" style="max-width: 900px; width: 94%; max-height: 85vh; display: flex; flex-direction: column;">
+      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
+        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">📁 Biblioteca de Tilesets do Projeto (public/assets/tilesets)</span>
+        <button type="button" id="btn-close-tileset-lib" class="modal-close-btn">&times;</button>
+      </div>
+      <div style="padding: 10px 16px; background: #16110c; border-bottom: 1px solid #3d2c1c; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <input type="text" id="tileset-search-input" placeholder="🔍 Filtrar por nome ou categoria (ex: town, grass, dungeon, rasak)..." style="flex: 1; min-width: 200px; background: #221a12; color: #f0e6d2; border: 1px solid #705335; border-radius: 4px; padding: 6px 10px; font-size: 0.8rem;">
+        <select id="tileset-category-filter" style="background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px 10px; font-size: 0.8rem;">
+          <option value="all">Todas as Categorias</option>
+          <option value="Cidade & Vilas">Cidade & Vilas</option>
+          <option value="Natureza & Floresta">Natureza & Floresta</option>
+          <option value="Masmorras & Ruínas">Masmorras & Ruínas</option>
+          <option value="Interiores & Casas">Interiores & Casas</option>
+          <option value="RPG Maker VX Ace">RPG Maker VX Ace</option>
+          <option value="Geral">Geral</option>
+        </select>
+      </div>
+      <div id="tileset-library-grid" style="flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; background: #0c0907;">
+        <!-- Injetado dinamicamente via admin.js -->
+      </div>
+      <div style="padding: 10px 16px; background: #16110c; border-top: 1px solid #3d2c1c; text-align: right;">
+        <button type="button" id="btn-close-tileset-lib-footer" class="btn-action">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE MODELOS PRONTOS DE MAPAS (TEMPLATES) -->
+  <div id="modal-map-templates" class="rpg-dialog-overlay hidden">
+    <div class="rpg-dialog-window medieval-panel" style="max-width: 780px; width: 92%; max-height: 85vh; display: flex; flex-direction: column;">
+      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
+        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">🗺️ Modelos Prontos de Mapas (Carregar Sem Montar Bloco a Bloco)</span>
+        <button type="button" id="btn-close-map-templates" class="modal-close-btn">&times;</button>
+      </div>
+      <div style="padding: 12px 16px; background: #16110c; border-bottom: 1px solid #3d2c1c;">
+        <p style="margin: 0; font-size: 0.78rem; color: #cbd5e1;">Selecione um dos modelos abaixo para preencher instantaneamente as camadas de chão, decoração e colisões do mapa selecionado:</p>
+      </div>
+      <div style="flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #0c0907;">
+        <div class="map-template-card" data-template="vizima_plaza" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🏰 Vizima (Capital Real de Teméria)</h4>
+            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Grande praça de paralelepípedos central (32x24), muralhas perimetrais, mural de contratos, chafariz e taverna.</p>
+          </div>
+          <button type="button" class="btn-action save btn-apply-template" data-template="vizima_plaza">Aplicar Modelo</button>
+        </div>
+
+        <div class="map-template-card" data-template="kaer_morhen_courtyard" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🐺 Kaer Morhen (Pátio da Fortaleza dos Bruxos)</h4>
+            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Refúgio de pedra rústica montanhoso (32x24), bonecos de treino de esgrima, tochas crepitantes e pátio murado.</p>
+          </div>
+          <button type="button" class="btn-action save btn-apply-template" data-template="kaer_morhen_courtyard">Aplicar Modelo</button>
+        </div>
+
+        <div class="map-template-card" data-template="pomar_branco_village" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🌾 Pomar Branco (Aldeia Rural Temeriana)</h4>
+            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Campos de centeio, casas rústicas de madeira, cerca viva e caminhos de terra batida.</p>
+          </div>
+          <button type="button" class="btn-action save btn-apply-template" data-template="pomar_branco_village">Aplicar Modelo</button>
+        </div>
+
+        <div class="map-template-card" data-template="velen_swamp" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">💀 Pântano de Velen (Ruínas Sombrias)</h4>
+            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Lamaçal escuro, poças de água pútrida, árvores retorcidas e covis de necrófagos.</p>
+          </div>
+          <button type="button" class="btn-action save btn-apply-template" data-template="velen_swamp">Aplicar Modelo</button>
+        </div>
+
+        <div class="map-template-card" data-template="dungeon_crypt" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">⛓️ Cripta Subterrânea (Masmorra de Masmorras)</h4>
+            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Piso de pedra fria, paredes de masmorra, celas com grades de ferro e câmaras secretas.</p>
+          </div>
+          <button type="button" class="btn-action save btn-apply-template" data-template="dungeon_crypt">Aplicar Modelo</button>
+        </div>
+      </div>
+      <div style="padding: 10px 16px; background: #16110c; border-top: 1px solid #3d2c1c; text-align: right;">
+        <button type="button" id="btn-close-map-templates-footer" class="btn-action">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE CARREGAR IMAGEM COMPLETA DE MAPA COMO FUNDO -->
+  <div id="modal-full-map-bg" class="rpg-dialog-overlay hidden">
+    <div class="rpg-dialog-window medieval-panel" style="max-width: 640px; width: 92%; max-height: 85vh; display: flex; flex-direction: column;">
+      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
+        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">🖼️ Carregar Imagem Completa de Fundo do Mapa</span>
+        <button type="button" id="btn-close-full-map-bg" class="modal-close-btn">&times;</button>
+      </div>
+      <div style="padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; background: #0c0907; color: #d0c0a0; font-size: 0.85rem;">
+        <p style="margin: 0;">Carregue uma imagem inteira de alta definição (renderizada de RPG Maker, Tiled ou gerada por IA) para ser a base visual imediata do mapa, sem precisar pintar bloco por bloco!</p>
+        
+        <div style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px;">
+          <label style="display: block; font-weight: bold; color: #f6e05e; margin-bottom: 6px;">1. Imagens Prontas na Pasta do Projeto:</label>
+          <div style="display: flex; gap: 8px;">
+            <select id="sel-preset-full-bg" style="flex: 1; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px 8px; font-size: 0.85rem;">
+              <option value="/assets/maps/vizima_full.png">🏰 Vizima Capital Real (1024x1024 px - 32x32 tiles)</option>
+              <option value="/assets/maps/preview_village_28x20.png">🏡 Aldeia & Pomar (896x640 px - 28x20 tiles)</option>
+            </select>
+            <button type="button" id="btn-apply-preset-bg" class="btn-action save" style="padding: 4px 12px;">Usar Esta Imagem</button>
+          </div>
+        </div>
+
+        <div style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px;">
+          <label style="display: block; font-weight: bold; color: #f6e05e; margin-bottom: 6px;">2. Ou Carregar Imagem da sua Máquina (.png, .jpg):</label>
+          <input type="file" id="input-upload-full-bg-file" accept="image/*" style="background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px; width: 100%; box-sizing: border-box;">
+        </div>
+
+        <div id="full-bg-preview-box" style="display: none; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; padding: 12px; text-align: center;">
+          <span style="display: block; font-size: 0.78rem; color: #a0aec0; margin-bottom: 8px;">Prévia da Imagem Selecionada:</span>
+          <img id="full-bg-preview-img" style="max-width: 100%; max-height: 200px; border: 1px solid #705335; border-radius: 4px; image-rendering: pixelated;">
+          <div id="full-bg-info-text" style="margin-top: 6px; font-size: 0.78rem; color: #68d391; font-weight: bold;"></div>
+        </div>
+      </div>
+      <div style="padding: 10px 16px; background: #16110c; border-top: 1px solid #3d2c1c; display: flex; justify-content: flex-end; gap: 8px;">
+        <button type="button" id="btn-cancel-full-map-bg" class="btn-action">Cancelar</button>
+        <button type="button" id="btn-confirm-full-map-bg" class="btn-action save" style="background: #2b5c8f; border-color: #528bff;">🚀 Aplicar ao Mapa Ativo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE AJUDA, GUIA & ÍNDICE DA ENGINE (?) -->
+  <div id="modal-admin-help" class="rpg-dialog-overlay hidden">
+    <div class="rpg-dialog-window medieval-panel" style="max-width: 820px; width: 92%; max-height: 88vh; display: flex; flex-direction: column;">
+      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
+        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">📜 Manual do Administrador & Índice Completo de Sistemas (?)</span>
+        <button type="button" id="btn-close-admin-help" class="modal-close-btn">&times;</button>
+      </div>
+
+      <!-- Quick Jump Navegação Rápida -->
+      <div style="background: #14100c; padding: 8px 16px; border-bottom: 1px solid #3d2c1c; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+        <span style="font-size: 0.74rem; color: #ecc94b; font-weight: bold;">Tópicos:</span>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-maps">🎨 Mapas</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-skills">⚔️ Habilidades</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-ai">🧠 18 IAs MMO</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-monsters">👹 Bestiário & DPS</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-sprites">📦 Sprites 4x4</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-vfx">🎬 VFX Composer</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-heroes">🧙‍♂️ Heróis & Stats</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-items">🗡️ Itens & Passivas</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-bosses">👑 World Bosses</button>
+        <button type="button" class="btn-micro btn-jump-topic" data-target="help-switches">🎛️ Switches & Vars</button>
+      </div>
+
+      <div class="rpg-modal-body" id="admin-help-body" style="overflow-y: auto; padding: 16px; color: #d0c0a0; font-size: 0.85rem; line-height: 1.5; flex: 1;">
+        
+        <!-- 1. MAPAS -->
+        <div id="help-maps" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🎨 1. Editor de Mapas & Tilesets (Padrões RPG Maker)</h3>
+          <p>• <b>Tamanho do Tile Padrão:</b> 32x32 pixels (padrão RPG Maker VX / XP) e 48x48 pixels (MV / MZ). O mapa de Vizima usa 32x32 com perfeição harmônica sem faixas pretas.</p>
+          <p>• <b>Tamanho Típico dos Mapas:</b></p>
+          <ul style="margin: 4px 0 8px 20px;">
+            <li><b>Interiores / Tavernas:</b> 20x15 tiles (640x480 px).</li>
+            <li><b>Cidades / Praças Medievais (Vizima):</b> 32x24 tiles (1024x768 px) — compacto, vivo e sem vazios.</li>
+            <li><b>Mundo Aberto / Florestas:</b> 50x50 tiles com transições por portal.</li>
+          </ul>
+          <p>• <b>Camadas:</b> <i>1: Chão</i> para solo e calçamento; <i>2: Decor</i> para casas e postes; <i>3: Cobertura (Overhead)</i> para telhados e copas de árvores acima do herói; <i>🚫 Colisão</i> para bloquear passagens.</p>
+        </div>
+
+        <!-- 2. HABILIDADES & FÓRMULAS -->
+        <div id="help-skills" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">⚔️ 2. Fórmulas de Habilidades & Alcance (RPG Maker Syntax)</h3>
+          <p>Você pode customizar a fórmula matemática de qualquer uma das 72 habilidades [1..8]:</p>
+          <ul style="margin: 4px 0 8px 20px;">
+            <li><code>a.atk * 4 - b.def * 2</code>: Físico clássico (4x o ataque do bruxo menos 2x a defesa do alvo).</li>
+            <li><code>a.atk * 2.5 + 40</code>: Golpe perfurante (ignora armadura do alvo).</li>
+            <li><code>a.atk * 1.8 + a.level * 10</code>: Escala com o nível atual do jogador.</li>
+            <li><code>a.atk * 1.5 + 80</code>: Regeneração de vitalidade / cura.</li>
+          </ul>
+          <p>• <b>Presets de Alcance:</b> <i>Melee</i> (40px), <i>Estocada</i> (80px), <i>Médio/Sinais</i> (150px), <i>Longo/Arco</i> (250px), <i>Tela Cheia</i> (400px), <i>AoE Radial</i> (120px).</p>
+        </div>
+
+        <!-- 3. IA DE MONSTROS -->
+        <div id="help-ai" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🧠 3. Presets de Inteligência Artificial de Monstros (18 Comportamentos)</h3>
+          <p>Cada monstro possui uma Máquina de Estados Finitos (FSM) autoritativa do servidor:</p>
+          <ul style="margin: 4px 0 8px 20px;">
+            <li><b>1. passive:</b> Só revida se for atacado.</li>
+            <li><b>2. aggressive:</b> Ataca qualquer jogador que entrar no raio de visão (aggro radius).</li>
+            <li><b>3. pack_hunter (Endriúga / Nekkers):</b> Ao ser atingido, emite um chamado de socorro em 300px unindo o bando.</li>
+            <li><b>4. territorial_tank:</b> Defende uma área sagrada com +50% de mitigação de dano.</li>
+            <li><b>5. ranged_kiter:</b> Mantém distância e desfere projéteis.</li>
+            <li><b>6. support_healer:</b> Foca em curar e dar escudos a aliados feridos.</li>
+            <li><b>7. lurker_ambush:</b> Fica imóvel e camuflado até a presa se aproximar.</li>
+            <li><b>8. coward_flee:</b> Foge em pânico quando o HP cai abaixo de 30%.</li>
+            <li><b>9. berserker_rage:</b> Duplica poder de ataque ao sangrar.</li>
+            <li><b>10. patrol_sentry:</b> Percorre waypoints pré-definidos de guarda.</li>
+            <li><b>11. summoner_necromancer:</b> Invoca hordas de lacaios e afogados.</li>
+            <li><b>12. caster_elemental:</b> Conjurador de tempestades e bolas de fogo.</li>
+            <li><b>13. life_drain_vampire:</b> Converte 30% do dano causado em cura própria.</li>
+            <li><b>14. teleporter_phantom:</b> Teleporta-se instantaneamente atrás do jogador.</li>
+            <li><b>15. swarm_disruptor:</b> Drena o vigor/energia do jogador ao golpear.</li>
+            <li><b>16. shield_guardian:</b> Bloqueia golpes frontais, forçando o jogador a atacar pelos flancos.</li>
+            <li><b>17. suicide_bomber:</b> Corre em direção ao bruxo e explode causando dano massivo em área.</li>
+            <li><b>18. world_boss_phases:</b> Chefão com rotação de fases aos 75%, 50% e 25% de vida.</li>
+          </ul>
+        </div>
+
+        <!-- 4. MONSTROS & SIMULADOR DPS -->
+        <div id="help-monsters" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">👹 4. Monstros, Bestiário & Simulador de Combate DPS</h3>
+          <p>• <b>Status Debuffs:</b> Ao atacar, os monstros podem infligir <i>Sangramento</i>, <i>Veneno</i>, <i>Incineração</i>, <i>Atordoamento</i>, <i>Congelamento</i> ou <i>Lentidão</i> com chance (%) e duração configuráveis.</p>
+          <p>• <b>Simulador DPS em Tempo Real:</b> Clique em "Calcular Equilíbrio" para simular o combate de um jogador médio contra o monstro e verificar Time-to-Kill (TTK) e letalidade antes de salvar.</p>
+          <p>• <b>Tabela de Drops:</b> Gerencie os itens dropados e a chance percentual (%) diretamente na ficha da criatura.</p>
+        </div>
+
+        <!-- 5. SPRITES -->
+        <div id="help-sprites" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">📦 5. Editor de Sprites & Tilesets (Padrão MMO 4x4)</h3>
+          <p>• <b>Dimensão Padrão:</b> 128x192 pixels organizado em grade de 4 colunas e 4 linhas (células de 32x48 px).</p>
+          <p>• <b>Direções:</b> Linha 0 (Baixo), Linha 1 (Esquerda), Linha 2 (Direita), Linha 3 (Cima).</p>
+          <p>• <b>Ferramentas:</b> Chroma Key (clique para capturar cor de fundo e torná-la transparente), Remoção de Falso Xadrez, Lápis/Borracha/Balde/Conta-gotas, Substituição de Cores e Deslocamento.</p>
+          <p>• <b>IA Gemini:</b> Permite gerar ou converter spritesheets automaticamente a partir de descrições ou imagens de referência.</p>
+        </div>
+
+        <!-- 6. VFX -->
+        <div id="help-vfx" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🎬 6. Animações RPG Maker (VFX) & Composer de Armas</h3>
+          <p>• <b>Grade de Animação:</b> Spritesheets 5x5 (25 quadros, 96x96 px por frame).</p>
+          <p>• <b>Composer de Armas:</b> Ajuste o deslocamento X e Y (Offset) do corte de espada ou projétil e selecione o estilo visual (Prata, Aço, Fogo Igni, Veneno, Arcano) para sincronizar perfeitamente o golpe com o corpo do manequim.</p>
+        </div>
+
+        <!-- 7. HERÓIS -->
+        <div id="help-heroes" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🧙‍♂️ 7. Personagens, Heróis & Atributos Avançados</h3>
+          <p>• <b>Atributos Base:</b> HP, Energia/Vigor, Ataque, Defesa e Velocidade de Movimento (px/s).</p>
+          <p>• <b>Estatísticas Críticas:</b> Chance Crítica (%), Dano Crítico (%), Taxa de Esquiva (%), Regeneração de HP/s e Energia/s, e Resistências a dano Físico e Elemental.</p>
+          <p>• <b>Restrições de Classe:</b> Determine quais tipos de armas e armaduras cada herói ou classe pode equipar.</p>
+        </div>
+
+        <!-- 8. ITENS -->
+        <div id="help-items" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🗡️ 8. Itens, Alquimia, Leilão & 10 Passivas Funcionais</h3>
+          <p>• <b>Economia de Mercado:</b> Configure preços mínimos e máximos para o Sistema de Leilão para evitar desbalanceamento econômico.</p>
+          <p>• <b>Passivas do MMO:</b> Vincule efeitos automáticos aos itens, como <i>+10% EXP</i>, <i>+15% Ouro</i>, <i>+5% Roubo de Vida (Lifesteal)</i>, <i>+8% Crítico</i>, <i>+15 Vel Movimento</i>, <i>-12% Cooldown</i>, <i>Chance de Incineração</i> e <i>Escudo Espiritual</i>.</p>
+        </div>
+
+        <!-- 9. WORLD BOSSES -->
+        <div id="help-bosses" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">👑 9. World Bosses (Chefes Mundiais de Evento)</h3>
+          <p>• Chefes como o Grifo Real e o Leshen Antigo surgem em horários programados nos mapas abertos do Continente.</p>
+          <p>• O painel permite criar novos bosses, definir mapas, coordenadas (X, Y), intervalo de respawn (minutos) e recompensas coletivas em ouro para todos os bruxos que ajudarem no abate.</p>
+        </div>
+
+        <!-- 10. SWITCHES & VARS -->
+        <div id="help-switches" class="help-section" style="background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🎛️ 10. Switches Globais & Variáveis de Jogo</h3>
+          <p>• <b>Switches (0001..0100):</b> Chaves lógicas booleanas (LIGADO/DESLIGADO) sincronizadas pelo servidor. Usadas para abrir portões de castelos, liberar passagens secretas ou ativar invasões de monstros.</p>
+          <p>• <b>Variáveis (0001..0100):</b> Números inteiros sincronizados. Ideais para contadores de monstros abatidos em contratos de bruxo ou fases de quests.</p>
+        </div>
+
+      </div>
+
+      <div class="rpg-modal-footer" style="padding: 10px 16px; text-align: right; border-top: 1px solid #4a3828;">
+        <button type="button" id="btn-ok-admin-help" class="btn-action save">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL GERADOR DE MAPAS COM IA (GEMINI) -->
+  <div id="modal-ai-map-generator" class="rpg-modal hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 10000;">
+    <div class="rpg-modal-content" style="background: #18120d; border: 2px solid #705335; border-radius: 8px; width: 560px; max-width: 95vw; box-shadow: 0 10px 40px rgba(0,0,0,0.9); overflow: hidden; display: flex; flex-direction: column;">
+      <div class="rpg-modal-header" style="background: linear-gradient(90deg, #2a1a0e, #1a120b); padding: 12px 18px; border-bottom: 1px solid #705335; display: flex; justify-content: space-between; align-items: center;">
+        <h3 style="color: #ecc94b; margin: 0; font-family: 'Cinzel', serif; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
+          <span>✨</span> Gerador de Mapas com IA (Gemini Studio)
+        </h3>
+        <button type="button" id="btn-close-ai-map-modal" class="btn-micro" style="color: #fc8181; font-weight: bold; font-size: 1.1rem; cursor: pointer;">✕</button>
+      </div>
+      <div class="rpg-modal-body" style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-height: 80vh; overflow-y: auto;">
+        <div>
+          <label style="font-size: 0.8rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Instrução / Prompt para o Level Designer IA:</label>
+          <textarea id="ai-map-prompt" rows="3" placeholder="Ex: Floresta densa de Teméria com acampamento de bandidos, rio ao sul e ponte de madeira, com afogadores nas margens..." style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 8px; border-radius: 4px; font-size: 0.84rem; resize: vertical;"></textarea>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div>
+            <label style="font-size: 0.78rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Tema de Ambientação:</label>
+            <select id="ai-map-theme" style="width: 100%; background: #100b07; border: 1px solid #5a422d; color: #ecc94b; padding: 6px; border-radius: 4px; font-size: 0.82rem;">
+              <optgroup label="❄️ Skellige e Clima Frio">
+                <option value="skellige_snow_peak">🏔️ Montanha Nevada / Pico Gelado</option>
+                <option value="skellige_viking_village">🛡️ Vila Viking / Porto de Skellige</option>
+                <option value="skellige_fjord">🌊 Fiorde / Costa Rochosa</option>
+                <option value="skellige_shipwreck">⚓ Cemitério de Navios (Undvik)</option>
+              </optgroup>
+              <optgroup label="🍷 Toussaint (Blood and Wine)">
+                <option value="toussaint_vineyard">🍇 Vinhedo / Fazenda de Uvas</option>
+                <option value="toussaint_beauclair">🏰 Cidade de Conto de Fadas (Beauclair)</option>
+                <option value="toussaint_royal_garden">🌿 Jardim Real / Labirinto de Sebes</option>
+                <option value="toussaint_fables">✨ Terra das Mil Fábulas</option>
+              </optgroup>
+              <optgroup label="🏙️ Urbanos Específicos (Novigrad & Oxenfurt)">
+                <option value="novigrad_port">🚢 Porto / Docas Medievais</option>
+                <option value="novigrad_slums">🏚️ Favela / Becos Pobres (Os Pedaços)</option>
+                <option value="novigrad_sewer">🐀 Esgoto Urbano</option>
+                <option value="novigrad_market">🎪 Praça do Mercado / Feira</option>
+              </optgroup>
+              <optgroup label="🌲 Rurais, Sombrios & Ruínas (Velen & Pomar Branco)">
+                <option value="velen_crookback_bog" selected>🌫️ Pântano de Bruxas / Floresta Amaldiçoada</option>
+                <option value="velen_cemetery">⚰️ Cemitério / Cripta</option>
+                <option value="velen_elven_ruins">🏛️ Ruínas Élficas</option>
+                <option value="velen_military_camp">⚔️ Acampamento Militar Nilfgaard / Redânia</option>
+                <option value="velen_mine">⛏️ Mina Abandonada</option>
+                <option value="pomar_lake">🛶 Lago / Margem de Rio</option>
+              </optgroup>
+              <optgroup label="🕯️ Interiores Específicos">
+                <option value="interior_alchemy_tower">🧪 Laboratório de Alquimia / Torre de Mago</option>
+                <option value="interior_forge">🔨 Forja / Ferraria</option>
+                <option value="interior_temple">⛪ Templo / Igreja</option>
+                <option value="interior_oxenfurt_library">📚 Biblioteca / Universidade de Oxenfurt</option>
+                <option value="interior_bathhouse">🛁 Casa de Banhos / Bordel (Passiflora)</option>
+                <option value="interior_ship_deck">⛵ Interior / Convés de Navio</option>
+              </optgroup>
+              <optgroup label="🌀 Sobrenaturais & Dimensões">
+                <option value="dimension_desert">🏜️ Deserto Alienígena (Ddiddiwedht)</option>
+                <option value="dimension_white_frost">❄️ Mundo da Geada Branca</option>
+                <option value="dimension_haunted_mansion">👻 Mansão Assombrada (Von Everec)</option>
+              </optgroup>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Nome da Nova Região:</label>
+            <input type="text" id="ai-map-name" placeholder="Ex: Acampamento de Velen" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 6px; border-radius: 4px; font-size: 0.82rem;">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+          <div>
+            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Largura (Tiles 32px):</label>
+            <input type="number" id="ai-map-width" value="50" min="20" max="100" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Altura (Tiles 32px):</label>
+            <input type="number" id="ai-map-height" value="40" min="20" max="100" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Casas / Ruínas:</label>
+            <input type="number" id="ai-map-buildings" value="2" min="0" max="4" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
+          </div>
+        </div>
+
+        <div style="background: #140d08; border: 1px solid #3d2b1d; padding: 8px 12px; border-radius: 4px; font-size: 0.76rem; color: #a0aec0;">
+          💡 <b>Geração Inteligente:</b> A IA constrói estradas, rios, construções medievais, copas elevadas de árvores, colisões 100% calibradas e posiciona pontos de monstros temáticos de forma automática.
+        </div>
+      </div>
+      <div class="rpg-modal-footer" style="padding: 12px 18px; border-top: 1px solid #705335; display: flex; justify-content: flex-end; gap: 8px; background: #140e09;">
+        <button type="button" id="btn-cancel-ai-map" class="btn-action" style="background: #2b2017; border-color: #5a422d; color: #cbd5e0;">Cancelar</button>
+        <button type="button" id="btn-submit-ai-map" class="btn-action highlight" style="background: #4c1d95; border-color: #a78bfa; color: #f5f3ff; font-weight: bold;">✨ Gerar Mapa com IA</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "group_id": "25be574f-14db-41b9-83de-2279f3430851",
+  "states": [
+    {
+      "character": {
+        "id": "6c893a31-b6cd-43ae-92de-ade972f780fc",
+        "name": "Idle",
+        "prompt": "Triss Merigold from The Witcher 3, red hair tied back in low buns, green eyes, fitted golden-brown leather doublet with teal short sleeves and high collar, dark red forearm sleeves, brown leather belt, dark charcoal pants, brown leather boots, dark medieval fantasy RPG character",
+        "size": {
+          "width": 48,
+          "height": 48
+        },
+        "template_id": "mannequin",
+        "directions": 8,
+        "view": "low top-down",
+        "created_at": "2026-11-27T07:14:25.142481+00:00"
+      },
+      "folder": "Idle",
+      "frames": {
+        "rotations": {
+          "south": "Idle/rotations/south.png",
+          "south-east": "Idle/rotations/south-east.png",
+          "east": "Idle/rotations/east.png",
+          "north-east": "Idle/rotations/north-east.png",
+          "north": "Idle/rotations/north.png",
+          "north-west": "Idle/rotations/north-west.png",
+          "west": "Idle/rotations/west.png",
+          "south-west": "Idle/rotations/south-west.png"
+        },
+        "animations": {}
+      }
+    }
+  ],
+  "export_version": "3.1",
+  "export_date": "2026-11-27T17:25:16.602579"
+}

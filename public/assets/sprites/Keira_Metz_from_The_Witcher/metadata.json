@@ -1,0 +1,36 @@
+{
+  "group_id": "4a386daf-9c0f-45ee-9da8-d070aacb9051",
+  "states": [
+    {
+      "character": {
+        "id": "3dccaf55-c394-48e9-bfac-5b6320c4a60f",
+        "name": "Idle",
+        "prompt": "Keira Metz from The Witcher 3, slender woman, shoulder-length platinum white-blonde hair, red beaded necklace, fitted blue sleeveless embroidered top, dark red waist sash with white rope belt, layered long dark grey, blue, and cream patterned skirt, bare feet, holding a small glowing blue crystal ball, dark medieval fantasy RPG character",
+        "size": {
+          "width": 48,
+          "height": 48
+        },
+        "template_id": "mannequin",
+        "directions": 8,
+        "view": "low top-down",
+        "created_at": "2026-11-27T07:35:16.716478+00:00"
+      },
+      "folder": "Idle",
+      "frames": {
+        "rotations": {
+          "south": "Idle/rotations/south.png",
+          "south-east": "Idle/rotations/south-east.png",
+          "east": "Idle/rotations/east.png",
+          "north-east": "Idle/rotations/north-east.png",
+          "north": "Idle/rotations/north.png",
+          "north-west": "Idle/rotations/north-west.png",
+          "west": "Idle/rotations/west.png",
+          "south-west": "Idle/rotations/south-west.png"
+        },
+        "animations": {}
+      }
+    }
+  ],
+  "export_version": "3.1",
+  "export_date": "2026-11-27T17:25:30.748941"
+}

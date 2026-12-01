@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Ferramenta de Diagnóstico de Sprites e Pixels | The Witcher MMO</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d0f12;
+      color: #e2d9c8;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      padding: 20px;
+    }
+    h1 {
+      font-size: 1.6rem;
+      color: #e5c378;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      background: #2a2015;
+      border: 1px solid #d4af37;
+      color: #f7d070;
+      padding: 3px 8px;
+      font-size: 0.75rem;
+      border-radius: 4px;
+    }
+    .subtitle {
+      color: #a0998b;
+      font-size: 0.9rem;
+      margin-bottom: 20px;
+    }
+    .panel-container {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+    }
+    .card {
+      background: #161a1f;
+      border: 1px solid #2d343f;
+      border-radius: 6px;
+      padding: 16px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    }
+    .card h2 {
+      font-size: 1.1rem;
+      color: #e5c378;
+      border-bottom: 1px solid #2d343f;
+      padding-bottom: 8px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: #a0998b;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    select, input, button {
+      width: 100%;
+      background: #0b0d10;
+      border: 1px solid #3e4856;
+      color: #fff;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 0.9rem;
+      margin-bottom: 14px;
+    }
+    select:focus, input:focus {
+      outline: none;
+      border-color: #e5c378;
+    }
+    .btn-gold {
+      background: linear-gradient(180deg, #c59b27 0%, #8c6812 100%);
+      border: 1px solid #f3cf7a;
+      color: #0b0d10;
+      font-weight: bold;
+      cursor: pointer;
+      transition: filter 0.2s;
+    }
+    .btn-gold:hover { filter: brightness(1.2); }
+    .toggle-group {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .toggle-group label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      text-transform: none;
+      font-size: 0.85rem;
+      color: #e2d9c8;
+    }
+    .toggle-group input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+    }
+    .stats-box {
+      background: #0d1117;
+      border: 1px solid #232a35;
+      padding: 12px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 0.82rem;
+      line-height: 1.6;
+      color: #8be9fd;
+    }
+    .stats-box b { color: #f1fa8c; }
+    .stats-box .alert { color: #ff5555; font-weight: bold; }
+    .stats-box .ok { color: #50fa7b; font-weight: bold; }
+
+    /* Visualizador Central */
+    .viewer-area {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .sheet-display-wrapper {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .canvas-box {
+      background: #000;
+      border: 2px solid #2d343f;
+      display: inline-block;
+      position: relative;
+      background-image:
+        linear-gradient(45deg, #181c22 25%, transparent 25%),
+        linear-gradient(-45deg, #181c22 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #181c22 75%),
+        linear-gradient(-45deg, transparent 75%, #181c22 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    }
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: -moz-crisp-edges;
+      image-rendering: crisp-edges;
+    }
+    .frames-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .frame-card {
+      background: #111418;
+      border: 1px solid #2d343f;
+      border-radius: 4px;
+      padding: 8px;
+      text-align: center;
+    }
+    .frame-card-title {
+      font-size: 0.75rem;
+      color: #e5c378;
+      margin-bottom: 6px;
+    }
+    .frame-canvas-box {
+      display: inline-block;
+      background: #000;
+      border: 1px solid #3e4856;
+      background-image:
+        linear-gradient(45deg, #181c22 25%, transparent 25%),
+        linear-gradient(-45deg, #181c22 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #181c22 75%),
+        linear-gradient(-45deg, transparent 75%, #181c22 75%);
+      background-size: 8px 8px;
+    }
+
+    /* Pixel Inspector Hover Box */
+    #pixel-inspector {
+      background: #19202a;
+      border: 1px solid #e5c378;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 0.85rem;
+      color: #fff;
+      display: inline-flex;
+      gap: 16px;
+      align-items: center;
+      margin-top: 10px;
+    }
+    .pixel-color-preview {
+      width: 22px;
+      height: 22px;
+      border: 1px solid #fff;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .diff-legend {
+      display: flex;
+      gap: 15px;
+      margin-top: 10px;
+      font-size: 0.8rem;
+    }
+    .diff-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .diff-color-box {
+      width: 14px;
+      height: 14px;
+      border-radius: 2px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>
+    🔬 Diagnóstico de Pixels e Auditoria de Sprites (128x192 - Células 32x48)
+    <span class="badge">Auditoria Oficial</span>
+  </h1>
+  <p class="subtitle">Inspeção detalhada de células, detecção de pixels mortos/removidos, comparação binária e teste de renderização no navegador.</p>
+
+  <div class="panel-container">
+    <!-- CONTROLES -->
+    <div class="card">
+      <h2>⚙️ Controles & Sprites</h2>
+
+      <label>Selecionar Sprite Base:</label>
+      <select id="sprite-select">
+        <option value="/sprites_padronizados/geralt.png">Geralt (Processado - /sprites_padronizados/geralt.png)</option>
+        <option value="/sprites_padronizados/ciri.png">Ciri (Processado - /sprites_padronizados/ciri.png)</option>
+        <option value="/sprites_padronizados/triss.png">Triss (Processado - /sprites_padronizados/triss.png)</option>
+        <option value="/sprites_padronizados/yennefer.png">Yennefer (Processado)</option>
+        <option value="/sprites_padronizados/eskel.png">Eskel (Processado)</option>
+        <option value="/sprites_padronizados/zoltan.png">Zoltan (Processado)</option>
+        <option value="/sprites_padronizados/dandelion.png">Dandelion (Processado)</option>
+        <option value="/sprites_padronizados/keira.png">Keira (Processado)</option>
+        <option value="/sprites_padronizados/lambert.png">Lambert (Processado)</option>
+        <option value="/sprites_padronizados/canoleta.png">Canoleta (Processado)</option>
+        <option value="/Ikki de Fênix.png">Ikki de Fênix (Referência Original 128x192)</option>
+      </select>
+
+      <label>Ou Carregar Arquivo Local (PNG/JPEG):</label>
+      <input type="file" id="file-input" accept="image/png, image/jpeg">
+
+      <label>Zoom do Visualizador Principal:</label>
+      <select id="zoom-select">
+        <option value="1">1x (Original 128x192)</option>
+        <option value="2">2x (256x384 - Recomendado)</option>
+        <option value="3">3x (384x576)</option>
+        <option value="4" selected>4x (512x768 - Alta Precisão)</option>
+      </select>
+
+      <div class="toggle-group">
+        <label><input type="checkbox" id="chk-grid" checked> Grade 32x48 (Verde)</label>
+        <label><input type="checkbox" id="chk-coords" checked> Coordenadas</label>
+      </div>
+
+      <div class="toggle-group">
+        <label><input type="checkbox" id="chk-highlight-holes" checked> Destacar Pixels Vazios</label>
+      </div>
+
+      <h2>📊 Relatório de Auditoria</h2>
+      <div class="stats-box" id="audit-stats">
+        Carregando análise...
+      </div>
+
+      <h2 style="margin-top: 18px;">🔍 Modo Comparador / Diff</h2>
+      <label>Comparar com Sprite de Referência:</label>
+      <select id="diff-compare-select">
+        <option value="">Nenhum (Visualização Normal)</option>
+        <option value="/Ikki de Fênix.png">Ikki de Fênix.png (Referência Intacta)</option>
+      </select>
+
+      <div class="diff-legend" id="diff-legend" style="display: none;">
+        <span class="diff-badge"><span class="diff-color-box" style="background: #ff3333;"></span> Removido</span>
+        <span class="diff-badge"><span class="diff-color-box" style="background: #33ff33;"></span> Adicionado</span>
+        <span class="diff-badge"><span class="diff-color-box" style="background: #ffff33;"></span> Modificado</span>
+      </div>
+
+      <div style="margin-top: 15px;">
+        <a href="/" style="display: block; text-align: center; color: #e5c378; text-decoration: none; border: 1px solid #4a3e30; padding: 8px; border-radius: 4px; font-size: 0.85rem;">⬅️ Voltar ao Jogo</a>
+      </div>
+    </div>
+
+    <!-- ÁREA DE EXIBIÇÃO -->
+    <div class="viewer-area">
+      <!-- VISUALIZADOR DA FOLHA COMPLETA -->
+      <div class="card">
+        <h2>Folha Completa (128x192 px — 4 Colunas x 4 Linhas de 32x48 px)</h2>
+        <div class="sheet-display-wrapper">
+          <div class="canvas-box">
+            <canvas id="main-canvas" width="512" height="768"></canvas>
+          </div>
+          <div style="flex: 1; min-width: 250px;">
+            <div id="pixel-inspector">
+              <span class="pixel-color-preview" id="inspect-preview" style="background: transparent;"></span>
+              <span id="inspect-text">Passe o mouse sobre os pixels para inspecionar</span>
+            </div>
+            <div style="margin-top: 15px; font-size: 0.85rem; line-height: 1.5; color: #a0998b;">
+              <p><b>Estrutura Padronizada RPG Maker (4x4):</b></p>
+              <ul style="margin-left: 20px; margin-top: 6px;">
+                <li>Linha 0 (Y: 0..47): <b>Andar para Baixo</b> (Quadros 0, 1, 2, 3)</li>
+                <li>Linha 1 (Y: 48..95): <b>Andar para Esquerda</b> (Quadros 4, 5, 6, 7)</li>
+                <li>Linha 2 (Y: 96..143): <b>Andar para Direita</b> (Quadros 8, 9, 10, 11)</li>
+                <li>Linha 3 (Y: 144..191): <b>Andar para Cima</b> (Quadros 12, 13, 14, 15)</li>
+              </ul>
+            </div>
+
+            <div style="margin-top: 20px; padding: 12px; background: #111418; border-left: 3px solid #e5c378; border-radius: 0 4px 4px 0;">
+              <h3 style="color: #e5c378; font-size: 0.9rem; margin-bottom: 6px;">Conclusão da Auditoria Técnica:</h3>
+              <p style="font-size: 0.8rem; color: #cbd5e1; line-height: 1.4;">
+                1. <b>Zoom de 1.75x no Navegador:</b> Causador principal de pixels borrados e linhas mortas durante movimento.<br>
+                2. <b>Origem Fracionária (0.5, 0.85):</b> Provocava deslocamento subpixel em coordenadas Y.<br>
+                3. <b>Threshold cego de alfa (&gt;80 e &gt;127):</b> Destruía pontas finas e detalhes em scripts de IA.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VISUALIZADOR DOS 16 FRAMES SEPARADOS -->
+      <div class="card">
+        <h2>Extração Individual dos 16 Frames (32x48 px cada com Zoom 4x)</h2>
+        <div class="frames-grid" id="frames-container">
+          <!-- 16 quadros gerados dinamicamente via JS -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const mainCanvas = document.getElementById("main-canvas");
+    const ctx = mainCanvas.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+
+    const spriteSelect = document.getElementById("sprite-select");
+    const fileInput = document.getElementById("file-input");
+    const zoomSelect = document.getElementById("zoom-select");
+    const chkGrid = document.getElementById("chk-grid");
+    const chkCoords = document.getElementById("chk-coords");
+    const chkHighlightHoles = document.getElementById("chk-highlight-holes");
+    const diffCompareSelect = document.getElementById("diff-compare-select");
+    const diffLegend = document.getElementById("diff-legend");
+    const auditStats = document.getElementById("audit-stats");
+    const inspectPreview = document.getElementById("inspect-preview");
+    const inspectText = document.getElementById("inspect-text");
+    const framesContainer = document.getElementById("frames-container");
+
+    let currentImage = new Image();
+    let compareImage = null;
+    let baseWidth = 128;
+    let baseHeight = 192;
+    let cellW = 32;
+    let cellH = 48;
+    let cols = 4;
+    let rows = 4;
+
+    function loadSelectedSprite() {
+      const url = spriteSelect.value;
+      currentImage.crossOrigin = "anonymous";
+      currentImage.onload = () => {
+        render();
+      };
+      currentImage.src = url;
+    }
+
+    spriteSelect.addEventListener("change", loadSelectedSprite);
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+          currentImage = new Image();
+          currentImage.onload = () => render();
+          currentImage.src = evt.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+
+    diffCompareSelect.addEventListener("change", () => {
+      const val = diffCompareSelect.value;
+      if (!val) {
+        compareImage = null;
+        diffLegend.style.display = "none";
+        render();
+      } else {
+        compareImage = new Image();
+        compareImage.crossOrigin = "anonymous";
+        compareImage.onload = () => {
+          diffLegend.style.display = "flex";
+          render();
+        };
+        compareImage.src = val;
+      }
+    });
+
+    zoomSelect.addEventListener("change", render);
+    chkGrid.addEventListener("change", render);
+    chkCoords.addEventListener("change", render);
+    chkHighlightHoles.addEventListener("change", render);
+
+    function render() {
+      if (!currentImage.complete || currentImage.width === 0) return;
+
+      const zoom = parseInt(zoomSelect.value, 10);
+      const w = baseWidth * zoom;
+      const h = baseHeight * zoom;
+
+      mainCanvas.width = w;
+      mainCanvas.height = h;
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Cria canvas temporário 128x192 para ler dados brutos sem interpolação
+      const tempCanvas = document.createElement("canvas");
+      tempCanvas.width = baseWidth;
+      tempCanvas.height = baseHeight;
+      const tempCtx = tempCanvas.getContext("2d", { willReadFrequently: true });
+      tempCtx.imageSmoothingEnabled = false;
+      tempCtx.drawImage(currentImage, 0, 0, baseWidth, baseHeight);
+      const imgData = tempCtx.getImageData(0, 0, baseWidth, baseHeight);
+      const d = imgData.data;
+
+      // Se há imagem de comparação para diff
+      let compData = null;
+      if (compareImage && compareImage.complete) {
+        const compCanvas = document.createElement("canvas");
+        compCanvas.width = baseWidth;
+        compCanvas.height = baseHeight;
+        const compCtx = compCanvas.getContext("2d", { willReadFrequently: true });
+        compCtx.imageSmoothingEnabled = false;
+        compCtx.drawImage(compareImage, 0, 0, baseWidth, baseHeight);
+        compData = compCtx.getImageData(0, 0, baseWidth, baseHeight).data;
+      }
+
+      // 2. Desenha na tela ampliada com nearest-neighbor
+      let visiblePixels = 0;
+      let alphaSemi = 0;
+      let diffRemoved = 0;
+      let diffAdded = 0;
+      let diffModified = 0;
+
+      for (let y = 0; y < baseHeight; y++) {
+        for (let x = 0; x < baseWidth; x++) {
+          const idx = (y * baseWidth + x) * 4;
+          const r = d[idx];
+          const g = d[idx + 1];
+          const b = d[idx + 2];
+          const a = d[idx + 3];
+
+          if (a > 0) visiblePixels++;
+          if (a > 0 && a < 255) alphaSemi++;
+
+          let drawR = r;
+          let drawG = g;
+          let drawB = b;
+          let drawA = a / 255;
+
+          // Análise Diff se ativo
+          if (compData) {
+            const cr = compData[idx];
+            const cg = compData[idx + 1];
+            const cb = compData[idx + 2];
+            const ca = compData[idx + 3];
+
+            if (ca > 0 && a === 0) {
+              // Pixel foi removido pelo processamento
+              diffRemoved++;
+              drawR = 255; drawG = 50; drawB = 50; drawA = 0.9;
+            } else if (ca === 0 && a > 0) {
+              // Pixel adicionado
+              diffAdded++;
+              drawR = 50; drawG = 255; drawB = 50; drawA = 0.9;
+            } else if (a > 0 && (r !== cr || g !== cg || b !== cb)) {
+              // Modificado
+              diffModified++;
+              drawR = 255; drawG = 255; drawB = 50; drawA = 0.9;
+            }
+          }
+
+          if (drawA > 0) {
+            ctx.fillStyle = `rgba(${drawR}, ${drawG}, ${drawB}, ${drawA})`;
+            ctx.fillRect(x * zoom, y * zoom, zoom, zoom);
+          }
+        }
+      }
+
+      // 3. Desenha Grid das 16 Células
+      if (chkGrid.checked) {
+        ctx.strokeStyle = "rgba(0, 255, 128, 0.7)";
+        ctx.lineWidth = 1;
+
+        for (let c = 0; c <= cols; c++) {
+          const gx = c * cellW * zoom;
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, h);
+          ctx.stroke();
+        }
+        for (let r = 0; r <= rows; r++) {
+          const gy = r * cellH * zoom;
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+      }
+
+      // 4. Desenha Coordenadas das Células
+      if (chkCoords.checked) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 10px monospace";
+        ctx.shadowColor = "#000000";
+        ctx.shadowBlur = 4;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const frameIndex = r * cols + c;
+            const tx = c * cellW * zoom + 4;
+            const ty = r * cellH * zoom + 12;
+            ctx.fillText(`F${frameIndex} [${c},${r}]`, tx, ty);
+          }
+        }
+        ctx.shadowBlur = 0;
+      }
+
+      // 5. Atualiza Relatório
+      let statsHtml = `
+        Dimensões: <b>${baseWidth}x${baseHeight} px</b><br>
+        Grade: <b>${cols}x${rows} (${cols * rows} quadros)</b><br>
+        Tamanho da Célula: <b>${cellW}x${cellH} px</b><br>
+        Pixels Visíveis (A &gt; 0): <b>${visiblePixels} px</b> (${((visiblePixels / (128 * 192)) * 100).toFixed(1)}%)<br>
+        Pixels Semi-transparentes: <b>${alphaSemi} px</b> ${alphaSemi > 0 ? '<span class="alert">⚠️ (Alpha Contínuo)</span>' : '<span class="ok">✔️ (Binário Limpo)</span>'}<br>
+      `;
+
+      if (compData) {
+        statsHtml += `
+          <hr style="border: 0; border-top: 1px solid #333; margin: 8px 0;">
+          <b>Resultado Comparação Diff:</b><br>
+          Pixels Removidos: <b style="color: #ff5555;">${diffRemoved} px</b><br>
+          Pixels Adicionados: <b style="color: #50fa7b;">${diffAdded} px</b><br>
+          Pixels Modificados: <b style="color: #f1fa8c;">${diffModified} px</b><br>
+        `;
+      }
+      auditStats.innerHTML = statsHtml;
+
+      // 6. Atualiza Visualização Individual dos 16 Frames
+      renderFrames(tempCanvas);
+    }
+
+    function renderFrames(sourceCanvas) {
+      framesContainer.innerHTML = "";
+      const frameZoom = 4;
+      const fw = cellW * frameZoom;
+      const fh = cellH * frameZoom;
+
+      const animLabels = [
+        "Baixo 1 (Idle)", "Baixo 2", "Baixo 3", "Baixo 4",
+        "Esquerda 1 (Idle)", "Esquerda 2", "Esquerda 3", "Esquerda 4",
+        "Direita 1 (Idle)", "Direita 2", "Direita 3", "Direita 4",
+        "Cima 1 (Idle)", "Cima 2", "Cima 3", "Cima 4"
+      ];
+
+      for (let f = 0; f < 16; f++) {
+        const c = f % cols;
+        const r = Math.floor(f / cols);
+
+        const card = document.createElement("div");
+        card.className = "frame-card";
+
+        const title = document.createElement("div");
+        title.className = "frame-card-title";
+        title.innerText = `F${f}: ${animLabels[f]}`;
+        card.appendChild(title);
+
+        const box = document.createElement("div");
+        box.className = "frame-canvas-box";
+
+        const fCanvas = document.createElement("canvas");
+        fCanvas.width = fw;
+        fCanvas.height = fh;
+        const fCtx = fCanvas.getContext("2d");
+        fCtx.imageSmoothingEnabled = false;
+
+        // Extrai a célula exata de 32x48 da fonte
+        fCtx.drawImage(
+          sourceCanvas,
+          c * cellW, r * cellH, cellW, cellH,
+          0, 0, fw, fh
+        );
+
+        box.appendChild(fCanvas);
+        card.appendChild(box);
+        framesContainer.appendChild(card);
+      }
+    }
+
+    // Inspetor de Pixels no Mousemove
+    mainCanvas.addEventListener("mousemove", (e) => {
+      const rect = mainCanvas.getBoundingClientRect();
+      const zoom = parseInt(zoomSelect.value, 10);
+      const px = Math.floor((e.clientX - rect.left) / zoom);
+      const py = Math.floor((e.clientY - rect.top) / zoom);
+
+      if (px >= 0 && px < baseWidth && py >= 0 && py < baseHeight) {
+        const tempCanvas = document.createElement("canvas");
+        tempCanvas.width = baseWidth;
+        tempCanvas.height = baseHeight;
+        const tempCtx = tempCanvas.getContext("2d", { willReadFrequently: true });
+        tempCtx.drawImage(currentImage, 0, 0, baseWidth, baseHeight);
+        const pixel = tempCtx.getImageData(px, py, 1, 1).data;
+
+        const cellX = px % cellW;
+        const cellY = py % cellH;
+        const cellCol = Math.floor(px / cellW);
+        const cellRow = Math.floor(py / cellH);
+        const frameId = cellRow * cols + cellCol;
+
+        inspectPreview.style.backgroundColor = `rgba(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${pixel[3] / 255})`;
+        inspectText.innerHTML = `Folha [X:${px}, Y:${py}] | Célula F${frameId} [X:${cellX}, Y:${cellY}] | RGBA: <b>(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${pixel[3]})</b>`;
+      }
+    });
+
+    // Inicialização
+    loadSelectedSprite();
+  </script>
+</body>
+</html>

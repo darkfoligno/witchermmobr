@@ -1,0 +1,1761 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>The Witcher MMO 2D - Retrô Pixel Art</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css?v=3.0">
+  <script src="/js/i18n.js"></script>
+</head>
+<body>
+
+  <!-- Container Principal do Jogo Phaser Fullscreen -->
+  <div id="game-container">
+
+    <!-- 1. TELA DE AUTENTICAÇÃO PROFISSIONAL THE WITCHER: O CONTINENTE -->
+    <div id="auth-screen" class="overlay-screen login-screen-full">
+      <!-- Camada 0: Background Ken Burns -->
+      <div id="bg-image" class="login-bg-layer"></div>
+
+      <!-- Camada 1: Vinheta Radial Escura + Gradiente Vertical -->
+      <div id="bg-vignette" class="login-vignette-layer"></div>
+
+      <!-- Camada 2: Canvas de Partículas (Névoa + Brasas Igni) -->
+      <canvas id="fx-canvas" class="login-fx-canvas"></canvas>
+
+      <!-- Passo 6: Áudio Ambiente Sintetizado (Web Audio API) -->
+      <button type="button" id="btn-ambient-audio" class="ambient-audio-toggle" title="Ativar/Desativar Som Ambiente Procedural (Vento & Bordão Medieval)">
+        <span id="audio-icon">🔇</span>
+        <span id="audio-label" data-i18n="ambient_audio">Som Ambiente</span>
+      </button>
+
+      <!-- Passo 4 & 5: Card Central de Login com Moldura Gótica Metálica -->
+      <div class="witcher-login-card gothic-frame">
+        <!-- 4 Cantoneiras Ornamentais SVG nos cantos (rotacionadas em 0, 90, 180, 270) -->
+        <svg class="corner-bracket corner-tl" viewBox="0 0 40 40">
+          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
+          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
+          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
+        </svg>
+        <svg class="corner-bracket corner-tr" viewBox="0 0 40 40">
+          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
+          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
+          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
+        </svg>
+        <svg class="corner-bracket corner-br" viewBox="0 0 40 40">
+          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
+          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
+          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
+        </svg>
+        <svg class="corner-bracket corner-bl" viewBox="0 0 40 40">
+          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
+          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
+          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
+        </svg>
+
+        <!-- Cabeçalho e Medalhão do Lobo Custom SVG -->
+        <div class="card-header">
+          <!-- Seletor Multilíngue (i18n) -->
+          <div class="lang-selector-bar" style="display: flex; justify-content: center; gap: 6px; margin-bottom: 12px; z-index: 10;">
+            <button type="button" class="lang-btn active" data-lang="pt" title="Português">🇧🇷 PT</button>
+            <button type="button" class="lang-btn" data-lang="en" title="English">🇺🇸 EN</button>
+            <button type="button" class="lang-btn" data-lang="es" title="Español">🇪🇸 ES</button>
+            <button type="button" class="lang-btn" data-lang="pl" title="Polski (Wiedźmin)">🇵🇱 PL</button>
+            <button type="button" class="lang-btn" data-lang="ja" title="日本語 (ウィッチャー)">🇯🇵 JA</button>
+          </div>
+
+          <div class="wolf-medallion-wrap">
+            <svg class="wolf-medallion-svg" viewBox="0 0 100 100">
+              <defs>
+                <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#5a6275" />
+                  <stop offset="50%" stop-color="#2a2e38" />
+                  <stop offset="100%" stop-color="#14171f" />
+                </linearGradient>
+              </defs>
+              <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(200, 155, 60, 0.4)" stroke-width="1.5" stroke-dasharray="4,2" />
+              <polygon points="50,15 32,28 18,22 25,42 14,56 34,60 50,92 66,60 86,56 75,42 82,22 68,28" fill="url(#metalGrad)" stroke="#c89b3c" stroke-width="1.5" />
+              <polygon points="50,42 42,65 50,82 58,65" fill="#181a20" stroke="#755a1e" stroke-width="1" />
+              <line x1="50" y1="42" x2="50" y2="80" stroke="#c89b3c" stroke-width="1" />
+              <polygon points="40,66 43,76 46,67" fill="#f0e6d2" />
+              <polygon points="60,66 57,76 54,67" fill="#f0e6d2" />
+              <polygon points="36,44 44,46 38,50" class="wolf-eye left-eye" fill="#ff3b00" />
+              <polygon points="64,44 56,46 62,50" class="wolf-eye right-eye" fill="#ff3b00" />
+            </svg>
+          </div>
+          <h1 class="card-title-main" data-i18n="game_title">THE WITCHER</h1>
+          <p class="card-subtitle-game" data-i18n="game_subtitle">O CONTINENTE • MMORPG</p>
+        </div>
+
+        <!-- Banner de Erro / Sucesso -->
+        <div id="auth-error-box" class="auth-error-banner hidden"></div>
+
+        <!-- Formulário de Entrada -->
+        <form id="auth-form" onsubmit="return false;" action="javascript:void(0);" class="login-form">
+          <!-- Campo Usuário / E-mail -->
+          <div class="input-field-group" id="group-auth-username">
+            <label for="auth-username" class="field-label" id="label-auth-username" data-i18n="user_label">USUÁRIO / E-MAIL</label>
+            <div class="input-with-icon">
+              <span class="field-icon">⚔️</span>
+              <input type="text" id="auth-username" required placeholder="Digite seu usuário ou e-mail..." data-i18n-ph="user_placeholder" value="bruxo" autocomplete="username">
+            </div>
+          </div>
+
+          <!-- Campo E-mail (Visível apenas em Modo de Registro) -->
+          <div class="input-field-group hidden" id="group-auth-email">
+            <label for="auth-email" class="field-label" data-i18n="email_label">ENDEREÇO DE E-MAIL</label>
+            <div class="input-with-icon">
+              <span class="field-icon">📜</span>
+              <input type="email" id="auth-email" placeholder="seu-email@dominio.com" data-i18n-ph="email_placeholder" autocomplete="email">
+            </div>
+          </div>
+
+          <!-- Campo Senha com Toggle Mostrar/Ocultar -->
+          <div class="input-field-group" id="group-auth-password">
+            <label for="auth-password" class="field-label" data-i18n="pwd_label">SENHA SECRETA</label>
+            <div class="input-with-icon">
+              <span class="field-icon">🗝️</span>
+              <input type="password" id="auth-password" required placeholder="Digite sua senha..." data-i18n-ph="pwd_placeholder" value="witcher123" autocomplete="current-password">
+              <button type="button" id="btn-toggle-password" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+            </div>
+          </div>
+
+          <!-- Campo Confirmar Senha (Visível apenas em Modo de Registro) -->
+          <div class="input-field-group hidden" id="group-auth-confirm-password">
+            <label for="auth-password-confirm" class="field-label" data-i18n="confirm_pwd_label">CONFIRME A SENHA</label>
+            <div class="input-with-icon">
+              <span class="field-icon">🔒</span>
+              <input type="password" id="auth-password-confirm" placeholder="Repita sua senha..." data-i18n-ph="confirm_pwd_placeholder" autocomplete="new-password">
+              <button type="button" id="btn-toggle-password-confirm" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+            </div>
+          </div>
+
+          <!-- Botão Principal ENTRAR NO CONTINENTE -->
+          <button type="submit" id="btn-login" class="btn-enter-continent">
+            <span class="btn-text" data-i18n="btn_enter">ENTRAR NO CONTINENTE</span>
+            <span class="btn-shine"></span>
+          </button>
+
+          <!-- Ação Alternativa: Alternar para Registro -->
+          <button type="button" id="btn-toggle-register" class="btn-register-link" data-i18n="btn_create_account">
+            Criar Nova Conta
+          </button>
+        </form>
+
+        <!-- Acesso Rápido Exclusivo de Contas Salvas no Cache do Usuário -->
+        <div class="quick-access-strip" id="user-quick-login-strip">
+          <span class="quick-access-hint" data-i18n="quick_login_hint">Login Rápido Salvo:</span>
+          <div class="quick-btn-row" id="quick-accounts-list">
+            <!-- Injetado dinamicamente via UIManager com apenas contas salvas no localStorage deste usuário -->
+          </div>
+        </div>
+
+        <!-- Rodapé do Card -->
+        <div class="card-footer-info">
+          <div class="footer-links-row">
+            <a href="javascript:void(0);" id="link-forgot-pwd" class="footer-link" data-i18n="forgot_pwd">Esqueceu a Senha?</a>
+            <span class="sep">•</span>
+            <a href="javascript:void(0);" id="link-confirm-email" class="footer-link" data-i18n="confirm_email">Confirmar E-mail</a>
+            <span class="sep">•</span>
+            <span class="server-status-pill"><span class="tiny-green-dot"></span> <span data-i18n="server_status">Servidores: Operacionais</span></span>
+          </div>
+          <div class="footer-version">v1.04 — Build O Continente</div>
+        </div>
+      </div>
+
+      <!-- Modal: Recuperação de Senha (Esqueceu a Senha) -->
+      <div id="modal-forgot-pwd" class="overlay-modal hidden">
+        <div class="witcher-dialog-card gothic-frame" style="max-width: 440px; width: 90%;">
+          <div class="card-header-compact">
+            <h2 class="dialog-title">RECUPERAR SENHA</h2>
+            <button type="button" class="btn-modal-close" id="btn-close-forgot-modal" title="Fechar">✕</button>
+          </div>
+          <p class="dialog-desc">A recuperação de senha por e-mail ainda não está ativada. Caso tenha esquecido sua senha, solicite a redefinição diretamente ao administrador do servidor.</p>
+          <div id="forgot-msg-box" class="auth-error-banner hidden"></div>
+          <form id="forgot-pwd-form" onsubmit="return false;" class="login-form">
+            <div class="input-field-group">
+              <label for="forgot-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
+              <div class="input-with-icon">
+                <span class="field-icon">👤</span>
+                <input type="text" id="forgot-identifier" required placeholder="Digite usuário ou e-mail...">
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="forgot-new-pwd" class="field-label">NOVA SENHA</label>
+              <div class="input-with-icon">
+                <span class="field-icon">🗝️</span>
+                <input type="password" id="forgot-new-pwd" required placeholder="Digite a nova senha...">
+                <button type="button" id="btn-toggle-forgot-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="forgot-confirm-pwd" class="field-label">CONFIRME A NOVA SENHA</label>
+              <div class="input-with-icon">
+                <span class="field-icon">🔒</span>
+                <input type="password" id="forgot-confirm-pwd" required placeholder="Repita a nova senha...">
+                <button type="button" id="btn-toggle-forgot-confirm-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+              </div>
+            </div>
+            <button type="submit" id="btn-submit-forgot" class="btn-enter-continent">
+              <span class="btn-text">REDEFINIR SENHA</span>
+              <span class="btn-shine"></span>
+            </button>
+            <button type="button" id="btn-cancel-forgot" class="btn-register-link">
+              ← Voltar ao Login
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Modal: Confirmar E-mail -->
+      <div id="modal-confirm-email" class="overlay-modal hidden">
+        <div class="witcher-dialog-card gothic-frame" style="max-width: 440px; width: 90%;">
+          <div class="card-header-compact">
+            <h2 class="dialog-title">CONFIRMAR E-MAIL</h2>
+            <button type="button" class="btn-modal-close" id="btn-close-confirm-modal" title="Fechar">✕</button>
+          </div>
+          <p class="dialog-desc">Confirme o e-mail da sua conta para validar seu registro e desbloquear benefícios.</p>
+          <div id="confirm-email-box" class="auth-error-banner hidden"></div>
+          <form id="confirm-email-form" onsubmit="return false;" class="login-form">
+            <div class="input-field-group">
+              <label for="confirm-email-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
+              <div class="input-with-icon">
+                <span class="field-icon">👤</span>
+                <input type="text" id="confirm-email-identifier" required placeholder="Digite usuário ou e-mail...">
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="confirm-email-code" class="field-label">CÓDIGO DE ATIVAÇÃO</label>
+              <div class="input-with-icon">
+                <span class="field-icon">📜</span>
+                <input type="text" id="confirm-email-code" placeholder="Código (deixe vazio para confirmar direto)">
+              </div>
+            </div>
+            <button type="submit" id="btn-submit-confirm-email" class="btn-enter-continent">
+              <span class="btn-text">CONFIRMAR E-MAIL</span>
+              <span class="btn-shine"></span>
+            </button>
+            <button type="button" id="btn-cancel-confirm-email" class="btn-register-link">
+              ← Voltar ao Login
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. TELA DE SELEÇÃO DE PERSONAGEM (PADRÃO AAA MMORPG) -->
+    <div id="select-screen" class="overlay-screen select-screen-full hidden">
+      <!-- Fundo Atmosférico com Vinheta -->
+      <div class="select-bg-layer"></div>
+      <div class="select-vignette-layer"></div>
+
+      <div class="select-screen-container">
+        <!-- Cabeçalho -->
+        <div class="select-screen-header">
+          <div class="select-title-wrap">
+            <span class="select-tagline">UNIVERSO THE WITCHER</span>
+            <h1 class="select-main-title">SELEÇÃO DE PERSONAGEM</h1>
+            <p class="select-subtitle">Escolha seu combatente para explorar as terras do norte</p>
+          </div>
+          <button type="button" id="btn-back-to-login" class="witcher-btn secondary-btn select-back-btn" title="Voltar para a tela inicial">
+            ← Trocar Conta
+          </button>
+        </div>
+
+        <!-- Conteúdo Principal: Grade à Esquerda + Vitrine Detalhada à Direita -->
+        <div class="select-mmo-layout">
+          <!-- Coluna 1: Lista / Grade de Heróis Disponíveis -->
+          <div class="select-roster-column">
+            <div class="select-roster-header">
+              <span class="roster-header-title" id="roster-header-title">PERSONAGENS DISPONÍVEIS (23)</span>
+              <span class="roster-header-hint">Clique para inspecionar</span>
+            </div>
+            <div class="heroes-grid" id="heroes-grid-container">
+              <!-- Injetado dinamicamente via UIManager.js -->
+            </div>
+          </div>
+
+          <!-- Coluna 2: Vitrine e Ficha de Prévia do Personagem Selecionado -->
+          <div class="select-showcase-column" id="hero-showcase-panel">
+            <div class="showcase-card gothic-frame">
+              <div class="showcase-top">
+                <div class="showcase-portrait-box">
+                  <img id="showcase-portrait-img" src="/assets/portraits/geralt_bust.png" alt="Personagem" class="showcase-bust-img">
+                  <div class="showcase-portrait-border"></div>
+                </div>
+                <div class="showcase-identity">
+                  <div class="showcase-level-pill">NÍVEL 1 • DISPONÍVEL</div>
+                  <h2 id="showcase-hero-name" class="showcase-name">Geralt de Rívia</h2>
+                  <div id="showcase-hero-title" class="showcase-title">O Lobo Branco</div>
+                  <div id="showcase-hero-archetype" class="showcase-archetype">⚔️ Bruxo Combatente</div>
+                </div>
+              </div>
+
+              <!-- Atributos em Barras Horizontais -->
+              <div class="showcase-stats-section">
+                <h4 class="showcase-section-title">ATRIBUTOS BÁSICOS</h4>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">Vida Máxima (HP):</span>
+                  <div class="stat-bar-track"><div id="bar-hero-hp" class="stat-bar-fill hp-fill" style="width: 75%;"></div></div>
+                  <span id="val-hero-hp" class="stat-val">550</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">Vigor / Energia:</span>
+                  <div class="stat-bar-track"><div id="bar-hero-energy" class="stat-bar-fill energy-fill" style="width: 60%;"></div></div>
+                  <span id="val-hero-energy" class="stat-val">180</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">Poder de Ataque:</span>
+                  <div class="stat-bar-track"><div id="bar-hero-attack" class="stat-bar-fill atk-fill" style="width: 65%;"></div></div>
+                  <span id="val-hero-attack" class="stat-val">48</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">Mitigação de Defesa:</span>
+                  <div class="stat-bar-track"><div id="bar-hero-defense" class="stat-bar-fill def-fill" style="width: 50%;"></div></div>
+                  <span id="val-hero-defense" class="stat-val">25</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">Velocidade de Movimento:</span>
+                  <div class="stat-bar-track"><div id="bar-hero-speed" class="stat-bar-fill speed-fill" style="width: 55%;"></div></div>
+                  <span id="val-hero-speed" class="stat-val">80 px/s</span>
+                </div>
+              </div>
+
+              <!-- Biografia / Lore do Herói -->
+              <div class="showcase-lore-section">
+                <h4 class="showcase-section-title">HISTÓRIA & BIOGRAFIA</h4>
+                <p id="showcase-hero-desc" class="showcase-desc-text">
+                  Mestre espadachim da Escola do Lobo. Conjurador dos sinais de bruxo e especialista em combate contra criaturas amaldiçoadas.
+                </p>
+              </div>
+
+              <!-- Habilidades Iniciais -->
+              <div class="showcase-skills-section">
+                <h4 class="showcase-section-title">HABILIDADES DE CLASSE</h4>
+                <div id="showcase-skills-list" class="showcase-skills-row">
+                  <!-- Injetado dinamicamente -->
+                </div>
+              </div>
+
+              <!-- Ação de Entrada -->
+              <div class="showcase-action-bar">
+                <button type="button" id="btn-confirm-hero" class="btn-enter-continent showcase-btn-enter" disabled>
+                  <span class="btn-text">ENTRAR NO CONTINENTE</span>
+                  <span class="btn-shine"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. HUD DE MMORPG THE WITCHER EM TEMPO REAL (REPRODUÇÃO FIEL DA REFERÊNCIA) -->
+    <div id="hud-overlay" class="hidden">
+      <!-- Camada de Vinheta Suave e Atmosférica The Witcher 3 -->
+      <div id="witcher-vignette-overlay" class="witcher-vignette-overlay"></div>
+
+      <!-- HUD DO PERSONAGEM (NOVA HUD PRINCIPAL FANTASIA PIXEL ART) -->
+      <div class="player-hud-frame fantasy-pixel-hud">
+        <!-- Container do Frame Pixel Art e Barras Internas -->
+        <div class="fantasy-hud-stage">
+          <!-- Linha Rente Acima da Barra de Vida: Nome do Personagem + Botão Trocar Personagem -->
+          <div class="fantasy-hud-header-row">
+            <span id="hud-player-name" class="fantasy-player-name">Geralt de Rívia</span>
+            <button id="btn-switch-hero" class="fantasy-switch-btn" title="Trocar de Personagem [Cooldown 10s]">
+              <span>🔄 Trocar</span>
+              <span id="btn-switch-hero-cd" class="compact-switch-cd hidden">10s</span>
+            </button>
+          </div>
+
+          <!-- 1. Portrait do Personagem (posicionado exatamente por trás do medalhão do lobo) -->
+          <div class="fantasy-medallion-slot">
+            <div id="hud-portrait" class="fantasy-portrait-img" style="background-image: url('/assets/portraits/geralt_bust.png');"></div>
+          </div>
+
+          <!-- CAMADA 1 (z-index: 1): SVG das 3 Barras (Vida, EXP e Barra Curva de Mana/Vigor) -->
+          <svg id="fantasy-hud-svg" class="fantasy-hud-svg-bars" viewBox="0 0 3168 1344" preserveAspectRatio="none">
+            <defs>
+              <!-- 1. ClipPath Poligonal do HP (Interior em Seta) -->
+              <clipPath id="hp-clip-path">
+                <polygon points="920,365 2940,365 3105,492 2940,620 920,620" />
+              </clipPath>
+
+              <!-- 2. ClipPath Poligonal do EXP (Interior Tapered) -->
+              <clipPath id="exp-clip-path">
+                <polygon points="1080,785 2420,785 2520,856 2420,925 1080,925" />
+              </clipPath>
+
+              <!-- Gradiente de Vida (HP) -->
+              <linearGradient id="hp-gradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ff4d4d" />
+                <stop offset="55%" stop-color="#c51414" />
+                <stop offset="100%" stop-color="#7a0606" />
+              </linearGradient>
+
+              <!-- Gradiente de EXP -->
+              <linearGradient id="exp-gradient" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#996e1b" />
+                <stop offset="60%" stop-color="#d4af37" />
+                <stop offset="100%" stop-color="#ffd700" />
+              </linearGradient>
+
+              <!-- Gradientes de Recursos Dinâmicos (Vigor / Caos / Fúria / Poder / Sangue) -->
+              <linearGradient id="mana-grad-vigor" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#ecc94b" />
+                <stop offset="50%" stop-color="#d69e2e" />
+                <stop offset="100%" stop-color="#744210" />
+              </linearGradient>
+              <linearGradient id="mana-grad-chaos" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#c084fc" />
+                <stop offset="50%" stop-color="#9333ea" />
+                <stop offset="100%" stop-color="#581c87" />
+              </linearGradient>
+              <linearGradient id="mana-grad-green" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#4ade80" />
+                <stop offset="50%" stop-color="#16a34a" />
+                <stop offset="100%" stop-color="#14532d" />
+              </linearGradient>
+              <linearGradient id="mana-grad-blood" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#ef4444" />
+                <stop offset="50%" stop-color="#b91c1c" />
+                <stop offset="100%" stop-color="#450a0a" />
+              </linearGradient>
+              <linearGradient id="mana-grad-elder" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#2dd4bf" />
+                <stop offset="50%" stop-color="#0d9488" />
+                <stop offset="100%" stop-color="#134e4a" />
+              </linearGradient>
+              <linearGradient id="mana-grad-inspire" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#60a5fa" />
+                <stop offset="50%" stop-color="#2563eb" />
+                <stop offset="100%" stop-color="#1e3a8a" />
+              </linearGradient>
+            </defs>
+
+            <!-- GRUPO 1: BARRA DE VIDA (HP) -->
+            <g id="svg-hp-group" clip-path="url(#hp-clip-path)">
+              <rect x="920" y="365" width="2185" height="255" fill="#140404" />
+              <rect id="svg-hp-fill" x="920" y="365" width="2185" height="255" fill="url(#hp-gradient)" />
+            </g>
+
+            <!-- GRUPO 2: BARRA DE EXPERIÊNCIA (EXP) -->
+            <g id="svg-exp-group" clip-path="url(#exp-clip-path)">
+              <rect x="1080" y="785" width="1440" height="140" fill="#120e06" />
+              <rect id="svg-exp-fill" x="1080" y="785" width="0" height="140" fill="url(#exp-gradient)" />
+            </g>
+
+            <!-- GRUPO 3: BARRA CURVA DE MANA / VIGOR -->
+            <g id="svg-mana-group">
+              <path id="svg-mana-bg" d="M 85 887 A 588 588 0 0 0 934 1040" fill="none" stroke="#090d0a" stroke-width="96" stroke-linecap="butt" />
+              <path id="svg-mana-fill" d="M 85 887 A 588 588 0 0 0 934 1040" fill="none" stroke="url(#mana-grad-vigor)" stroke-width="96" stroke-linecap="butt" pathLength="100" stroke-dasharray="100" stroke-dashoffset="0" />
+            </g>
+          </svg>
+
+          <!-- CAMADA 2 (z-index: 2, pointer-events: none): Moldura Medieval Real HUD Sobreposta -->
+          <img src="/assets/UI/hud_witcher_v2.png" class="fantasy-hud-frame-img" alt="Witcher HUD Frame" />
+
+          <!-- CAMADA 3 (z-index: 3): Textos, Badge de Nível e Hitbox Interativo de Tooltip -->
+          <div class="fantasy-level-badge" id="hud-player-level">Lv. 1</div>
+          <span id="hud-hp-text" class="fantasy-bar-text fantasy-hp-text-overlay">550 / 550</span>
+          <span id="hud-exp-text" class="fantasy-exp-text fantasy-exp-text-overlay" title="Experiência do Personagem (EXP)">EXP 0%</span>
+          <div id="hud-vigor-hitbox" class="fantasy-vigor-hitbox fantasy-vigor-cavity" title="Vigor / Mana">
+            <span id="hud-energy-text" class="fantasy-bar-text" style="display: none !important;"></span>
+          </div>
+
+          <!-- Elementos de fallback para compatibilidade de scripts -->
+          <div id="hud-hp-fill" style="display: none !important;"></div>
+          <div id="hud-energy-fill" style="display: none !important;"></div>
+          <div id="hud-exp-fill" style="display: none !important;"></div>
+        </div>
+      </div>
+
+      <!-- HUD DOS MEMBROS DO GRUPO (ABAIXO DA HUD DO JOGADOR) -->
+      <div id="party-hud-list" class="party-hud-list"></div>
+
+      <!-- BARRA DE VIDA DE CHEFÕES / BOSSES (DUNGEON BOSS & WORLD BOSS - BOSSBARS.gif) -->
+      <div id="boss-hud-container" class="boss-hud-container hidden">
+        <div class="boss-info-row">
+          <span class="boss-skull-badge">💀</span>
+          <span id="boss-name" class="boss-name-label">KAYRAN — TERROR DOS RIOS</span>
+          <span id="boss-level" class="boss-level-label">CHEFÃO • NV. 15</span>
+        </div>
+        <div class="boss-bar-wrap">
+          <div class="boss-hp-cavity">
+            <div id="boss-hp-fill" class="boss-hp-fill-bar" style="width: 100%;"></div>
+          </div>
+          <img src="/assets/ui/bossbar_frame.png" class="boss-frame-img" alt="Boss Bar Frame" />
+          <span id="boss-hp-text" class="boss-hp-text-overlay">100% (25.000 / 25.000 HP)</span>
+        </div>
+      </div>
+
+      <!-- MENU SUPERIOR CENTRAL ESTILO THE WITCHER 1 (FERRO FORJADO / COURO COM CANTOS EM SVG) -->
+      <header class="top-menu-bar tw1-top-bar">
+        <!-- Cantoneiras ornamentais góticas em SVG -->
+        <svg class="menu-corner-ornament corner-l" viewBox="0 0 24 40">
+          <path d="M0,0 L24,0 L8,20 L24,40 L0,40 Z" fill="#14171f" stroke="#c89b3c" stroke-width="1.5" />
+          <circle cx="8" cy="20" r="3" fill="#e5c378" />
+        </svg>
+
+        <nav class="top-nav-links">
+          <button class="top-nav-btn" id="btn-menu-char" title="Ficha do Personagem [C]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/menu_character.png" alt="Personagem"></div>
+            <span class="nav-label">Personagem</span>
+          </button>
+          <button class="top-nav-btn" id="btn-menu-inv" title="Inventário e Equipamentos [I]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/menu_inventory.png" alt="Inventário"></div>
+            <span class="nav-label">Inventário</span>
+          </button>
+          <!-- Renomeado para Talentos (Universal The Witcher 1) -->
+          <button class="top-nav-btn" id="btn-menu-skills" title="Árvore de Talentos & Habilidades [K]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/menu_skills.png" alt="Talentos"></div>
+            <span class="nav-label">Talentos</span>
+          </button>
+          <!-- Renomeado para Quadro de Avisos -->
+          <button class="top-nav-btn" id="btn-menu-quests" title="Quadro de Avisos & Contratos [J]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/map/quadro_de_avisos.png" alt="Quadro de Avisos"></div>
+            <span class="nav-label">Quadro de Avisos</span>
+          </button>
+          <button class="top-nav-btn" id="btn-menu-map" title="Mapa do Continente [M]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/map/placa.png" alt="Mapa"></div>
+            <span class="nav-label">Mapa</span>
+          </button>
+          <button class="top-nav-btn" id="btn-menu-market" title="Mercado & Mercadores [P]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/map/mercador.png" alt="Loja"></div>
+            <span class="nav-label">Loja</span>
+          </button>
+          <button class="top-nav-btn" id="btn-menu-changelog" title="Novidades & Atualizações [N]">
+            <div class="nav-btn-icon-circle"><span style="font-size: 14px;">📜</span></div>
+            <span class="nav-label" data-i18n="nav_news">Novidades</span>
+          </button>
+          <button class="top-nav-btn" id="btn-menu-config" title="Configurações do Jogo [ESC]">
+            <div class="nav-btn-icon-circle"><img src="/assets/icons/menu_settings.png" alt="Config"></div>
+            <span class="nav-label" data-i18n="nav_config">Config.</span>
+          </button>
+        </nav>
+
+        <svg class="menu-corner-ornament corner-r" viewBox="0 0 24 40">
+          <path d="M24,0 L0,0 L16,20 L0,40 L24,40 Z" fill="#14171f" stroke="#c89b3c" stroke-width="1.5" />
+          <circle cx="16" cy="20" r="3" fill="#e5c378" />
+        </svg>
+
+        <!-- Botão Discreto de Ocultar / Mostrar Menu Superior (Modo Imersivo) -->
+        <button type="button" id="btn-toggle-top-menu" class="btn-toggle-top-menu" title="Ocultar / Mostrar Menus do Topo (Tela Ampla / Imersiva)">
+          <span id="top-menu-toggle-icon">▲</span>
+          <span id="top-menu-toggle-text">Ocultar Menus</span>
+        </button>
+      </header>
+
+      <!-- MINI MAPA RADAR CIRCULAR FLUTUANTE ESTILO THE WITCHER 1/3 (ASTROLÁBIO GÓTICO) -->
+      <aside class="minimap-container tw1-minimap-container">
+        <!-- Fita de Bronze com Título Flutuante -->
+        <div class="minimap-banner-ribbon">
+          <span class="ribbon-tail left">◆</span>
+          <span class="minimap-floating-title" id="minimap-region">VIZIMA — CAPITAL REAL DE TEMÉRIA</span>
+          <span class="ribbon-tail right">◆</span>
+        </div>
+        
+        <div class="minimap-circular-radar tw1-minimap-radar">
+          <!-- Moldura Ornamental Gótica em SVG de Astrolábio de Bronze Envelhecido -->
+          <svg class="minimap-astrolabe-svg" viewBox="0 0 160 160">
+            <defs>
+              <linearGradient id="astrolabeBronze" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ffd58a" />
+                <stop offset="35%" stop-color="#b08332" />
+                <stop offset="70%" stop-color="#694b1a" />
+                <stop offset="100%" stop-color="#362205" />
+              </linearGradient>
+            </defs>
+            <circle cx="80" cy="80" r="76" fill="none" stroke="url(#astrolabeBronze)" stroke-width="4.5" filter="drop-shadow(0 4px 8px rgba(0,0,0,0.9))" />
+            <circle cx="80" cy="80" r="72" fill="none" stroke="#17120a" stroke-width="1.5" />
+            <circle cx="80" cy="80" r="69" fill="none" stroke="rgba(255,213,138,0.4)" stroke-dasharray="2, 6" stroke-width="2" />
+            <!-- Marcadores Cardeais de Bússola -->
+            <polygon points="80,1 84,10 76,10" fill="#ffd58a" stroke="#2a1a05" stroke-width="0.5" />
+            <polygon points="80,159 84,150 76,150" fill="#ffd58a" stroke="#2a1a05" stroke-width="0.5" />
+            <polygon points="1,80 10,76 10,84" fill="#ffd58a" stroke="#2a1a05" stroke-width="0.5" />
+            <polygon points="159,80 150,76 150,84" fill="#ffd58a" stroke="#2a1a05" stroke-width="0.5" />
+          </svg>
+
+          <div class="minimap-radar-ring">
+            <canvas id="minimap-canvas" width="134" height="134"></canvas>
+            <div class="minimap-compass-rose" title="Norte">N</div>
+          </div>
+          <!-- Miniatura do Sol / Clima preso à borda do círculo (Órbita Solar / Relógio Celestial) -->
+          <div class="minimap-weather-orb" id="minimap-weather" title="Hora e Clima de Teméria">
+            <span class="weather-sun-icon">☀️</span>
+            <span class="weather-text">14:32 Céu Limpo</span>
+          </div>
+        </div>
+
+        <!-- Coordenadas Flutuantes Sutis Abaixo do Círculo -->
+        <div class="minimap-coords-text" id="minimap-coords">X: 512, Y: 448</div>
+
+        <!-- Controles de Zoom de Câmera The Witcher MMO -->
+        <div class="hud-zoom-controls" id="hud-zoom-controls">
+          <button type="button" class="zoom-btn" id="btn-zoom-out" title="Afastar Câmera (Visão Tática Ampla MMO)">−</button>
+          <button type="button" class="zoom-indicator-btn" id="btn-zoom-cycle" title="Alternar Zoom (0.75x, 1.0x, 1.25x, 1.5x)">
+            🔍 <span id="zoom-value-label">1.0x</span>
+          </button>
+          <button type="button" class="zoom-btn" id="btn-zoom-in" title="Aproximar Câmera (Foco em Detalhes)">+</button>
+        </div>
+
+        <!-- RASTREADOR DE MISSÕES ATIVAS THE WITCHER 3 (TEXTO FLUTUANTE LIMPO SEM CAIXA / BORDA) -->
+        <div class="tw3-floating-quest-tracker" id="quest-tracker">
+          <div id="quest-content" class="tw3-floating-quest-content">
+            <div class="tw3-quest-active-item">
+              <div class="tw3-quest-title" id="tw3-track-title">PRAGA DE ENDRIUGAS (NV. 3)</div>
+              <div class="tw3-quest-main-objective" id="tw3-track-desc">ELIMINAR A INFESTAÇÃO NO BOSQUE REAL</div>
+              <div class="tw3-quest-sub-objectives" id="tw3-track-objs">
+                <div class="tw3-quest-sub-step">○ Derrotar 5 Endriugas Operárias (0/5)</div>
+                <div class="tw3-quest-sub-step">○ Destruir o casulo da Rainha</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- BOTÃO FLUTUANTE DISCRETO PARA ABRIR CHAT NO MODO MOBILE -->
+      <button id="btn-mobile-chat-open" class="mobile-chat-fab-btn" title="Abrir Chat [💬]">💬</button>
+
+      <!-- CHAT MMORPG ESTILO PERGAMINHO ESCURO / COURO COM BORDAS EM SVG -->
+      <section class="chat-container tw1-chat-container" id="chat-widget">
+        <!-- Cantoneiras góticas em relevo metálico -->
+        <svg class="chat-bracket-svg bracket-tl" viewBox="0 0 16 16"><path d="M0,0 L16,0 L16,3 L3,3 L3,16 L0,16 Z" fill="#c89b3c" /></svg>
+        <svg class="chat-bracket-svg bracket-tr" viewBox="0 0 16 16"><path d="M16,0 L0,0 L0,3 L13,3 L13,16 L16,16 Z" fill="#c89b3c" /></svg>
+        <svg class="chat-bracket-svg bracket-bl" viewBox="0 0 16 16"><path d="M0,16 L16,16 L16,13 L3,13 L3,0 L0,0 Z" fill="#c89b3c" /></svg>
+        <svg class="chat-bracket-svg bracket-br" viewBox="0 0 16 16"><path d="M16,16 L0,16 L0,13 L13,13 L13,0 L16,0 Z" fill="#c89b3c" /></svg>
+
+        <div class="chat-header-tabs tw1-chat-tabs">
+          <button class="chat-tab active" data-tab="general">Geral</button>
+          <button class="chat-tab" data-tab="party">Grupo</button>
+          <button class="chat-tab" data-tab="events">Sistema</button>
+          <button id="btn-toggle-chat" class="chat-minimize-btn" title="Fechar Chat">✕</button>
+        </div>
+        <div class="chat-body tw1-chat-body" id="chat-messages-container">
+          <div class="chat-msg system"><span class="chat-sender-yellow">[Sistema]:</span> Conectado ao Continente. Pressione Enter para falar no chat.</div>
+        </div>
+        <div class="chat-footer tw1-chat-footer">
+          <input type="text" id="chat-input" class="chat-input tw1-chat-input" placeholder="Digite sua mensagem..." maxlength="120">
+          <button class="chat-emoji-btn" id="btn-chat-emoji" title="Expressões & Emojis">📜</button>
+          <button id="btn-send-chat" class="chat-send-arrow-btn" title="Enviar Mensagem">➔</button>
+        </div>
+      </section>
+
+      <!-- BARRA DE ATALHOS FLUIDA / CIRCULAR INFERIOR (ESTILO RODA DE SINAIS THE WITCHER 3) -->
+      <nav class="tw3-hotbar-arc-container" id="tw3-hotbar">
+        <button type="button" class="hotbar-toggle-btn" id="btn-toggle-hotbar" title="Recolher / Expandir Roda de Habilidades [Tecla H]">▼</button>
+        <!-- Roda Central de Sinais & Habilidades The Witcher (8 Slots: 1 a 6 Sinais + 7 Andorinha + 8 Óleo) -->
+        <div class="tw3-skills-wheel-center" id="tw3-skills-wheel">
+          <!-- Moldura Medieval Real da Roda HUD -->
+          <img src="/assets/ui/wheel_skills_frame.png" class="tw3-skills-wheel-frame" alt="Roda de Habilidades" />
+
+          <!-- 6 Slots Circulares Gerados Dinamicamente nos Nós da Roda -->
+          <div class="tw3-skills-wheel-nodes" id="hud-hotbar-signs">
+            <!-- Injetado via setupHotbar -->
+          </div>
+
+          <!-- Centro da Roda: Postura / Espada [Z] e Nome da Habilidade Ativa -->
+          <div class="tw3-wheel-center-hub">
+            <div class="tw3-stance-pill" id="witcher-sword-indicator" title="Alternar Espada / Postura de Combate [Tecla Z]">
+              <!-- Exibido para Bruxos -->
+              <div class="stance-group witcher-swords-group" id="group-witcher-swords">
+                <button type="button" class="sword-toggle-btn active" id="btn-sword-steel" data-sword="steel" title="Espada de Aço [Z]">
+                  <span class="sword-icon">⚔️</span>
+                  <span class="sword-name">AÇO</span>
+                </button>
+                <button type="button" class="sword-toggle-btn" id="btn-sword-silver" data-sword="silver" title="Espada de Prata [Z]">
+                  <span class="sword-icon">🗡️</span>
+                  <span class="sword-name">PRATA</span>
+                </button>
+              </div>
+              <!-- Exibido para Não-Bruxos -->
+              <div class="stance-group combat-stances-group hidden" id="group-combat-stances">
+                <button type="button" class="sword-toggle-btn active" id="btn-stance-agile" data-stance="agile" title="Postura Ágil [Z]">
+                  <span class="sword-icon">⚡</span>
+                  <span class="sword-name">ÁGIL</span>
+                </button>
+                <button type="button" class="sword-toggle-btn" id="btn-stance-strong" data-stance="strong" title="Postura Forte [Z]">
+                  <span class="sword-icon">💥</span>
+                  <span class="sword-name">FORTE</span>
+                </button>
+              </div>
+            </div>
+            <!-- Tooltip tradicional de habilidades e itens (oculto no centro da roda) -->
+            <div class="tw3-active-skill-label hidden" id="tw3-active-skill-name" style="display: none !important;"></div>
+          </div>
+        </div>
+
+        <!-- Slot Minimalista de Alforje à Direita (Tecla 0 / I) -->
+        <div class="tw3-utility-strip" id="hud-hotbar-utility">
+          <div class="tw3-consumable-slot" id="slot-bag" data-slot="10" title="Alforje & Inventário [Tecla I / 0]">
+            <div class="consumable-icon-circle">
+              <img src="/assets/icons/menu_inventory.png" alt="Alforje">
+            </div>
+            <span class="consumable-key-tag">I</span>
+          </div>
+        </div>
+
+        <!-- Elementos de compatibilidade com scripts existentes -->
+        <div id="hud-hotbar-items" style="display: none;"></div>
+        <div id="hud-hotbar" style="display: none;"></div>
+      </nav>
+
+      <!-- ATALHOS RÁPIDOS INFERIORES DIREITOS (4 BOTÕES METÁLICOS COM ÍCONES E NOMES IDENTIFICADOS) -->
+      <div class="quick-shortcuts-panel">
+        <button class="quick-btn" id="btn-quick-achieve" title="Conquistas & Proezas">
+          <img src="/assets/icons/menu_achievements.png" alt="Proezas">
+          <span class="quick-btn-label">Proezas</span>
+        </button>
+        <button class="quick-btn" id="btn-quick-party" title="Grupo & Amigos">
+          <img src="/assets/icons/menu_party.png" alt="Grupo">
+          <span class="quick-btn-label">Grupo</span>
+        </button>
+        <button class="quick-btn" id="btn-quick-mail" title="Correio de Temeria">
+          <img src="/assets/icons/menu_mail.png" alt="Correio">
+          <span class="quick-btn-label">Correio</span>
+          <span class="notification-badge hidden" id="mail-badge" style="display: none !important;">0</span>
+        </button>
+        <button class="quick-btn" id="btn-quick-menu" title="Bestiário de Criaturas">
+          <img src="/assets/icons/menu_bestiary.png" alt="Bestiário" onerror="this.src='/assets/icons/menu_quests.png'">
+          <span class="quick-btn-label">Bestiário de Criaturas</span>
+        </button>
+      </div>
+
+      <!-- AVISO DE ORIENTAÇÃO PAISAGEM PARA MOBILE -->
+      <div id="orientation-landscape-tip" class="orientation-landscape-tip hidden">
+        <span>📱 Gire o aparelho para o modo paisagem para melhor jogabilidade</span>
+        <button id="btn-close-orientation-tip" aria-label="Fechar">✕</button>
+      </div>
+
+      <!-- CONTROLES MOBILE / TOUCH (EXIBIDOS EM DISPOSITIVOS MÓVEIS) -->
+      <div id="mobile-controls" class="mobile-controls-layer">
+        <div id="joystick-zone" class="joystick-zone">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-thumb" class="joystick-thumb"></div>
+          </div>
+        </div>
+
+        <!-- Menu de Habilidades Mobile Pentagonal The Witcher 3 (hudmobiletw.png) -->
+        <div class="mobile-action-buttons tw3-mobile-hud-container" id="mobile-skills-pad">
+          <!-- Botão Central: Ataque Básico sobre o Medalhão do Lobo -->
+          <button class="touch-action-btn mobile-skill-btn slot-attack" data-slot="1" title="Ataque Básico">
+            <span class="mobile-btn-icon">⚔️</span>
+          </button>
+          <!-- 5 Botões de Skills nos 5 Vértices Pentagonais -->
+          <button class="touch-action-btn mobile-skill-btn slot-penta-1" data-slot="2" title="Habilidade 1">
+            <span class="mobile-btn-num">1</span>
+          </button>
+          <button class="touch-action-btn mobile-skill-btn slot-penta-2" data-slot="3" title="Habilidade 2">
+            <span class="mobile-btn-num">2</span>
+          </button>
+          <button class="touch-action-btn mobile-skill-btn slot-penta-3" data-slot="4" title="Habilidade 3">
+            <span class="mobile-btn-num">3</span>
+          </button>
+          <button class="touch-action-btn mobile-skill-btn slot-penta-4" data-slot="5" title="Habilidade 4">
+            <span class="mobile-btn-num">4</span>
+          </button>
+          <button class="touch-action-btn mobile-skill-btn slot-penta-5" data-slot="6" title="Habilidade 5">
+            <span class="mobile-btn-num">5</span>
+          </button>
+
+          <!-- Botões Ergonomicos Adicionais para Mobile: Poção e Interagir -->
+          <button class="touch-action-btn mobile-skill-btn slot-potion" data-action="potion" title="Usar Poção de Cura">
+            <span class="mobile-btn-icon">🧪</span>
+          </button>
+          <button class="touch-action-btn mobile-skill-btn slot-interact" data-action="interact" title="Interagir com Alvo / NPC / Coleta">
+            <span class="mobile-btn-icon">✋</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 4. MODAL DE INVENTÁRIO E EQUIPAMENTOS ESTILO WITCHER -->
+    <div id="modal-inventory" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel inventory-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">🎒 INVENTÁRIO</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-inv">&times;</button>
+        </div>
+
+        <div class="modal-body inventory-layout">
+          <!-- Coluna 1: Equipamentos Usados (Layout Paperdoll Witcher Clássico) -->
+          <div class="equipment-pane">
+            <h3 class="pane-subtitle">Equipamentos & Traje</h3>
+            <div class="paperdoll-real-layout">
+              <!-- Coluna Lateral Esquerda: 4 Slots de Proteção / Acessórios -->
+              <div class="paperdoll-slots-col paperdoll-slots-left">
+                <!-- 1. Vestimenta / Armadura -->
+                <div class="gear-slot active" id="slot-armor" data-slot-type="vestimenta" title="Vestimenta / Armadura de Bruxo">
+                  <img src="/assets/icons/slot_vestimenta.png" class="gear-slot-img" alt="Vestimenta">
+                  <span class="gear-label">Vestimenta</span>
+                </div>
+                <!-- 2. Luvas -->
+                <div class="gear-slot" id="slot-gloves" data-slot-type="luvas" title="Luvas / Manoplas de Proteção">
+                  <img src="/assets/icons/slot_luvas.png" class="gear-slot-img" alt="Luvas">
+                  <span class="gear-label">Luvas</span>
+                </div>
+                <!-- 3. Botas -->
+                <div class="gear-slot" id="slot-boots" data-slot-type="botas" title="Botas / Calçados de Viagem">
+                  <img src="/assets/icons/slot_botas.png" class="gear-slot-img" alt="Botas">
+                  <span class="gear-label">Botas</span>
+                </div>
+                <!-- 4. Acessório I (Anel) -->
+                <div class="gear-slot" id="slot-accessory-1" data-slot-type="acessorio_1" title="Acessório I (Anel / Relíquia Arcana)">
+                  <img src="/assets/icons/slot_acessorio_1.png" class="gear-slot-img" alt="Acessório I">
+                  <span class="gear-label">Acessório I</span>
+                </div>
+              </div>
+
+              <!-- Centro: Palco / Pedestal Escuro com Vinheta Radial e Sprite do Personagem Ativo -->
+              <div class="paperdoll-center-stage">
+                <div class="paperdoll-stage-glow"></div>
+                <div class="paperdoll-character-wrapper">
+                  <canvas id="paperdoll-sprite-canvas" width="64" height="96" class="paperdoll-sprite-canvas"></canvas>
+                  <div id="paperdoll-hero-bust" class="paperdoll-hero-bust hidden" style="display: none !important;"></div>
+                </div>
+                <!-- Resumo rápido abaixo dos pés: Nome, Nível e Ataque / Defesa -->
+                <div class="paperdoll-stats-footer">
+                  <div class="paperdoll-hero-name" id="paperdoll-hero-name">Geralt de Rívia</div>
+                  <div class="paperdoll-hero-level" id="paperdoll-hero-level">Bruxo • Nv. 1</div>
+                  <div class="paperdoll-combat-badges">
+                    <span class="paperdoll-badge atk" title="Poder de Ataque">⚔️ <strong id="paperdoll-val-atk">48</strong></span>
+                    <span class="paperdoll-badge def" title="Armadura & Proteção">🛡️ <strong id="paperdoll-val-def">28</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Coluna Lateral Direita: 4 Slots de Ataque / Armas / Relíquias -->
+              <div class="paperdoll-slots-col paperdoll-slots-right">
+                <!-- 1. Arma Principal (Aço) -->
+                <div class="gear-slot active" id="slot-steel-sword" data-slot-type="arma_primaria" title="Arma Principal (Espada de Aço)">
+                  <img src="/assets/icons/slot_arma_primaria.png" class="gear-slot-img" alt="Arma Principal">
+                  <span class="gear-label">Arma Principal</span>
+                </div>
+                <!-- 2. Arma Secundária (Prata) -->
+                <div class="gear-slot active" id="slot-silver-sword" data-slot-type="arma_secundaria" title="Arma Secundária (Espada de Prata)">
+                  <img src="/assets/icons/slot_arma_secundaria.png" class="gear-slot-img" alt="Arma Secundária">
+                  <span class="gear-label">Arma Secundária</span>
+                </div>
+                <!-- 3. Arma de Longo Alcance (Besta) -->
+                <div class="gear-slot" id="slot-crossbow" data-slot-type="arma_alcance" title="Arma de Longo Alcance (Besta / Virotes)">
+                  <img src="/assets/icons/slot_arma_alcance.png" class="gear-slot-img" alt="Longo Alcance">
+                  <span class="gear-label">Longo Alcance</span>
+                </div>
+                <!-- 4. Acessório II/III (Medalhão do Lobo / Troféu) -->
+                <div class="gear-slot active" id="slot-medallion" data-slot-type="acessorio_2" title="Acessório II (Medalhão / Amuleto)">
+                  <img src="/assets/icons/slot_acessorio_2.png" class="gear-slot-img" alt="Acessório II">
+                  <span class="gear-label">Medalhão</span>
+                </div>
+              </div>
+            </div>
+            <!-- Elemento de compatibilidade oculto para slot-trophy -->
+            <div id="slot-trophy" data-slot-type="acessorio_3" style="display: none !important;"></div>
+
+            <!-- Moedas de Ouro -->
+            <div class="currency-display">
+              <img src="/assets/icons/it_gold.png" class="coin-icon-img" alt="Coroas">
+              <span class="coin-label">Coroas de Ouro:</span>
+              <span id="player-gold-amount" class="coin-value">50</span>
+            </div>
+          </div>
+
+          <!-- Coluna 2: Mochila com Abas de Filtro e Comparador de Itens -->
+          <div class="backpack-pane">
+            <div class="backpack-header-row">
+              <h3 class="pane-subtitle">Alforje (20)</h3>
+              <!-- Abas de Filtro The Witcher 3 -->
+              <div class="inv-filter-tabs" id="inv-filter-tabs">
+                <button type="button" class="inv-filter-btn active" data-filter="all">TODOS</button>
+                <button type="button" class="inv-filter-btn" data-filter="weapon">ARMAS</button>
+                <button type="button" class="inv-filter-btn" data-filter="armor">ARMADURAS</button>
+                <button type="button" class="inv-filter-btn" data-filter="alchemy">ALQUIMIA</button>
+                <button type="button" class="inv-filter-btn" data-filter="quest">MISSÃO</button>
+              </div>
+            </div>
+            <div class="backpack-grid" id="backpack-grid">
+              <!-- Injetado dinamicamente via UIManager.js -->
+            </div>
+
+            <!-- Box Detalhado e Comparador de Itens Equipados vs Selecionados -->
+            <div class="item-details-box" id="item-details-box">
+              <p class="empty-tip">Clique ou passe o cursor sobre um item para inspecionar e comparar atributos com o equipamento em uso.</p>
+            </div>
+
+            <!-- Barra de Ações Rápidas do Item Selecionado -->
+            <div class="item-actions-toolbar" id="item-actions-toolbar">
+              <button type="button" id="btn-equip-selected-item" class="witcher-btn primary-btn btn-sm" disabled>Equipar / Usar</button>
+              <button type="button" id="btn-send-party-item" class="witcher-btn secondary-btn btn-sm hidden" disabled title="Enviar para aliado do grupo">🎁 Enviar p/ Aliado</button>
+              <button type="button" id="btn-drop-selected-item" class="witcher-btn danger-btn btn-sm" disabled>Largar no Chão</button>
+            </div>
+
+            <!-- Popover de Envio de Item para Aliado do Grupo -->
+            <div id="popover-send-party-item" class="party-send-item-popover hidden">
+              <div class="popover-header">
+                <span>🎁 Enviar Item para Grupo</span>
+                <button type="button" id="btn-close-send-party" class="popover-close-btn">✕</button>
+              </div>
+              <p class="popover-sub" id="send-party-item-desc">Selecione o aliado para receber o item:</p>
+              <select id="select-party-member-target" class="witcher-select">
+                <!-- Membros injetados dinamicamente via UIManager -->
+              </select>
+              <div class="popover-actions">
+                <button type="button" id="btn-confirm-send-party" class="witcher-btn primary-btn btn-sm">Confirmar Envio</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL DE DERROTA / MORTE E RESPAWN -->
+    <div id="modal-death-screen" class="witcher-modal hidden death-screen-modal">
+      <div class="modal-backdrop death-backdrop"></div>
+      <div class="death-screen-content">
+        <div class="death-skull-icon">💀</div>
+        <h1 class="death-title">VOCÊ FOI DERROTADO</h1>
+        <p class="death-subtitle" id="death-killer-msg">Você caiu em combate nas terras selvagens.</p>
+        <div class="death-penalty-box" id="death-penalty-box">
+          <span class="penalty-tag">Penalidade de Derrota:</span>
+          <span class="penalty-val" id="death-exp-lost">-0 EXP (10%)</span>
+        </div>
+        <div class="death-countdown-box">
+          <p class="countdown-label">Renascendo em</p>
+          <div class="countdown-number" id="death-countdown-timer">5</div>
+          <p class="countdown-sub">Retornando ao refúgio seguro do mapa...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL DE RANKING DO BOSS -->
+    <div id="modal-boss-ranking" class="witcher-modal hidden boss-ranking-modal">
+      <div class="modal-backdrop"></div>
+      <div class="boss-ranking-container">
+        <div class="boss-ranking-header">
+          <div class="boss-header-icon">👑</div>
+          <h2 class="boss-ranking-title" id="boss-ranking-title">VITÓRIA CONTRA O CHEFE</h2>
+          <p class="boss-ranking-subtitle" id="boss-ranking-subtitle">Ranking de Dano de Caçada & Recompensas</p>
+        </div>
+        <div class="boss-ranking-body" id="boss-ranking-list">
+          <!-- Renderizado via UIManager -->
+        </div>
+        <div class="boss-ranking-footer">
+          <button type="button" class="witcher-btn primary-btn" id="btn-close-boss-ranking">Fechar Painel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. MODAL DA FICHA DO PERSONAGEM (ATRIBUTOS E LORE THE WITCHER 3) -->
+    <div id="modal-character" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel character-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">📜 FICHA DO PERSONAGEM</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-char">&times;</button>
+        </div>
+
+        <div class="modal-body character-sheet-layout">
+          <!-- Coluna 1: Retrato Ampliado, Nome, Arquétipo, Nível e Biografia -->
+          <div class="char-sheet-left-pane">
+            <div class="char-preview-card">
+              <div id="char-sheet-avatar" class="large-avatar-box"></div>
+              <h3 id="char-sheet-name">Geralt de Rívia</h3>
+              <p id="char-sheet-title" class="char-archetype">Bruxo Combatente • Escola do Lobo</p>
+              <div class="char-level-badge-large"><span id="char-sheet-badge-level">NÍVEL 1</span></div>
+            </div>
+            <div class="char-lore-block">
+              <h4 class="lore-title">História & Biografia</h4>
+              <p id="char-sheet-desc" class="char-lore-text">Mestre espadachim da Escola do Lobo. Conjurador dos sinais de bruxo e especialista em combate contra criaturas amaldiçoadas.</p>
+            </div>
+          </div>
+
+          <!-- Coluna 2: Blocos Alinhados de Atributos com Ícones e Barras -->
+          <div class="char-sheet-right-pane">
+            <!-- Bloco 1: Ofensiva & Combate -->
+            <div class="stat-category-box">
+              <h4 class="stat-category-title">⚔️ Combate & Ofensiva</h4>
+              <div class="stat-item-row">
+                <span class="stat-label">Poder de Ataque:</span>
+                <b class="stat-val" id="stat-attack">48</b>
+              </div>
+              <div class="stat-item-row">
+                <span class="stat-label">Velocidade de Movimento:</span>
+                <b class="stat-val" id="stat-speed">80 px/s</b>
+              </div>
+            </div>
+
+            <!-- Bloco 2: Vitalidade & Defesa -->
+            <div class="stat-category-box">
+              <h4 class="stat-category-title">🛡️ Vitalidade & Defesa</h4>
+              <div class="stat-item-row">
+                <span class="stat-label">Pontos de Vida (HP):</span>
+                <b class="stat-val" id="stat-hp">550 / 550</b>
+              </div>
+              <div class="stat-item-row">
+                <span class="stat-label">Mitigação de Defesa:</span>
+                <b class="stat-val" id="stat-defense">25</b>
+              </div>
+            </div>
+
+            <!-- Bloco 3: Sinais Arcanos & Vigor -->
+            <div class="stat-category-box">
+              <h4 class="stat-category-title">✨ Sinais Arcanos & Vigor</h4>
+              <div class="stat-item-row">
+                <span class="stat-label">Reserva de Vigor / Caos:</span>
+                <b class="stat-val" id="stat-energy">180 / 180</b>
+              </div>
+            </div>
+
+            <!-- Bloco 4: Progressão -->
+            <div class="stat-category-box">
+              <h4 class="stat-category-title">📈 Maestria & Nível</h4>
+              <div class="stat-item-row">
+                <span class="stat-label">Nível Atual:</span>
+                <b class="stat-val" id="stat-level">1</b>
+              </div>
+              <div class="stat-item-row">
+                <span class="stat-label">Experiência Atual:</span>
+                <b class="stat-val" id="stat-exp">0 / 100 EXP</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5.1 MODAL DE TROCA RÁPIDA DE PERSONAGEM (SELETOR CIRCULAR / RADIAL WITCHER) -->
+    <div id="modal-switch-hero" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel switch-hero-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">🐺 TROCAR DE PERSONAGEM</h2>
+          <button class="modal-close-btn" id="btn-close-switch-hero">&times;</button>
+        </div>
+
+        <div class="modal-body switch-hero-modal-body">
+          <div class="switch-hero-radial-wrapper">
+            <!-- Anel de Retratos Circulares dos Personagens -->
+            <div class="switch-hero-radial-ring" id="switch-hero-radial-ring">
+              <!-- Nós injetados via UIManager -->
+            </div>
+            <!-- Centro da Roda: Personagem Selecionado em Destaque -->
+            <div class="switch-hero-radial-center" id="switch-hero-radial-center">
+              <div class="switch-hero-center-avatar-wrap">
+                <div class="switch-hero-center-avatar" id="switch-hero-selected-avatar"></div>
+              </div>
+              <h3 class="switch-hero-center-name" id="switch-hero-selected-name">Geralt de Rívia</h3>
+              <span class="switch-hero-center-class" id="switch-hero-selected-class">Bruxo • Escola do Lobo</span>
+              <button type="button" class="witcher-btn primary-btn btn-play-hero" id="btn-confirm-switch-hero">⚔️ JOGAR COM ESTE PERSONAGEM</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. MODAL DA ÁRVORE DE HABILIDADES & SINAIS [K] (2 COLUNAS WITCHER 3) -->
+    <div id="modal-skills" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel skills-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">⚔️ HABILIDADES & SINAIS DO PERSONAGEM [K]</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-skills">&times;</button>
+        </div>
+
+        <div class="modal-body skills-two-column-layout">
+          <!-- Coluna 1: Grade Compacta de Ícones/Cards das Habilidades -->
+          <div class="skills-grid-pane">
+            <h3 class="pane-subtitle">Habilidades & Sinais</h3>
+            <div class="skills-compact-grid" id="skills-compact-grid">
+              <!-- Injetado dinamicamente via UIManager -->
+            </div>
+          </div>
+
+          <!-- Coluna 2: Detalhe da Habilidade Selecionada (Hotkey 1-6 e Testar) -->
+          <div class="skill-detail-pane" id="skill-detail-pane">
+            <!-- Injetado dinamicamente -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MINI PREVIEW DE HABILIDADE NO JOGO -->
+    <div id="modal-game-skill-preview" class="witcher-modal hidden" style="z-index: 10000;">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel" style="max-width: 360px; padding: 14px; text-align: center; border: 2px solid #ecc94b; background: #16110b;">
+        <div class="modal-header" style="justify-content: space-between; display: flex; align-items: center; margin-bottom: 8px; border-bottom: 1px solid #5a4228; padding-bottom: 6px;">
+          <h3 id="game-preview-skill-title" style="color: #ecc94b; font-size: 0.95rem; margin: 0; font-family: 'Cinzel', serif;">🎬 Prévia da Habilidade</h3>
+          <button class="modal-close-btn" id="btn-close-game-preview" style="font-size: 1.3rem;">&times;</button>
+        </div>
+        <div style="background: #090704; border: 1px solid #5a4228; border-radius: 4px; overflow: hidden; margin-bottom: 8px;">
+          <canvas id="game-preview-canvas" width="280" height="160" style="display: block; width: 100%;"></canvas>
+        </div>
+        <div id="game-preview-skill-desc" style="font-size: 0.75rem; color: #cbd5e0; margin-bottom: 10px; line-height: 1.4;">
+          Animação limpa e compacta sem poluição visual.
+        </div>
+        <div style="display: flex; gap: 8px; justify-content: center;">
+          <button type="button" id="btn-replay-game-preview" class="btn-witcher" style="padding: 4px 12px; font-size: 0.75rem;">▶️ Repetir Animação</button>
+          <button type="button" id="btn-dismiss-game-preview" class="btn-witcher" style="padding: 4px 12px; font-size: 0.75rem; background: #2a2016;">Fechar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. MODAL DE CORREIO MEDIEVAL (MAILBOX THE WITCHER 3) -->
+    <div id="modal-mailbox" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel mailbox-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">✉️ CAIXA DE CORREIO REAL DE TEMÉRIA</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-mailbox">&times;</button>
+        </div>
+
+        <div class="modal-body mailbox-two-column-layout">
+          <!-- Coluna 1: Lista de Cartas / Envelopes -->
+          <div class="mailbox-list-pane">
+            <h3 class="pane-subtitle">Correspondências Recebidas</h3>
+            <div class="mailbox-letters-list" id="mailbox-items-list">
+              <!-- Cartas injetadas via UIManager -->
+            </div>
+          </div>
+
+          <!-- Coluna 2: Pergaminho Escuro com Selo de Cera e Detalhes da Carta -->
+          <div class="mailbox-parchment-pane" id="mailbox-view-pane">
+            <!-- Injetado dinamicamente via UIManager -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 8. MODAL DO MERCADO / LEILÃO DE JOGADORES -->
+    <div id="modal-market" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel market-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">⚖️ CASA DE LEILÕES & MERCADO DE JOGADORES</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-market">&times;</button>
+        </div>
+
+        <div class="market-tabs-row">
+          <button class="market-tab-btn active" data-market-tab="browse">Anúncios Ativos</button>
+          <button class="market-tab-btn" data-market-tab="sell">Vender Item</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="market-tab-content" id="market-browse-content">
+            <div class="market-listings-table-wrap">
+              <table class="market-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Qtd</th>
+                    <th>Vendedor</th>
+                    <th>Preço Compra Imediata</th>
+                    <th>Ação</th>
+                  </tr>
+                </thead>
+                <tbody id="market-listings-tbody">
+                  <tr><td colspan="5" class="empty-tip">Nenhum item à venda no momento.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="market-tab-content hidden" id="market-sell-content">
+            <div class="market-sell-form">
+              <div class="form-group">
+                <label>Selecione um item do seu alforje:</label>
+                <select id="market-sell-item-select" class="witcher-select">
+                  <option value="">Selecione um item...</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Quantidade:</label>
+                  <input type="number" id="market-sell-qty" value="1" min="1" max="99">
+                </div>
+                <div class="form-group">
+                  <label>Preço Imediato (Coroas):</label>
+                  <input type="number" id="market-sell-price" value="50" min="1">
+                </div>
+                <div class="form-group">
+                  <label>Duração:</label>
+                  <select id="market-sell-duration" class="witcher-select">
+                    <option value="4">4 Horas</option>
+                    <option value="8">8 Horas</option>
+                    <option value="12">12 Horas</option>
+                    <option value="24" selected>24 Horas</option>
+                  </select>
+                </div>
+              </div>
+              <p class="tax-info">A Casa de Leilões retém 5% de taxa administrativa sobre vendas concluídas.</p>
+              <button id="btn-market-publish" class="witcher-btn primary-btn">COLOCAR EM LEILÃO</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 9. MENU DE CONTEXTO DO JOGADOR -->
+    <div id="player-context-menu" class="player-context-menu hidden">
+      <div class="context-menu-header">
+        <span class="context-player-name" id="ctx-player-name">Outro Jogador</span>
+      </div>
+      <div class="context-menu-actions">
+        <button class="ctx-btn" id="ctx-btn-party">Convidar para Grupo</button>
+        <button class="ctx-btn" id="ctx-btn-whisper">Sussurrar</button>
+        <button class="ctx-btn" id="ctx-btn-inspect">Inspecionar</button>
+        <button class="ctx-btn close" id="ctx-btn-close">Fechar</button>
+      </div>
+    </div>
+
+    <!-- 10. CAIXA DE DIÁLOGO DE NPCS & EVENTOS (ESTILO MMORPG MODERNO) -->
+    <div id="modal-npc-dialog" class="npc-dialog-container hidden">
+      <div class="npc-dialog-card">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        
+        <!-- Coluna Esquerda: Portrait Grande -->
+        <div class="npc-dialog-col-portrait">
+          <div class="npc-portrait-frame">
+            <div class="npc-portrait-icon" id="npc-dialog-avatar">📜</div>
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Informações, Falas e Respostas -->
+        <div class="npc-dialog-col-content">
+          <div class="npc-dialog-header">
+            <div class="npc-dialog-identity">
+              <h3 class="npc-dialog-speaker" id="npc-dialog-speaker">Guarda da Aldeia</h3>
+              <span class="npc-dialog-badge" id="npc-dialog-title" style="display: none;"></span>
+            </div>
+            <button class="npc-dialog-close-btn" id="btn-close-npc-dialog" title="Fechar Diálogo (Esc)">&times;</button>
+          </div>
+
+          <div class="npc-dialog-speech-wrapper">
+            <p class="npc-dialog-text" id="npc-dialog-text">Saudações, viajante.</p>
+          </div>
+
+          <div class="npc-dialog-actions" id="npc-dialog-actions">
+            <button class="npc-choice-btn" id="btn-npc-dialog-ok"><span class="choice-num">[1]</span> <span class="choice-text">Continuar</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 11. MODAL DE QUADRO DE AVISOS (J) ESTILO THE WITCHER 3 -->
+    <div id="modal-quests" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel notice-board-window">
+        <header class="modal-header notice-board-header">
+          <h2 class="modal-title">📜 QUADRO DE AVISOS & CONTRATOS DO CONTINENTE [J]</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-quests">&times;</button>
+        </header>
+
+        <!-- Filtros em abas de pergaminho -->
+        <div class="quest-tabs-header notice-tabs-header">
+          <button class="quest-tab-btn active" data-qcat="missoes">📜 Missões</button>
+          <button class="quest-tab-btn" data-qcat="contratos">🐺 Contratos</button>
+          <button class="quest-tab-btn" data-qcat="eventos">⚡ Eventos</button>
+          <button class="quest-tab-btn" data-qcat="cacadas">🏹 Caçadas</button>
+          <button class="quest-tab-btn" data-qcat="done">✓ Concluídas</button>
+        </div>
+
+        <div class="modal-body notice-board-layout">
+          <!-- Coluna Esquerda: Fundo de tábuas de madeira escura rústica com pergaminhos pregados -->
+          <div class="notice-board-wood-planks">
+            <div class="notice-wood-grain-overlay"></div>
+            <div class="quest-list-scroll notice-parchments-grid" id="quest-list-items">
+              <!-- Cards de pergaminho pregados com pregos de ferro injetados via UIManager -->
+            </div>
+          </div>
+
+          <!-- Viga Vertical Central Divisória (Madeira Nobre com Rebites de Ferro) -->
+          <div class="notice-board-timber-beam">
+            <div class="beam-rivet top"></div>
+            <div class="beam-rivet mid"></div>
+            <div class="beam-rivet bot"></div>
+          </div>
+
+          <!-- Coluna Direita: Painel Escuro Translúcido com Detalhes do Contrato Selecionado -->
+          <div class="notice-details-column">
+            <div class="notice-details-panel" id="notice-details-panel">
+              <div class="notice-empty-state" id="notice-empty-state">
+                <div class="notice-seal-icon">📜</div>
+                <h3 class="notice-empty-title">SELECIONE UM CONTRATO NO QUADRO</h3>
+                <p class="notice-empty-hint">Clique em qualquer pergaminho pregado nas tábuas à esquerda para ler a proclamação, objetivos e recompensas estipuladas.</p>
+              </div>
+              <div class="notice-active-view hidden" id="notice-active-view">
+                <div class="notice-view-header">
+                  <div class="notice-badge-row">
+                    <span class="notice-level-tag" id="notice-view-level">Nv. 1+</span>
+                    <span class="notice-category-tag" id="notice-view-category">🐺 CONTRATO DE BRUXO</span>
+                  </div>
+                  <h3 class="notice-view-title" id="notice-view-title">Contrato da Aldeia de Valdren</h3>
+                </div>
+                <div class="notice-view-divider"></div>
+                <div class="notice-view-body">
+                  <p class="notice-view-lore" id="notice-view-lore">"Homens e mercadores têm desaparecido nas margens lamacentas do rio Pontar..."</p>
+                  <div class="notice-view-objectives">
+                    <h4 class="notice-sec-title">OBJETIVOS DO CONTRATO:</h4>
+                    <ul class="notice-obj-list" id="notice-view-objectives">
+                      <li>• Eliminar afogadores nas margens (0/5)</li>
+                    </ul>
+                  </div>
+                  <div class="notice-view-rewards-box">
+                    <h4 class="notice-sec-title">RECOMPENSAS PROMETIDAS:</h4>
+                    <div class="notice-rewards-pill" id="notice-view-rewards">💰 45 Coroas • ⭐ 150 EXP</div>
+                  </div>
+                </div>
+                <div class="notice-view-footer">
+                  <button type="button" class="witcher-btn primary-btn btn-track-contract" id="btn-track-notice">
+                    ⚔️ ACEITAR & RASTREAR CONTRATO
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 12. MODAL DE MAPA DO CONTINENTE (M) -->
+    <div id="modal-map" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel map-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">🗺️ MAPA DO CONTINENTE DE THE WITCHER [M]</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-map">&times;</button>
+        </div>
+        <div class="modal-body map-modal-body">
+          <div class="map-region-selector" id="map-region-pills">
+            <!-- Populado dinamicamente com os mapas do mundo -->
+            <button class="region-pill active" data-region="pomarbranco">Pomar Branco 🚩</button>
+            <button class="region-pill" data-region="encruzilhadadopomar">Encruzilhada do Pomar ✨</button>
+            <button class="region-pill" data-region="ilhatarrafa">Ilha Tarrafa ✨</button>
+          </div>
+          <!-- Mini Painel de Informações da Região & Ação de Fast Travel -->
+          <div class="region-intel-card" id="region-intel-card">
+            <div class="region-intel-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span id="region-intel-title" class="region-intel-title">Vizima (Capital Real de Teméria)</span>
+                <span id="region-intel-level" class="region-level-badge">Pronto para Jogar</span>
+              </div>
+              <button type="button" class="witcher-btn primary-btn btn-do-fast-travel" id="btn-travel-selected-region" style="padding: 6px 14px; background: #244b35; border: 1px solid #48bb78; color: #a7f3d0; font-weight: bold; cursor: pointer; border-radius: 4px;">
+                ⚡ Viajar para Este Mapa
+              </button>
+            </div>
+            <div class="region-intel-grid">
+              <div class="intel-block">
+                <span class="intel-label">🐺 Criaturas Catalogadas:</span>
+                <span id="region-intel-monsters" class="intel-val"></span>
+              </div>
+              <div class="intel-block">
+                <span class="intel-label">💀 Chefe da Região (Boss):</span>
+                <span id="region-intel-boss" class="intel-val"></span>
+              </div>
+            </div>
+          </div>
+          <div class="world-map-parchment" id="world-map-parchment-container" style="position: relative; min-height: 280px;">
+            <div class="parchment-compass-emblem">🧭 N</div>
+            <!-- Pins vermelhos interativos clicáveis de Fast Travel injetados via UIManager -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 13. MODAL DE GUILDAS (G) -->
+    <div id="modal-guild" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel guild-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">🛡️ GUILDAS DE BRUXOS & FEITICEIRAS [G]</h2>
+          <button class="modal-close-btn" id="btn-close-guild">&times;</button>
+        </div>
+        <div class="modal-body guild-layout">
+          <!-- Estado Sem Guilda / Em Breve -->
+          <div id="guild-empty-state" class="guild-empty-box" style="text-align: center; padding: 32px 20px; background: rgba(18, 14, 11, 0.85); border: 1px solid #4a3828; border-radius: 6px;">
+            <div style="font-size: 2.6rem; margin-bottom: 10px; filter: drop-shadow(0 0 10px rgba(212,175,55,0.4));">🛡️</div>
+            <h3 style="color: #d4af37; font-size: 1.15rem; margin: 0 0 8px 0; font-family: 'Cinzel', serif;">Ordens & Guildas de Bruxos</h3>
+            <p style="font-size: 0.85rem; color: #cbd5e0; max-width: 420px; margin: 0 auto 16px auto; line-height: 1.5;">
+              O Sistema de Guildas e Ordens de Bruxos está sendo forjado nas forjas de Kaer Morhen e chegará em breve ao Continente!
+            </p>
+            <div style="display: inline-block; background: #231b14; border: 1px solid #744210; border-radius: 4px; padding: 8px 16px; color: #ecc94b; font-size: 0.82rem; font-weight: bold;">
+              ⏳ Sistema de Guildas em breve!
+            </div>
+          </div>
+
+          <!-- Estado com Guilda Ativa -->
+          <div id="guild-active-state" class="guild-status-box hidden">
+            <div class="guild-crest-big" id="guild-crest-display">🐺</div>
+            <h3 id="guild-name-display" style="color: #ecc94b; margin: 4px 0;">Nome da Guilda</h3>
+            <p style="font-size: 0.8rem; color: #a0998b;">Nível da Guilda: <b id="guild-level-display">1</b> | Membros Online: <b id="guild-members-count">1</b></p>
+            <p style="font-size: 0.75rem; color: #48bb78; margin-top: 4px;">Bônus Ativo: <b>+10% EXP em Monstros e +5% Sorte no Saque</b></p>
+            <div class="guild-actions-row" style="display: flex; gap: 8px; margin-top: 12px;">
+              <input type="text" id="input-guild-invite" placeholder="Nome do jogador para convidar..." style="flex:1; background:#0e0b08; border:1px solid #5a452e; color:#fff; padding:6px 10px; border-radius:3px;">
+              <button class="witcher-btn primary-btn" id="btn-guild-invite">Convidar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 13.5 MODAL DE NOVIDADES & ATUALIZAÇÕES DO CONTINENTE (CHANGELOG) -->
+    <div id="modal-changelog" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel changelog-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title" style="display: flex; align-items: center; gap: 8px;">
+            <span>📜</span> <span data-i18n="news_title">NOVIDADES & ATUALIZAÇÕES</span>
+          </h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-changelog">&times;</button>
+        </div>
+        <div class="modal-body" id="changelog-list-container" style="max-height: 440px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;">
+          <div style="text-align: center; color: #a0aec0; padding: 24px;">Carregando notas de atualização...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 14. MODAL DE CONFIGURAÇÕES DO JOGO (ESC) -->
+    <div id="modal-config" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel config-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">⚙️ CONFIGURAÇÕES DO JOGO & SISTEMA</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-config">&times;</button>
+        </div>
+        <div class="modal-body config-layout">
+          <!-- 1. ÁUDIO -->
+          <div class="config-section">
+            <h4 class="config-sec-title">🔊 ÁUDIO & EFEITOS SONOROS</h4>
+            <div class="config-row">
+              <label>Volume Geral:</label>
+              <input type="range" id="cfg-vol-master" min="0" max="100" value="80" class="config-slider">
+            </div>
+            <div class="config-row">
+              <label>Música Ambiente (BGM):</label>
+              <input type="range" id="cfg-vol-bgm" min="0" max="100" value="70" class="config-slider">
+            </div>
+            <div class="config-row">
+              <label>Efeitos de Combate & Magia (SFX):</label>
+              <input type="range" id="cfg-vol-sfx" min="0" max="100" value="90" class="config-slider">
+            </div>
+          </div>
+
+          <!-- 2. GRÁFICOS & CÂMERA -->
+          <div class="config-section" style="margin-top: 10px;">
+            <h4 class="config-sec-title">🖥️ GRÁFICOS & CÂMERA</h4>
+            <div class="config-row">
+              <label>Zoom da Câmera no Mundo:</label>
+              <select id="cfg-cam-zoom" class="witcher-select" style="background:#0c0a08; color:#f6e05e; border:1px solid #5a452e; padding:4px 8px; border-radius:3px;">
+                <option value="1.4">1.4x (Amplo / Panorâmico)</option>
+                <option value="2.0" selected>2.0x (Padrão Witcher 2D)</option>
+                <option value="2.5">2.5x (Close-up em Detalhes)</option>
+              </select>
+            </div>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-vfx" checked> Partículas e Efeitos Mágicos em Tempo Real (VFX)</label>
+            </div>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-names" checked> Exibir Nomes dos Monstros e Jogadores</label>
+            </div>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-floating-dmg" checked> Exibir Números de Dano e Crítico Flutuantes</label>
+            </div>
+          </div>
+
+          <!-- 3. JOGABILIDADE MMO -->
+          <div class="config-section" style="margin-top: 10px;">
+            <h4 class="config-sec-title">⚔️ JOGABILIDADE & SISTEMA</h4>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-autoattack" checked> Auto-Ataque com Espada ao Clicar no Inimigo</label>
+            </div>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-pvp-lock"> Bloquear Desafios de Duelo PvP Involuntários</label>
+            </div>
+            <div class="config-row">
+              <label><input type="checkbox" id="chk-cfg-chat-filter" checked> Filtro de Linguagem Moderada no Bate-Papo</label>
+            </div>
+          </div>
+
+          <!-- 4. AÇÕES DE CONTA & COMUNIDADE -->
+          <div class="config-actions" style="margin-top: 14px; display: flex; flex-direction: column; gap: 7px;">
+            <button type="button" class="witcher-btn" id="btn-cfg-discord" style="background: #2b3152; border-color: #5865f2; color: #e0e4ff; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+              </svg>
+              <span data-i18n="discord_btn">🎮 Comunidade Discord Oficial</span>
+            </button>
+            <button class="witcher-btn" id="btn-cfg-switch-hero">🔄 Trocar de Personagem</button>
+            <button class="witcher-btn" id="btn-cfg-reset-ui">🖥️ Redefinir Interface e Posição dos Menus</button>
+            <a href="/admin" target="_blank" style="text-decoration:none;"><button type="button" class="witcher-btn primary-btn" style="width:100%;">🐺 Abrir Painel de Administração RPG Maker</button></a>
+            <button class="witcher-btn" id="btn-cfg-logout" style="border-color: #8c2a2a; color: #ff8888;">🚪 Encerrar Sessão (Logout)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 15. MODAL DE PROEZAS E CONQUISTAS (Y) -->
+    <div id="modal-achievements" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel achieve-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">🏆 PROEZAS & CONQUISTAS DE TEMERIA [Y]</h2>
+          <button class="modal-close-btn" id="btn-close-achieve">&times;</button>
+        </div>
+        <div class="modal-body achieve-list-scroll">
+          <div class="achieve-card unlocked">
+            <span class="achieve-icon">⚔️</span>
+            <div class="achieve-info">
+              <div class="achieve-name">Primeiro Sangue <span class="achieve-tag done">Concluído</span></div>
+              <p class="achieve-desc">Derrote seu primeiro monstro nos arredores de Pomar Branco.</p>
+            </div>
+          </div>
+          <div class="achieve-card">
+            <span class="achieve-icon">🧪</span>
+            <div class="achieve-info">
+              <div class="achieve-name">Alquimista de Kaer Morhen</div>
+              <p class="achieve-desc">Consuma 10 poções ou óleos em batalha para aprimorar seus sentidos.</p>
+            </div>
+          </div>
+          <div class="achieve-card">
+            <span class="achieve-icon">🦅</span>
+            <div class="achieve-info">
+              <div class="achieve-name">Flagelo dos Céus</div>
+              <p class="achieve-desc">Derrote o Grifo Real e restaure a paz no vale de Valdren.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 16. MODAL DE GRUPO E AMIGOS (F) -->
+    <div id="modal-party" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel party-modal-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <div class="modal-header">
+          <h2 class="modal-title">👥 GRUPO & AMIGOS DE CAÇA [F]</h2>
+          <button class="modal-close-btn" id="btn-close-party">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="party-tabs">
+            <button class="party-tab-btn active" id="tab-btn-party">Meu Grupo (1/4)</button>
+            <button class="party-tab-btn" id="tab-btn-friends">Amigos Online</button>
+          </div>
+          <div class="party-member-list" id="party-member-view">
+            <div class="party-member-row leader">
+              <span class="p-role-badge">Líder</span>
+              <span class="p-name" id="party-leader-name">Você</span>
+              <span class="p-status ok">Pronto para Caçada</span>
+            </div>
+            <div id="party-allies-list" style="margin-top: 8px;"></div>
+            <div style="display: flex; gap: 8px; margin-top: 12px;">
+              <input type="text" id="input-party-invite" placeholder="Nome do companheiro para convidar..." style="flex: 1; background: #0e0b08; border: 1px solid #5a452e; color: #fff; padding: 6px 10px; border-radius: 3px; font-size: 0.75rem;">
+              <button class="witcher-btn primary-btn" id="btn-party-invite" style="padding: 6px 12px; font-size: 0.75rem;">Convidar</button>
+            </div>
+            <div style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 0.72rem; color: #8c827a;">Máximo de 4 membros por grupo.</span>
+              <button class="witcher-btn" id="btn-party-leave" style="padding: 4px 10px; font-size: 0.7rem; color: #fc8181; border-color: #e53e3e;">Abandonar Grupo</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 17. MODAL DE BESTIÁRIO ESTILO THE WITCHER 3 (B) -->
+    <div id="modal-grimoire" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel bestiary-modal-window">
+        <header class="modal-header bestiary-header">
+          <h2 class="modal-title">📖 BESTIÁRIO DO CONTINENTE [B]</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
+            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
+              ⚔️ <span class="val-level">Nv. 1</span>
+              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
+            </span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-grimoire">&times;</button>
+        </header>
+
+        <div class="modal-body bestiary-3col-layout">
+          <!-- Coluna 1: Lista de Categorias Expansíveis / Recolhíveis com Miniaturas -->
+          <div class="bestiary-categories-col" id="bestiary-categories-container">
+            <!-- Populado via UIManager.js -->
+          </div>
+
+          <!-- Coluna 2: Arte / Sprite Ampliado da Criatura com Vinheta Escura Suave -->
+          <div class="bestiary-showcase-col">
+            <div class="bestiary-vignette-backdrop">
+              <div class="bestiary-creature-art-box" id="bestiary-art-box">
+                <img id="bestiary-creature-sprite" src="/assets/icons/witcher3/icon_tw3_monstruoso_001.png" alt="Criatura" class="bestiary-big-art" />
+              </div>
+              <div class="bestiary-creature-pedestal"></div>
+              <div class="bestiary-creature-danger-tag" id="bestiary-creature-danger">AMEAÇA MODERADA • ESPADA DE PRATA</div>
+            </div>
+          </div>
+
+          <!-- Coluna 3: Nome em Dourado, Citação em Itálico, Lore e Seção VULNERÁVEL CONTRA -->
+          <div class="bestiary-lore-col" id="bestiary-lore-container">
+            <div class="bestiary-lore-header">
+              <span class="bestiary-type-sub" id="bestiary-creature-category">NECRÓFAGO</span>
+              <h3 class="bestiary-creature-name" id="bestiary-creature-name">Afogador</h3>
+            </div>
+            <div class="bestiary-lore-divider"></div>
+            <blockquote class="bestiary-quote" id="bestiary-creature-quote">
+              "À beira d'água, todo cuidado é pouco. Onde há carniça e lodo, haverá afogadores famintos."
+            </blockquote>
+            <p class="bestiary-description" id="bestiary-creature-desc">
+              Criaturas imundas nascidas de corpos lançados aos pântanos e rios. Atacam em bandos ferozes e costumam arrastar suas vítimas para o fundo lodoso. Seus ataques são ágeis e desferem garras venenosas.
+            </p>
+            
+            <div class="bestiary-weakness-section">
+              <h4 class="bestiary-weakness-title">VULNERÁVEL CONTRA:</h4>
+              <div class="bestiary-weakness-icons-grid" id="bestiary-weakness-icons">
+                <!-- Ícones quadrados com legendas (óleo, bombas, sinais) -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Tooltip Tradicional Flutuante Estilo The Witcher 3 -->
+  <div id="tw3-floating-tooltip" class="tw3-floating-tooltip"></div>
+
+  <!-- Bibliotecas Frontend -->
+  <script src="/js/lib/phaser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+
+  <!-- Módulos de Jogo do Cliente -->
+  <script type="module" src="/js/main.js?v=3.0"></script>
+
+</body>
+</html>

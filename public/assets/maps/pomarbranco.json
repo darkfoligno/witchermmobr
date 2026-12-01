@@ -1,0 +1,163 @@
+{
+  "id": "pomarbranco",
+  "name": "Pomar Branco",
+  "width": 43,
+  "height": 24,
+  "tileSize": 32,
+  "pixelWidth": 1376,
+  "pixelHeight": 768,
+  "filter": "linear",
+  "bgImage": "/assets/maps/pomarbranco.png",
+  "backgroundImage": "/assets/maps/pomarbranco.png",
+  "overlayImage": null,
+  "playerSpawn": {
+    "x": 680,
+    "y": 400
+  },
+  "collisions": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 1376,
+      "h": 24,
+      "type": "border_top"
+    },
+    {
+      "x": 0,
+      "y": 744,
+      "w": 1376,
+      "h": 24,
+      "type": "border_bottom"
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "w": 24,
+      "h": 768,
+      "type": "border_left"
+    },
+    {
+      "x": 1352,
+      "y": 0,
+      "w": 24,
+      "h": 768,
+      "type": "border_right"
+    }
+  ],
+  "spawns": [
+    {
+      "id": "sp_vesemir",
+      "npcId": "vesemir",
+      "name": "Vesemir",
+      "title": "Mestre Bruxo",
+      "type": "npc",
+      "x": 560,
+      "y": 380,
+      "facing": "down",
+      "sprite": "vesemir",
+      "scale": 0.24
+    },
+    {
+      "id": "sp_tomira",
+      "npcId": "tomira",
+      "name": "Tomira",
+      "title": "Herborista",
+      "type": "npc",
+      "x": 320,
+      "y": 400,
+      "facing": "down",
+      "sprite": "tomira",
+      "scale": 0.24
+    },
+    {
+      "id": "sp_hathori",
+      "npcId": "hathori",
+      "name": "Éibhear Hattori",
+      "title": "Mestre Armeiro",
+      "type": "npc",
+      "x": 520,
+      "y": 450,
+      "facing": "down",
+      "sprite": "hathori",
+      "scale": 0.24
+    },
+    {
+      "id": "sp_vivaldi",
+      "npcId": "vivaldi",
+      "name": "Vimme Vivaldi",
+      "title": "Banqueiro Anão",
+      "type": "npc",
+      "x": 420,
+      "y": 370,
+      "facing": "down",
+      "sprite": "vivaldi",
+      "scale": 0.2
+    },
+    {
+      "id": "sp_gato",
+      "npcId": "gato_tomira",
+      "name": "Gato de Tomira",
+      "type": "npc",
+      "x": 260,
+      "y": 440,
+      "facing": "down",
+      "sprite": "gato",
+      "scale": 0.85
+    },
+    {
+      "id": "sp_galinha",
+      "npcId": "galinha_pomar",
+      "name": "Galinha",
+      "type": "npc",
+      "x": 350,
+      "y": 430,
+      "facing": "down",
+      "sprite": "galinha",
+      "scale": 0.85
+    },
+    {
+      "id": "sp_vaca",
+      "npcId": "vaca_pomar",
+      "name": "Vaca Malhada",
+      "type": "npc",
+      "x": 780,
+      "y": 480,
+      "facing": "down",
+      "sprite": "vaca",
+      "scale": 1.25
+    },
+    {
+      "id": "sp_porco",
+      "npcId": "porco_pomar",
+      "name": "Porco",
+      "type": "npc",
+      "x": 820,
+      "y": 510,
+      "facing": "down",
+      "sprite": "porco",
+      "scale": 1.0
+    },
+    {
+      "id": "sp_aparicao_pomar",
+      "monsterId": "aparicao",
+      "name": "Aparição do Meio-Dia",
+      "type": "monster",
+      "x": 1080,
+      "y": 350,
+      "respawnSeconds": 45,
+      "scale": 0.34
+    },
+    {
+      "id": "sp_lobo_pomar",
+      "monsterId": "lobo",
+      "name": "Lobo Selvagem",
+      "type": "monster",
+      "x": 1120,
+      "y": 520,
+      "respawnSeconds": 18,
+      "scale": 0.34
+    }
+  ],
+  "ambient": "temeria_forest",
+  "version": 1
+}

@@ -1,0 +1,36 @@
+{
+  "group_id": "f2768ff7-d971-4e44-bf26-1f32bb759a16",
+  "states": [
+    {
+      "character": {
+        "id": "10a3f392-6c5b-4802-8157-133b6946b1eb",
+        "name": "Idle",
+        "prompt": "Yennefer of Vengerberg from The Witcher 3, long wavy black hair, pale skin, violet eyes, black choker with silver star pendant, small black raven perched on her shoulder, fitted dark charcoal leather jacket with black feathered collar and white chest cord lacing, white collared undershirt, black and white cuffs, dark leather gloves, dark leather pants with white side stripes, tall black boots, dark medieval fantasy RPG character",
+        "size": {
+          "width": 48,
+          "height": 48
+        },
+        "template_id": "mannequin",
+        "directions": 8,
+        "view": "low top-down",
+        "created_at": "2026-11-27T06:58:32.477699+00:00"
+      },
+      "folder": "Idle",
+      "frames": {
+        "rotations": {
+          "south": "Idle/rotations/south.png",
+          "south-east": "Idle/rotations/south-east.png",
+          "east": "Idle/rotations/east.png",
+          "north-east": "Idle/rotations/north-east.png",
+          "north": "Idle/rotations/north.png",
+          "north-west": "Idle/rotations/north-west.png",
+          "west": "Idle/rotations/west.png",
+          "south-west": "Idle/rotations/south-west.png"
+        },
+        "animations": {}
+      }
+    }
+  ],
+  "export_version": "3.1",
+  "export_date": "2026-11-27T17:25:07.114976"
+}

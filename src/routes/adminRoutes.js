@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "url";
 import { db } from "../db/client.js";
 import { gameData } from "../game/GameData.js";
 import { AuthManager } from "../network/auth.js";
-import { saveUploadedMedia, upsertMediaManifest, deleteMediaManifest, listMediaManifest, getStorageStatus } from "../storage/mediaStorage.js";
+import { saveUploadedMedia, upsertMediaManifest, deleteMediaManifest, listMediaManifest, listMissingMediaManifest, getStorageStatus } from "../storage/mediaStorage.js";
 import { exportDatabaseBackupJson } from "../../scripts/backup_json.mjs";
 
 // Fase 2 (Item 2.11): Fila de concorrência 1 para tarefas pesadas (upload HD, Python, geração IA) + execFile assíncrono com timeout
@@ -146,23 +147,64 @@ export function createAdminRouter(gameEngine) {
       }
     }
 
-    // Fase 3 (Item 3.6): Auditoria automática em `admin_audit_log` para TODA mutação admin (inclui futuras ações de GM)
+    // Fase 3.5 (Item C): Auditoria segura em `admin_audit_log` — redige password/token/secret/hash,
+    // limita details a 2 KB (para mapas grava apenas sha256 + bytes), só status < 400 e usuário admin real.
     if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
       res.on("finish", () => {
         if (res.statusCode >= 400) return;
         const logId = `aud_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-        const adminId = req.adminUser?.userId || req.adminUser?.username || "admin_key";
+        const adminId = req.adminUser?.username || req.adminUser?.userId || "admin_key";
         const target = req.body?.id || req.params?.id || req.path;
-        const detailsObj = { status: res.statusCode, path: req.path, bodyKeys: Object.keys(req.body || {}).slice(0, 20) };
+
+        const SENSITIVE_RE = /password|token|secret|hash|apikey|api_key/i;
+        const redactDeep = (val, depth = 0) => {
+          if (depth > 4 || val === null || val === undefined) return val;
+          if (typeof val === "string") return val.length > 200 ? `${val.slice(0, 120)}...(${val.length}B)` : val;
+          if (Array.isArray(val)) return val.slice(0, 15).map((item) => redactDeep(item, depth + 1));
+          if (typeof val === "object") {
+            const out = {};
+            for (const [k, v] of Object.entries(val)) {
+              out[k] = SENSITIVE_RE.test(k) ? "[REDACTED]" : redactDeep(v, depth + 1);
+            }
+            return out;
+          }
+          return val;
+        };
+
+        let detailsObj;
+        if (/^\/maps(\/|$)/.test(req.path)) {
+          const rawBody = JSON.stringify(req.body || {});
+          const hash = crypto.createHash("sha256").update(rawBody).digest("hex");
+          detailsObj = { status: res.statusCode, path: req.path, bytes: Buffer.byteLength(rawBody, "utf8"), sha256: hash };
+        } else {
+          detailsObj = { status: res.statusCode, path: req.path, body: redactDeep(req.body || {}) };
+        }
+
+        let detailsStr = JSON.stringify(detailsObj);
+        if (Buffer.byteLength(detailsStr, "utf8") > 2048) {
+          const fallback = { status: res.statusCode, path: req.path, truncated: true, bytes: Buffer.byteLength(detailsStr, "utf8") };
+          detailsStr = JSON.stringify(fallback).slice(0, 2048);
+        }
+
         db.execute({
           sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
                 VALUES (?, ?, ?, ?, ?, ?)`,
-          args: [logId, String(adminId), `${req.method} ${req.path}`, String(target).slice(0, 120), JSON.stringify(detailsObj), req.ip || "127.0.0.1"]
+          args: [logId, String(adminId), `${req.method} ${req.path}`, String(target).slice(0, 120), detailsStr, req.ip || "127.0.0.1"]
         }).catch(() => {});
       });
     }
 
     return next();
+  });
+
+  // Fase 3.5 (Item I): Lista entradas marcadas como 'missing' em media_manifest
+  router.get("/media-manifest/missing", checkAdminAuth, async (_req, res) => {
+    try {
+      const missing = await listMissingMediaManifest();
+      res.json({ ok: true, count: missing.length, missing });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
   });
 
   // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
@@ -2366,12 +2408,32 @@ function getImageDimensions(filePath) {
         return res.status(404).json({ ok: false, error: "Versão do mapa não encontrada para rollback." });
       }
       const snap = verRes.rows[0];
+      // Fase 3.5 (Item D): Preserva colocações atuais de NPCs ao fazer rollback para snapshots antigos (pré-005)
+      let restoredDataStr = snap.data || "{}";
+      try {
+        const curMapRes = await db.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+        const curRaw = curMapRes.rows[0]?.published_data || curMapRes.rows[0]?.draft_data || "{}";
+        const curObj = JSON.parse(curRaw);
+        const snapObj = JSON.parse(restoredDataStr);
+        if (!Array.isArray(snapObj.spawns)) snapObj.spawns = [];
+        const curNpcPlacements = (Array.isArray(curObj.spawns) ? curObj.spawns : []).filter((s) => s && (s.type === "npc" || s.npcId));
+        const existingNpcIds = new Set(snapObj.spawns.filter((s) => s && (s.type === "npc" || s.npcId)).map((s) => s.npcId || s.id));
+        for (const npcSp of curNpcPlacements) {
+          const nid = npcSp.npcId || npcSp.id;
+          if (!existingNpcIds.has(nid)) {
+            snapObj.spawns.push(npcSp);
+          }
+        }
+        restoredDataStr = JSON.stringify(snapObj);
+      } catch (_) {}
+
       await db.execute({
         sql: `UPDATE maps SET draft_data = ?, published_data = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        args: [snap.data, snap.data, snap.version, mapId]
+        args: [restoredDataStr, restoredDataStr, snap.version, mapId]
       });
       if (gameEngine && gameEngine.mapManager) {
         await gameEngine.mapManager.syncWorldDataFromDB("publish", mapId);
+        await gameEngine.mapManager.syncWorldDataFromDB("npcs", mapId);
       }
 
       // Fase 2.5 (Item F): Transmite colisão/spawns atualizados ao vivo e realoca jogadores dentro de bloco via findNearestWalkable

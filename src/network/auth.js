@@ -429,7 +429,7 @@ export class AuthManager {
    */
   static async loadCharacter(characterId, userId) {
     const res = await db.execute({
-      sql: `SELECT c.*, h.name as hero_name, h.archetype, h.sprite_key, h.base_speed
+      sql: `SELECT c.*, h.name as hero_name, h.archetype, h.sprite_key, h.move_speed
             FROM characters c
             JOIN hero_classes h ON c.hero_id = h.id
             WHERE c.id = ? AND c.user_id = ?

@@ -174,12 +174,10 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     // 4. Entrar no Jogo (Anti-Spoofing Estrito: Nunca aceita userId arbitrário do cliente)
+    // Fase 3.5 (Item G): Regex de nome NÃO bloqueia join_game de personagens já existentes (apenas criação/rename)
     socket.on("join_game", async (payload = {}) => {
       try {
         const { token, heroId, charName } = payload;
-        if (charName !== undefined && charName !== null && String(charName).trim() !== "" && !isValidDisplayName(charName)) {
-          return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 20 caracteres (apenas letras, números, acentos e espaços).");
-        }
         // Identificação estritamente autoritativa via sessão verificada no banco (JWT + token_version + !is_banned)
         let authPayload = token ? await AuthManager.verifySession(token) : null;
         if (!authPayload && authenticatedUser?.userId) {
@@ -277,11 +275,15 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         if (!charRow) {
+          if (charName !== undefined && charName !== null && String(charName).trim() !== "" && !isValidDisplayName(charName)) {
+            return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 20 caracteres (apenas letras, números, acentos e espaços).");
+          }
+          const initialCharName = (charName && isValidDisplayName(charName)) ? String(charName).trim() : (authPayload.username || hero.name);
           await db.execute({
             sql: `INSERT INTO characters 
                   (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
                   VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
-            args: [charId, finalUserId, heroId, authPayload.username || hero.name, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
+            args: [charId, finalUserId, heroId, initialCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
           });
 
           charRow = {
@@ -384,6 +386,11 @@ export function registerSocketHandlers(io, gameEngine) {
 
         socket.emit("join_success", {
           player: player.toSnapshot(),
+          movementConfig: {
+            baseSpeedScale: CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75,
+            moveSpeed: player.moveSpeed,
+            speed: Math.round(player.baseSpeed)
+          },
           skills: heroSkills,
           inventory: player.inventory,
           map: {
@@ -1143,14 +1150,46 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const friendRowId = `fr_${currentPlayer.userId}_${friendUser.id}`;
         await db.execute({
-          sql: "INSERT INTO friends (id, user_id, friend_id, status) VALUES (?, ?, ?, 'accepted') ON CONFLICT(id) DO NOTHING",
+          sql: "INSERT INTO friends (id, user_id, friend_id, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(id) DO NOTHING",
           args: [friendRowId, currentPlayer.userId, friendUser.id]
         });
 
-        socket.emit("system_event", { category: "system", text: `"${friendUser.username}" foi adicionado à sua lista de amigos!` });
+        socket.emit("system_event", { category: "system", text: `Solicitação de amizade enviada para "${friendUser.username}".` });
         socket.emit("friends_list");
       } catch (err) {
         console.error("[Friends] Erro ao adicionar amigo:", err.message);
+      }
+    });
+
+    // Fase 3.5 (Item K): Aceitar, recusar e remover amizade na tabela friends
+    socket.on("friend_accept", async ({ friendUserId } = {}) => {
+      if (!currentPlayer || !friendUserId) return;
+      try {
+        await db.execute({
+          sql: "UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?",
+          args: [friendUserId, currentPlayer.userId]
+        });
+        const reciprocalId = `fr_${currentPlayer.userId}_${friendUserId}`;
+        await db.execute({
+          sql: "INSERT INTO friends (id, user_id, friend_id, status) VALUES (?, ?, ?, 'accepted') ON CONFLICT(id) DO UPDATE SET status = 'accepted'",
+          args: [reciprocalId, currentPlayer.userId, friendUserId]
+        });
+        socket.emit("system_event", { category: "system", text: "Solicitação de amizade aceita!" });
+      } catch (err) {
+        console.error("[Friends] Erro ao aceitar amigo:", err.message);
+      }
+    });
+
+    socket.on("friend_reject", async ({ friendUserId } = {}) => {
+      if (!currentPlayer || !friendUserId) return;
+      try {
+        await db.execute({
+          sql: "DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
+          args: [friendUserId, currentPlayer.userId, currentPlayer.userId, friendUserId]
+        });
+        socket.emit("system_event", { category: "system", text: "Solicitação de amizade recusada/removida." });
+      } catch (err) {
+        console.error("[Friends] Erro ao recusar amigo:", err.message);
       }
     });
 

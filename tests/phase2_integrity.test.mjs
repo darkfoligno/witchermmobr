@@ -299,9 +299,9 @@ test("Itens 2.7, 2.10, 2.11 e 2.15: Storage warning, zero execFileSync, verifySe
   assert.equal(st.mode, "local");
   assert.match(st.warning, /uploads não persistem em produção/i);
 
-  const assetsCnt = Number((await db.execute("SELECT COUNT(*) as c FROM assets")).rows[0].c);
+  const assetsTbl = (await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='assets'")).rows;
   const manifestCnt = Number((await db.execute("SELECT COUNT(*) as c FROM media_manifest")).rows[0].c);
-  assert.equal(assetsCnt, 0, "Tabela assets deve estar vazia após migração dos 13 blobs");
+  assert.equal(assetsTbl.length, 0, "Tabela legada assets deve ter sido removida (DROP TABLE)");
   assert.ok(manifestCnt >= 100, `media_manifest deve estar populado (${manifestCnt})`);
 
   // 2.7: Rota de download do backup JSON
@@ -451,9 +451,10 @@ test("Fase 2.5 (D & F): Reconciliação de media_manifest remove órfãos e find
     storage: "local"
   });
   const rec = await reconcileMediaManifest();
-  assert.ok(rec.removed >= 1, "reconcileMediaManifest deve remover entrada cujo arquivo não existe");
-  const checkGhost = await db.execute({ sql: "SELECT id FROM media_manifest WHERE key = ?", args: [ghostKey] });
-  assert.equal(checkGhost.rows.length, 0);
+  assert.ok(rec.missing >= 1, "reconcileMediaManifest deve marcar entrada sem arquivo como missing");
+  const checkGhost = await db.execute({ sql: "SELECT status FROM media_manifest WHERE key = ?", args: [ghostKey] });
+  assert.equal(checkGhost.rows[0]?.status, "missing");
+  await db.execute({ sql: "DELETE FROM media_manifest WHERE key = ?", args: [ghostKey] });
 
   // Item F: findNearestWalkable realoca jogador preso em tile bloqueado para tile livre adjacente
   const mm = new MapManager(null);

@@ -8,9 +8,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
 
+// Fase 3.5 (Item B): Campos sensíveis NUNCA incluídos no backup JSON
+const REDACTED_USER_COLS = new Set([
+  "password_hash",
+  "reset_token",
+  "reset_token_expires_at",
+  "token_version"
+]);
+
 /**
- * Exporta todas as tabelas do banco em formato JSON estruturado (Fase 2 - Item 2.7).
- * Exclui blobs binários pesados da tabela legada `assets` (já migrados para arquivos/R2).
+ * Exporta todas as tabelas do banco em formato JSON estruturado (Fase 2.7 / 3.5B).
+ * Remove estritamente password_hash, reset_token, reset_token_expires_at e token_version.
  */
 export async function exportDatabaseBackupJson() {
   const tablesRes = await db.execute(
@@ -22,16 +30,21 @@ export async function exportDatabaseBackupJson() {
   for (const row of tablesRes.rows) {
     const tableName = String(row.name);
     if (!/^[a-zA-Z0-9_]+$/.test(tableName)) continue;
-    if (tableName === "assets") {
-      // Metadados apenas, sem base64/blob gigante
-      const res = await db.execute("SELECT id, name, category, mime, size, width, height FROM assets");
+    const res = await db.execute(`SELECT * FROM ${tableName}`);
+    if (tableName === "users") {
+      const sanitized = res.rows.map((u) => {
+        const clean = {};
+        for (const [k, v] of Object.entries(u)) {
+          if (!REDACTED_USER_COLS.has(k)) clean[k] = v;
+        }
+        return clean;
+      });
+      tables[tableName] = sanitized;
+      counts[tableName] = sanitized.length;
+    } else {
       tables[tableName] = res.rows;
       counts[tableName] = res.rows.length;
-      continue;
     }
-    const res = await db.execute(`SELECT * FROM ${tableName}`);
-    tables[tableName] = res.rows;
-    counts[tableName] = res.rows.length;
   }
 
   return {
@@ -65,6 +78,26 @@ export async function runScheduledBackupToDisk(maxKeep = 7) {
   const backupDir = path.join(rootDir, "database", "backups");
   if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
 
+  // Fase 3.5 (Item B): Garante checkpoint WAL consistente e snapshot .db via VACUUM INTO quando SQLite local
+  const url = process.env.TURSO_DATABASE_URL || "file:./database/local.db";
+  let sqliteSnapshotPath = null;
+  if (url.startsWith("file:")) {
+    try {
+      await db.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+      const dbSnap = path.join(backupDir, `backup_${stamp}.db`);
+      if (fs.existsSync(dbSnap)) fs.unlinkSync(dbSnap);
+      await db.execute({ sql: "VACUUM INTO ?", args: [dbSnap] });
+      sqliteSnapshotPath = dbSnap;
+
+      const dbBackups = fs.readdirSync(backupDir).filter((f) => f.startsWith("backup_") && f.endsWith(".db")).sort().reverse();
+      for (const oldDb of dbBackups.slice(maxKeep)) {
+        try { fs.unlinkSync(path.join(backupDir, oldDb)); } catch {}
+      }
+    } catch (err) {
+      console.warn("[Backup] Aviso ao executar VACUUM INTO:", err.message);
+    }
+  }
+
   const filePath = path.join(backupDir, filename);
   fs.writeFileSync(filePath, jsonStr, "utf8");
 
@@ -81,12 +114,12 @@ export async function runScheduledBackupToDisk(maxKeep = 7) {
     } catch {}
   }
 
-  return { filename, storage: "local", filePath, tableCount: payload.tableCount, counts: payload.counts };
+  return { filename, storage: "local", filePath, sqliteSnapshotPath, tableCount: payload.tableCount, counts: payload.counts };
 }
 
 // Execução direta via CLI: node scripts/backup_json.mjs
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const res = await runScheduledBackupToDisk();
-  console.log(`[Backup JSON] Gerado ${res.filename} (${res.tableCount} tabelas) em ${res.filePath}`);
+  console.log(`[Backup JSON] Gerado ${res.filename} (${res.tableCount} tabelas) em ${res.filePath || res.url}`);
   process.exit(0);
 }

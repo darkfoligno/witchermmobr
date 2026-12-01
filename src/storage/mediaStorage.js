@@ -206,35 +206,41 @@ export async function uploadBackupToR2(filename, jsonString, maxKeep = 7) {
 }
 
 /**
- * Fase 2.5 (Item D): Reconcilia media_manifest no boot com o disco local/Git,
- * removendo entradas órfãs cujo arquivo não existe mais.
+ * Fase 3.5 (Item I): Reconcilia media_manifest no boot com o disco local/Git,
+ * marcando entradas sem arquivo como status='missing' (NUNCA apaga registros).
  */
 export async function reconcileMediaManifest() {
   try {
-    const res = await db.execute("SELECT id, key, url, storage FROM media_manifest");
-    let removed = 0;
+    const res = await db.execute("SELECT id, key, url, storage, status FROM media_manifest");
+    let markedMissing = 0;
+    let markedOk = 0;
     for (const row of res.rows) {
-      if (row.storage === "r2") continue; // objetos R2 não dependem do disco local
+      if (row.storage === "r2") continue;
       const rel = String(row.url || "").replace(/^\/+/, "");
-      if (!rel) {
-        await db.execute({ sql: "DELETE FROM media_manifest WHERE id = ?", args: [row.id] });
-        removed++;
-        continue;
+      const exists = Boolean(rel && fs.existsSync(path.join(rootDir, "public", rel)));
+      const nextStatus = exists ? "ok" : "missing";
+      if (row.status !== nextStatus) {
+        await db.execute({
+          sql: "UPDATE media_manifest SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [nextStatus, row.id]
+        });
       }
-      const fullPath = path.join(rootDir, "public", rel);
-      if (!fs.existsSync(fullPath)) {
-        await db.execute({ sql: "DELETE FROM media_manifest WHERE id = ?", args: [row.id] });
-        removed++;
-      }
+      if (!exists) markedMissing++;
+      else markedOk++;
     }
-    if (removed > 0) {
-      console.warn(`[MediaStorage] Reconciliação no boot: ${removed} entrada(s) órfã(s) removida(s) de media_manifest.`);
+    if (markedMissing > 0) {
+      console.warn(`[MediaStorage] Reconciliação no boot: ${markedMissing} entrada(s) marcada(s) como 'missing' em media_manifest.`);
     }
-    return { checked: res.rows.length, removed };
+    return { checked: res.rows.length, ok: markedOk, missing: markedMissing };
   } catch (err) {
     console.warn("[MediaStorage] Aviso na reconciliação de media_manifest:", err.message);
-    return { checked: 0, removed: 0 };
+    return { checked: 0, ok: 0, missing: 0 };
   }
+}
+
+export async function listMissingMediaManifest() {
+  const res = await db.execute("SELECT id, key, category, url, storage, status, updated_at FROM media_manifest WHERE status = 'missing' ORDER BY key ASC");
+  return res.rows;
 }
 
 /**

@@ -373,6 +373,31 @@ const MIGRATIONS = [
         await client.execute("ALTER TABLE monsters ADD COLUMN debuff_resistance REAL NOT NULL DEFAULT 5");
       }
     }
+  },
+  {
+    version: "010_phase35_indexes_manifest_status_drop_assets",
+    description: "Fase 3.5 (A, I, K): Índices para eliminar SCANs em hot paths/admin/logs, coluna media_manifest.status e DROP TABLE assets.",
+    async up(client) {
+      // A) Índices que eliminam table SCAN em queries de hot path, mercado, correio, logs e admin
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_chars_map ON characters(map_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_inventory_char_item ON inventory(character_id, item_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_mail_to_created ON mail(to_character_id, created_at DESC)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_security_logs_created ON security_logs(created_at)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_security_logs_type_created ON security_logs(event_type, created_at DESC)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at DESC)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_audit_tx_char_created ON audit_transactions(character_id, created_at DESC)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_skills_hero_slot ON skills(hero_id, slot)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_map_versions_map_ver ON map_versions(map_id, version DESC)");
+
+      // I) Coluna status ('ok' | 'missing') em media_manifest (nunca apaga entradas sem arquivo)
+      const mmCols = new Set((await client.execute("PRAGMA table_info(media_manifest)")).rows.map((r) => String(r.name)));
+      if (!mmCols.has("status")) {
+        await client.execute("ALTER TABLE media_manifest ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'");
+      }
+
+      // K) Remove tabela legada assets (0 linhas; 13 blobs já migrados para public/assets/sprites/)
+      await client.execute("DROP TABLE IF EXISTS assets");
+    }
   }
 ];
 

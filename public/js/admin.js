@@ -7805,6 +7805,10 @@ function initAdminApp() {
     document.getElementById("m-hp").value = m.max_hp;
     document.getElementById("m-attack").value = m.attack_power;
     document.getElementById("m-defense").value = m.defense;
+    if (document.getElementById("m-magic-attack")) document.getElementById("m-magic-attack").value = m.magic_attack ?? 15;
+    if (document.getElementById("m-magic-defense")) document.getElementById("m-magic-defense").value = m.magic_defense ?? 8;
+    if (document.getElementById("m-crit-resistance")) document.getElementById("m-crit-resistance").value = m.crit_resistance ?? 5;
+    if (document.getElementById("m-debuff-resistance")) document.getElementById("m-debuff-resistance").value = m.debuff_resistance ?? 5;
     document.getElementById("m-speed").value = m.move_speed;
     document.getElementById("m-aggro").value = m.aggro_radius;
     document.getElementById("m-range").value = m.attack_range;
@@ -8062,6 +8066,10 @@ function initAdminApp() {
       max_hp: parseInt(document.getElementById("m-hp").value, 10),
       attack_power: parseInt(document.getElementById("m-attack").value, 10),
       defense: parseInt(document.getElementById("m-defense").value, 10),
+      magic_attack: parseInt(document.getElementById("m-magic-attack")?.value || "15", 10),
+      magic_defense: parseInt(document.getElementById("m-magic-defense")?.value || "8", 10),
+      crit_resistance: parseFloat(document.getElementById("m-crit-resistance")?.value || "5"),
+      debuff_resistance: parseFloat(document.getElementById("m-debuff-resistance")?.value || "5"),
       move_speed: parseInt(document.getElementById("m-speed").value, 10),
       aggro_radius: parseInt(document.getElementById("m-aggro").value, 10),
       attack_range: parseInt(document.getElementById("m-range").value, 10),
@@ -13093,6 +13101,18 @@ function initAdminApp() {
           banner.style.cssText = "background:#451a03;color:#fde68a;border-bottom:1px solid #f59e0b;padding:6px 14px;font-size:12px;text-align:center;font-weight:600;";
           banner.textContent = "⚠️ Storage/Backup local (desenvolvimento): uploads e backups estão apenas em disco local e não persistem em produção. Configure R2_* no .env para Cloudflare R2.";
           document.body.prepend(banner);
+        }
+      }
+      const missRes = await fetch("/api/admin/media-manifest/missing", { headers: getHeaders() });
+      if (missRes.ok) {
+        const missData = await missRes.json();
+        if (missData.count > 0) {
+          const mBanner = document.createElement("div");
+          mBanner.id = "admin-missing-media-warning";
+          mBanner.style.cssText = "background:#450a0a;color:#fecaca;border-bottom:1px solid #ef4444;padding:6px 14px;font-size:12px;text-align:center;";
+          const names = missData.missing.slice(0, 6).map((x) => x.key).join(", ");
+          mBanner.textContent = `⚠️ ${missData.count} recurso(s) ausente(s) em media_manifest (status=missing): ${names}${missData.count > 6 ? "..." : ""}`;
+          document.body.prepend(mBanner);
         }
       }
     } catch (_) {}

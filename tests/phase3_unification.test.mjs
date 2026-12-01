@@ -158,6 +158,6 @@ test("Fase 3 (3.6, 3.7, 3.8): audit_transactions grava, /api/animations/manifest
   const animJson = await animRes.json();
   assert.ok(Object.keys(animJson).length >= 100, "Manifesto de animações deve vir da tabela animations");
 
-  const assetsCnt = Number((await db.execute("SELECT COUNT(*) as c FROM assets")).rows[0].c);
-  assert.equal(assetsCnt, 0, "Tabela assets deve permanecer vazia (0 linhas)");
+  const assetsTbl = (await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='assets'")).rows;
+  assert.equal(assetsTbl.length, 0, "Tabela legada assets deve ter sido removida (DROP TABLE)");
 });

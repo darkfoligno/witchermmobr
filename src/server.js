@@ -8,10 +8,11 @@ import path from "path";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { CONFIG } from "./config/config.js";
-import { db, closeDb } from "./db/client.js";
+import { db } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
 import { PersistenceManager } from "./db/persistence.js";
 import { GameEngine } from "./game/GameEngine.js";
+import { executeGracefulShutdown } from "./game/shutdown.js";
 import { registerSocketHandlers } from "./network/socketHandlers.js";
 import { createAdminRouter } from "./routes/adminRoutes.js";
 import { getStorageStatus, logStorageBootStatus, reconcileMediaManifest } from "./storage/mediaStorage.js";
@@ -433,40 +434,20 @@ const autoBackupInterval = setInterval(() => {
     .catch((err) => console.error("[Backup Automático] Falha:", err.message));
 }, 6 * 60 * 60 * 1000);
 
-// Fase 2 (Item 2.2): Shutdown gracioso para SIGTERM, SIGINT e uncaughtException
+// Fase 2 / 3.5 (Item 2.2 & L): Shutdown gracioso para SIGTERM, SIGINT e uncaughtException (timeout 3s)
 let isShuttingDown = false;
 async function gracefulShutdown(signal, exitCode = 0) {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`[Shutdown] Sinal ${signal} recebido. Parando tick e salvando ${gameEngine.players.size} jogador(es)...`);
-
-  // Fase 2.5 (Item C): Timeout de emergência de 3s para uncaughtException (8s para SIGTERM/SIGINT)
-  const timeoutMs = signal === "uncaughtException" ? 3000 : 8000;
-  const forceTimer = setTimeout(() => {
-    console.error(`[Shutdown] Timeout de ${timeoutMs}ms atingido (${signal}), forçando encerramento.`);
-    process.exit(exitCode || 1);
-  }, timeoutMs);
-  forceTimer.unref?.();
-
-  try {
-    clearInterval(secFlushInterval);
-    clearInterval(secPruneInterval);
-    clearInterval(autoBackupInterval);
-    gameEngine.stop();
-    await PersistenceManager.batchSavePlayers(gameEngine.players, { forceAll: true });
-    await PersistenceManager.flushSecurityLogs({ forceAll: true });
-    await PersistenceManager.resetAllOnlineFlags();
-    await new Promise((resolve) => {
-      io.close(() => server.close(() => resolve()));
-    });
-    closeDb();
-    console.log("[Shutdown] Todos os jogadores salvos e banco fechado com segurança.");
-  } catch (err) {
-    console.error("[Shutdown] Erro durante encerramento gracioso:", err.message);
-  } finally {
-    clearTimeout(forceTimer);
-    process.exit(exitCode);
-  }
+  await executeGracefulShutdown({
+    signal,
+    exitCode,
+    gameEngine,
+    io,
+    server,
+    intervals: [secFlushInterval, secPruneInterval, autoBackupInterval]
+  });
 }
 
 shutdownHandler = gracefulShutdown;

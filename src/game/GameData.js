@@ -81,7 +81,7 @@ export class GameData {
 
   getSkill(heroId, slotNumber) {
     const list = this.getSkillsForHero(heroId);
-    return list.find((s) => s.slot === Number(slotNumber) || s.hotkey === String(slotNumber));
+    return list.find((s) => Number(s.slot) === Number(slotNumber));
   }
 
   getSetting(key, defaultValue = null) {

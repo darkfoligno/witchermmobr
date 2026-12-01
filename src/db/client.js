@@ -6,10 +6,41 @@ dotenv.config();
 const url = process.env.TURSO_DATABASE_URL || "file:./database/local.db";
 const authToken = process.env.TURSO_AUTH_TOKEN || "";
 
-export const db = createClient({
+const rawClient = createClient({
   url,
   authToken: url.startsWith("file:") ? undefined : authToken
 });
+
+// Fase 3.5 (Item A): Modo de teste DB_FAKE_LATENCY_MS (padrão 0 = desligado) para simular latência de Turso remoto
+const fakeLatencyMs = Math.max(0, Number(process.env.DB_FAKE_LATENCY_MS || 0));
+function sleepLatency() {
+  return fakeLatencyMs > 0 ? new Promise((r) => setTimeout(r, fakeLatencyMs)) : null;
+}
+
+export const db = fakeLatencyMs > 0
+  ? new Proxy(rawClient, {
+      get(target, prop, receiver) {
+        if (prop === "execute") {
+          return async (...args) => {
+            await sleepLatency();
+            return target.execute(...args);
+          };
+        }
+        if (prop === "batch") {
+          return async (...args) => {
+            await sleepLatency();
+            return target.batch(...args);
+          };
+        }
+        const val = Reflect.get(target, prop, receiver);
+        return typeof val === "function" ? val.bind(target) : val;
+      }
+    })
+  : rawClient;
+
+if (fakeLatencyMs > 0) {
+  console.log(`[Turso DB] Modo de latência simulada ativo: DB_FAKE_LATENCY_MS=${fakeLatencyMs}ms`);
+}
 
 export async function enableForeignKeys() {
   try {

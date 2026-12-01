@@ -1,57 +1,187 @@
 import { db } from "./client.js";
+import { withPlayerLock } from "../game/playerLock.js";
+
+/**
+ * Buffer de agregação de security_logs (Fase 2 - Item 2.5b):
+ * Agrupa violações por (userId/characterId + eventType) em janelas de 60s
+ * para gravar 1 única linha por janela com contador (`count`), nunca 1 linha por pacote.
+ */
+const securityLogBuffer = new Map();
+const SECURITY_WINDOW_MS = 60_000;
 
 export class PersistenceManager {
-  /**
-   * Salva o estado atual de um jogador no Turso (Posição, Vida, Energia, Nível, EXP).
-   * Chamado periodicamente (auto-save), no logout/disconnect e ao meditar.
-   */
-  static async savePlayer(player) {
-    if (!player || !player.id) return;
+  static metrics = {
+    totalWrites: 0,
+    cycles: 0,
+    lastCycleWrites: 0,
+    startedAt: Date.now()
+  };
 
-    try {
-      const flagsStr = typeof player.flags === "object" ? JSON.stringify(player.flags) : (player.flags || "{}");
-      await db.execute({
-        sql: `UPDATE characters 
-              SET pos_x = ?, pos_y = ?, current_hp = ?, max_hp = ?, 
-                  current_energy = ?, max_energy = ?, level = ?, experience = ?, 
-                  gold = COALESCE(?, gold), flags = ?,
-                  updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?`,
-        args: [
-          Math.round(player.x),
-          Math.round(player.y),
-          Math.round(player.hp),
-          player.maxHp,
-          Math.round(player.energy),
-          player.maxEnergy,
-          player.level,
-          player.exp,
-          player.gold !== undefined ? player.gold : null,
-          flagsStr,
-          player.id
-        ]
-      });
-    } catch (err) {
-      console.error(`[Persistência] Erro ao salvar jogador ${player.name} (${player.id}):`, err.message);
+  /**
+   * Monta o statement UPDATE de um jogador respeitando dirty flags e fonte única da verdade do ouro (2.1 & 2.3).
+   * Regra 2.1: Se `player.gold === player._goldPersistedValue` (operações atômicas já persistiram o saldo sob lock),
+   * o UPDATE NÃO toca na coluna `gold` (zero sobrescrita).
+   */
+  static _buildPlayerSaveStatement(player, { force = false } = {}) {
+    if (!player || !player.id) return null;
+    const snap = typeof player.getSaveSnapshot === "function" ? player.getSaveSnapshot() : {
+      x: Math.round(player.x || 0),
+      y: Math.round(player.y || 0),
+      hp: Math.round(player.hp || 0),
+      maxHp: player.maxHp || 100,
+      energy: Math.round(player.energy || 0),
+      maxEnergy: player.maxEnergy || 100,
+      level: player.level || 1,
+      exp: player.exp || 0,
+      gold: player.gold ?? 0,
+      mapId: player.mapId || "pomarbranco",
+      flags: typeof player.flags === "object" ? JSON.stringify(player.flags) : (player.flags || "{}")
+    };
+
+    const dirtyFields = typeof player.getDirtyFields === "function"
+      ? player.getDirtyFields(snap)
+      : null;
+
+    if (!force && dirtyFields && dirtyFields.length === 0) {
+      return null;
     }
+
+    // Só grava `gold` se realmente divergir do último valor persistido atomicamente
+    const includeGold = player._goldPersistedValue === undefined
+      ? force
+      : Number(snap.gold) !== Number(player._goldPersistedValue);
+
+    const setClauses = [
+      "pos_x = ?",
+      "pos_y = ?",
+      "current_hp = ?",
+      "max_hp = ?",
+      "current_energy = ?",
+      "max_energy = ?",
+      "level = ?",
+      "experience = ?",
+      "map_id = ?",
+      "flags = ?",
+      "updated_at = CURRENT_TIMESTAMP"
+    ];
+    const args = [
+      snap.x,
+      snap.y,
+      snap.hp,
+      snap.maxHp,
+      snap.energy,
+      snap.maxEnergy,
+      snap.level,
+      snap.exp,
+      snap.mapId,
+      snap.flags
+    ];
+
+    if (includeGold) {
+      setClauses.splice(8, 0, "gold = ?");
+      args.splice(8, 0, snap.gold);
+    }
+
+    args.push(player.id);
+
+    return {
+      stmt: {
+        sql: `UPDATE characters SET ${setClauses.join(", ")} WHERE id = ?`,
+        args
+      },
+      snap,
+      includeGold
+    };
   }
 
   /**
-   * Salva em lote todos os jogadores ativos conectados (chamado a cada AUTO_SAVE_INTERVAL_MS).
+   * Salva o estado atual de um jogador no Turso sob withPlayerLock (evita corrida com shop_buy/mail_claim/market_buyout).
    */
-  static async batchSavePlayers(playersMap) {
-    if (!playersMap || playersMap.size === 0) return;
+  static async savePlayer(player, { force = false } = {}) {
+    if (!player || !player.id) return false;
 
-    const promises = [];
-    for (const player of playersMap.values()) {
-      promises.push(this.savePlayer(player));
+    return withPlayerLock(player.id, async () => {
+      try {
+        const built = this._buildPlayerSaveStatement(player, { force });
+        if (!built) return false;
+
+        await db.execute(built.stmt);
+        if (typeof player.markSaved === "function") {
+          player.markSaved(built.snap, built.includeGold);
+        }
+        this.metrics.totalWrites += 1;
+        return true;
+      } catch (err) {
+        console.error(`[Persistência] Erro ao salvar jogador ${player.name} (${player.id}):`, err.message);
+        return false;
+      }
+    });
+  }
+
+  /**
+   * Salva em lote (single transaction via db.batch) apenas jogadores com campos alterados (dirty flag).
+   * Mede e loga a quantidade exata de writes por ciclo (Item 2.3).
+   */
+  static async batchSavePlayers(playersMap, { forceAll = false } = {}) {
+    if (!playersMap || playersMap.size === 0) {
+      this.metrics.cycles += 1;
+      this.metrics.lastCycleWrites = 0;
+      return { writes: 0, totalPlayers: 0 };
+    }
+
+    const candidates = Array.from(playersMap.values());
+    const prepared = [];
+
+    // Coleta snapshots sob lock individual para garantir que nenhuma operação atômica esteja no meio
+    for (const player of candidates) {
+      await withPlayerLock(player.id, async () => {
+        const built = this._buildPlayerSaveStatement(player, { force: forceAll });
+        if (built) {
+          prepared.push({ player, ...built });
+        }
+      });
+    }
+
+    this.metrics.cycles += 1;
+    if (prepared.length === 0) {
+      this.metrics.lastCycleWrites = 0;
+      return { writes: 0, totalPlayers: candidates.length };
     }
 
     try {
-      await Promise.all(promises);
-      // console.log(`[Persistência] Salvo estado de ${promises.length} jogador(es) no Turso.`);
+      await db.batch(prepared.map((p) => p.stmt), "write");
+      for (const item of prepared) {
+        if (typeof item.player.markSaved === "function") {
+          item.player.markSaved(item.snap, item.includeGold);
+        }
+      }
+      this.metrics.totalWrites += prepared.length;
+      this.metrics.lastCycleWrites = prepared.length;
+      console.log(`[Persistência] Autosave batch: ${prepared.length} write(s) (${prepared.length}/${candidates.length} jogadores modificados).`);
+      return { writes: prepared.length, totalPlayers: candidates.length };
     } catch (err) {
       console.error("[Persistência] Erro no salvamento em lote:", err.message);
+      return { writes: 0, totalPlayers: candidates.length, error: err.message };
+    }
+  }
+
+  static async resetAllOnlineFlags() {
+    try {
+      await db.execute("UPDATE characters SET is_online = 0");
+    } catch (err) {
+      console.error("[Persistência] Erro ao zerar is_online:", err.message);
+    }
+  }
+
+  static async setCharacterOnline(characterId, isOnline) {
+    if (!characterId) return;
+    try {
+      await db.execute({
+        sql: "UPDATE characters SET is_online = ? WHERE id = ?",
+        args: [isOnline ? 1 : 0, characterId]
+      });
+    } catch (err) {
+      console.error(`[Persistência] Erro ao atualizar is_online (${characterId}):`, err.message);
     }
   }
 
@@ -60,7 +190,6 @@ export class PersistenceManager {
    */
   static async addItemToInventory(characterId, itemId, quantity = 1) {
     try {
-      // 1. Verifica se o item já existe no inventário para empilhar
       const existing = await db.execute({
         sql: `SELECT id, slot_index, quantity FROM inventory WHERE character_id = ? AND item_id = ? LIMIT 1`,
         args: [characterId, itemId]
@@ -76,7 +205,6 @@ export class PersistenceManager {
         return { success: true, slotIndex: row.slot_index, newQty };
       }
 
-      // 2. Encontra o próximo slot vago (0 a 19)
       const usedSlotsRes = await db.execute({
         sql: `SELECT slot_index FROM inventory WHERE character_id = ? ORDER BY slot_index ASC`,
         args: [characterId]
@@ -116,7 +244,7 @@ export class PersistenceManager {
       const res = await db.execute({
         sql: `SELECT inv.id, inv.slot_index, inv.quantity, COALESCE(inv.equipped, 0) as equipped,
                      it.id as item_id, it.code, it.name, it.type, it.description, it.icon, it.value,
-                     it.stat_bonus, it.equip_slot, it.icon_url, it.rarity
+                     it.stat_bonus, it.equip_slot, it.icon_url, it.rarity, it.use_effect, it.status
               FROM inventory inv
               JOIN items it ON inv.item_id = it.id
               WHERE inv.character_id = ?
@@ -131,19 +259,90 @@ export class PersistenceManager {
   }
 
   /**
-   * Registra violações anti-cheat e eventos suspeitos em security_logs no Turso.
+   * Registra violações anti-cheat com agregação por janela de 60s (1 linha por jogador/evento/janela com contador).
+   * Nunca grava 1 linha por pacote (Fase 2 - Item 2.5b).
    */
   static async logSecurityViolation(userId, characterId, eventType, details, ipAddress = "127.0.0.1") {
+    const now = Date.now();
+    const key = `${characterId || userId || ipAddress}:${eventType}`;
+    const existing = securityLogBuffer.get(key);
+
+    if (existing && (now - existing.windowStart) < SECURITY_WINDOW_MS) {
+      existing.count += 1;
+      existing.lastDetails = details;
+      existing.lastSeenAt = new Date(now).toISOString();
+      return;
+    }
+
+    if (existing) {
+      await this._flushSingleSecurityEntry(key, existing);
+    }
+
+    securityLogBuffer.set(key, {
+      userId: userId || null,
+      characterId: characterId || null,
+      eventType,
+      lastDetails: details,
+      ipAddress,
+      count: 1,
+      windowStart: now,
+      lastSeenAt: new Date(now).toISOString()
+    });
+  }
+
+  static async _flushSingleSecurityEntry(key, entry) {
+    securityLogBuffer.delete(key);
     try {
-      const logId = `sec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const logId = `sec_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      const summaryDetails = entry.count > 1
+        ? `[x${entry.count} em 60s] ${entry.lastDetails}`
+        : entry.lastDetails;
       await db.execute({
-        sql: `INSERT INTO security_logs (id, user_id, character_id, event_type, details, ip_address)
-              VALUES (?, ?, ?, ?, ?, ?)`,
-        args: [logId, userId || null, characterId || null, eventType, details, ipAddress]
+        sql: `INSERT INTO security_logs (id, user_id, character_id, event_type, details, ip_address, count, last_seen_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [logId, entry.userId, entry.characterId, entry.eventType, summaryDetails, entry.ipAddress, entry.count, entry.lastSeenAt]
       });
-      console.warn(`[Anti-Cheat] Violação registrada: [${eventType}] Char: ${characterId} | ${details}`);
+      console.warn(`[Anti-Cheat] Violação agregada: [${entry.eventType}] Char: ${entry.characterId} | x${entry.count} | ${entry.lastDetails}`);
     } catch (err) {
-      console.error("[Segurança] Falha ao registrar log de auditoria:", err.message);
+      console.error("[Segurança] Falha ao gravar log agregado:", err.message);
+    }
+  }
+
+  static async flushSecurityLogs({ forceAll = false } = {}) {
+    const now = Date.now();
+    const toFlush = [];
+    for (const [key, entry] of securityLogBuffer.entries()) {
+      if (forceAll || (now - entry.windowStart) >= SECURITY_WINDOW_MS) {
+        toFlush.push([key, entry]);
+      }
+    }
+    for (const [key, entry] of toFlush) {
+      await this._flushSingleSecurityEntry(key, entry);
+    }
+    return toFlush.length;
+  }
+
+  /**
+   * Rotina de retenção de security_logs (Fase 2 - Item 2.5c):
+   * Remove registros com mais de 14 dias e limita o total a 5.000 linhas.
+   */
+  static async pruneSecurityLogs(retentionDays = 14, maxRows = 5000) {
+    try {
+      await db.execute({
+        sql: `DELETE FROM security_logs WHERE created_at < datetime('now', '-' || ? || ' days')`,
+        args: [Math.max(1, Math.floor(retentionDays))]
+      });
+      const cntRes = await db.execute("SELECT COUNT(*) as cnt FROM security_logs");
+      const total = Number(cntRes.rows[0]?.cnt || 0);
+      if (total > maxRows) {
+        const excess = total - maxRows;
+        await db.execute({
+          sql: `DELETE FROM security_logs WHERE id IN (SELECT id FROM security_logs ORDER BY created_at ASC LIMIT ?)`,
+          args: [excess]
+        });
+      }
+    } catch (err) {
+      console.error("[Segurança] Erro na retenção de security_logs:", err.message);
     }
   }
 }

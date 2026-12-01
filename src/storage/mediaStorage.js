@@ -1,0 +1,200 @@
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { db } from "../db/client.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, "../..");
+
+function sha256Hex(data) {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+function hmacSha256(key, msg) {
+  return crypto.createHmac("sha256", key).update(msg).digest();
+}
+
+export function getR2Config() {
+  const accountId = (process.env.R2_ACCOUNT_ID || "").trim();
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || "").trim();
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || "").trim();
+  const bucket = (process.env.R2_BUCKET || "").trim();
+  const publicUrl = (process.env.R2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+
+  const enabled = Boolean(accountId && accessKeyId && secretAccessKey && bucket && publicUrl);
+  return { enabled, accountId, accessKeyId, secretAccessKey, bucket, publicUrl };
+}
+
+export function isR2Enabled() {
+  return getR2Config().enabled;
+}
+
+export function getStorageStatus() {
+  const cfg = getR2Config();
+  if (cfg.enabled) {
+    return {
+      mode: "r2",
+      persistent: true,
+      publicUrl: cfg.publicUrl,
+      warning: null
+    };
+  }
+  return {
+    mode: "local",
+    persistent: false,
+    publicUrl: null,
+    warning: "uploads não persistem em produção"
+  };
+}
+
+let bootWarningLogged = false;
+export function logStorageBootStatus() {
+  if (bootWarningLogged) return;
+  bootWarningLogged = true;
+  const st = getStorageStatus();
+  if (st.mode === "r2") {
+    console.log(`[MediaStorage] Cloudflare R2 ativo (${st.publicUrl}).`);
+  } else {
+    console.warn("⚠️ [MediaStorage] Cloudflare R2 não configurado (R2_* ausentes): usando disco local — uploads não persistem em produção.");
+  }
+}
+
+/**
+ * Assina e envia objeto para Cloudflare R2 usando AWS Signature V4 (zero dependências externas).
+ */
+async function uploadToR2(objectKey, buffer, contentType) {
+  const cfg = getR2Config();
+  const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
+  const cleanKey = String(objectKey).replace(/^\/+/, "");
+  const canonicalUri = `/${cfg.bucket}/${cleanKey.split("/").map(encodeURIComponent).join("/")}`;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const region = "auto";
+  const service = "s3";
+
+  const payloadHash = sha256Hex(buffer);
+  const canonicalHeaders =
+    `content-type:${contentType}\n` +
+    `host:${host}\n` +
+    `x-amz-content-sha256:${payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = "content-type;host;x-amz-content-sha256;x-amz-date";
+
+  const canonicalRequest = [
+    "PUT",
+    canonicalUri,
+    "",
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash
+  ].join("\n");
+
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest)
+  ].join("\n");
+
+  const kDate = hmacSha256(`AWS4${cfg.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  const kSigning = hmacSha256(kService, "aws4_request");
+  const signature = crypto.createHmac("sha256", kSigning).update(stringToSign).digest("hex");
+
+  const authHeader = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+  const url = `https://${host}${canonicalUri}`;
+
+  const res = await fetch(url, {
+    method: "PUT",
+    headers: {
+      "Content-Type": contentType,
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate,
+      Authorization: authHeader
+    },
+    body: buffer
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Falha ao enviar para Cloudflare R2 (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  return {
+    storage: "r2",
+    url: `${cfg.publicUrl}/${cleanKey}`,
+    key: cleanKey
+  };
+}
+
+/**
+ * Salva um arquivo de mídia enviado pelo /admin.
+ * - Com R2_* configurado: envia ao R2 e retorna URL pública direta de R2_PUBLIC_URL.
+ * - Sem R2_*: salva em public/assets/<subdir>/<filename> (apenas desenvolvimento) com aviso.
+ */
+export async function saveUploadedMedia({ subdir, filename, buffer, contentType = "application/octet-stream" }) {
+  const safeSubdir = String(subdir || "uploads").replace(/[^a-zA-Z0-9_/-]/g, "").replace(/^\/+|\/+$/g, "");
+  const safeName = path.basename(String(filename));
+
+  if (isR2Enabled()) {
+    const objectKey = `${safeSubdir}/${safeName}`;
+    return await uploadToR2(objectKey, buffer, contentType);
+  }
+
+  const targetDir = path.join(rootDir, "public", "assets", safeSubdir);
+  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+  const targetPath = path.join(targetDir, safeName);
+  fs.writeFileSync(targetPath, buffer);
+
+  return {
+    storage: "local",
+    url: `/assets/${safeSubdir}/${safeName}`,
+    localPath: targetPath,
+    warning: "uploads não persistem em produção"
+  };
+}
+
+/**
+ * Registra/atualiza entrada no manifesto persistente do banco (media_manifest).
+ */
+export async function upsertMediaManifest({ key, category, url, storage = "local", width = null, height = null, frameWidth = null, frameHeight = null }) {
+  const id = `mm_${category}_${key}`;
+  await db.execute({
+    sql: `INSERT INTO media_manifest (id, key, category, url, storage, width, height, frame_width, frame_height, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(key) DO UPDATE SET
+            category = excluded.category,
+            url = excluded.url,
+            storage = excluded.storage,
+            width = COALESCE(excluded.width, media_manifest.width),
+            height = COALESCE(excluded.height, media_manifest.height),
+            frame_width = COALESCE(excluded.frame_width, media_manifest.frame_width),
+            frame_height = COALESCE(excluded.frame_height, media_manifest.frame_height),
+            updated_at = CURRENT_TIMESTAMP`,
+    args: [id, key, category, url, storage, width, height, frameWidth, frameHeight]
+  });
+}
+
+export async function deleteMediaManifest(key) {
+  await db.execute({
+    sql: "DELETE FROM media_manifest WHERE key = ? OR id = ?",
+    args: [key, `mm_spritesheet_${key}`]
+  });
+}
+
+export async function listMediaManifest(category = null) {
+  if (category) {
+    const res = await db.execute({
+      sql: "SELECT * FROM media_manifest WHERE category = ? ORDER BY key ASC",
+      args: [category]
+    });
+    return res.rows;
+  }
+  const res = await db.execute("SELECT * FROM media_manifest ORDER BY category ASC, key ASC");
+  return res.rows;
+}

@@ -32,6 +32,56 @@ export class GameEngine {
     await gameData.loadAll();
     await this.mapManager.loadAllMaps();
     await this.loot.init();
+    this.combatLogSeconds = 10;
+    this.defaultStartMapId = "pomarbranco";
+    this.schedulerLastRuns = new Map();
+
+    // Carrega game_settings (combat_log_seconds e start_map validado contra mapas existentes - Itens 2.4 & 2.8)
+    try {
+      const gsRes = await db.execute("SELECT key, value FROM game_settings WHERE key IN ('combat_log_seconds', 'start_map')");
+      let configuredStart = null;
+      for (const row of gsRes.rows) {
+        if (row.key === "combat_log_seconds") {
+          const parsed = Number(row.value);
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 120) {
+            this.combatLogSeconds = parsed;
+          }
+        } else if (row.key === "start_map") {
+          try { configuredStart = JSON.parse(row.value); } catch { configuredStart = String(row.value).replace(/^"|"$/g, ""); }
+        }
+      }
+      if (configuredStart && this.mapManager.getMap(configuredStart)) {
+        this.defaultStartMapId = configuredStart;
+      } else {
+        const defaultMapRes = await db.execute("SELECT id FROM maps WHERE is_default_spawn = 1 LIMIT 1");
+        const fallbackId = defaultMapRes.rows[0]?.id || Array.from(this.mapManager.maps.keys())[0] || "pomarbranco";
+        this.defaultStartMapId = fallbackId;
+        if (configuredStart && configuredStart !== fallbackId) {
+          console.warn(`[GameEngine] start_map '${configuredStart}' inválido; corrigido para '${fallbackId}'.`);
+          await db.execute({
+            sql: "INSERT INTO game_settings (key, value) VALUES ('start_map', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            args: [JSON.stringify(fallbackId)]
+          }).catch(() => {});
+        }
+      }
+
+      // Carrega último estado dos agendadores persistidos (Item 2.12)
+      const srRes = await db.execute("SELECT job_key, last_run_at FROM scheduler_runs").catch(() => ({ rows: [] }));
+      for (const row of srRes.rows) {
+        this.schedulerLastRuns.set(String(row.job_key), String(row.last_run_at));
+      }
+    } catch (err) {
+      console.warn("[GameEngine] Aviso ao carregar game_settings/scheduler_runs:", err.message);
+    }
+  }
+
+  async _persistSchedulerRun(jobKey, runStamp, meta = null) {
+    this.schedulerLastRuns.set(jobKey, runStamp);
+    await db.execute({
+      sql: `INSERT INTO scheduler_runs (job_key, last_run_at, meta) VALUES (?, ?, ?)
+            ON CONFLICT(job_key) DO UPDATE SET last_run_at = excluded.last_run_at, meta = excluded.meta`,
+      args: [jobKey, runStamp, meta ? JSON.stringify(meta) : null]
+    }).catch(() => {});
   }
 
   start() {
@@ -363,8 +413,8 @@ export class GameEngine {
     const drops = await this.loot.processMonsterDrop(monster, killerPlayer);
     for (const drop of drops) {
       if (drop.itemId === "item_gold") {
+        // Item 2.1 & 2.14: Memória do Player é fonte da verdade; dirty-flag autosave persiste em lote sem DB no hot path de combate
         killerPlayer.gold += drop.quantity;
-        await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [drop.quantity, killerPlayer.id] });
         this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: drop.quantity });
       } else {
         this.io.to(killerPlayer.socketId).emit("loot_collected", { item: drop });
@@ -569,20 +619,28 @@ export class GameEngine {
   }
 
   /**
-   * Verificação de spawn periódico de chefes mundiais
+   * Verificação de spawn periódico de chefes mundiais com last_run persistido em scheduler_runs (Item 2.12)
    */
   async checkWorldBossSpawns() {
     try {
+      const now = Date.now();
       const bossRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1");
       for (const row of bossRes.rows) {
+        const jobKey = `world_boss:${row.id}`;
+        const intervalMs = Math.max(1, Number(row.interval_min || 60)) * 60 * 1000;
+        const lastRunIso = this.schedulerLastRuns?.get(jobKey);
+        const lastRunMs = lastRunIso ? Date.parse(lastRunIso) : 0;
+        if (lastRunMs && (now - lastRunMs) < intervalMs) continue;
+
         // Verifica se o chefe está instanciado
         const monInstance = this.monsters.get(`mon_${row.map_id}_${row.id}`);
         if (!monInstance || monInstance.state === "DEAD") {
+          await this._persistSchedulerRun(jobKey, new Date(now).toISOString(), { mapId: row.map_id });
           // Notifica todos os jogadores no mapa
           this.io.to(row.map_id).emit("system_event", {
             category: "boss",
             text: row.announce_text,
-            ts: Date.now()
+            ts: now
           });
         }
       }
@@ -683,21 +741,23 @@ export class GameEngine {
   }
 
   /**
-   * Agendador no Fuso Oficial de Brasília (America/Sao_Paulo)
+   * Agendador no Fuso Oficial de Brasília (America/Sao_Paulo) com last_run persistido (Item 2.12)
    */
   checkBrasiliaScheduledEvents() {
     try {
       const now = new Date();
-      // Formata no padrão HH:MM no fuso de Brasília
+      // Formata YYYY-MM-DD HH:MM no fuso de Brasília para não repetir após restart no mesmo minuto
+      const brDate = now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
       const brTime = now.toLocaleTimeString("en-GB", {
         timeZone: "America/Sao_Paulo",
         hour: "2-digit",
         minute: "2-digit",
         hour12: false
       });
+      const brStamp = `${brDate} ${brTime}`;
 
-      if (this.lastScheduledMinute === brTime) return;
-      this.lastScheduledMinute = brTime;
+      if (this.lastScheduledMinute === brStamp) return;
+      this.lastScheduledMinute = brStamp;
 
       // Percorre os mapas ativos procurando eventos agendados
       for (const [mapId, mapInfo] of this.mapManager.maps.entries()) {
@@ -708,7 +768,10 @@ export class GameEngine {
           if (ev.trigger === "AUTO_SCHEDULE_TIME" || ev.triggerType === "time") {
             const scheduleTarget = ev.triggerConfig?.scheduleTime || ev.triggerConfig?.param || ev.scheduleTime || ev.time;
             if (scheduleTarget && scheduleTarget.trim() === brTime) {
-              console.log(`[Scheduler] ⏰ Disparando evento "${ev.name}" agendado para ${brTime} (Brasília) no mapa ${mapId}`);
+              const jobKey = `schedule_time:${mapId}:${ev.id || ev.name}`;
+              if (this.schedulerLastRuns?.get(jobKey) === brStamp) continue;
+              this._persistSchedulerRun(jobKey, brStamp, { mapId, event: ev.name });
+              console.log(`[Scheduler] ⏰ Disparando evento "${ev.name}" agendado para ${brStamp} (Brasília) no mapa ${mapId}`);
               this.executeEventActionsServerSide(ev, null, mapId);
             }
           }

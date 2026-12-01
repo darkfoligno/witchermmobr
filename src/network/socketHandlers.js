@@ -1,23 +1,11 @@
 import { AuthManager, isValidDisplayName } from "./auth.js";
 import { db } from "../db/client.js";
 import { Player } from "../game/Player.js";
+import { withPlayerLock } from "../game/playerLock.js";
 import { gameData } from "../game/GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { CONFIG } from "../config/config.js";
 import { UseEffectSchema, validateWithSchema } from "../security/schemas.js";
-
-// Mutex/Lock por personagem em memória contra concorrência e race conditions (anti duplicação de itens/ouro)
-const playerLocks = new Set();
-async function withPlayerLock(playerId, fn) {
-  if (!playerId) return false;
-  if (playerLocks.has(playerId)) return false;
-  playerLocks.add(playerId);
-  try {
-    return await fn();
-  } finally {
-    playerLocks.delete(playerId);
-  }
-}
 
 // 1.4 Extração do IP real atrás de proxy reverso (respeitando TRUST_PROXY)
 export function getSocketClientIp(socket) {
@@ -330,6 +318,36 @@ export function registerSocketHandlers(io, gameEngine) {
           }).catch(console.error);
         }
 
+        // Fase 2 (Item 2.4): Segundo login da mesma conta derruba a sessão anterior com aviso
+        for (const [existingSid, existingPlayer] of Array.from(gameEngine.players.entries())) {
+          if (existingPlayer.userId === finalUserId && existingSid !== socket.id) {
+            if (existingPlayer.combatLogTimer) {
+              clearTimeout(existingPlayer.combatLogTimer);
+              existingPlayer.combatLogTimer = null;
+            }
+            await PersistenceManager.savePlayer(existingPlayer, { force: true });
+            const oldSock = io.sockets.sockets.get(existingSid);
+            if (oldSock) {
+              oldSock.emit("force_disconnect", { reason: "⚠️ Sua conta foi conectada em outro dispositivo." });
+              oldSock.disconnect(true);
+            }
+            gameEngine.removePlayer(existingSid);
+          }
+        }
+
+        // Fase 2 (Item 2.8): Fallback seguro se characters.map_id não existir mais
+        if (!gameEngine.mapManager.getMap(charRow.map_id)) {
+          const fallbackMapId = gameEngine.defaultStartMapId || "pomarbranco";
+          const fbMap = gameEngine.mapManager.getMap(fallbackMapId);
+          charRow.map_id = fallbackMapId;
+          charRow.pos_x = fbMap?.spawnX || 400;
+          charRow.pos_y = fbMap?.spawnY || 400;
+          await db.execute({
+            sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
+            args: [charRow.map_id, charRow.pos_x, charRow.pos_y, charRow.id]
+          }).catch(() => {});
+        }
+
         const player = new Player({
           id: charRow.id,
           socketId: socket.id,
@@ -349,6 +367,7 @@ export function registerSocketHandlers(io, gameEngine) {
         });
         player.gameEngine = gameEngine;
         player.spawnProtectionUntil = Date.now() + 5000;
+        await PersistenceManager.setCharacterOnline(player.id, true);
 
         if (currentPlayer) {
           socket.leave(currentPlayer.mapId);
@@ -380,21 +399,22 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 5. Movimentação Autoritativa
+    // 5. Movimentação Autoritativa (Token Bucket + Varredura de Trajeto + Sempre corrige posição)
     socket.on("player_move_input", (targetPos) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
       const res = currentPlayer.validateAndMove(targetPos.x, targetPos.y);
       if (!res.valid && res.speedViolation) {
+        // Item 2.5: Sempre responde com correct_position para evitar dessincronização acumulada
+        socket.emit("correct_position", { x: currentPlayer.x, y: currentPlayer.y });
         if (res.attemptedDist > (CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 180)) {
           PersistenceManager.logSecurityViolation(
             currentPlayer.userId,
             currentPlayer.id,
             "SPEED_VIOLATION",
-            `Deslocamento inválido: ${res.attemptedDist.toFixed(1)}px (Máx: ${res.maxAllowed.toFixed(1)}px)`,
+            `Deslocamento inválido: ${res.attemptedDist.toFixed(1)}px (Orçamento: ${res.maxAllowed.toFixed(1)}px)`,
             clientIp
           );
-          socket.emit("correct_position", { x: currentPlayer.x, y: currentPlayer.y });
         }
       }
     });
@@ -1353,10 +1373,10 @@ export function registerSocketHandlers(io, gameEngine) {
           if (mailRes.rows.length === 0) return;
           const mail = mailRes.rows[0];
 
-          // Concede ouro
+          // Concede ouro (Item 2.1: SQL atômico + applyGoldAtomic sob withPlayerLock)
           if (mail.gold > 0) {
-            currentPlayer.gold += mail.gold;
             await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [mail.gold, currentPlayer.id] });
+            currentPlayer.applyGoldAtomic(mail.gold);
             socket.emit("gold_gained", { amount: mail.gold });
           }
 
@@ -1478,7 +1498,7 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
           }
 
-          currentPlayer.gold -= listing.buyout_price;
+          currentPlayer.applyGoldAtomic(-listing.buyout_price);
           socket.emit("gold_gained", { amount: -listing.buyout_price });
 
           // Adiciona item direto ao inventário do comprador
@@ -1790,7 +1810,7 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
           }
 
-          currentPlayer.gold -= goldCost;
+          currentPlayer.applyGoldAtomic(-goldCost);
           socket.emit("gold_gained", { amount: -goldCost });
 
           await PersistenceManager.addItemToInventory(currentPlayer.id, itemId, safeQty);
@@ -1804,8 +1824,40 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // 12. Desconexão
+    // 12. Desconexão com Combat-Log (Fase 2 - Item 2.4)
     socket.on("disconnect", () => {
+      if (!currentPlayer) {
+        gameEngine.removePlayer(socket.id);
+        return;
+      }
+
+      const combatLogSec = Number(gameEngine.combatLogSeconds || 10);
+      const inCombat = !currentPlayer.isDead && (
+        getCombatLockRemainingSec(currentPlayer) > 0 ||
+        (Date.now() - (currentPlayer.lastCombatTime || 0)) < combatLogSec * 1000
+      );
+
+      if (inCombat && combatLogSec > 0) {
+        const p = currentPlayer;
+        const sid = socket.id;
+        p.isCombatLogging = true;
+        console.log(`[Combat-Log] ${p.name} desconectou em combate; permanecendo no mundo por ${combatLogSec}s.`);
+        p.combatLogTimer = setTimeout(async () => {
+          p.combatLogTimer = null;
+          p.isCombatLogging = false;
+          if (gameEngine.players.get(sid) === p) {
+            await PersistenceManager.savePlayer(p, { force: true });
+            await PersistenceManager.setCharacterOnline(p.id, false);
+            gameEngine.removePlayer(sid);
+          }
+        }, combatLogSec * 1000);
+        return;
+      }
+
+      const p = currentPlayer;
+      PersistenceManager.savePlayer(p, { force: true })
+        .then(() => PersistenceManager.setCharacterOnline(p.id, false))
+        .catch(() => {});
       gameEngine.removePlayer(socket.id);
     });
   });

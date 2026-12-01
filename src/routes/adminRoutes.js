@@ -3,11 +3,29 @@ import fs from "fs";
 import path from "path";
 import zlib from "zlib";
 import bcrypt from "bcryptjs";
-import { execFile, execFileSync } from "child_process";
+import { execFile } from "child_process";
 import { fileURLToPath } from "url";
 import { db } from "../db/client.js";
 import { gameData } from "../game/GameData.js";
 import { AuthManager } from "../network/auth.js";
+import { saveUploadedMedia, upsertMediaManifest, deleteMediaManifest, listMediaManifest, getStorageStatus } from "../storage/mediaStorage.js";
+import { exportDatabaseBackupJson } from "../../scripts/backup_json.mjs";
+
+// Fase 2 (Item 2.11): Fila de concorrência 1 para tarefas pesadas (upload HD, Python, geração IA) + execFile assíncrono com timeout
+let heavyTaskChain = Promise.resolve();
+function runHeavyTask(fn) {
+  const next = heavyTaskChain.catch(() => {}).then(() => fn());
+  heavyTaskChain = next.catch(() => {});
+  return next;
+}
+function execFileAsync(cmd, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024, timeout: 30000, ...options }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr || err.message));
+      resolve({ stdout, stderr });
+    });
+  });
+}
 import { validateSkillFormula } from "../security/formulaParser.js";
 import {
   UseEffectSchema,
@@ -1014,11 +1032,25 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
   router.delete("/monsters/:id", checkAdminAuth, async (req, res) => {
     try {
       const monsterId = req.params.id;
-      // 1. Remove dependências de chave estrangeira (loot, spawns, world bosses)
-      await db.execute({ sql: "DELETE FROM loot_tables WHERE monster_id = ?", args: [monsterId] });
-      await db.execute({ sql: "DELETE FROM spawns WHERE monster_id = ?", args: [monsterId] });
-      await db.execute({ sql: "DELETE FROM world_bosses WHERE monster_id = ?", args: [monsterId] });
-      // 2. Remove o monstro
+      const monRes = await db.execute({ sql: "SELECT id, code FROM monsters WHERE id = ? LIMIT 1", args: [monsterId] });
+      const monCode = monRes.rows[0]?.code || monsterId;
+      const refs = [];
+
+      const lt = await db.execute({ sql: "SELECT COUNT(*) as c FROM loot_tables WHERE monster_id = ?", args: [monsterId] });
+      if (Number(lt.rows[0]?.c || 0) > 0) refs.push(`loot_tables (${lt.rows[0].c})`);
+      const wb = await db.execute({ sql: "SELECT COUNT(*) as c FROM world_bosses WHERE monster_id = ?", args: [monsterId] });
+      if (Number(wb.rows[0]?.c || 0) > 0) refs.push(`world_bosses (${wb.rows[0].c})`);
+      const mapsRes = await db.execute("SELECT id, draft_data, published_data FROM maps");
+      for (const m of mapsRes.rows) {
+        const raw = `${m.draft_data || ""} ${m.published_data || ""}`;
+        if (raw.includes(`"${monsterId}"`) || raw.includes(`"${monCode}"`)) {
+          refs.push(`mapa:${m.id}`);
+        }
+      }
+      if (refs.length > 0) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir o monstro '${monsterId}': em uso em ${refs.join(", ")}.` });
+      }
+
       await db.execute({ sql: "DELETE FROM monsters WHERE id = ?", args: [monsterId] });
       await gameData.loadAll();
       res.json({ ok: true, message: "Monstro excluído com sucesso." });
@@ -1102,7 +1134,32 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
 
   router.delete("/items/:id", checkAdminAuth, async (req, res) => {
     try {
-      await db.execute({ sql: "DELETE FROM items WHERE id = ?", args: [req.params.id] });
+      const itemId = req.params.id;
+      const refs = [];
+
+      const inv = await db.execute({ sql: "SELECT COUNT(*) as c FROM inventory WHERE item_id = ?", args: [itemId] });
+      if (Number(inv.rows[0]?.c || 0) > 0) refs.push(`inventory (${inv.rows[0].c})`);
+
+      const lt = await db.execute({ sql: "SELECT COUNT(*) as c FROM loot_tables WHERE item_id = ?", args: [itemId] });
+      if (Number(lt.rows[0]?.c || 0) > 0) refs.push(`loot_tables (${lt.rows[0].c})`);
+
+      const mail = await db.execute({ sql: "SELECT COUNT(*) as c FROM mail WHERE items LIKE ?", args: [`%${itemId}%`] });
+      if (Number(mail.rows[0]?.c || 0) > 0) refs.push(`mail (${mail.rows[0].c})`);
+
+      const npcs = await db.execute({ sql: "SELECT id FROM npcs WHERE shop_items LIKE ?", args: [`%${itemId}%`] });
+      if (npcs.rows.length > 0) refs.push(`npcs.shop_items (${npcs.rows.map(r => r.id).join(",")})`);
+
+      const heroes = await db.execute({ sql: "SELECT id FROM hero_classes WHERE initial_equipment LIKE ?", args: [`%${itemId}%`] });
+      if (heroes.rows.length > 0) refs.push(`hero_classes.initial_equipment (${heroes.rows.map(r => r.id).join(",")})`);
+
+      if (refs.length > 0) {
+        return res.status(409).json({
+          ok: false,
+          error: `Não é possível excluir o item '${itemId}': item em uso em ${refs.join(", ")}.`
+        });
+      }
+
+      await db.execute({ sql: "DELETE FROM items WHERE id = ?", args: [itemId] });
       await gameData.loadAll();
       res.json({ ok: true, message: "Item excluído com sucesso." });
     } catch (err) {
@@ -1328,6 +1385,7 @@ Retorne ESTRITAMENTE um JSON válido com a seguinte estrutura (sem markdown, sem
         sql: "UPDATE users SET is_banned = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
         args: [newBanned, id]
       });
+      AuthManager.invalidateSessionCache(id);
 
       if (newBanned === 1 && gameEngine?.disconnectUser) {
         gameEngine.disconnectUser(id, "Sua conta foi banida pela administração.");
@@ -1352,6 +1410,7 @@ Retorne ESTRITAMENTE um JSON válido com a seguinte estrutura (sem markdown, sem
         sql: "UPDATE users SET is_admin = ? WHERE id = ?",
         args: [newAdmin, id]
       });
+      AuthManager.invalidateSessionCache(id);
 
       res.json({ ok: true, is_admin: newAdmin, message: newAdmin ? "Privilégio de Administrador concedido." : "Privilégio de Administrador revogado." });
     } catch (err) {
@@ -1373,6 +1432,7 @@ Retorne ESTRITAMENTE um JSON válido com a seguinte estrutura (sem markdown, sem
         sql: "UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
         args: [hash, id]
       });
+      AuthManager.invalidateSessionCache(id);
       if (gameEngine?.disconnectUser) {
         gameEngine.disconnectUser(id, "Sua senha foi redefinida pela administração. Faça login novamente.");
       }
@@ -1386,6 +1446,7 @@ Retorne ESTRITAMENTE um JSON válido com a seguinte estrutura (sem markdown, sem
   router.delete("/users/:id", checkAdminAuth, async (req, res) => {
     try {
       const { id } = req.params;
+      AuthManager.invalidateSessionCache(id);
       if (gameEngine?.disconnectUser) {
         gameEngine.disconnectUser(id, "Sua conta foi excluída pela administração.");
       }
@@ -1728,7 +1789,7 @@ function getImageDimensions(filePath) {
         try {
           const targetWebpPath = safeResolveInside(mapsDir, `${cleanKey}.webp`);
           if (targetWebpPath) {
-            execFileSync("python", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], 'WEBP', quality=92, method=6)", targetPath, targetWebpPath], { timeout: 20000 });
+            await runHeavyTask(() => execFileAsync("python", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], 'WEBP', quality=92, method=6)", targetPath, targetWebpPath], { timeout: 20000 }));
             if (fs.existsSync(targetWebpPath)) {
               webpFilename = `${cleanKey}.webp`;
             }
@@ -1783,10 +1844,10 @@ function getImageDimensions(filePath) {
       if (!rawTempPath) return res.status(400).json({ ok: false, error: "ID de mapa inválido." });
       fs.writeFileSync(rawTempPath, upCheck.buffer);
 
-      // Executa scripts/process_map.py via execFileSync (sem interpolação de shell)
+      // Executa scripts/process_map.py via execFile assíncrono em fila de concorrência 1 com timeout (Item 2.11)
       const processScript = path.join(rootDir, "scripts", "process_map.py");
       try {
-        execFileSync("python", [processScript, "--input", rawTempPath, "--map-id", cleanId, "--map-name", cleanMapName], { cwd: rootDir, encoding: "utf8", timeout: 60000 });
+        await runHeavyTask(() => execFileAsync("python", [processScript, "--input", rawTempPath, "--map-id", cleanId, "--map-name", cleanMapName], { cwd: rootDir, encoding: "utf8", timeout: 60000 }));
       } catch (pyErr) {
         console.error("[Upload HD Map] Erro ao executar process_map.py:", pyErr.message);
         return res.status(500).json({ ok: false, error: `Falha ao processar mapa HD com Python: ${pyErr.message}` });
@@ -2172,6 +2233,19 @@ function getImageDimensions(filePath) {
         args: [widthPx, heightPx, spawnX, spawnY, newVersion, req.params.id]
       });
 
+      // Fase 2 (Item 2.9): Versionamento de mapas — grava snapshot em map_versions e mantém últimas 20 versões
+      const versionId = `mv_${req.params.id}_v${newVersion}_${Date.now()}`;
+      await db.execute({
+        sql: `INSERT INTO map_versions (id, map_id, version, data, created_by) VALUES (?, ?, ?, ?, ?)`,
+        args: [versionId, req.params.id, newVersion, row.draft_data || "{}", req.adminUser?.username || "admin"]
+      });
+      await db.execute({
+        sql: `DELETE FROM map_versions WHERE map_id = ? AND id NOT IN (
+                SELECT id FROM map_versions WHERE map_id = ? ORDER BY version DESC, created_at DESC LIMIT 20
+              )`,
+        args: [req.params.id, req.params.id]
+      });
+
       if (gameEngine && gameEngine.mapManager) {
         await gameEngine.mapManager.syncWorldDataFromDB("publish", req.params.id);
       }
@@ -2183,13 +2257,68 @@ function getImageDimensions(filePath) {
           mapScale: updatedMap?.mapScale || 1.0
         });
       }
-      res.json({ ok: true, message: `Mapa publicado com sucesso na versão ${newVersion}!` });
+      res.json({ ok: true, version: newVersion, versionId, message: `Mapa publicado com sucesso na versão ${newVersion}!` });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
 
-  // Excluir Mapa do Mundo
+  // Fase 2 (Item 2.9): Listar versões publicadas e fazer rollback de mapa
+  router.get("/maps/:id/versions", checkAdminAuth, async (req, res) => {
+    try {
+      const rs = await db.execute({
+        sql: "SELECT id, map_id, version, created_by, created_at FROM map_versions WHERE map_id = ? ORDER BY version DESC, created_at DESC LIMIT 20",
+        args: [req.params.id]
+      });
+      res.json({ ok: true, versions: rs.rows });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/maps/:id/rollback", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = req.params.id;
+      const { versionId, version } = req.body || {};
+      const verRes = versionId
+        ? await db.execute({ sql: "SELECT * FROM map_versions WHERE id = ? AND map_id = ? LIMIT 1", args: [versionId, mapId] })
+        : await db.execute({ sql: "SELECT * FROM map_versions WHERE map_id = ? AND version = ? ORDER BY created_at DESC LIMIT 1", args: [mapId, Number(version)] });
+
+      if (verRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: "Versão do mapa não encontrada para rollback." });
+      }
+      const snap = verRes.rows[0];
+      await db.execute({
+        sql: `UPDATE maps SET draft_data = ?, published_data = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        args: [snap.data, snap.data, snap.version, mapId]
+      });
+      if (gameEngine && gameEngine.mapManager) {
+        await gameEngine.mapManager.syncWorldDataFromDB("publish", mapId);
+      }
+      res.json({ ok: true, mapId, restoredVersion: snap.version, versionId: snap.id, message: `Mapa '${mapId}' restaurado para a versão ${snap.version}!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Fase 2 (Item 2.10 & 2.7): Status de storage (R2 vs local) e download de backup JSON completo
+  router.get("/storage-status", checkAdminAuth, (_req, res) => {
+    res.json({ ok: true, ...getStorageStatus() });
+  });
+
+  router.get("/backup/export", checkAdminAuth, async (_req, res) => {
+    try {
+      const data = await exportDatabaseBackupJson();
+      const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="witchermmo_backup_${stamp}.json"`);
+      res.send(JSON.stringify(data));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Excluir Mapa do Mundo (Item 2.8: Bloqueia exclusão se houver referências ativas)
   router.delete("/maps/:id", checkAdminAuth, async (req, res) => {
     try {
       const mapId = req.params.id;
@@ -2198,14 +2327,23 @@ function getImageDimensions(filePath) {
         return res.status(400).json({ ok: false, error: "Não é permitido excluir o único mapa do mundo." });
       }
 
-      await db.execute({ sql: "DELETE FROM maps WHERE id = ?", args: [mapId] });
-
-      // Se o mapa excluído era o spawn inicial, elege outro
-      const defRes = await db.execute("SELECT id FROM maps WHERE is_default_spawn = 1 LIMIT 1");
-      if (defRes.rows.length === 0) {
-        await db.execute("UPDATE maps SET is_default_spawn = 1 WHERE id = (SELECT id FROM maps LIMIT 1)");
+      const mapMeta = await db.execute({ sql: "SELECT is_default_spawn FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+      if (Number(mapMeta.rows[0]?.is_default_spawn) === 1) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir '${mapId}': mapa é o spawn padrão (is_default_spawn=1).` });
       }
 
+      const refs = [];
+      const chars = await db.execute({ sql: "SELECT COUNT(*) as c FROM characters WHERE map_id = ?", args: [mapId] });
+      if (Number(chars.rows[0]?.c || 0) > 0) refs.push(`characters (${chars.rows[0].c})`);
+      const npcs = await db.execute({ sql: "SELECT COUNT(*) as c FROM npcs WHERE map_id = ?", args: [mapId] });
+      if (Number(npcs.rows[0]?.c || 0) > 0) refs.push(`npcs (${npcs.rows[0].c})`);
+      const wb = await db.execute({ sql: "SELECT COUNT(*) as c FROM world_bosses WHERE map_id = ?", args: [mapId] });
+      if (Number(wb.rows[0]?.c || 0) > 0) refs.push(`world_bosses (${wb.rows[0].c})`);
+      if (refs.length > 0) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir o mapa '${mapId}': em uso em ${refs.join(", ")}.` });
+      }
+
+      await db.execute({ sql: "DELETE FROM maps WHERE id = ?", args: [mapId] });
       await gameEngine.mapManager.loadAllMaps();
       res.json({ ok: true, message: `Mapa '${mapId}' excluído do mundo com sucesso!` });
     } catch (err) {
@@ -4458,6 +4596,37 @@ function getImageDimensions(filePath) {
         });
       }
 
+      // Fase 2 (Item 2.10): Mescla entradas persistidas no manifesto do banco (media_manifest) — nunca depende só do disco efêmero
+      const dbManifest = await listMediaManifest("spritesheet").catch(() => []);
+      const existingKeys = new Set(spriteList.map((s) => s.key));
+      for (const row of dbManifest) {
+        if (existingKeys.has(row.key)) {
+          // Se estiver no R2, prioriza URL pública direta de R2_PUBLIC_URL
+          if (row.storage === "r2" && row.url) {
+            const match = spriteList.find((s) => s.key === row.key);
+            if (match) match.url = row.url;
+          }
+          continue;
+        }
+        spriteList.push({
+          key: row.key,
+          filename: `${row.key}.png`,
+          url: row.url,
+          storage: row.storage,
+          frame_w: row.frame_width || 32,
+          frame_h: row.frame_height || 48,
+          frameWidth: row.frame_width || 32,
+          frameHeight: row.frame_height || 48,
+          total_w: row.width || 128,
+          total_h: row.height || 192,
+          totalW: row.width || 128,
+          totalH: row.height || 192,
+          rows: 4,
+          cols: 4,
+          pattern: "4x4"
+        });
+      }
+
       res.json(spriteList);
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -4545,17 +4714,30 @@ function getImageDimensions(filePath) {
       manifest[cleanKey] = metadata;
       fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
 
-      await db.execute({
-        sql: `INSERT INTO assets (id, name, category, mime, data, size, width, height)
-              VALUES (?, ?, 'spritesheet', 'image/png', ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET data = excluded.data, size = excluded.size, width = excluded.width, height = excluded.height`,
-        args: [`sprite_${cleanKey}`, cleanKey, JSON.stringify(metadata), buffer.length, totalW, totalH]
+      // Fase 2 (Item 2.10): Não grava mais na tabela `assets`; envia para R2 (se configurado) ou local e registra em media_manifest
+      const uploaded = await saveUploadedMedia({
+        subdir: "sprites",
+        filename: `${cleanKey}.png`,
+        buffer,
+        contentType: "image/png"
+      });
+      await upsertMediaManifest({
+        key: cleanKey,
+        category: "spritesheet",
+        url: uploaded.storage === "r2" ? uploaded.url : `/sprites_padronizados/${cleanKey}.png`,
+        storage: uploaded.storage,
+        width: totalW,
+        height: totalH,
+        frameWidth,
+        frameHeight
       });
 
       res.json({
         ok: true,
         key: cleanKey,
-        url: `/sprites_padronizados/${cleanKey}.png`,
+        url: uploaded.storage === "r2" ? uploaded.url : `/sprites_padronizados/${cleanKey}.png`,
+        storage: uploaded.storage,
+        warning: uploaded.warning || null,
         metadata,
         message: `Sprite '${cleanKey}' salvo com sucesso! (${pattern}, ${frameWidth}x${frameHeight} px, Escala ${scale}x)`
       });
@@ -4612,30 +4794,36 @@ function getImageDimensions(filePath) {
       if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
       const outputPath = path.join(outDir, `${key}.png`);
 
-      // 3. Executa o processador Python de Pixel Art para gerar a folha 4x4 limpa
+      // 3. Executa o processador Python de Pixel Art em fila de concorrência 1 com timeout (Item 2.11)
       const scriptPath = path.join(rootDir, "src", "tools", "ai_sprite_processor.py");
-      await new Promise((resolve, reject) => {
-        execFile("python", [scriptPath, inputImagePath, outputPath, category || "monster"], (err, stdout, stderr) => {
-          if (err) return reject(new Error(stderr || err.message));
-          resolve(stdout);
-        });
-      });
+      await runHeavyTask(() => execFileAsync("python", [scriptPath, inputImagePath, outputPath, category || "monster"], { timeout: 45000 }));
 
       const generatedBuffer = fs.readFileSync(outputPath);
       const base64Out = `data:image/png;base64,${generatedBuffer.toString("base64")}`;
 
-      // Salva no registro de assets
-      await db.execute({
-        sql: `INSERT INTO assets (id, name, category, mime, data, size, width, height)
-              VALUES (?, ?, 'spritesheet', 'image/png', '', ?, 128, 192)
-              ON CONFLICT(id) DO UPDATE SET name = excluded.name, size = excluded.size`,
-        args: [`sprite_${key}`, key, generatedBuffer.length]
+      // Fase 2 (Item 2.10): Não grava mais na tabela `assets`; envia para R2 (ou local) e registra em media_manifest
+      const uploaded = await saveUploadedMedia({
+        subdir: "sprites",
+        filename: `${key}.png`,
+        buffer: generatedBuffer,
+        contentType: "image/png"
+      });
+      const finalUrl = uploaded.storage === "r2" ? uploaded.url : `/sprites_padronizados/${key}.png`;
+      await upsertMediaManifest({
+        key,
+        category: "spritesheet",
+        url: finalUrl,
+        storage: uploaded.storage,
+        width: 128,
+        height: 192
       });
 
       res.json({
         ok: true,
         key,
-        url: `/sprites_padronizados/${key}.png`,
+        url: finalUrl,
+        storage: uploaded.storage,
+        warning: uploaded.warning || null,
         base64Data: base64Out,
         aiDescription,
         message: `Sprite '${key}' gerado e padronizado com sucesso com IA!`
@@ -5054,6 +5242,13 @@ function getImageDimensions(filePath) {
   router.delete("/heroes/:id", checkAdminAuth, async (req, res) => {
     try {
       const { id } = req.params;
+      const chars = await db.execute({ sql: "SELECT COUNT(*) as c FROM characters WHERE hero_id = ?", args: [id] });
+      if (Number(chars.rows[0]?.c || 0) > 0) {
+        return res.status(409).json({
+          ok: false,
+          error: `Não é possível excluir o herói '${id}': em uso por ${chars.rows[0].c} personagem(ns) em characters.`
+        });
+      }
       await db.execute({ sql: "DELETE FROM hero_classes WHERE id = ?", args: [id] });
       await db.execute({ sql: "DELETE FROM skills WHERE hero_id = ?", args: [id] });
       await gameData.loadAll();

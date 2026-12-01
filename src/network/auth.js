@@ -60,7 +60,22 @@ function runQueuedLegacyBcryptCompare(password, storedHash) {
   }));
 }
 
+// Fase 2 (Item 2.15): Cache em RAM de token_version / is_banned para zero consultas ao banco por evento de socket
+const sessionCache = new Map(); // userId -> { username, isAdmin, isBanned, tokenVersion, cachedAt }
+const SESSION_CACHE_TTL_MS = 60_000;
+
 export class AuthManager {
+  static invalidateSessionCache(userId) {
+    if (userId) sessionCache.delete(userId);
+  }
+
+  static clearSessionCache() {
+    sessionCache.clear();
+  }
+
+  static _getSessionCacheStats() {
+    return { size: sessionCache.size };
+  }
   static async hashPassword(password) {
     const salt = crypto.randomBytes(16).toString("hex");
     const derived = await runQueuedScrypt(password, salt);
@@ -117,15 +132,38 @@ export class AuthManager {
   static async verifySession(token) {
     const decoded = this.verifyToken(token);
     if (!decoded || !decoded.userId) return null;
+    const now = Date.now();
+    const cached = sessionCache.get(decoded.userId);
+    if (cached && (now - cached.cachedAt) < SESSION_CACHE_TTL_MS) {
+      if (cached.isBanned) return null;
+      if (cached.tokenVersion !== Number(decoded.tv || 1)) return null;
+      return {
+        userId: decoded.userId,
+        username: cached.username,
+        isAdmin: cached.isAdmin,
+        tokenVersion: cached.tokenVersion
+      };
+    }
+
     try {
       const res = await db.execute({
         sql: "SELECT id, username, is_admin, is_banned, token_version FROM users WHERE id = ? LIMIT 1",
         args: [decoded.userId]
       });
-      if (res.rows.length === 0) return null;
+      if (res.rows.length === 0) {
+        sessionCache.delete(decoded.userId);
+        return null;
+      }
       const u = res.rows[0];
-      if (u.is_banned) return null;
       const dbTv = Number(u.token_version || 1);
+      sessionCache.set(decoded.userId, {
+        username: u.username,
+        isAdmin: !!u.is_admin,
+        isBanned: !!u.is_banned,
+        tokenVersion: dbTv,
+        cachedAt: now
+      });
+      if (u.is_banned) return null;
       const tokenTv = Number(decoded.tv || 1);
       if (dbTv !== tokenTv) return null;
       return {
@@ -140,6 +178,7 @@ export class AuthManager {
   }
 
   static async revokeUserSessions(userId) {
+    sessionCache.delete(userId);
     await db.execute({
       sql: "UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
       args: [userId]

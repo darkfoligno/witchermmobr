@@ -5,7 +5,7 @@ import { UIManager } from "./ui/UIManager.js";
 import "./ui/LoadingScreen.js";
 
 // Conexão com o servidor Socket.io
-const socket = io();
+const socket = io({ transports: ["websocket"] });
 
 // Inicialização da interface DOM
 const uiManager = new UIManager(socket);

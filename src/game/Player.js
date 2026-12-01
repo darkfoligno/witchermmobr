@@ -68,14 +68,79 @@ export class Player {
     // Inventário em Memória (sincronizado com Turso)
     this.inventory = [];
 
-    // Proteção Anti-Cheat: Rate Limiting por Socket
+    // Proteção Anti-Cheat: Rate Limiting e Token Bucket de Distância (Fase 2 - Item 2.5)
     this.lastMoveTime = Date.now();
+    this.lastBudgetRefill = Date.now();
+    this.moveBudget = this.baseSpeed * 1.2 + 96; // orçamento inicial para absorver rajadas pós-lag
     this.movePacketCount = 0;
     this.skillPacketCount = 0;
     this.rateLimitResetTime = Date.now() + 1000;
     this.lastHeroSwitch = 0;
+    this.isCombatLogging = false;
+    this.combatLogTimer = null;
 
     this.recalculateStats();
+
+    // Fase 2 (Itens 2.1 e 2.3): Dirty-flag e rastreamento de ouro persistido atomicamente
+    this._goldPersistedValue = this.gold;
+    this._lastSaved = this.getSaveSnapshot();
+  }
+
+  getSaveSnapshot() {
+    return {
+      x: Math.round(this.x),
+      y: Math.round(this.y),
+      hp: Math.round(this.hp),
+      maxHp: Math.round(this.maxHp),
+      energy: Math.round(this.energy),
+      maxEnergy: Math.round(this.maxEnergy),
+      level: this.level,
+      exp: this.exp,
+      gold: this.gold,
+      mapId: this.mapId,
+      flags: typeof this.flags === "object" ? JSON.stringify(this.flags) : (this.flags || "{}")
+    };
+  }
+
+  getDirtyFields(snap = this.getSaveSnapshot()) {
+    if (!this._lastSaved) return Object.keys(snap);
+    const dirty = [];
+    for (const k of Object.keys(snap)) {
+      if (snap[k] !== this._lastSaved[k]) {
+        dirty.push(k);
+      }
+    }
+    return dirty;
+  }
+
+  isDirty() {
+    return this.getDirtyFields().length > 0;
+  }
+
+  markSaved(snap = this.getSaveSnapshot(), savedGold = false) {
+    this._lastSaved = { ...snap };
+    if (savedGold) {
+      this._goldPersistedValue = snap.gold;
+    }
+  }
+
+  /**
+   * Atualiza ouro em memória e registra que o SQL atômico já persistiu este saldo (Item 2.1).
+   */
+  applyGoldAtomic(delta) {
+    this.gold = Math.max(0, Number(this.gold || 0) + Number(delta || 0));
+    this._goldPersistedValue = this.gold;
+    if (this._lastSaved) {
+      this._lastSaved.gold = this.gold;
+    }
+  }
+
+  resetMovementBudget() {
+    const now = Date.now();
+    this.lastMoveTime = now;
+    this.lastBudgetRefill = now;
+    this.moveBudget = this.baseSpeed * 1.2 + 96;
+    this.movePacketCount = 0;
   }
 
   switchHero(heroId, charRow) {
@@ -217,12 +282,23 @@ export class Player {
       return { valid: false, rateLimited: true, reason: "Taxa de movimento excedida." };
     }
 
-    const dt = Math.max(16, now - this.lastMoveTime) / 1000;
-    this.lastMoveTime = now;
-
     if (this.isMeditating) {
       this.isMeditating = false;
     }
+
+    let speedMult = 1.0;
+    if (this.buffs.has("speed_boost")) speedMult += 0.35;
+    if (this.buffs.has("slow")) speedMult -= 0.45;
+    const effectiveSpeed = this.baseSpeed * speedMult;
+
+    // Fase 2 (Item 2.5): Token Bucket de distância acumulada por segundo (tolera rajadas após lag)
+    const elapsedSec = Math.max(0, Math.min(2.0, (now - (this.lastBudgetRefill || now)) / 1000));
+    this.lastBudgetRefill = now;
+    this.lastMoveTime = now;
+
+    const maxBudget = effectiveSpeed * 1.5 + 110;
+    const refillRate = effectiveSpeed * 1.35;
+    this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
     const dx = newX - this.x;
     const dy = newY - this.y;
@@ -233,25 +309,19 @@ export class Player {
       return { valid: true };
     }
 
-    let speedMult = 1.0;
-    if (this.buffs.has("speed_boost")) speedMult += 0.35;
-    if (this.buffs.has("slow")) speedMult -= 0.45;
-
-    const effectiveSpeed = this.baseSpeed * speedMult;
-    const maxAllowedDist = effectiveSpeed * dt * 2.4 + 85;
-
-    if (dist > maxAllowedDist) {
-      // Tolera teleporte / respawn recente com proteção
+    if (dist > this.moveBudget) {
+      // Tolera teleporte / respawn / troca de mapa recente com proteção
       if (this.spawnProtectionUntil && now < this.spawnProtectionUntil) {
         this.x = newX;
         this.y = newY;
+        this.resetMovementBudget();
         return { valid: true };
       }
       return {
         valid: false,
         speedViolation: true,
         attemptedDist: dist,
-        maxAllowed: maxAllowedDist
+        maxAllowed: this.moveBudget
       };
     }
 
@@ -261,13 +331,24 @@ export class Player {
       this.facing = dy > 0 ? "down" : "up";
     }
 
-    // Validação estrita de colisão com o mapa (paredes, cercas, caixotes)
+    // Fase 2 (Item 2.6): Varredura do trajeto em passos <= metade do raio de colisão (raio 16px -> passo <= 8px)
+    // Impede atravessar paredes finas mesmo com dt grande / rajada de lag.
     if (this.gameEngine && this.gameEngine.mapManager) {
-      if (this.gameEngine.mapManager.isBlocked(this.mapId, newX, newY)) {
-        this.isMoving = false;
-        return { valid: false, collision: true, reason: "Obstáculo bloqueando o movimento." };
+      const MAX_STEP = 8; // metade do raio de colisão (16px)
+      const steps = Math.max(1, Math.ceil(dist / MAX_STEP));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const px = this.x + dx * t;
+        const py = this.y + dy * t;
+        if (this.gameEngine.mapManager.isBlocked(this.mapId, px, py)) {
+          this.isMoving = false;
+          return { valid: false, collision: true, reason: "Obstáculo bloqueando o trajeto." };
+        }
       }
     }
+
+    // Consome a distância do token bucket apenas quando o movimento é válido
+    this.moveBudget = Math.max(0, this.moveBudget - dist);
 
     // Limites dinâmicos baseados no mapa ativo (substitui bounds estáticos globais)
     let maxW = 2000;

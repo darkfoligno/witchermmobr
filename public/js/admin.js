@@ -13070,6 +13070,58 @@ function initAdminApp() {
     }
   });
 
+  // Fase 2 (Item 2.10 & 2.9): Aviso de storage local (R2 não configurado) + botão de rollback de versão de mapa
+  (async function initPhase2AdminHelpers() {
+    try {
+      const stRes = await fetch("/api/admin/storage-status", { headers: getHeaders() });
+      if (stRes.ok) {
+        const st = await stRes.json();
+        if (st.mode === "local" && st.warning) {
+          const banner = document.createElement("div");
+          banner.id = "admin-storage-warning";
+          banner.style.cssText = "background:#451a03;color:#fde68a;border-bottom:1px solid #f59e0b;padding:6px 14px;font-size:12px;text-align:center;font-weight:600;";
+          banner.textContent = "⚠️ Storage local (desenvolvimento): uploads não persistem em produção. Configure R2_* no .env para Cloudflare R2.";
+          document.body.prepend(banner);
+        }
+      }
+    } catch (_) {}
+
+    const publishBtn = document.getElementById("btn-publish-map");
+    if (publishBtn && !document.getElementById("btn-rollback-map")) {
+      const rbBtn = document.createElement("button");
+      rbBtn.id = "btn-rollback-map";
+      rbBtn.type = "button";
+      rbBtn.className = publishBtn.className;
+      rbBtn.style.marginLeft = "6px";
+      rbBtn.textContent = "↩ Rollback";
+      rbBtn.addEventListener("click", async () => {
+        if (!currentMap?.id) return;
+        const vRes = await fetch(`/api/admin/maps/${encodeURIComponent(currentMap.id)}/versions`, { headers: getHeaders() });
+        const vData = await vRes.json();
+        const versions = vData.versions || [];
+        if (versions.length === 0) {
+          return customAlert("Nenhuma versão anterior publicada para este mapa.");
+        }
+        const listText = versions.slice(0, 10).map((v) => `v${v.version} (${v.created_at})`).join("\n");
+        const chosen = prompt(`Escolha o número da versão para restaurar em '${currentMap.id}':\n${listText}`, String(versions[0].version));
+        if (!chosen) return;
+        const rRes = await fetch(`/api/admin/maps/${encodeURIComponent(currentMap.id)}/rollback`, {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ version: Number(chosen) })
+        });
+        const rData = await rRes.json();
+        if (rData.ok) {
+          showToast(rData.message, "success");
+          await loadMapsList();
+        } else {
+          customAlert("Erro no rollback: " + (rData.error || "desconhecido"));
+        }
+      });
+      publishBtn.insertAdjacentElement("afterend", rbBtn);
+    }
+  })();
+
   // Executa o setup da engine completa
   init();
 }

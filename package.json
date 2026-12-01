@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "db:init": "node database/seed.js"
+    "db:init": "node database/seed.js",
+    "db:backup": "node scripts/backup_json.mjs",
+    "check:data": "node scripts/validate_existing_data.js && node scripts/test_admin_roundtrip.mjs"
   },
   "keywords": [
     "mmo",

@@ -199,7 +199,7 @@ test("Critério (e): Usuário banido é desconectado em <= 1s e sessão revogada
     const login = await AuthManager.login(uname, "senha1234");
     assert.equal(login.success, true);
 
-    const sock = ioc(BASE_URL, { auth: { token: login.token }, reconnection: false });
+    const sock = ioc(BASE_URL, { auth: { token: login.token }, transports: ["websocket"], reconnection: false });
     await new Promise((resolve, reject) => {
       sock.on("connect", resolve);
       sock.on("connect_error", reject);

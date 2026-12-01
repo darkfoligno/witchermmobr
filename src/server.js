@@ -8,17 +8,28 @@ import path from "path";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { CONFIG } from "./config/config.js";
+import { closeDb } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
+import { PersistenceManager } from "./db/persistence.js";
 import { GameEngine } from "./game/GameEngine.js";
 import { registerSocketHandlers } from "./network/socketHandlers.js";
 import { createAdminRouter } from "./routes/adminRoutes.js";
+import { getStorageStatus, logStorageBootStatus } from "./storage/mediaStorage.js";
+import { runScheduledBackupToDisk } from "../scripts/backup_json.mjs";
 
-// 1.10 Tratamento global de erros não capturados (loga sem derrubar o servidor quando seguro)
+// Referência para shutdown gracioso (Fase 2 - Item 2.2)
+let shutdownHandler = null;
+
 process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled Promise Rejection:", reason);
 });
 process.on("uncaughtException", (err) => {
-  console.error("[Process] Uncaught Exception:", err);
+  console.error("[Process] Uncaught Exception fatal — iniciando shutdown gracioso:", err);
+  if (typeof shutdownHandler === "function") {
+    shutdownHandler("uncaughtException", 1);
+  } else {
+    process.exit(1);
+  }
 });
 
 // Fase 1.5 (Item B): Em produção, recusa iniciar se JWT_SECRET ou ADMIN_KEY forem padrão ou < 32 chars
@@ -55,14 +66,17 @@ app.set("trust proxy", trustProxyVal);
 
 const server = http.createServer(app);
 
-// Configuração do Socket.io para baixa latência no MMO
+// Configuração do Socket.io para baixa latência e baixo uso de RAM em hospedagem gratuita (Item 2.13)
 const io = new Server(server, {
   cors: {
     origin: "*",
     methods: ["GET", "POST"]
   },
-  pingInterval: 10000,
-  pingTimeout: 5000
+  transports: ["websocket"],
+  perMessageDeflate: false,
+  pingInterval: 25000,
+  pingTimeout: 20000,
+  maxHttpBufferSize: 1e5 // 100 KB
 });
 
 app.use(cors());
@@ -111,18 +125,31 @@ app.use(express.static(path.join(rootDir, "public")));
 
 // Inicialização das Migrações, Engine Autoritativa e Rede
 await runMigrations();
+// Fase 2 (Item 2.2): Zera is_online de sessões órfãs após crash/restart anterior
+await PersistenceManager.resetAllOnlineFlags();
+// Fase 2 (Item 2.5c): Limpeza de retenção (14 dias / máx 5.000 linhas) no boot
+await PersistenceManager.pruneSecurityLogs(14, 5000);
+// Fase 2 (Item 2.10): Aviso de storage local vs Cloudflare R2 no boot
+logStorageBootStatus();
+
 const gameEngine = new GameEngine(io);
 await gameEngine.init();
 registerSocketHandlers(io, gameEngine);
 gameEngine.start();
 
-// Rotas de API e Health Check
-app.get("/api/health", (req, res) => {
+// Rotas de API e Health Check leve para keep-alive (Fase 2 - Item 2.12)
+app.get("/api/health", (_req, res) => {
   res.json({
+    ok: true,
     status: "online",
     game: "The Witcher MMO 2D",
     version: "2.0.0",
+    uptimeSec: Math.round(process.uptime()),
+    players: gameEngine.players.size,
+    monsters: gameEngine.monsters.size,
     maxPlayers: CONFIG.MAX_PLAYERS,
+    storage: getStorageStatus().mode,
+    autosaveWrites: PersistenceManager.metrics.totalWrites,
     timestamp: new Date().toISOString()
   });
 });
@@ -412,6 +439,57 @@ app.use("/api/admin", createAdminRouter(gameEngine));
 app.get("/admin", (req, res) => {
   res.sendFile(path.join(rootDir, "public", "admin.html"));
 });
+
+// Fase 2 (Item 2.5b/c & 2.7): Flush periódico de security_logs (60s), retenção diária e backup JSON automático (6h)
+const secFlushInterval = setInterval(() => {
+  PersistenceManager.flushSecurityLogs().catch(() => {});
+}, 60_000);
+const secPruneInterval = setInterval(() => {
+  PersistenceManager.pruneSecurityLogs(14, 5000).catch(() => {});
+}, 24 * 60 * 60 * 1000);
+const autoBackupInterval = setInterval(() => {
+  runScheduledBackupToDisk(7)
+    .then((b) => console.log(`[Backup Automático] ${b.filename} (${b.tableCount} tabelas) salvo.`))
+    .catch((err) => console.error("[Backup Automático] Falha:", err.message));
+}, 6 * 60 * 60 * 1000);
+
+// Fase 2 (Item 2.2): Shutdown gracioso para SIGTERM, SIGINT e uncaughtException
+let isShuttingDown = false;
+async function gracefulShutdown(signal, exitCode = 0) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[Shutdown] Sinal ${signal} recebido. Parando tick e salvando ${gameEngine.players.size} jogador(es)...`);
+
+  const forceTimer = setTimeout(() => {
+    console.error("[Shutdown] Timeout de 8s atingido, forçando encerramento.");
+    process.exit(exitCode || 1);
+  }, 8000);
+  forceTimer.unref?.();
+
+  try {
+    clearInterval(secFlushInterval);
+    clearInterval(secPruneInterval);
+    clearInterval(autoBackupInterval);
+    gameEngine.stop();
+    await PersistenceManager.batchSavePlayers(gameEngine.players, { forceAll: true });
+    await PersistenceManager.flushSecurityLogs({ forceAll: true });
+    await PersistenceManager.resetAllOnlineFlags();
+    await new Promise((resolve) => {
+      io.close(() => server.close(() => resolve()));
+    });
+    closeDb();
+    console.log("[Shutdown] Todos os jogadores salvos e banco fechado com segurança.");
+  } catch (err) {
+    console.error("[Shutdown] Erro durante encerramento gracioso:", err.message);
+  } finally {
+    clearTimeout(forceTimer);
+    process.exit(exitCode);
+  }
+}
+
+shutdownHandler = gracefulShutdown;
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM", 0));
+process.on("SIGINT", () => gracefulShutdown("SIGINT", 0));
 
 // Inicialização do Servidor HTTP
 server.listen(CONFIG.PORT, () => {

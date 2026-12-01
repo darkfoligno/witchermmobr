@@ -8,6 +8,7 @@ import { db } from "../src/db/client.js";
 import { validateSkillFormula } from "../src/security/formulaParser.js";
 import {
   UseEffectSchema,
+  LegacyUseEffectSchema,
   SpecialBehaviorsSchema,
   DialogueDataSchema,
   ShopItemsSchema,
@@ -44,12 +45,13 @@ for (const s of skills) {
 }
 summary.skills = { total: skills.length, failed: skillFail };
 
-// 2. items.use_effect
-const items = (await db.execute("SELECT id, code, name, use_effect FROM items ORDER BY id")).rows;
+// 2. items.use_effect (permite formato legado SOMENTE quando status = 'unimplemented')
+const items = (await db.execute("SELECT id, code, name, use_effect, status FROM items ORDER BY id")).rows;
 let itemFail = 0;
 for (const it of items) {
   if (it.use_effect !== null && it.use_effect !== undefined && String(it.use_effect).trim() !== "") {
-    const res = validateWithSchema(UseEffectSchema, it.use_effect, 16 * 1024);
+    const schemaToUse = it.status === "unimplemented" ? LegacyUseEffectSchema : UseEffectSchema;
+    const res = validateWithSchema(schemaToUse, it.use_effect, 16 * 1024);
     if (!res.ok) {
       itemFail++;
       record("items", it.id, "use_effect", res.error, it.use_effect);

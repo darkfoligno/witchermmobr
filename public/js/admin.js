@@ -5791,7 +5791,6 @@ function initAdminApp() {
         <option value="toggle_switch" ${act.type === "toggle_switch" ? "selected" : ""}>🎛️ Ligar/Desligar Switch</option>
         <option value="set_variable" ${act.type === "set_variable" ? "selected" : ""}>🔢 Alterar Variável</option>
         <option value="play_fx" ${act.type === "play_fx" ? "selected" : ""}>✨ Tocar Efeito Visual (FX)</option>
-        <option value="quest_progress" ${act.type === "quest_progress" ? "selected" : ""}>📜 Atualizar Quest</option>
       `;
 
       const paramsContainer = document.createElement("div");

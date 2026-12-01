@@ -4,6 +4,7 @@ import { MapManager } from "./MapManager.js";
 import { Monster } from "./Monster.js";
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
+import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
 
@@ -784,40 +785,136 @@ export class GameEngine {
   }
 
   /**
-   * Executa ações de eventos autoritativas no servidor
+   * Executa ações de eventos autoritativas no servidor (Fase 3.6 - Item A:
+   * inclui teleport/TRANSFER_PLAYER, give_item/MMO_GIVE_ITEM, set_variable/CONTROL_VARIABLES,
+   * open_shop, play_fx, show_dialog, give_reward, spawn_monster e toggle_switch sob withPlayerLock).
    */
   async executeEventActionsServerSide(ev, triggerPlayer, mapId) {
-    if (!ev) return;
-    try {
+    if (!ev) return { ok: false, executed: [] };
+    const runBody = async () => {
+      const executed = [];
       const actions = ev.thenActions || ev.commands || [];
       for (const act of actions) {
-        if (act.type === "show_dialog" || act.code === "SHOW_TEXT") {
+        const type = act.type || act.code;
+        if (type === "show_dialog" || type === "SHOW_TEXT") {
           const text = act.text || `[Evento] ${ev.name} foi disparado!`;
           const speaker = act.speaker || "Continente";
           this.io.to(mapId).emit("system_event", {
             category: "announcement",
             text: `[${speaker}]: ${text}`
           });
-        } else if (act.type === "give_reward" || act.code === "MMO_GIVE_REWARD") {
+          executed.push("show_dialog");
+        } else if (type === "teleport" || type === "TRANSFER_PLAYER") {
+          if (!triggerPlayer || triggerPlayer.isDead) continue;
+          const destMapId = String(act.mapId || act.targetMapId || mapId);
+          const destMap = this.mapManager.getMap(destMapId);
+          if (!destMap) {
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: "Destino de teleporte indisponível." });
+            continue;
+          }
+          if (destMap.isTestOnly && !triggerPlayer.isAdmin) {
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: "Este mapa é restrito a administradores." });
+            continue;
+          }
+          const combatLogMs = Number(this.combatLogSeconds || 10) * 1000;
+          const inCombat = !act.forced && (Date.now() - (triggerPlayer.lastCombatTime || 0)) < Math.min(8000, combatLogMs);
+          if (inCombat) {
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "combat", text: "⚔️ Você não pode usar este teleporte durante o combate!" });
+            continue;
+          }
+          const rawX = act.x !== undefined ? (Number(act.x) > 100 ? Number(act.x) : Number(act.x) * 32 + 16) : (destMap.spawnX || 400);
+          const rawY = act.y !== undefined ? (Number(act.y) > 100 ? Number(act.y) : Number(act.y) * 32 + 16) : (destMap.spawnY || 400);
+          const safe = this.mapManager.findNearestWalkable(destMapId, rawX, rawY, 20);
+
+          const sock = this.io?.sockets?.sockets?.get(triggerPlayer.socketId);
+          if (sock && triggerPlayer.mapId !== destMapId) {
+            sock.leave(triggerPlayer.mapId);
+            sock.join(destMapId);
+          }
+          triggerPlayer.mapId = destMapId;
+          triggerPlayer.x = safe.x;
+          triggerPlayer.y = safe.y;
+          triggerPlayer.spawnProtectionUntil = Date.now() + 2500;
+          if (typeof triggerPlayer.resetMovementBudget === "function") triggerPlayer.resetMovementBudget();
+
+          this.io.to(triggerPlayer.socketId).emit("change_map", {
+            mapId: destMapId,
+            spawnX: safe.x,
+            spawnY: safe.y,
+            map: { id: destMap.id, name: destMap.name, version: destMap.version, ...destMap.data }
+          });
+          executed.push("teleport");
+        } else if (type === "give_item" || type === "MMO_GIVE_ITEM") {
+          if (!triggerPlayer) continue;
+          const itemId = String(act.itemId || act.item_id || "");
+          const qty = Math.floor(Number(act.qty ?? act.quantity ?? 1));
+          const itemDef = gameData.items?.get(itemId);
+          if (!itemDef || itemDef.status === "unimplemented") {
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: "Item de evento indisponível." });
+            continue;
+          }
+          if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
+
+          const addRes = await PersistenceManager.addItemToInventory(triggerPlayer.id, itemId, qty);
+          if (addRes.success) {
+            triggerPlayer.inventory = await PersistenceManager.getInventory(triggerPlayer.id);
+            this.io.to(triggerPlayer.socketId).emit("inventory_data", { items: triggerPlayer.inventory, gold: triggerPlayer.gold });
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: `🎁 Você recebeu ${qty}x ${itemDef.name}!` });
+          } else {
+            const mailId = `mail_ev_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Evento do Continente', ?, 'Seu alforje estava cheio. Resgate seu item aqui!', 0, ?, datetime('now', '+30 days'))`,
+              args: [mailId, triggerPlayer.id, `Recompensa: ${itemDef.name}`, JSON.stringify([{ itemId, qty }])]
+            });
+            this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: `📬 Alforje cheio! ${qty}x ${itemDef.name} enviado ao seu Correio.` });
+          }
+          await PersistenceManager.logAuditTransaction({
+            characterId: triggerPlayer.id,
+            userId: triggerPlayer.userId,
+            type: "event_give_item",
+            goldDelta: 0,
+            itemId,
+            qtyDelta: qty,
+            balanceAfter: triggerPlayer.gold,
+            ref: ev.id || ev.name || "event"
+          });
+          executed.push("give_item");
+        } else if (type === "give_reward" || type === "MMO_GIVE_REWARD") {
           const gold = Number(act.gold) || 0;
           const exp = Number(act.exp) || 0;
           const recipients = triggerPlayer ? [triggerPlayer] : Array.from(this.players.values()).filter(p => p.mapId === mapId);
           for (const p of recipients) {
             if (gold > 0) {
-              p.gold += gold;
               await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [gold, p.id] });
+              if (typeof p.applyGoldAtomic === "function") p.applyGoldAtomic(gold);
+              else p.gold += gold;
+              await PersistenceManager.logAuditTransaction({
+                characterId: p.id,
+                userId: p.userId,
+                type: "event_give_reward",
+                goldDelta: gold,
+                balanceAfter: p.gold,
+                ref: ev.id || ev.name || "event"
+              });
               this.io.to(p.socketId).emit("gold_gained", { amount: gold });
             }
             if (exp > 0) {
-              p.experience = (p.experience || 0) + exp;
+              p.exp = (p.exp || 0) + exp;
               await db.execute({ sql: "UPDATE characters SET experience = experience + ? WHERE id = ?", args: [exp, p.id] });
               this.io.to(p.socketId).emit("exp_gained", { amount: exp, level: p.level });
             }
             this.io.to(p.socketId).emit("system_event", { category: "reward", text: `+${gold} Coroas e +${exp} EXP recebidos pelo evento "${ev.name}"!` });
           }
-        } else if (act.type === "spawn_monster" || act.code === "MMO_SPAWN_MONSTER") {
+          executed.push("give_reward");
+        } else if (type === "open_shop" || type === "OPEN_SHOP") {
+          if (triggerPlayer) {
+            this.io.to(triggerPlayer.socketId).emit("open_shop_ui", { npcId: act.npcId || act.shopId || null });
+          }
+          executed.push("open_shop");
+        } else if (type === "spawn_monster" || type === "MMO_SPAWN_MONSTER") {
           const monCode = act.monsterId || "afogador";
-          const count = Number(act.count) || 1;
+          const count = Math.min(10, Math.max(1, Number(act.count) || 1));
           const template = gameData.monsters.get(monCode);
           if (template) {
             const map = this.mapManager.getMap(mapId);
@@ -825,14 +922,15 @@ export class GameEngine {
             const by = (ev.y ? ev.y * 32 + 16 : (map?.spawnY || 600));
             for (let i = 0; i < count; i++) {
               const instId = `spawn_ev_${Date.now()}_${i}`;
-              const monster = new Monster(instId, monCode, bx + (i * 20), by + (i * 20), mapId, template);
+              const monster = new Monster(instId, monCode, bx + (i * 20), by + (i * 20), mapId, template, this.mapManager);
               this.monsters.set(instId, monster);
             }
             this.io.to(mapId).emit("system_event", { category: "combat", text: `⚠️ ${count}x ${template.name} invocado(s) pelo evento "${ev.name}"!` });
           }
-        } else if (act.type === "toggle_switch" || act.code === "CONTROL_SWITCHES") {
-          const sId = act.switchId || 1;
-          const sVal = (act.state === "ON" || act.value === 1) ? 1 : 0;
+          executed.push("spawn_monster");
+        } else if (type === "toggle_switch" || type === "CONTROL_SWITCHES") {
+          const sId = Math.max(1, Math.min(100, Math.floor(Number(act.switchId) || 1)));
+          const sVal = (act.state === "ON" || act.value === 1 || act.value === true) ? 1 : 0;
           const sScope = act.scope || "player";
           if (sScope === "global" || !triggerPlayer) {
             await db.execute({
@@ -845,10 +943,65 @@ export class GameEngine {
               args: [triggerPlayer.id, sId, sVal, sVal]
             });
           }
+          executed.push("toggle_switch");
+        } else if (type === "set_variable" || type === "CONTROL_VARIABLES") {
+          const vId = Math.max(1, Math.min(100, Math.floor(Number(act.variableId ?? act.varId) || 1)));
+          const op = String(act.operation || act.op || "set").toLowerCase();
+          const numVal = Number(act.value ?? act.delta ?? 0);
+          if (!Number.isFinite(numVal) || Math.abs(numVal) > 1e9) continue;
+          const vScope = act.scope || "player";
+
+          if (vScope === "global" || !triggerPlayer) {
+            if (op === "add") {
+              await db.execute({
+                sql: "INSERT INTO game_variables (id, name, value, updated_at) VALUES (?, 'Var_' || ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET value = value + ?, updated_at = CURRENT_TIMESTAMP",
+                args: [vId, vId, numVal, numVal]
+              });
+            } else if (op === "sub") {
+              await db.execute({
+                sql: "INSERT INTO game_variables (id, name, value, updated_at) VALUES (?, 'Var_' || ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET value = value - ?, updated_at = CURRENT_TIMESTAMP",
+                args: [vId, vId, -numVal, numVal]
+              });
+            } else {
+              await db.execute({
+                sql: "INSERT INTO game_variables (id, name, value, updated_at) VALUES (?, 'Var_' || ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP",
+                args: [vId, vId, numVal, numVal]
+              });
+            }
+          } else {
+            if (op === "add") {
+              await db.execute({
+                sql: "INSERT INTO character_variables (character_id, variable_id, value, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(character_id, variable_id) DO UPDATE SET value = value + ?, updated_at = CURRENT_TIMESTAMP",
+                args: [triggerPlayer.id, vId, numVal, numVal]
+              });
+            } else if (op === "sub") {
+              await db.execute({
+                sql: "INSERT INTO character_variables (character_id, variable_id, value, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(character_id, variable_id) DO UPDATE SET value = value - ?, updated_at = CURRENT_TIMESTAMP",
+                args: [triggerPlayer.id, vId, -numVal, numVal]
+              });
+            } else {
+              await db.execute({
+                sql: "INSERT INTO character_variables (character_id, variable_id, value, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(character_id, variable_id) DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP",
+                args: [triggerPlayer.id, vId, numVal, numVal]
+              });
+            }
+          }
+          executed.push("set_variable");
+        } else if (type === "play_fx" || type === "PLAY_FX") {
+          const fxX = ev.x ? ev.x * 32 + 16 : (triggerPlayer?.x || 400);
+          const fxY = ev.y ? ev.y * 32 + 16 : (triggerPlayer?.y || 400);
+          this.io.to(mapId).emit("play_vfx", { anim: act.fx || act.anim || "anim_slash", x: fxX, y: fxY });
+          executed.push("play_fx");
         }
       }
+      return { ok: true, executed };
+    };
+
+    try {
+      return triggerPlayer ? await withPlayerLock(triggerPlayer.id, runBody) : await runBody();
     } catch (err) {
       console.error("[EventEngine] Erro ao executar ações no servidor:", err.message);
+      return { ok: false, error: err.message, executed: [] };
     }
   }
 }

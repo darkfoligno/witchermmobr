@@ -425,6 +425,36 @@ export class AuthManager {
   }
 
   /**
+   * Carrega personagem + inventário em um único db.batch (1 round-trip de rede - Fase 3.6 Item C).
+   */
+  static async loadCharacterWithInventory(characterId, userId) {
+    const [charRes, invRes] = await db.batch([
+      {
+        sql: `SELECT c.*, h.name as hero_name, h.archetype, h.sprite_key, h.move_speed
+              FROM characters c
+              JOIN hero_classes h ON c.hero_id = h.id
+              WHERE c.id = ? AND c.user_id = ?
+              LIMIT 1`,
+        args: [characterId, userId]
+      },
+      {
+        sql: `SELECT inv.id, inv.slot_index, inv.quantity, COALESCE(inv.equipped, 0) as equipped,
+                     it.id as item_id, it.code, it.name, it.type, it.description, it.icon, it.value,
+                     it.stat_bonus, it.equip_slot, it.icon_url, it.rarity, it.use_effect, it.status
+              FROM inventory inv
+              JOIN items it ON inv.item_id = it.id
+              WHERE inv.character_id = ?
+              ORDER BY inv.slot_index ASC`,
+        args: [characterId]
+      }
+    ], "read");
+
+    const charRow = charRes.rows.length > 0 ? charRes.rows[0] : null;
+    const inventory = invRes.rows || [];
+    return { charRow, inventory };
+  }
+
+  /**
    * Carrega um personagem específico com verificação de posse.
    */
   static async loadCharacter(characterId, userId) {

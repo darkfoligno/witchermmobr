@@ -317,22 +317,43 @@ test("Fase 3.5 (J): Execução de todas as ações do modal-event-editor em exec
 
   try {
     const actionsToTest = [
-      { label: "show_dialog / SHOW_TEXT", act: { type: "show_dialog", speaker: "Arauto", text: "Teste mensagem" } },
-      { label: "give_reward / MMO_GIVE_REWARD", act: { type: "give_reward", gold: 10, exp: 5 } },
-      { label: "spawn_monster / MMO_SPAWN_MONSTER", act: { type: "spawn_monster", monsterId: "afogador", count: 1 } },
-      { label: "toggle_switch / CONTROL_SWITCHES", act: { type: "toggle_switch", switchId: 100, state: "ON", scope: "player" } }
+      { label: "show_dialog", act: { type: "show_dialog", speaker: "Arauto", text: "Teste mensagem" } },
+      { label: "teleport", act: { type: "teleport", mapId: "encruzilhadadopomar", x: 15, y: 12, forced: true } },
+      { label: "give_item", act: { type: "give_item", itemId: "item_swallow", qty: 1 } },
+      { label: "give_reward", act: { type: "give_reward", gold: 10, exp: 5 } },
+      { label: "open_shop", act: { type: "open_shop", npcId: "gaunter" } },
+      { label: "spawn_monster", act: { type: "spawn_monster", monsterId: "afogador", count: 1 } },
+      { label: "toggle_switch", act: { type: "toggle_switch", switchId: 100, state: "ON", scope: "player" } },
+      { label: "set_variable", act: { type: "set_variable", variableId: 100, operation: "set", value: 42, scope: "player" } },
+      { label: "play_fx", act: { type: "play_fx", fx: "anim_slash" } }
     ];
 
     const monstersBefore = engine.monsters.size;
-    await engine.executeEventActionsServerSide({ name: "EvTest", x: 12, y: 12, thenActions: actionsToTest.map((a) => a.act) }, p, "pomarbranco");
+    const execRes = await engine.executeEventActionsServerSide(
+      { id: "ev_test_all_9", name: "EvTestAll9", x: 12, y: 12, thenActions: actionsToTest.map((a) => a.act) },
+      p,
+      "pomarbranco"
+    );
 
-    assert.ok(emitted.some((e) => e.ev === "system_event" && String(e.data?.text).includes("Teste mensagem")), "show_dialog deve emitir system_event");
-    assert.ok(engine.monsters.size > monstersBefore, "spawn_monster deve instanciar monstro no mapa");
+    assert.equal(execRes.ok, true);
+    assert.equal(execRes.executed.length, 9, `Todas as 9 ações do modal devem executar (executou: ${execRes.executed.join(", ")})`);
+    assert.ok(emitted.some((e) => e.ev === "system_event" && String(e.data?.text).includes("Teste mensagem")), "show_dialog");
+    assert.equal(p.mapId, "encruzilhadadopomar", "teleport deve mover jogador para o mapa destino");
+    assert.ok(emitted.some((e) => e.ev === "change_map" && e.data?.mapId === "encruzilhadadopomar"), "teleport emite change_map");
+    assert.ok(emitted.some((e) => e.ev === "open_shop_ui"), "open_shop emite open_shop_ui");
+    assert.ok(emitted.some((e) => e.ev === "play_vfx"), "play_fx emite play_vfx");
+    assert.ok(engine.monsters.size > monstersBefore, "spawn_monster deve instanciar monstro");
     const sw = (await db.execute({ sql: "SELECT is_active FROM character_switches WHERE character_id = ? AND switch_id = 100", args: [p.id] })).rows[0];
     assert.equal(Number(sw?.is_active), 1, "toggle_switch deve persistir em character_switches");
+    const cv = (await db.execute({ sql: "SELECT value FROM character_variables WHERE character_id = ? AND variable_id = 100", args: [p.id] })).rows[0];
+    assert.equal(Number(cv?.value), 42, "set_variable deve persistir em character_variables");
+    const tx = (await db.execute({ sql: "SELECT id FROM audit_transactions WHERE type = 'event_give_item' AND ref = 'ev_test_all_9' LIMIT 1", args: [] })).rows;
+    assert.equal(tx.length, 1, "give_item deve gravar em audit_transactions");
   } finally {
     await db.execute({ sql: "UPDATE characters SET gold = ?, experience = ? WHERE id = ?", args: [origGold, origExp, charRow.id] });
     await db.execute({ sql: "DELETE FROM character_switches WHERE character_id = ? AND switch_id = 100", args: [charRow.id] });
+    await db.execute({ sql: "DELETE FROM character_variables WHERE character_id = ? AND variable_id = 100", args: [charRow.id] });
+    await db.execute({ sql: "DELETE FROM audit_transactions WHERE ref = 'ev_test_all_9'", args: [] });
   }
 });
 

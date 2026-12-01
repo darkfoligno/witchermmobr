@@ -398,6 +398,16 @@ const MIGRATIONS = [
       // K) Remove tabela legada assets (0 linhas; 13 blobs já migrados para public/assets/sprites/)
       await client.execute("DROP TABLE IF EXISTS assets");
     }
+  },
+  {
+    version: "011_phase36_prune_write_heavy_indexes",
+    description: "Fase 3.6 (Item D): Remove índices redundantes/não-hot-path em tabelas de escrita frequente (characters, inventory) para reduzir rows written.",
+    async up(client) {
+      // idx_chars_map só era usado em DELETE /maps/:id (admin raro), mas custava +1 write em cada autosave de characters
+      await client.execute("DROP INDEX IF EXISTS idx_chars_map");
+      // idx_inventory_char é 100% redundante com o prefixo esquerdo de idx_inventory_char_item (character_id, item_id)
+      await client.execute("DROP INDEX IF EXISTS idx_inventory_char");
+    }
   }
 ];
 

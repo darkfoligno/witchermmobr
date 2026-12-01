@@ -3327,21 +3327,46 @@ export class UIManager {
       friends.forEach(f => {
         const row = document.createElement("div");
         row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:#140f0c; border:1px solid #4a3828; padding:8px 12px; border-radius:4px; margin-bottom:6px;";
-        row.innerHTML = `
-          <div>
-            <span style="font-size:0.85rem; font-weight:bold; color:#f0e6d2;">${escapeHtml(f.name)}</span>
-            <span style="font-size:0.72rem; margin-left:8px; color:${f.isOnline ? '#48bb78' : '#718096'};">● ${f.isOnline ? 'Online (' + escapeHtml(f.hero || 'No Mundo') + ' Lv.' + (Number(f.level) || 1) + ')' : 'Offline'}</span>
-          </div>
-          <div>
-            ${f.isOnline ? `<button class="witcher-btn btn-invite-friend" data-name="${escapeHtml(f.name)}" style="padding:4px 8px; font-size:0.7rem;">Convidar Grupo</button>` : ''}
-          </div>
-        `;
+        if (f.status === "pending" && f.incoming) {
+          row.innerHTML = `
+            <div>
+              <span style="font-size:0.85rem; font-weight:bold; color:#f0e6d2;">${escapeHtml(f.name)}</span>
+              <span style="font-size:0.72rem; margin-left:8px; color:#ecc94b;">⏳ Pedido pendente</span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button class="witcher-btn primary-btn btn-accept-friend" data-uid="${escapeHtml(f.friendId)}" style="padding:4px 8px; font-size:0.7rem;">Aceitar</button>
+              <button class="witcher-btn btn-reject-friend" data-uid="${escapeHtml(f.friendId)}" style="padding:4px 8px; font-size:0.7rem;">Recusar</button>
+            </div>
+          `;
+        } else {
+          row.innerHTML = `
+            <div>
+              <span style="font-size:0.85rem; font-weight:bold; color:#f0e6d2;">${escapeHtml(f.name)}</span>
+              <span style="font-size:0.72rem; margin-left:8px; color:${f.isOnline ? '#48bb78' : '#718096'};">● ${f.isOnline ? 'Online (' + escapeHtml(f.hero || 'No Mundo') + ' Lv.' + (Number(f.level) || 1) + ')' : 'Offline'}</span>
+            </div>
+            <div>
+              ${f.isOnline ? `<button class="witcher-btn btn-invite-friend" data-name="${escapeHtml(f.name)}" style="padding:4px 8px; font-size:0.7rem;">Convidar Grupo</button>` : ''}
+            </div>
+          `;
+        }
         friendsView.appendChild(row);
       });
 
       friendsView.querySelectorAll(".btn-invite-friend").forEach(b => {
         b.addEventListener("click", () => {
           this.socket.emit("party_invite", { targetName: b.dataset.name });
+        });
+      });
+      friendsView.querySelectorAll(".btn-accept-friend").forEach(b => {
+        b.addEventListener("click", () => {
+          this.socket.emit("friend_accept", { friendUserId: b.dataset.uid });
+          setTimeout(() => this.socket.emit("friends_list"), 200);
+        });
+      });
+      friendsView.querySelectorAll(".btn-reject-friend").forEach(b => {
+        b.addEventListener("click", () => {
+          this.socket.emit("friend_reject", { friendUserId: b.dataset.uid });
+          setTimeout(() => this.socket.emit("friends_list"), 200);
         });
       });
     });

@@ -206,7 +206,10 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const defaultMap = gameEngine.mapManager.getDefaultMap ? gameEngine.mapManager.getDefaultMap() : gameEngine.mapManager.getMap("pomarbranco");
         const defaultMapId = defaultMap?.id || "pomarbranco";
-        let charRow = await AuthManager.loadCharacter(charId, finalUserId);
+        // Fase 3.6 (Item C): Carrega personagem + inventário em 1 único db.batch (1 round-trip)
+        const loadedBundle = await AuthManager.loadCharacterWithInventory(charId, finalUserId);
+        let charRow = loadedBundle.charRow;
+        let preloadedInventory = loadedBundle.inventory;
         let targetMapId = (charRow && charRow.map_id && !charRow.map_id.startsWith("map_parallax") && gameEngine.mapManager.maps.has(charRow.map_id)) ? charRow.map_id : defaultMapId;
 
         // 1.6 Teleporte rápido via ?testMap=ID_DO_MAPA restrito estritamente a administradores
@@ -368,8 +371,10 @@ export function registerSocketHandlers(io, gameEngine) {
           gameEngine: gameEngine
         });
         player.gameEngine = gameEngine;
+        player.isAdmin = !!authPayload.isAdmin;
         player.spawnProtectionUntil = Date.now() + 5000;
-        await PersistenceManager.setCharacterOnline(player.id, true);
+        // Não bloqueia o retorno do join_success com round-trip extra de is_online
+        PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});
 
         if (currentPlayer) {
           socket.leave(currentPlayer.mapId);
@@ -377,7 +382,7 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer = null;
         }
 
-        player.inventory = await PersistenceManager.getInventory(player.id);
+        player.inventory = preloadedInventory || [];
         currentPlayer = player;
         gameEngine.addPlayer(socket.id, player);
         socket.join(player.mapId);
@@ -1097,7 +1102,11 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer) return;
       try {
         const res = await db.execute({
-          sql: "SELECT f.*, u.username as friend_name FROM friends f JOIN users u ON f.friend_id = u.id WHERE f.user_id = ?",
+          sql: "SELECT f.*, u.username as friend_name FROM friends f JOIN users u ON f.friend_id = u.id WHERE f.user_id = ? AND f.status = 'accepted'",
+          args: [currentPlayer.userId]
+        });
+        const pendingRes = await db.execute({
+          sql: "SELECT f.*, u.username as sender_name FROM friends f JOIN users u ON f.user_id = u.id WHERE f.friend_id = ? AND f.status = 'pending'",
           args: [currentPlayer.userId]
         });
 
@@ -1117,11 +1126,25 @@ export function registerSocketHandlers(io, gameEngine) {
             id: r.id,
             friendId: r.friend_id,
             name: r.friend_name || "Companheiro",
+            status: "accepted",
+            incoming: false,
             isOnline,
             hero: currentHero,
             level
           };
         });
+        for (const pr of pendingRes.rows) {
+          list.unshift({
+            id: pr.id,
+            friendId: pr.user_id,
+            name: pr.sender_name || "Bruxo",
+            status: "pending",
+            incoming: true,
+            isOnline: false,
+            hero: null,
+            level: 1
+          });
+        }
 
         socket.emit("friends_data", list);
       } catch (err) {

@@ -1,4 +1,4 @@
-import { AuthManager } from "./auth.js";
+import { AuthManager, isValidDisplayName } from "./auth.js";
 import { db } from "../db/client.js";
 import { Player } from "../game/Player.js";
 import { gameData } from "../game/GameData.js";
@@ -189,6 +189,9 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("join_game", async (payload = {}) => {
       try {
         const { token, heroId, charName } = payload;
+        if (charName !== undefined && charName !== null && String(charName).trim() !== "" && !isValidDisplayName(charName)) {
+          return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 20 caracteres (apenas letras, números, acentos e espaços).");
+        }
         // Identificação estritamente autoritativa via sessão verificada no banco (JWT + token_version + !is_banned)
         let authPayload = token ? await AuthManager.verifySession(token) : null;
         if (!authPayload && authenticatedUser?.userId) {

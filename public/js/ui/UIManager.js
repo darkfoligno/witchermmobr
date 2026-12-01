@@ -1,12 +1,4 @@
-// 1.3 Helper central anti-XSS para qualquer texto interpolado em HTML
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+import { escapeHtml, renderChatMessageHtml, renderPartyMemberRowHtml } from "./safeRender.js";
 
 export class UIManager {
   constructor(socket) {
@@ -2700,15 +2692,7 @@ export class UIManager {
       const msg = document.createElement("div");
       msg.className = `chat-msg ${data.channel || "general"}`;
       msg.dataset.channel = data.channel || "general";
-
-      let prefix = `[${data.heroTitle || "Geral"}] ${data.sender}:`;
-      if (data.channel === "whisper") {
-        prefix = `[Sussurro de ${data.sender}]:`;
-      } else if (data.channel === "party") {
-        prefix = `[Grupo] ${data.sender}:`;
-      }
-
-      msg.innerHTML = `<span style="color: #c5a059; font-weight: bold;">${escapeHtml(prefix)}</span> ${escapeHtml(data.text)}`;
+      msg.innerHTML = renderChatMessageHtml(data);
       container.appendChild(msg);
       this.filterChatMessages();
       container.scrollTop = container.scrollHeight;
@@ -3179,7 +3163,7 @@ export class UIManager {
 
       const titleEl = document.createElement("div");
       titleEl.className = "bestiary-cat-title";
-      titleEl.innerHTML = `<span>◆ ${catName.toUpperCase()}</span> <span style="font-size: 0.65rem;">(${creatures.length})</span>`;
+      titleEl.innerHTML = `<span>◆ ${escapeHtml(catName.toUpperCase())}</span> <span style="font-size: 0.65rem;">(${creatures.length})</span>`;
 
       const listDiv = document.createElement("div");
       listDiv.className = "bestiary-cat-list";
@@ -3439,11 +3423,7 @@ export class UIManager {
       if (alliesListInModal) {
         const row = document.createElement("div");
         row.className = "party-member-row";
-        row.innerHTML = `
-          <span class="p-role-badge">Aliado</span>
-          <span class="p-name">${escapeHtml(m.name)} (Nv.${Number(m.level) || 1})</span>
-          <span class="p-status ok">HP: ${Number(m.hp) || 0}/${Number(m.maxHp) || 0}</span>
-        `;
+        row.innerHTML = renderPartyMemberRowHtml(m);
         alliesListInModal.appendChild(row);
       }
     });
@@ -4813,7 +4793,7 @@ export class UIManager {
         </article>
       `).join("");
     } catch (err) {
-      container.innerHTML = `<div style="color: #fc8181; padding: 12px;">Falha ao carregar novidades: ${err.message}</div>`;
+      container.innerHTML = `<div style="color: #fc8181; padding: 12px;">Falha ao carregar novidades: ${escapeHtml(err.message)}</div>`;
     }
   }
 }

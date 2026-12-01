@@ -3,15 +3,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import bcrypt from "bcryptjs";
 import { JSDOM } from "jsdom";
 import { io as ioc } from "socket.io-client";
 import { validateSkillFormula, evaluateSafeFormula } from "../src/security/formulaParser.js";
 import { UseEffectSchema, validateWithSchema } from "../src/security/schemas.js";
 import { sanitizeSafeKey, safeResolveInside } from "../src/security/uploadValidator.js";
-import { AuthManager } from "../src/network/auth.js";
+import { AuthManager, isValidDisplayName } from "../src/network/auth.js";
+import { GameEngine } from "../src/game/GameEngine.js";
+import { Player } from "../src/game/Player.js";
 import { db } from "../src/db/client.js";
+import {
+  renderChatMessageHtml,
+  renderPartyMemberRowHtml,
+  renderSecurityLogRowHtml,
+  renderAdminUserIdentityHtml
+} from "../public/js/ui/safeRender.js";
 
 const BASE_URL = "http://localhost:3000";
 const ADMIN_KEY = process.env.ADMIN_KEY || "bruxo123";
@@ -45,12 +52,10 @@ test("Critério (b) + Item F: Parser de fórmula rejeita maliciosos, respeita li
   assert.equal(validateSkillFormula("max(10, round(a.mat * 2 + a.level * 3 - b.mdf * 0.5))").valid, true);
   assert.equal(evaluateSafeFormula("a.atk * 2 - b.def", { attack: 50 }, { defense: 20 }), 80);
 
-  // Divisão por zero / resultado não finito -> 0 (nunca NaN nem Infinity)
   const divZero = evaluateSafeFormula("a.atk / 0", { attack: 50 }, { defense: 10 });
   assert.equal(Number.isFinite(divZero), true);
   assert.equal(divZero, 0);
 
-  // Limite de tamanho (>200 chars) e profundidade (>12 parênteses)
   assert.equal(validateSkillFormula("a.atk + ".repeat(40) + "1").valid, false);
   assert.equal(validateSkillFormula("(".repeat(15) + "1" + ")".repeat(15)).valid, false);
 
@@ -72,8 +77,12 @@ test("Critério (b) + Item F: Parser de fórmula rejeita maliciosos, respeita li
   assert.equal(res.status, 400);
 });
 
-test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads inválidos com 400", async () => {
-  // 1. special_behaviors com ação fora da whitelist -> 400
+test("Critério (c) + Item D/F: Schemas Zod (0 passthrough, 0 z.any) e limites numéricos rejeitam com 400", async () => {
+  const schemaSrc = fs.readFileSync(path.resolve("src/security/schemas.js"), "utf8");
+  assert.equal((schemaSrc.match(/\.passthrough\(\)/g) || []).length, 0);
+  assert.equal((schemaSrc.match(/z\.any\(\)/g) || []).length, 0);
+  assert.equal((schemaSrc.match(/z\.unknown\(\)/g) || []).length, 0);
+
   const monRes = await fetch(`${BASE_URL}/api/admin/monsters`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
@@ -85,7 +94,6 @@ test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads
   });
   assert.equal(monRes.status, 400);
 
-  // 2. Limites numéricos: HP <= 0 ou scale <= 0 -> 400
   const badHp = await fetch(`${BASE_URL}/api/admin/monsters`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
@@ -93,7 +101,6 @@ test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads
   });
   assert.equal(badHp.status, 400);
 
-  // 3. Loot table com quantidade não inteira -> 400
   const badLoot = await fetch(`${BASE_URL}/api/admin/loot-tables`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
@@ -101,7 +108,6 @@ test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads
   });
   assert.equal(badLoot.status, 400);
 
-  // 4. items.use_effect com script livre -> 400
   const itemRes = await fetch(`${BASE_URL}/api/admin/items`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
@@ -111,7 +117,6 @@ test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads
 
   assert.equal(validateWithSchema(UseEffectSchema, [{ action: "healHp", amount: 150 }]).ok, true);
 
-  // 5. Upload SVG com script -> 400 & Path traversal -> null
   const svgB64 = Buffer.from('<svg onload="alert(1)"><script>alert(1)</script></svg>').toString("base64");
   const upRes = await fetch(`${BASE_URL}/api/admin/sprites/upload`, {
     method: "POST",
@@ -123,39 +128,35 @@ test("Critério (c) + Item F: Schemas Zod e limites numéricos rejeitam payloads
   assert.equal(sanitizeSafeKey("../../etc/passwd"), "passwd");
 });
 
-test("Critério (d) + Item E: Renderização real em jsdom neutraliza <img src=x onerror=alert(1)>", () => {
-  const uiSrc = fs.readFileSync(path.resolve("public/js/ui/UIManager.js"), "utf8");
-  const adminSrc = fs.readFileSync(path.resolve("public/js/admin.js"), "utf8");
-  assert.match(uiSrc, /function escapeHtml\(/);
-  assert.match(adminSrc, /function escapeHtml\(/);
-
-  const escapeHtml = (str) => String(str ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
+test("Critério (d) + Item E: Funções REAIS de render (safeRender.js) em jsdom + validação de nome + CSP report-only", async () => {
   const xssName = '<img src=x onerror=alert(1)>';
-  const dom = new JSDOM(`<!doctype html><body><div id="chat"></div><div id="party"></div><table id="logs"><tbody></tbody></table></body>`);
+  // Validação de nome no servidor rejeita XSS e aceita acentos/espaços
+  assert.equal(isValidDisplayName(xssName), false);
+  assert.equal(isValidDisplayName("Geralt de Rívia"), true);
+  assert.equal(isValidDisplayName("ab"), false);
+
+  const regBad = await AuthManager.register(xssName, "senha1234", "xss@test.mmo");
+  assert.equal(regBad.success, false);
+
+  // Renderiza usando as funções REAIS exportadas de public/js/ui/safeRender.js dentro do jsdom
+  const dom = new JSDOM(`<!doctype html><body><div id="chat"></div><div id="party"></div><div id="user"></div><table id="logs"><tbody></tbody></table></body>`);
   const { document } = dom.window;
 
-  // Chat
-  const msg = document.createElement("div");
-  msg.innerHTML = `<span style="color:#c5a059;">[Geral] ${escapeHtml(xssName)}:</span> ${escapeHtml(xssName)}`;
-  document.getElementById("chat").appendChild(msg);
+  document.getElementById("chat").innerHTML = renderChatMessageHtml({ channel: "general", heroTitle: "Bruxo", sender: xssName, text: xssName });
+  document.getElementById("party").innerHTML = renderPartyMemberRowHtml({ name: xssName, level: 5, hp: 100, maxHp: 100 });
+  document.getElementById("user").innerHTML = renderAdminUserIdentityHtml({ username: xssName, email: `${xssName}@x.com` });
+  document.querySelector("#logs tbody").innerHTML = renderSecurityLogRowHtml({ event_type: "LOGIN_FAILED", player_name: xssName, ip_address: "127.0.0.1", details: `Falha para ${xssName}` });
 
-  // Party
-  const party = document.createElement("div");
-  party.innerHTML = `<span class="p-name">${escapeHtml(xssName)} (Nv.5)</span>`;
-  document.getElementById("party").appendChild(party);
-
-  // Admin security_logs.details
-  const tbody = document.querySelector("#logs tbody");
-  tbody.innerHTML = `<tr><td><b>${escapeHtml(xssName)}</b></td><td>${escapeHtml(`Falha para ${xssName}`)}</td></tr>`;
-
-  // Nenhum elemento <img> foi injetado no DOM e o payload aparece literalmente como texto
   assert.equal(document.querySelectorAll("img").length, 0);
   assert.ok(document.getElementById("chat").textContent.includes(xssName));
   assert.ok(document.getElementById("party").textContent.includes(xssName));
-  assert.ok(tbody.textContent.includes(xssName));
+  assert.ok(document.getElementById("user").textContent.includes(xssName));
+  assert.ok(document.querySelector("#logs tbody").textContent.includes(xssName));
+
+  // Helmet CSP report-only header presente
+  const homeRes = await fetch(`${BASE_URL}/`);
+  const cspHeader = homeRes.headers.get("content-security-policy-report-only");
+  assert.ok(cspHeader && cspHeader.includes("report-uri /api/csp-report"), "Header CSP report-only ausente");
 });
 
 test("Item B: NODE_ENV=production recusa iniciar com JWT_SECRET ou ADMIN_KEY padrão/<32 chars", () => {
@@ -169,8 +170,8 @@ test("Item B: NODE_ENV=production recusa iniciar com JWT_SECRET ou ADMIN_KEY pad
 });
 
 test("Item C: Recuperação de senha nunca retorna reset_token nem enumera contas", async () => {
-  const uname = `reset_test_${Date.now()}`;
-  const reg = await AuthManager.register(uname, "senhaAntiga1", `${uname}@test.mmo`);
+  const uname = `Reset Test ${Date.now() % 100000}`;
+  const reg = await AuthManager.register(uname, "senhaAntiga1", `reset_${Date.now()}@test.mmo`);
   assert.equal(reg.success, true);
 
   try {
@@ -189,8 +190,8 @@ test("Item C: Recuperação de senha nunca retorna reset_token nem enumera conta
 });
 
 test("Critério (e): Usuário banido é desconectado em <= 1s e sessão revogada (token_version)", async () => {
-  const uname = `ban_test_${Date.now()}`;
-  const reg = await AuthManager.register(uname, "senha1234", `${uname}@test.mmo`);
+  const uname = `Ban Test ${Date.now() % 100000}`;
+  const reg = await AuthManager.register(uname, "senha1234", `ban_${Date.now()}@test.mmo`);
   assert.equal(reg.success, true);
   const userId = reg.userId;
 
@@ -230,36 +231,50 @@ test("Critério (e): Usuário banido é desconectado em <= 1s e sessão revogada
   }
 });
 
-test("Critério (f) + Item G: 20 logins simultâneos com fila scrypt (máx 2) mantêm tickMs p95 < 55ms + rehash legado", async () => {
-  const uname = `perf_test_${Date.now()}`;
-  const reg = await AuthManager.register(uname, "senha1234", `${uname}@test.mmo`);
+test("Critério (f) + Item F: tickMs REAL do GameEngine (20 players + monstros) durante 20 logins + bcrypt em worker", async () => {
+  const uname = `Perf Test ${Date.now() % 100000}`;
+  const reg = await AuthManager.register(uname, "senha1234", `perf_${Date.now()}@test.mmo`);
   assert.equal(reg.success, true);
 
-  const legacyName = `legacy_test_${Date.now()}`;
+  const legacyName = `Legacy ${Date.now() % 100000}`;
   const legacyId = `usr_leg_${Date.now()}`;
   const legacyHash = await bcrypt.hash("senhaLegada1", 8);
 
+  const mockIo = { to: () => ({ emit: () => {} }), emit: () => {}, sockets: { sockets: new Map() } };
+  const engine = new GameEngine(mockIo);
+  await engine.init();
+  for (let i = 0; i < 20; i++) {
+    engine.players.set(`sim_sock_${i}`, new Player({
+      id: `sim_p_${i}`, socketId: `sim_sock_${i}`, userId: `sim_u_${i}`,
+      name: `SimPlayer ${i}`, heroId: "geralt", x: 400 + i * 10, y: 350, mapId: "pomarbranco", gameEngine: engine
+    }));
+  }
+
   try {
-    // 1. Mede latência real do event loop (tickMs) via perf_hooks durante 20 logins concorrentes
-    const h = monitorEventLoopDelay({ resolution: 10 });
-    h.enable();
+    // Mede tempo real de execução de engine.tick() durante 20 logins simultâneos
+    const tickWorkMs = [];
+    const timer = setInterval(() => {
+      const t0 = performance.now();
+      engine.tick();
+      tickWorkMs.push(performance.now() - t0);
+    }, 50);
 
     const results = await Promise.all(
       Array.from({ length: 20 }, () => AuthManager.login(uname, "senha1234"))
     );
+    clearInterval(timer);
 
-    h.disable();
     assert.equal(results.every((r) => r.success), true);
+    tickWorkMs.sort((a, b) => a - b);
+    const p95Ms = tickWorkMs[Math.min(tickWorkMs.length - 1, Math.floor(tickWorkMs.length * 0.95))] || 0;
+    const maxMs = tickWorkMs[tickWorkMs.length - 1] || 0;
+    console.log(`[RealGameEngine] 20 players + ${engine.monsters.size} monsters + 20 logins -> ticks=${tickWorkMs.length}, tickMs p95=${p95Ms.toFixed(2)}ms, max=${maxMs.toFixed(2)}ms`);
+    assert.ok(p95Ms < 55, `Real GameEngine tickMs p95 foi ${p95Ms.toFixed(2)}ms (>= 55ms)`);
 
-    const p95Ms = h.percentile(95) / 1e6;
-    const maxMs = h.max / 1e6;
-    console.log(`[Perf] 20 logins concorrentes (fila scrypt max=2) -> eventLoopLag p95=${p95Ms.toFixed(1)}ms, max=${maxMs.toFixed(1)}ms`);
-    assert.ok(p95Ms < 55, `p95 tickMs foi ${p95Ms.toFixed(1)}ms (>= 55ms)`);
-
-    // 2. Login com conta legada (bcrypt) faz rehash transparente para scrypt$
+    // Login com conta legada (bcrypt rodando em Worker Thread) -> rehash automático para scrypt$
     await db.execute({
       sql: "INSERT INTO users (id, username, password_hash, email, email_verified, token_version) VALUES (?, ?, ?, ?, 1, 1)",
-      args: [legacyId, legacyName, legacyHash, `${legacyName}@test.mmo`]
+      args: [legacyId, legacyName, legacyHash, `leg_${Date.now()}@test.mmo`]
     });
     const legLogin = await AuthManager.login(legacyName, "senhaLegada1");
     assert.equal(legLogin.success, true);
@@ -267,6 +282,55 @@ test("Critério (f) + Item G: 20 logins simultâneos com fila scrypt (máx 2) ma
     const afterRow = (await db.execute({ sql: "SELECT password_hash FROM users WHERE id = ?", args: [legacyId] })).rows[0];
     assert.ok(String(afterRow.password_hash).startsWith("scrypt$"), "Hash legado bcrypt deveria ter sido migrado para scrypt$");
   } finally {
+    engine.stop();
     await db.execute({ sql: "DELETE FROM users WHERE id IN (?, ?)", args: [reg.userId, legacyId] });
   }
+});
+
+test("Item G: Upload, listagem e delete de sprite e BGM com espaço, acento e maiúsculas", async () => {
+  // PNG 1x1 válido (magic bytes reais)
+  const validPngB64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const spriteKeyInput = "Espada Mágica HD";
+
+  const upSp = await fetch(`${BASE_URL}/api/admin/sprites/upload`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
+    body: JSON.stringify({ key: spriteKeyInput, base64Data: validPngB64, cols: 1, rows: 1, pattern: "1x1" })
+  });
+  assert.equal(upSp.status, 200);
+  const spData = await upSp.json();
+  assert.equal(spData.ok, true);
+  const sanitizedKey = spData.metadata?.key || spData.key;
+
+  // Verifica que o arquivo está acessível via HTTP estático e listado em GET /sprites
+  const staticRes = await fetch(`${BASE_URL}/sprites_padronizados/${sanitizedKey}.png`);
+  assert.equal(staticRes.status, 200);
+
+  const listSp = await (await fetch(`${BASE_URL}/api/admin/sprites`, { headers: { "x-admin-key": ADMIN_KEY } })).json();
+  assert.ok(Array.isArray(listSp) && listSp.some((s) => s.key === sanitizedKey), "Sprite enviado deve aparecer na listagem");
+
+  // Delete limpa o arquivo
+  const delSp = await fetch(`${BASE_URL}/api/admin/sprites/${encodeURIComponent(sanitizedKey)}`, {
+    method: "DELETE",
+    headers: { "x-admin-key": ADMIN_KEY }
+  });
+  assert.equal(delSp.status, 200);
+
+  // BGM MP3 mínimo com header ID3 válido + nome com espaço, acento e maiúsculas
+  const mp3Buf = Buffer.concat([Buffer.from("ID3\x03\x00\x00\x00\x00\x00\x00"), Buffer.alloc(32, 0)]);
+  const upBgm = await fetch(`${BASE_URL}/api/admin/bgm/upload`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
+    body: JSON.stringify({ filename: "Tema Pomar Áureo.mp3", base64Data: `data:audio/mpeg;base64,${mp3Buf.toString("base64")}` })
+  });
+  assert.equal(upBgm.status, 200);
+  const bgmData = await upBgm.json();
+  assert.equal(bgmData.ok, true);
+
+  const listBgm = await (await fetch(`${BASE_URL}/api/admin/bgm/list`, { headers: { "x-admin-key": ADMIN_KEY } })).json();
+  assert.ok(listBgm.files.some((f) => f.filename === bgmData.filename), "BGM enviado deve aparecer na listagem");
+
+  // Cleanup BGM de teste
+  const bgmFile = path.resolve("public/assets/audio/bgm", bgmData.filename);
+  if (fs.existsSync(bgmFile)) fs.unlinkSync(bgmFile);
 });

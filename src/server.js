@@ -3,6 +3,7 @@ import express from "express";
 import http from "http";
 import { Server } from "socket.io";
 import cors from "cors";
+import helmet from "helmet";
 import path from "path";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
@@ -66,6 +67,42 @@ const io = new Server(server, {
 
 app.use(cors());
 app.use(cookieParser());
+
+// Fase 1.6 (Item E.4): Helmet com CSP em modo report-only + endpoint /api/csp-report
+const cspViolations = [];
+app.use(helmet({
+  crossOriginEmbedderPolicy: false,
+  contentSecurityPolicy: {
+    reportOnly: true,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      connectSrc: ["'self'", "ws:", "wss:"],
+      mediaSrc: ["'self'", "blob:", "data:"],
+      objectSrc: ["'none'"],
+      reportUri: ["/api/csp-report"]
+    }
+  }
+}));
+app.post("/api/csp-report", express.json({ type: ["application/csp-report", "application/json"], limit: "32kb" }), (req, res) => {
+  const report = req.body?.["csp-report"] || req.body;
+  if (report && cspViolations.length < 200) {
+    cspViolations.push({
+      ts: new Date().toISOString(),
+      violatedDirective: report["violated-directive"] || report.effectiveDirective,
+      blockedUri: report["blocked-uri"] || report.blockedURL,
+      documentUri: report["document-uri"] || report.documentURL
+    });
+  }
+  res.status(204).end();
+});
+app.get("/api/csp-report", (_req, res) => {
+  res.json({ count: cspViolations.length, violations: cspViolations });
+});
+
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 

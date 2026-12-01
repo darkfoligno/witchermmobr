@@ -48,7 +48,14 @@ export function parseJsonSafe(raw, maxBytes = 256 * 1024) {
   return { ok: false, error: "Tipo de payload JSON inválido." };
 }
 
-// 1.1: Schema estrito para items.use_effect (substitui script livre por ações predefinidas)
+// Primitivos e helpers limitados (sem tipos livres ou permissivos)
+const JsonScalar = z.union([z.string().max(1000), z.number().finite(), z.boolean(), z.null()]);
+const BoundedRecord = z.record(z.string().max(80), JsonScalar);
+const numPos = (max = 10000000) => z.coerce.number().finite().gt(0).max(max);
+const numNonNeg = (max = 10000000) => z.coerce.number().finite().min(0).max(max);
+const intRange = (min, max) => z.coerce.number().int().min(min).max(max);
+
+// 1.1: Schema estrito para items.use_effect (ações predefinidas com handler real no servidor)
 export const UseEffectActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("healHp"),
@@ -80,7 +87,7 @@ export const UseEffectActionSchema = z.discriminatedUnion("action", [
 
 export const UseEffectSchema = z.array(UseEffectActionSchema).min(1).max(8);
 
-// 1.2: Schema para special_behaviors de monstros (IA/Gemini + Admin)
+// 1.2: Schema para special_behaviors de monstros (apenas ações e imunidades com handler real em Monster.js)
 const MonsterActionSchema = z.object({
   type: z.enum(["teleport", "invisibility", "flee", "healPercent", "shout", "applyEffect", "explode"]),
   durationMs: z.number().finite().min(0).max(120000).optional(),
@@ -108,6 +115,7 @@ const MonsterRuleSchema = z.object({
 }).strict();
 
 export const SpecialBehaviorsSchema = z.object({
+  description: z.string().max(500).optional(),
   regenPerSec: z.number().finite().min(0).max(5000).optional(),
   invisibilityDurationMs: z.number().finite().min(0).max(60000).optional(),
   invisibilityCooldownMs: z.number().finite().min(0).max(300000).optional(),
@@ -115,9 +123,10 @@ export const SpecialBehaviorsSchema = z.object({
   teleportCooldownMs: z.number().finite().min(0).max(300000).optional(),
   lifestealPercent: z.number().finite().min(0).max(100).optional(),
   reflectDamagePercent: z.number().finite().min(0).max(100).optional(),
-  immunities: z.array(z.enum(["magic", "physical", "fire", "ice", "water", "silver", "steel"])).max(7).optional(),
+  // Apenas imunidades efetivamente tratadas em Monster.js:443-453 (magic, physical, weaponType)
+  immunities: z.array(z.enum(["magic", "physical", "silver", "steel"])).max(4).optional(),
   rules: z.array(MonsterRuleSchema).max(15).optional()
-}).passthrough();
+}).strict();
 
 // 1.2: Schema para shop_items de NPCs
 export const ShopItemsSchema = z.array(z.object({
@@ -125,6 +134,7 @@ export const ShopItemsSchema = z.array(z.object({
   itemId: z.string().min(1).max(80).optional(),
   id: z.string().min(1).max(80).optional(),
   name: z.string().max(120).optional(),
+  desc: z.string().max(500).optional(),
   price: z.number().finite().min(0).max(10000000),
   required_level: z.number().int().min(1).max(99).optional(),
   stock: z.number().int().min(-1).max(99999).optional()
@@ -132,25 +142,29 @@ export const ShopItemsSchema = z.array(z.object({
   message: "Cada item da loja precisa de item_id."
 })).max(80);
 
-// 1.2: Schema para dialogue_data de NPCs
+// 1.2: Schema para dialogue_data de NPCs (goto_page confirmado em GameScene.js:1561)
 const DialogueOptionSchema = z.object({
   label: z.string().max(140).optional(),
   text: z.string().max(140).optional(),
   action: z.enum(["next", "goto_page", "page", "close", "shop", "open_shop", "quest", "accept_quest", "teleport", "heal", "set_switch", "open_market", "open_mail"]).optional(),
+  target: z.string().max(80).optional(),
   nextPage: z.union([z.number().int().min(0).max(50), z.string().max(80)]).optional(),
   switchId: z.number().int().min(1).max(100).optional(),
   switchValue: z.boolean().optional(),
   questId: z.string().max(80).optional(),
   mapId: z.string().max(80).optional()
-}).passthrough();
+});
 
 const DialoguePageSchema = z.object({
+  id: z.string().max(80).optional(),
+  title: z.string().max(120).optional(),
+  avatar: z.string().max(300).optional(),
   text: z.string().max(1500).optional(),
   greeting: z.string().max(1500).optional(),
   speaker: z.string().max(100).optional(),
-  conditions: z.record(z.any()).optional(),
+  conditions: BoundedRecord.optional(),
   options: z.array(DialogueOptionSchema).max(8).optional()
-}).passthrough();
+});
 
 export const DialogueDataSchema = z.union([
   z.array(DialoguePageSchema).max(30),
@@ -158,14 +172,14 @@ export const DialogueDataSchema = z.union([
     greeting: z.string().max(1500).optional(),
     pages: z.array(DialoguePageSchema).max(30).optional(),
     options: z.array(DialogueOptionSchema).max(8).optional()
-  }).passthrough()
+  })
 ]);
 
 // 1.2: Schema para eventos No-Code (whitelisted actions)
 const ALLOWED_EVENT_ACTION_CODES = new Set([
-  "SHOW_TEXT", "show_text",
+  "SHOW_TEXT", "show_text", "show_dialog",
   "CONTROL_SWITCHES", "set_switch", "CONTROL_VARIABLES", "set_variable",
-  "CHANGE_GOLD", "give_gold", "take_gold",
+  "CHANGE_GOLD", "give_gold", "take_gold", "give_reward",
   "CHANGE_ITEMS", "give_item", "take_item",
   "TRANSFER_PLAYER", "teleport",
   "RECOVER_ALL", "heal_player",
@@ -180,8 +194,25 @@ const ALLOWED_EVENT_ACTION_CODES = new Set([
 
 const EventActionSchema = z.object({
   code: z.string().max(60).optional(),
-  type: z.string().max(60).optional()
-}).passthrough().refine((a) => {
+  type: z.string().max(60).optional(),
+  name: z.string().max(120).optional(),
+  speaker: z.string().max(120).optional(),
+  text: z.string().max(1500).optional(),
+  switchId: z.coerce.number().int().min(1).max(100).optional(),
+  variableId: z.coerce.number().int().min(1).max(100).optional(),
+  scope: z.enum(["player", "global"]).optional(),
+  value: JsonScalar.optional(),
+  amount: z.coerce.number().finite().optional(),
+  gold: z.coerce.number().finite().optional(),
+  exp: z.coerce.number().finite().optional(),
+  itemId: z.string().max(80).optional(),
+  qty: z.coerce.number().int().min(1).max(999).optional(),
+  mapId: z.string().max(80).optional(),
+  x: z.coerce.number().finite().optional(),
+  y: z.coerce.number().finite().optional(),
+  monsterId: z.string().max(80).optional(),
+  animKey: z.string().max(80).optional()
+}).refine((a) => {
   const k = a.code || a.type;
   return !k || ALLOWED_EVENT_ACTION_CODES.has(k);
 }, { message: "Ação de evento não permitida na whitelist." });
@@ -193,32 +224,57 @@ export const MapEventSchema = z.object({
   y: z.number().finite().min(0).max(10000).optional(),
   width: z.number().finite().min(1).max(200).optional(),
   height: z.number().finite().min(1).max(200).optional(),
+  graphic: z.string().max(120).nullable().optional(),
   trigger: z.union([z.number().int().min(0).max(10), z.string().max(40)]).optional(),
+  triggerTypeNum: z.number().int().min(0).max(10).optional(),
   scheduleTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
-  conditions: z.array(z.record(z.any())).max(15).optional(),
+  conditions: z.array(BoundedRecord).max(15).optional(),
   thenActions: z.array(EventActionSchema).max(25).optional(),
   elseActions: z.array(EventActionSchema).max(25).optional(),
   actions: z.array(EventActionSchema).max(25).optional(),
   pages: z.array(z.object({
+    conditions: BoundedRecord.optional(),
+    trigger: z.union([z.number().int().min(0).max(10), z.string().max(40)]).optional(),
+    graphic: z.string().max(120).nullable().optional(),
     commands: z.array(EventActionSchema).max(30).optional()
-  }).passthrough()).max(15).optional()
-}).passthrough();
+  })).max(15).optional()
+});
 
-// 1.2: Schema para dados de mapa (draft_data / published_data)
+const MapLayerArraySchema = z.array(z.number().int().min(-1).max(100000)).max(250000);
+
+// 1.2: Schema para dados de mapa (draft_data / published_data) totalmente tipado
 export const MapDataSchema = z.object({
+  id: z.string().max(100).optional(),
+  name: z.string().max(120).optional(),
   width: z.number().finite().min(1).max(10000).optional(),
   height: z.number().finite().min(1).max(10000).optional(),
+  pixelWidth: z.number().finite().min(1).max(20000).optional(),
+  pixelHeight: z.number().finite().min(1).max(20000).optional(),
   tileSize: z.number().int().min(16).max(128).optional(),
   map_scale: z.number().finite().min(0.25).max(4).optional(),
+  filter: z.string().max(80).nullable().optional(),
+  ambient: z.string().max(80).nullable().optional(),
+  version: z.number().int().min(1).max(100000).optional(),
   bgImage: z.string().max(300).nullable().optional(),
   backgroundImage: z.string().max(300).nullable().optional(),
   overlayImage: z.string().max(300).nullable().optional(),
   bgm: z.string().max(300).nullable().optional(),
+  playerSpawn: z.object({
+    x: z.number().finite().min(0).max(20000),
+    y: z.number().finite().min(0).max(20000),
+    tileX: z.number().finite().optional(),
+    tileY: z.number().finite().optional()
+  }).optional(),
   events: z.array(MapEventSchema).max(200).optional(),
-  spawns: z.array(z.record(z.any())).max(300).optional(),
-  collisions: z.array(z.record(z.any())).max(1000).optional(),
-  layers: z.record(z.any()).optional()
-}).passthrough();
+  spawns: z.array(BoundedRecord).max(300).optional(),
+  collisions: z.array(BoundedRecord).max(1000).optional(),
+  layers: z.object({
+    ground: MapLayerArraySchema.optional(),
+    decor: MapLayerArraySchema.optional(),
+    over: MapLayerArraySchema.optional(),
+    collision: MapLayerArraySchema.optional()
+  }).optional()
+});
 
 export function validateWithSchema(schema, raw, maxBytes = 256 * 1024) {
   const parsed = parseJsonSafe(raw, maxBytes);
@@ -235,12 +291,8 @@ export function validateWithSchema(schema, raw, maxBytes = 256 * 1024) {
 }
 
 // ============================================================================
-// Fase 1.5 (Item F): Schemas Zod com limites numéricos para TODAS as rotas /api/admin
+// Fase 1.5/1.6 (Itens D & F): Schemas Zod estritos com limites numéricos (sem tipos livres)
 // ============================================================================
-const numPos = (max = 10000000) => z.coerce.number().finite().gt(0).max(max);
-const numNonNeg = (max = 10000000) => z.coerce.number().finite().min(0).max(max);
-const intRange = (min, max) => z.coerce.number().int().min(min).max(max);
-
 export const SafeIdParamSchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9_.:-]+$/, "ID contém caracteres não permitidos.");
 
 export const MonsterPayloadSchema = z.object({
@@ -253,126 +305,212 @@ export const MonsterPayloadSchema = z.object({
   defense: numNonNeg(500000),
   move_speed: numNonNeg(1000),
   aggro_radius: numNonNeg(2000).optional(),
-  attack_range: numPos(1000).optional(),
+  attack_range: numNonNeg(1000).optional(),
   attack_cooldown_ms: numPos(60000).optional(),
   exp_reward: numNonNeg(5000000).optional(),
+  sprite_key: z.string().max(100).optional(),
+  behavior: z.string().max(40).optional(),
   scale: z.coerce.number().finite().gt(0).max(10).optional(),
+  is_boss: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
+  icon_url: z.string().max(300).nullable().optional(),
+  skills: z.union([z.string().max(2000), z.array(z.string().max(80)).max(20)]).nullable().optional(),
   level: intRange(1, 99).optional(),
-  respawn_sec: numPos(86400).optional()
-}).passthrough();
+  respawn_sec: numPos(86400).optional(),
+  special_behaviors: z.union([z.string().max(64 * 1024), SpecialBehaviorsSchema]).nullable().optional()
+});
 
 export const NpcPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
+  title: z.string().max(120).nullable().optional(),
   sprite: z.string().min(1).max(100),
   scale: z.coerce.number().finite().gt(0).max(10).optional(),
+  facing: z.enum(["up", "down", "left", "right"]).optional(),
+  avatar_url: z.string().max(300).nullable().optional(),
+  map_id: z.string().max(100).optional(),
   x: z.coerce.number().finite().min(0).max(20000).optional(),
   y: z.coerce.number().finite().min(0).max(20000).optional(),
-  interaction_radius: numPos(1000).optional()
-}).passthrough();
+  interaction_radius: numPos(1000).optional(),
+  is_active: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
+  has_collision: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
+  role_type: z.string().max(40).optional(),
+  behavior: z.string().max(40).optional(),
+  dialogue_data: z.union([z.string().max(128 * 1024), DialogueDataSchema]).nullable().optional(),
+  shop_items: z.union([z.string().max(64 * 1024), ShopItemsSchema]).nullable().optional(),
+  quest_ids: z.union([z.string().max(4000), z.array(z.string().max(80)).max(50)]).nullable().optional()
+});
 
 export const ItemPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   code: z.string().min(1).max(80),
   name: z.string().min(1).max(120),
   type: z.string().min(1).max(60),
+  description: z.string().max(1500).nullable().optional(),
   value: numNonNeg(10000000).optional(),
-  max_stack: intRange(1, 999).optional()
-}).passthrough();
+  stat_bonus: z.union([z.string().max(4000), BoundedRecord]).nullable().optional(),
+  icon: z.string().max(120).nullable().optional(),
+  rarity: z.string().max(40).optional(),
+  equip_slot: z.string().max(40).nullable().optional(),
+  use_effect: z.union([z.string().max(16384), UseEffectSchema]).nullable().optional(),
+  max_stack: intRange(1, 10000000).optional(),
+  tradeable: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
+  icon_url: z.string().max(300).nullable().optional(),
+  allowed_heroes: z.string().max(500).nullable().optional()
+});
 
 export const SkillPayloadSchema = z.object({
   name: z.string().min(1).max(120).optional(),
+  description: z.string().max(1500).nullable().optional(),
   energy_cost: numNonNeg(10000).optional(),
   cooldown_ms: numNonNeg(300000).optional(),
   damage_multiplier: numNonNeg(100).optional(),
+  animation_id: z.string().max(100).nullable().optional(),
+  icon_url: z.string().max(300).nullable().optional(),
   required_level: intRange(1, 99).optional(),
   range: numNonNeg(2000).optional(),
+  formula: z.string().max(200).nullable().optional(),
+  effect_type: z.string().max(60).nullable().optional(),
   duration_ms: numNonNeg(600000).optional()
-}).passthrough();
+});
 
 export const LootTablePayloadSchema = z.object({
+  id: z.string().max(100).optional(),
   monster_id: z.string().min(1).max(100),
   item_id: z.string().min(1).max(100),
   drop_chance_percent: z.coerce.number().finite().min(0).max(100),
   min_quantity: intRange(1, 999).optional(),
   max_quantity: intRange(1, 999).optional()
-}).passthrough();
+});
 
 export const WorldBossPayloadSchema = z.object({
+  id: z.string().max(100).optional(),
   monster_id: z.string().min(1).max(100),
   map_id: z.string().min(1).max(100),
   x: z.coerce.number().finite().min(0).max(20000),
   y: z.coerce.number().finite().min(0).max(20000),
   interval_min: intRange(1, 10080).optional(),
   duration_min: intRange(1, 1440).optional(),
-  reward_gold: numNonNeg(10000000).optional()
-}).passthrough();
+  announce_text: z.string().max(300).nullable().optional(),
+  reward_gold: numNonNeg(10000000).optional(),
+  reward_item_id: z.string().max(100).nullable().optional(),
+  enabled: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional()
+});
 
 export const HeroPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
+  title: z.string().max(120).optional(),
+  archetype: z.string().max(120).optional(),
+  description: z.string().max(1500).optional(),
+  sprite_key: z.string().max(100).optional(),
+  portrait_url: z.string().max(300).nullable().optional(),
+  sprite_url: z.string().max(300).nullable().optional(),
   base_hp: numPos(1000000).optional(),
   base_energy: numNonNeg(1000000).optional(),
   base_attack: numNonNeg(100000).optional(),
   base_defense: numNonNeg(100000).optional(),
   base_speed: numPos(1000).optional(),
   move_speed: numPos(1000).optional(),
-  attack_speed_ms: numPos(10000).optional()
-}).passthrough();
+  attack_speed_ms: numPos(10000).optional(),
+  magic_attack: numNonNeg(100000).optional(),
+  magic_defense: numNonNeg(100000).optional(),
+  debuff_resistance: numNonNeg(100).optional(),
+  crit_resistance: numNonNeg(100).optional(),
+  subclass: z.string().max(100).optional(),
+  exp_curve: z.union([z.string().max(4000), BoundedRecord]).nullable().optional(),
+  stat_curves: z.union([z.string().max(32000), z.record(z.string().max(60), BoundedRecord)]).nullable().optional(),
+  initial_equipment: z.union([z.string().max(4000), BoundedRecord]).nullable().optional(),
+  equip_restrictions: z.string().max(500).nullable().optional()
+});
 
 export const AnimationPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120).optional(),
+  sheet_url: z.string().max(300).optional(),
   cell_w: intRange(8, 1024).optional(),
   cell_h: intRange(8, 1024).optional(),
   columns: intRange(1, 64).optional(),
   frame_count: intRange(1, 256).optional(),
   fps: intRange(1, 120).optional(),
-  scale: z.coerce.number().finite().gt(0).max(10).optional()
-}).passthrough();
+  blend: z.string().max(40).optional(),
+  anchor: z.string().max(40).optional(),
+  tint: z.string().max(20).optional(),
+  scale: z.coerce.number().finite().gt(0).max(10).optional(),
+  range_px: numNonNeg(2000).optional(),
+  origin: z.string().max(40).optional(),
+  offset_x: z.coerce.number().finite().min(-1000).max(1000).optional(),
+  offset_y: z.coerce.number().finite().min(-1000).max(1000).optional(),
+  weapon_style: z.string().max(40).optional(),
+  rotation: z.coerce.number().finite().min(-360).max(360).optional(),
+  auto_rotate_to_target: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional()
+});
 
 export const QuestPayloadSchema = z.object({
   id: z.string().max(100).optional(),
+  category: z.string().max(40).optional(),
   title: z.string().min(1).max(160),
+  level_req: z.string().max(40).optional(),
   description: z.string().min(1).max(2000),
+  lore: z.string().max(4000).nullable().optional(),
+  target_type: z.string().max(80).nullable().optional(),
   target_count: intRange(1, 10000).optional(),
   reward_gold: numNonNeg(10000000).optional(),
-  reward_exp: numNonNeg(10000000).optional()
-}).passthrough();
+  reward_exp: numNonNeg(10000000).optional(),
+  reward_item_id: z.string().max(100).nullable().optional(),
+  map_id: z.string().max(100).optional(),
+  status: z.string().max(40).optional()
+});
 
 export const BestiaryPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
-  category: z.string().min(1).max(80)
-}).passthrough();
+  category: z.string().min(1).max(80),
+  danger: z.string().max(60).nullable().optional(),
+  icon: z.string().max(300).nullable().optional(),
+  sprite: z.string().max(120).nullable().optional(),
+  quote: z.string().max(500).nullable().optional(),
+  lore: z.string().max(4000).nullable().optional(),
+  weaknesses: z.union([
+    z.string().max(4000),
+    z.array(z.union([
+      z.string().max(120),
+      z.object({ name: z.string().max(120), icon: z.string().max(300).optional() })
+    ])).max(15)
+  ]).nullable().optional()
+});
 
 export const PatchNotePayloadSchema = z.object({
+  id: z.string().max(100).optional(),
   version: z.string().min(1).max(40),
   title: z.string().min(1).max(160),
-  body: z.string().min(1).max(10000)
-}).passthrough();
+  body: z.string().min(1).max(10000),
+  published: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional()
+});
 
 export const SwitchPayloadSchema = z.object({
   name: z.string().max(120).optional(),
   value: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional()
-}).passthrough();
+});
 
 export const VariablePayloadSchema = z.object({
   name: z.string().max(120).optional(),
   value: z.coerce.number().finite().min(-1e9).max(1e9).optional()
-}).passthrough();
+});
 
 export const MapCreatePayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120),
   width: numPos(20000).optional(),
   height: numPos(20000).optional(),
-  map_scale: z.coerce.number().finite().gt(0).max(4).optional()
-}).passthrough();
+  ambient_theme: z.string().max(80).optional(),
+  map_scale: z.coerce.number().finite().gt(0).max(4).optional(),
+  draft_data: z.union([z.string().max(4 * 1024 * 1024), MapDataSchema]).optional(),
+  data: z.union([z.string().max(4 * 1024 * 1024), MapDataSchema]).optional()
+});
 
 export const MapBgmPayloadSchema = z.object({
   bgm_url: z.string().max(300).nullable().optional()
-}).passthrough();
+});
 
 export const ResetPasswordAdminSchema = z.object({
   new_password: z.string().trim().min(4).max(128)
@@ -381,25 +519,31 @@ export const ResetPasswordAdminSchema = z.object({
 export const AiPromptPayloadSchema = z.object({
   prompt: z.string().max(2000).optional(),
   description: z.string().max(2000).optional(),
-  name: z.string().max(120).optional()
-}).passthrough();
+  name: z.string().max(120).optional(),
+  role_type: z.string().max(60).optional(),
+  theme: z.string().max(80).optional(),
+  width: intRange(10, 200).optional(),
+  height: intRange(10, 200).optional(),
+  mapId: z.string().max(100).optional(),
+  monsterName: z.string().max(120).optional(),
+  itemName: z.string().max(120).optional()
+});
 
 export const TilesetFlagsPayloadSchema = z.object({
-  flags: z.union([z.array(z.any()), z.record(z.any()), z.string().max(256 * 1024)]).optional(),
-  passability: z.any().optional(),
-  overhead: z.any().optional()
-}).passthrough();
+  flags: z.union([z.array(z.number().int()).max(20000), BoundedRecord, z.string().max(256 * 1024)]).optional(),
+  passability: z.union([z.array(z.number().int()).max(20000), z.string().max(256 * 1024)]).optional(),
+  overhead: z.union([z.array(z.number().int()).max(20000), z.string().max(256 * 1024)]).optional()
+});
 
 export const AiPresetApplySchema = z.object({
   monsterId: z.string().min(1).max(100).optional(),
   monster_id: z.string().min(1).max(100).optional(),
   presetId: z.string().min(1).max(100).optional(),
   preset_id: z.string().min(1).max(100).optional()
-}).passthrough();
+});
 
 export const AnimationCloneSchema = z.object({
   sourceId: z.string().min(1).max(100).optional(),
   id: z.string().min(1).max(100).optional(),
   newName: z.string().max(120).optional()
-}).passthrough();
-
+});

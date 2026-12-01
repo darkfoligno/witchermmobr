@@ -1,38 +1,63 @@
 import crypto from "crypto";
 import { promisify } from "util";
+import { Worker } from "node:worker_threads";
 import jwt from "jsonwebtoken";
-import bcrypt from "bcryptjs";
 import { db } from "../db/client.js";
 import { CONFIG } from "../config/config.js";
 
 const scryptRawAsync = promisify(crypto.scrypt);
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
+const BCRYPT_WORKER_URL = new URL("./bcryptWorker.js", import.meta.url);
 
-// Fase 1.5 (Item G): Fila de concorrência para scrypt (máximo 2 simultâneos)
-// Protege o loop 20 Hz e a memória em hospedagem gratuita (512MB RAM / 1-2 vCPU)
-const MAX_CONCURRENT_SCRYPT = 2;
-let activeScryptJobs = 0;
-const scryptWaitQueue = [];
+export const SAFE_NAME_REGEX = /^[\p{L}\p{N} ]{3,20}$/u;
 
-function runQueuedScrypt(password, salt) {
+export function isValidDisplayName(name) {
+  if (typeof name !== "string") return false;
+  const trimmed = name.trim();
+  return SAFE_NAME_REGEX.test(trimmed);
+}
+
+// Fase 1.5/1.6 (Itens G/F): Fila de concorrência para hash/verificação (máximo 2 simultâneos)
+// Tanto scrypt quanto bcrypt legado (em Worker Thread) rodam fora do loop principal 20 Hz.
+const MAX_CONCURRENT_HASH = 2;
+let activeHashJobs = 0;
+const hashWaitQueue = [];
+
+function runInHashQueue(taskFn) {
   return new Promise((resolve, reject) => {
     const start = () => {
-      activeScryptJobs++;
-      scryptRawAsync(String(password), salt, SCRYPT_KEYLEN, SCRYPT_PARAMS)
+      activeHashJobs++;
+      Promise.resolve()
+        .then(taskFn)
         .then(resolve, reject)
         .finally(() => {
-          activeScryptJobs--;
-          const next = scryptWaitQueue.shift();
+          activeHashJobs--;
+          const next = hashWaitQueue.shift();
           if (next) next();
         });
     };
-    if (activeScryptJobs < MAX_CONCURRENT_SCRYPT) {
+    if (activeHashJobs < MAX_CONCURRENT_HASH) {
       start();
     } else {
-      scryptWaitQueue.push(start);
+      hashWaitQueue.push(start);
     }
   });
+}
+
+function runQueuedScrypt(password, salt) {
+  return runInHashQueue(() => scryptRawAsync(String(password), salt, SCRYPT_KEYLEN, SCRYPT_PARAMS));
+}
+
+function runQueuedLegacyBcryptCompare(password, storedHash) {
+  return runInHashQueue(() => new Promise((resolve, reject) => {
+    const worker = new Worker(BCRYPT_WORKER_URL, { workerData: { password, storedHash } });
+    worker.once("message", (msg) => resolve(Boolean(msg?.ok)));
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code !== 0) reject(new Error(`bcryptWorker exited with code ${code}`));
+    });
+  }));
 }
 
 export class AuthManager {
@@ -55,9 +80,9 @@ export class AuthManager {
       return { match: crypto.timingSafeEqual(derived, storedBuf), needsUpgrade: false };
     }
 
-    // Fallback legado para hashes bcrypt existentes (migra para scrypt async no login)
+    // Fallback legado para hashes bcrypt existentes rodando em Worker Thread (fora do loop 20 Hz)
     if (storedHash.startsWith("$2a$") || storedHash.startsWith("$2b$") || storedHash.startsWith("$2y$")) {
-      const ok = await bcrypt.compare(String(password), storedHash);
+      const ok = await runQueuedLegacyBcryptCompare(password, storedHash);
       return { match: ok, needsUpgrade: ok };
     }
 
@@ -203,8 +228,8 @@ export class AuthManager {
    * Registra uma nova conta no Turso usando crypto.scrypt assíncrono.
    */
   static async register(username, password, email = null) {
-    if (!username || String(username).trim().length < 3 || String(username).trim().length > 24) {
-      return { success: false, reason: "O nome de usuário deve conter entre 3 e 24 caracteres." };
+    if (!isValidDisplayName(username)) {
+      return { success: false, reason: "O nome de usuário deve ter entre 3 e 20 caracteres (apenas letras, números, acentos e espaços)." };
     }
     if (!password || String(password).length < 4 || String(password).length > 128) {
       return { success: false, reason: "A senha secreta deve ter entre 4 e 128 caracteres." };

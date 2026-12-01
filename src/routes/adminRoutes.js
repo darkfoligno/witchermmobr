@@ -4812,8 +4812,8 @@ function getImageDimensions(filePath) {
           const slotNum = Number(s.slot) || 1;
           const skillId = s.id || `${id}_${slotNum}`;
           await db.execute({
-            sql: `INSERT INTO skills (id, hero_id, slot, hotkey, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description, formula)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            sql: `INSERT INTO skills (id, hero_id, key_slot, slot, hotkey, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description, formula)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     energy_cost = excluded.energy_cost,
@@ -4827,7 +4827,7 @@ function getImageDimensions(filePath) {
                     description = excluded.description,
                     formula = excluded.formula`,
             args: [
-              skillId, id, slotNum, String(slotNum), s.name || `Habilidade ${slotNum}`,
+              skillId, id, String(slotNum), slotNum, String(slotNum), s.name || `Habilidade ${slotNum}`,
               Number(s.energy_cost) || 0, Number(s.cooldown_ms) || 1000, Number(s.range) || 60,
               Number(s.damage_multiplier) || 1.0, s.effect_type || "damage", s.animation_id || "anim_slash",
               s.cast_anim || "lunge", s.icon_url || "/assets/icons/sk_sword.png",

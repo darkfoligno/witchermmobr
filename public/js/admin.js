@@ -9324,7 +9324,7 @@ function initAdminApp() {
         <span style="font-size:0.70rem; color:#a0aec0;">Vigor:</span>
         <input type="number" class="hero-sk-cost" value="${sk.energy_cost || 0}" min="0" max="200" style="width:38px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">
         <span style="font-size:0.70rem; color:#a0aec0;">CD:</span>
-        <input type="number" class="hero-sk-cd" value="${sk.cooldown_ms || 1000}" step="100" min="200" max="60000" style="width:48px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">ms
+        <input type="number" class="hero-sk-cd" value="${sk.cooldown_ms || 1000}" step="1" min="200" max="60000" style="width:48px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">ms
         <button type="button" class="btn-micro btn-test-skill" style="background:#2b6cb0; color:#fff; border:1px solid #4299e1; padding:3px 8px; border-radius:3px; cursor:pointer; font-size:0.72rem; font-weight:bold; display:flex; align-items:center; gap:4px;" title="Pré-visualizar animação desta habilidade em tempo real">
           <span>🎬</span> Testar
         </button>

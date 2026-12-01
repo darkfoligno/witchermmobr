@@ -11,6 +11,7 @@ import { AuthManager } from "../network/auth.js";
 import { validateSkillFormula } from "../security/formulaParser.js";
 import {
   UseEffectSchema,
+  LegacyUseEffectSchema,
   SpecialBehaviorsSchema,
   DialogueDataSchema,
   ShopItemsSchema,
@@ -1038,22 +1039,35 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
 
   router.post("/items", checkAdminAuth, async (req, res) => {
     try {
-      const { id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes } = req.body;
+      const { id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes, status } = req.body;
       const itemId = id || `it_${String(code || "item").toLowerCase().replace(/\s+/g, "_")}`;
 
-      // 1.1 Validação estrita de items.use_effect (lista de ações predefinidas, proíbe script livre)
+      let itemStatus = status === "unimplemented" ? "unimplemented" : (status === "active" ? "active" : null);
+      if (!itemStatus) {
+        const existingRes = await db.execute({ sql: "SELECT status FROM items WHERE id = ?", args: [itemId] });
+        itemStatus = existingRes.rows?.[0]?.status === "unimplemented" ? "unimplemented" : "active";
+      }
+
+      // 1.1 / 1.7 Validação estrita de items.use_effect (permite formato legado SOMENTE quando status === 'unimplemented')
       let validatedUseEffect = null;
       if (use_effect !== null && use_effect !== undefined && String(use_effect).trim() !== "") {
         const effCheck = validateWithSchema(UseEffectSchema, use_effect, 16 * 1024);
-        if (!effCheck.ok) {
+        if (effCheck.ok) {
+          validatedUseEffect = JSON.stringify(effCheck.value);
+        } else if (itemStatus === "unimplemented") {
+          const legacyCheck = validateWithSchema(LegacyUseEffectSchema, use_effect, 16 * 1024);
+          if (!legacyCheck.ok) {
+            return res.status(400).json({ ok: false, error: `use_effect legado inválido: ${legacyCheck.error}` });
+          }
+          validatedUseEffect = JSON.stringify(legacyCheck.value);
+        } else {
           return res.status(400).json({ ok: false, error: `use_effect inválido (use ações predefinidas JSON): ${effCheck.error}` });
         }
-        validatedUseEffect = JSON.stringify(effCheck.value);
       }
 
       await db.execute({
-        sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes, status)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 code = excluded.code,
                 name = excluded.name,
@@ -1068,18 +1082,19 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
                 max_stack = excluded.max_stack,
                 tradeable = excluded.tradeable,
                 icon_url = excluded.icon_url,
-                allowed_heroes = excluded.allowed_heroes`,
+                allowed_heroes = excluded.allowed_heroes,
+                status = excluded.status`,
         args: [
           itemId, code, name, type, description, value || 1,
           typeof stat_bonus === "object" ? JSON.stringify(stat_bonus) : stat_bonus || "{}",
           icon || "potion", rarity || "comum", equip_slot || null, validatedUseEffect,
           max_stack || 20, tradeable !== undefined ? tradeable : 1, icon_url || null,
-          allowed_heroes || "all"
+          allowed_heroes || "all", itemStatus
         ]
       });
 
       await gameData.loadAll();
-      res.json({ ok: true, id: itemId });
+      res.json({ ok: true, id: itemId, status: itemStatus });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

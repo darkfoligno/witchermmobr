@@ -54,8 +54,9 @@ export class Monster {
     this._stuckCheckX = spawnX;
     this._stuckCheckY = spawnY;
 
-    // Timers de Controle de Grupo (CC)
+    // Timers de Controle de Grupo (CC) e Buffs próprios (buff_speed, buff_defense)
     this.ccEffects = new Map(); // 'slow', 'stun', 'root', 'freeze' -> expiresAt
+    this.buffs = new Map();     // 'buff_speed', 'buff_defense' -> expiresAt
 
     // Registro de dano por jogador (Combate Compartilhado & Last Hit)
     this.damageContributors = new Map(); // playerId -> totalDamageDealt
@@ -231,10 +232,15 @@ export class Monster {
       this.isInvisible = false;
     }
 
-    // 2. Limpeza de CCs expirados
+    // 2. Limpeza de CCs e Buffs expirados
     for (const [effect, expiresAt] of this.ccEffects.entries()) {
       if (now >= expiresAt) {
         this.ccEffects.delete(effect);
+      }
+    }
+    for (const [buffKey, expiresAt] of this.buffs.entries()) {
+      if (now >= expiresAt) {
+        this.buffs.delete(buffKey);
       }
     }
 
@@ -364,6 +370,7 @@ export class Monster {
       } else if (!this.ccEffects.has("root")) {
         // Persegue em direção ao jogador com colisão deslizante (X e Y independentes)
         let currentSpeed = this.speed * 0.82;
+        if (this.buffs.has("buff_speed")) currentSpeed *= 1.35;
         if (this.ccEffects.has("slow")) currentSpeed *= 0.5;
 
         const step = currentSpeed * dtSec;
@@ -453,8 +460,9 @@ export class Monster {
       }
     }
 
-    // Redução de dano pela defesa do monstro
-    const reduction = this.defense / (this.defense + 70);
+    // Redução de dano pela defesa do monstro (com suporte a buff_defense +50%)
+    const effectiveDefense = this.buffs.has("buff_defense") ? Math.round(this.defense * 1.5) : this.defense;
+    const reduction = effectiveDefense / (effectiveDefense + 70);
     const netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
     this.hp -= netDamage;
@@ -544,6 +552,14 @@ export class Monster {
           }
           break;
         }
+        case "buff_speed": {
+          this.buffs.set("buff_speed", now + (Number(act.durationMs) || 8000));
+          break;
+        }
+        case "buff_defense": {
+          this.buffs.set("buff_defense", now + (Number(act.durationMs) || 8000));
+          break;
+        }
         case "explode": {
           const rad = act.radius || 100;
           const dmg = act.damage || 50;
@@ -630,6 +646,7 @@ export class Monster {
     this.targetPlayerId = null;
     this.isMoving = false;
     this.ccEffects.clear();
+    this.buffs.clear();
     this.damageContributors.clear();
   }
 

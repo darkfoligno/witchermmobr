@@ -189,8 +189,12 @@ export class Player {
       }
     }
 
-    // 4. Regeneração Natural de Energia e Vida fora de combate
+    // 4. Regeneração Natural de Energia e Vida fora de combate + Cura ao longo do tempo (HoT)
     const dtSec = dt / 1000;
+    const hotBuff = this.buffs.get("heal_over_time");
+    if (hotBuff && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
+      this.hp = Math.min(this.maxHp, this.hp + (Number(hotBuff.hpPerSec) || 10) * dtSec);
+    }
     if (this.energy < this.maxEnergy) {
       this.energy = Math.min(this.maxEnergy, this.energy + 8 * dtSec);
     }

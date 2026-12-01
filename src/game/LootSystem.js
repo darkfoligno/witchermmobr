@@ -56,7 +56,7 @@ export class LootSystem {
 
       if (roll <= effectiveChance) {
         const item = this.itemsCache.get(rule.item_id);
-        if (!item) continue;
+        if (!item || item.status === "unimplemented") continue;
 
         // Quantidade sorteada no intervalo [min, max]
         const minQty = rule.min_quantity || 1;

@@ -51,6 +51,7 @@ export function parseJsonSafe(raw, maxBytes = 256 * 1024) {
 // Primitivos e helpers limitados (sem tipos livres ou permissivos)
 const JsonScalar = z.union([z.string().max(1000), z.number().finite(), z.boolean(), z.null()]);
 const BoundedRecord = z.record(z.string().max(80), JsonScalar);
+export const LegacyUseEffectSchema = BoundedRecord;
 const numPos = (max = 10000000) => z.coerce.number().finite().gt(0).max(max);
 const numNonNeg = (max = 10000000) => z.coerce.number().finite().min(0).max(max);
 const intRange = (min, max) => z.coerce.number().int().min(min).max(max);
@@ -64,6 +65,11 @@ export const UseEffectActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("healEnergy"),
     amount: z.number().finite().min(1).max(100000)
+  }).strict(),
+  z.object({
+    action: z.literal("healOverTime"),
+    hpPerSec: z.number().finite().min(1).max(10000),
+    durationMs: z.number().int().min(1000).max(120000)
   }).strict(),
   z.object({
     action: z.literal("applyBuff"),
@@ -89,7 +95,7 @@ export const UseEffectSchema = z.array(UseEffectActionSchema).min(1).max(8);
 
 // 1.2: Schema para special_behaviors de monstros (apenas ações e imunidades com handler real em Monster.js)
 const MonsterActionSchema = z.object({
-  type: z.enum(["teleport", "invisibility", "flee", "healPercent", "shout", "applyEffect", "explode"]),
+  type: z.enum(["teleport", "invisibility", "flee", "healPercent", "shout", "applyEffect", "explode", "buff_speed", "buff_defense"]),
   durationMs: z.number().finite().min(0).max(120000).optional(),
   amount: z.number().finite().min(0).max(100).optional(),
   text: z.string().max(160).optional(),
@@ -351,7 +357,8 @@ export const ItemPayloadSchema = z.object({
   icon: z.string().max(120).nullable().optional(),
   rarity: z.string().max(40).optional(),
   equip_slot: z.string().max(40).nullable().optional(),
-  use_effect: z.union([z.string().max(16384), UseEffectSchema]).nullable().optional(),
+  status: z.enum(["active", "unimplemented"]).optional(),
+  use_effect: z.union([z.string().max(16384), UseEffectSchema, BoundedRecord]).nullable().optional(),
   max_stack: intRange(1, 10000000).optional(),
   tradeable: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
   icon_url: z.string().max(300).nullable().optional(),

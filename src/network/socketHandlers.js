@@ -614,17 +614,29 @@ export function registerSocketHandlers(io, gameEngine) {
         let charRow = await AuthManager.loadCharacter(charId, userId);
 
         if (!charRow) {
+          let safeHeroCharName = String(hero.name || heroId).trim();
+          if (!isValidDisplayName(safeHeroCharName)) {
+            safeHeroCharName = safeHeroCharName
+              .replace(/[^\p{L}\p{N} ]+/gu, "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 20)
+              .trim();
+            if (!isValidDisplayName(safeHeroCharName)) {
+              safeHeroCharName = "Bruxo";
+            }
+          }
           await db.execute({
             sql: `INSERT INTO characters 
                   (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
                   VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
-            args: [charId, userId, heroId, hero.name, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
+            args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
           });
           charRow = {
             id: charId,
             user_id: userId,
             hero_id: heroId,
-            name: hero.name,
+            name: safeHeroCharName,
             level: 1,
             experience: 0,
             current_hp: hero.base_hp,
@@ -1135,6 +1147,11 @@ export function registerSocketHandlers(io, gameEngine) {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
         if (!itemRow) return;
 
+        const itemDef = gameData.items?.get(itemRow.item_id) || gameData.items?.get(itemRow.code);
+        if (itemRow.status === "unimplemented" || itemDef?.status === "unimplemented") {
+          return socket.emit("system_event", { category: "system", text: "Este item ainda não está disponível para uso." });
+        }
+
         let used = false;
         let message = "";
 
@@ -1162,6 +1179,12 @@ export function registerSocketHandlers(io, gameEngine) {
               } else if (act.action === "healEnergy") {
                 currentPlayer.energy = Math.min(currentPlayer.maxEnergy, currentPlayer.energy + act.amount);
                 notes.push(`+${act.amount} Vigor`);
+              } else if (act.action === "healOverTime") {
+                currentPlayer.buffs.set("heal_over_time", {
+                  expiresAt: Date.now() + act.durationMs,
+                  hpPerSec: act.hpPerSec
+                });
+                notes.push(`+${act.hpPerSec} HP/s por ${Math.round(act.durationMs / 1000)}s`);
               } else if (act.action === "applyBuff") {
                 currentPlayer.buffs.set(act.buff, { expiresAt: Date.now() + act.durationMs, amount: act.amount || 0 });
                 notes.push(`Buff ${act.buff}`);
@@ -1736,6 +1759,12 @@ export function registerSocketHandlers(io, gameEngine) {
           const shopEntry = shopList.find((s) => (s.item_id || s.itemId || s.id) === itemId);
           if (!shopEntry) {
             return socket.emit("system_event", { category: "system", text: "Este item não está à venda nesta loja." });
+          }
+
+          // Fase 1.7: Bloqueia venda de itens marcados como 'unimplemented'
+          const itemDef = gameData.items?.get(itemId);
+          if (itemDef && itemDef.status === "unimplemented") {
+            return socket.emit("system_event", { category: "system", text: "Este item está temporariamente indisponível para compra." });
           }
 
           const reqLevel = Number(shopEntry.required_level || 1);

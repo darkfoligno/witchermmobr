@@ -334,3 +334,227 @@ test("Item G: Upload, listagem e delete de sprite e BGM com espaço, acento e ma
   const bgmFile = path.resolve("public/assets/audio/bgm", bgmData.filename);
   if (fs.existsSync(bgmFile)) fs.unlinkSync(bgmFile);
 });
+
+// ============================================================================
+// FASE 1.7: HoT (food/pot_swallow), Monster buffs, Unimplemented loot block,
+//           world_bosses round-trip e 20 trocas consecutivas de mapa
+// ============================================================================
+test("Fase 1.7 (B): healOverTime (food_bread, food_water, food_wine_toussaint, pot_swallow) cura ao longo do tempo e expira", async () => {
+  const { Player } = await import("../src/game/Player.js");
+  const { db } = await import("../src/db/client.js");
+  const { UseEffectSchema, validateWithSchema } = await import("../src/security/schemas.js");
+
+  const expectedIds = ["food_bread", "food_water", "food_wine_toussaint", "pot_swallow"];
+  for (const id of expectedIds) {
+    const res = await db.execute({ sql: "SELECT id, status, use_effect FROM items WHERE id = ?", args: [id] });
+    assert.equal(res.rows.length, 1, `Item ${id} deve existir`);
+    assert.equal(res.rows[0].status, "active", `Item ${id} deve estar active`);
+    const parsed = validateWithSchema(UseEffectSchema, res.rows[0].use_effect);
+    assert.equal(parsed.ok, true, `use_effect de ${id} deve ser válido`);
+    assert.equal(parsed.value[0].action, "healOverTime", `${id} deve usar healOverTime`);
+
+    const p = new Player({
+      id: "char_hot_" + id,
+      socketId: "sock_hot_" + id,
+      userId: "u_hot",
+      heroId: "geralt",
+      name: "BruxoTeste",
+      level: 5,
+      hp: 100,
+      energy: 100,
+      x: 300,
+      y: 300,
+      mapId: "pomarbranco"
+    });
+    p.maxHp = 500;
+    p.hp = 100;
+    p.lastCombatTime = Date.now(); // evita regen natural fora de combate interferir no cálculo exato do HoT
+    const act = parsed.value[0];
+    p.buffs.set("heal_over_time", { expiresAt: Date.now() + act.durationMs, hpPerSec: act.hpPerSec });
+    // Simula 20 ticks de 50ms = 1 segundo
+    for (let i = 0; i < 20; i++) p.update(50);
+    assert.ok(p.hp > 100, `${id} deve regenerar HP ao longo do tempo (hp=${p.hp})`);
+    assert.ok(Math.abs((p.hp - 100) - act.hpPerSec) <= 1, `${id} deve curar ~${act.hpPerSec} HP em 1s (curou ${p.hp - 100})`);
+
+    // Expira o buff
+    p.buffs.set("heal_over_time", { expiresAt: Date.now() - 10, hpPerSec: act.hpPerSec });
+    const hpBeforeExpire = p.hp;
+    p.update(50);
+    assert.equal(p.buffs.has("heal_over_time"), false, "Buff HoT deve expirar");
+    assert.equal(p.hp, hpBeforeExpire, "Não deve curar após expiração");
+  }
+
+  // Confirma que tool_torch segue marcado como unimplemented (sem sistema de iluminação)
+  const torchRes = await db.execute({ sql: "SELECT status FROM items WHERE id = 'tool_torch'" });
+  assert.equal(torchRes.rows[0]?.status, "unimplemented");
+});
+
+test("Fase 1.7 (C): Monster.js buff_speed e buff_defense aplicam modificadores reais e expiram", async () => {
+  const { Monster } = await import("../src/game/Monster.js");
+  const { db } = await import("../src/db/client.js");
+  const { SpecialBehaviorsSchema, validateWithSchema } = await import("../src/security/schemas.js");
+
+  // Valida que grifo, urso e afogador passam no schema estrito
+  for (const code of ["grifo", "urso", "afogador"]) {
+    const res = await db.execute({ sql: "SELECT special_behaviors FROM monsters WHERE code = ?", args: [code] });
+    assert.equal(res.rows.length, 1);
+    const v = validateWithSchema(SpecialBehaviorsSchema, res.rows[0].special_behaviors);
+    assert.equal(v.ok, true, `special_behaviors de ${code} deve ser válido: ${v.error}`);
+  }
+
+  const m = new Monster("m_test_buff", {
+    id: "m_grifo",
+    code: "grifo",
+    name: "Grifo Real",
+    max_hp: 1000,
+    attack_power: 40,
+    defense: 20,
+    move_speed: 100,
+    attack_range: 60,
+    aggro_range: 250,
+    xp_reward: 100
+  }, "pomarbranco", 500, 500);
+
+  // Testa buff_defense: defesa base 20 -> 30 com buff_defense (reduz dano recebido)
+  const dmgWithoutBuff = m.takeDamage(50, "p1", false, false);
+  assert.ok(dmgWithoutBuff.damageTaken > 0);
+
+  m.executeActions([{ type: "buff_defense", durationMs: 5000 }], null, {});
+  assert.equal(m.buffs.has("buff_defense"), true);
+  const dmgWithBuff = m.takeDamage(50, "p1", false, false);
+  assert.ok(dmgWithBuff.damageTaken < dmgWithoutBuff.damageTaken, `buff_defense deve reduzir dano (${dmgWithBuff.damageTaken} < ${dmgWithoutBuff.damageTaken})`);
+
+  // Testa buff_speed
+  m.executeActions([{ type: "buff_speed", durationMs: 5000 }], null, {});
+  assert.equal(m.buffs.has("buff_speed"), true);
+
+  // Expiração via update() (this.buffs armazena timestamp numérico expiresAt)
+  m.buffs.set("buff_defense", Date.now() - 10);
+  m.buffs.set("buff_speed", Date.now() - 10);
+  m.update(50, [], null);
+  assert.equal(m.buffs.has("buff_defense"), false);
+  assert.equal(m.buffs.has("buff_speed"), false);
+});
+
+test("Fase 1.7 (A): LootSystem nunca dropa itens marcados como unimplemented", async () => {
+  const { LootSystem } = await import("../src/game/LootSystem.js");
+  const loot = new LootSystem(null);
+  loot.itemsCache.set("test_unimp_drop", {
+    id: "test_unimp_drop",
+    name: "Óleo Não Implementado",
+    status: "unimplemented"
+  });
+  loot.lootTables.set("test_mob_unimp", [
+    { item_id: "test_unimp_drop", drop_chance_percent: 100, min_quantity: 1, max_quantity: 1 }
+  ]);
+  const drops = await loot.processMonsterDrop(
+    { template: { id: "test_mob_unimp" } },
+    { id: "char_dummy", buffs: new Map() }
+  );
+  assert.equal(drops.length, 0, "Item unimplemented nunca pode dropar");
+});
+
+test("Fase 1.7 (G): world_bosses round-trip (POST create -> GET -> POST -> DELETE)", async () => {
+  const tempId = `wb_test_${Date.now()}`;
+  const createPayload = {
+    id: tempId,
+    monster_id: "mob_grifo",
+    map_id: "pomarbranco",
+    x: 640,
+    y: 480,
+    interval_min: 60,
+    duration_min: 20,
+    announce_text: "O Grifo Real desceu sobre Pomar Branco!",
+    reward_gold: 500,
+    reward_item_id: null,
+    enabled: 1
+  };
+  const createRes = await fetch(`${BASE_URL}/api/admin/world-bosses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
+    body: JSON.stringify(createPayload)
+  });
+  assert.equal(createRes.status, 200, "POST create world_bosses deve retornar 200");
+
+  const listRes = await fetch(`${BASE_URL}/api/admin/world-bosses`, {
+    headers: { "x-admin-key": ADMIN_KEY }
+  });
+  assert.equal(listRes.status, 200);
+  const rows = await listRes.json();
+  const row = rows.find((r) => r.id === tempId);
+  assert.ok(row, "world_boss criado deve aparecer no GET");
+
+  // Round-trip: envia exatamente o payload retornado pelo GET de volta no POST
+  const rtRes = await fetch(`${BASE_URL}/api/admin/world-bosses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-key": ADMIN_KEY },
+    body: JSON.stringify(row)
+  });
+  assert.equal(rtRes.status, 200, "POST round-trip world_bosses deve retornar 200");
+
+  // Remove o registro de teste
+  const delRes = await fetch(`${BASE_URL}/api/admin/world-bosses/${encodeURIComponent(tempId)}`, {
+    method: "DELETE",
+    headers: { "x-admin-key": ADMIN_KEY }
+  });
+  assert.equal(delRes.status, 200, "DELETE world_bosses deve retornar 200");
+});
+
+test("Fase 1.7 (E): 20 trocas seguidas entre os 3 mapas com zero SPEED_VIOLATION e zero desvio de posição", async () => {
+  const { GameEngine } = await import("../src/game/GameEngine.js");
+  const { Player } = await import("../src/game/Player.js");
+
+  const dummyIo = {
+    to: () => ({ emit: () => {} }),
+    emit: () => {},
+    sockets: { sockets: new Map() }
+  };
+  const engine = new GameEngine(dummyIo);
+  await engine.init();
+
+  const maps = ["pomarbranco", "encruzilhadadopomar", "ilhatarrafa"];
+  const p = new Player({
+    id: "char_map_switch_test",
+    socketId: "sock_map_test",
+    userId: "u_map_test",
+    heroId: "geralt",
+    name: "ViajanteTeste",
+    level: 10,
+    hp: 500,
+    energy: 100,
+    x: 400,
+    y: 400,
+    mapId: "pomarbranco",
+    gameEngine: engine
+  });
+  engine.addPlayer(p.socketId, p);
+
+  let speedViolations = 0;
+  let positionDrifts = 0;
+
+  for (let i = 1; i <= 20; i++) {
+    const targetMapId = maps[i % maps.length];
+    const targetMap = engine.mapManager.getMap(targetMapId);
+    assert.ok(targetMap, `Mapa ${targetMapId} deve existir`);
+    const spawnX = targetMap.spawn?.x ?? 400;
+    const spawnY = targetMap.spawn?.y ?? 400;
+
+    // Simula a troca de mapa autoritativa (mesma lógica do fast_travel / portal)
+    p.mapId = targetMapId;
+    p.x = spawnX;
+    p.y = spawnY;
+    p.lastMoveTime = Date.now() - 50;
+    p.movePacketCount = 0;
+    p.spawnProtectionUntil = Date.now() + 2000;
+
+    // Simula movimento logo após entrar no novo mapa (8px em 50ms = 160 px/s)
+    const res = p.validateAndMove(spawnX + 8, spawnY);
+    if (res.speedViolation) speedViolations++;
+    if (!res.valid) positionDrifts++;
+    if (Math.hypot(p.x - (spawnX + 8), p.y - spawnY) > 0.01) positionDrifts++;
+    if (p.mapId !== targetMapId) positionDrifts++;
+  }
+
+  assert.equal(speedViolations, 0, "Zero SPEED_VIOLATION nas 20 trocas de mapa");
+  assert.equal(positionDrifts, 0, "Zero desvio de posição no servidor nas 20 trocas de mapa");
+});

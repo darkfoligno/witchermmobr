@@ -8765,6 +8765,25 @@ function initAdminApp() {
 
   function populateItemForm(it) {
     initItemSwitchesAndVariablesDropdowns();
+    const formEl = document.getElementById("item-form");
+    const itemStatus = it.status === "unimplemented" ? "unimplemented" : "active";
+    if (formEl) {
+      formEl.dataset.status = itemStatus;
+      formEl.dataset.rawUseEffect = it.use_effect ? (typeof it.use_effect === "string" ? it.use_effect : JSON.stringify(it.use_effect)) : "";
+      let warnBanner = document.getElementById("it-unimplemented-warning");
+      if (!warnBanner) {
+        warnBanner = document.createElement("div");
+        warnBanner.id = "it-unimplemented-warning";
+        warnBanner.style.cssText = "display:none;background:#451a03;border:1px solid #f59e0b;color:#fde68a;padding:10px 12px;border-radius:6px;margin-bottom:12px;font-size:12px;line-height:1.4;";
+        formEl.prepend(warnBanner);
+      }
+      if (itemStatus === "unimplemented") {
+        warnBanner.textContent = "⚠️ Item marcado como NÃO IMPLEMENTADO (status: unimplemented): bloqueado para venda em lojas, drops de monstros e consumo no jogo.";
+        warnBanner.style.display = "block";
+      } else {
+        warnBanner.style.display = "none";
+      }
+    }
     document.getElementById("it-id").value = it.id;
     document.getElementById("it-id").readOnly = true;
     document.getElementById("it-code").value = it.code;
@@ -8872,6 +8891,13 @@ function initAdminApp() {
 
   document.getElementById("btn-new-item")?.addEventListener("click", () => {
     selectedItemId = null;
+    const formEl = document.getElementById("item-form");
+    if (formEl) {
+      formEl.dataset.status = "active";
+      formEl.dataset.rawUseEffect = "";
+      const warnBanner = document.getElementById("it-unimplemented-warning");
+      if (warnBanner) warnBanner.style.display = "none";
+    }
     document.querySelectorAll("#items-list .entity-item").forEach(el => el.classList.remove("active"));
     initItemSwitchesAndVariablesDropdowns();
     document.getElementById("it-id").value = "it_" + Math.floor(Math.random() * 8999 + 1000);
@@ -8924,17 +8950,13 @@ function initAdminApp() {
       res_crit: parseInt(document.getElementById("it-res-crit")?.value || "0", 10)
     };
 
-    const useEffectObj = {
-      preset: document.getElementById("it-script-preset")?.value || "none",
-      switch_id: parseInt(document.getElementById("it-switch-id")?.value || "0", 10),
-      switch_action: document.getElementById("it-switch-action")?.value || "none",
-      variable_id: parseInt(document.getElementById("it-variable-id")?.value || "0", 10),
-      variable_op: document.getElementById("it-variable-op")?.value || "none",
-      variable_val: parseInt(document.getElementById("it-variable-val")?.value || "1", 10),
-      condition_type: document.getElementById("it-condition-type")?.value || "none",
-      condition_param: document.getElementById("it-condition-param")?.value || "",
-      custom_script: document.getElementById("it-custom-script")?.value || ""
-    };
+    const formEl = document.getElementById("item-form");
+    const itemStatus = formEl?.dataset?.status === "unimplemented" ? "unimplemented" : "active";
+    const rawUseEffect = formEl?.dataset?.rawUseEffect || "";
+    let finalUseEffect = null;
+    if (rawUseEffect && rawUseEffect.trim() !== "") {
+      finalUseEffect = rawUseEffect;
+    }
 
     const payload = {
       id: document.getElementById("it-id").value,
@@ -8951,7 +8973,8 @@ function initAdminApp() {
       stat_bonus: statBonus,
       passive: document.getElementById("it-passive")?.value || "none",
       icon_url: document.getElementById("it-icon").value,
-      use_effect: JSON.stringify(useEffectObj),
+      use_effect: finalUseEffect,
+      status: itemStatus,
       description: document.getElementById("it-desc").value
     };
 

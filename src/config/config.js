@@ -22,6 +22,12 @@ export const CONFIG = {
   // Segredo JWT para autenticação
   JWT_SECRET: process.env.JWT_SECRET || "witcher_mmo_super_secret_key_2026_wolf_school",
   
+  // Fonte única de velocidade de movimento (Fase 3 - Item 3.3, compartilhada com cliente)
+  MOVEMENT: {
+    BASE_SPEED_SCALE: 1.75,
+    DEFAULT_MOVE_SPEED: 130
+  },
+
   // Proteções Anti-Cheat & Rate Limits
   ANTI_CHEAT: {
     MAX_MOVE_PACKETS_PER_SEC: 30, // Máximo de pacotes de movimento permitidos por segundo

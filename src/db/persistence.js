@@ -370,4 +370,20 @@ export class PersistenceManager {
       console.error("[Segurança] Erro na retenção de security_logs:", err.message);
     }
   }
+
+  /**
+   * Fase 3 (Item 3.6): Auditoria de transações econômicas (ouro/itens) em `audit_transactions`.
+   */
+  static async logAuditTransaction({ characterId, userId = null, type, goldDelta = 0, itemId = null, qtyDelta = 0, balanceAfter = null, ref = null, ip = "127.0.0.1" }) {
+    try {
+      const txId = `tx_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      await db.execute({
+        sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref, ip)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [txId, characterId || null, userId || null, String(type || "unknown"), Number(goldDelta) || 0, itemId || null, Number(qtyDelta) || 0, balanceAfter !== null ? Number(balanceAfter) : null, ref ? String(ref).slice(0, 120) : null, ip || "127.0.0.1"]
+      });
+    } catch (err) {
+      console.error("[Auditoria] Erro ao gravar audit_transactions:", err.message);
+    }
+  }
 }

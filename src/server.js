@@ -178,103 +178,53 @@ app.get("/api/sprites/manifest", (req, res) => {
   res.json({});
 });
 
-// Manifesto Inteligente de Animações VFX (Detecção de 192x192, 96x96, 64x64, etc. + Sync com Banco)
+// Fase 3 (Item 3.7): Manifesto de Animações VFX — tabela `animations` é a fonte da verdade; disco serve apenas como arquivos
 app.get("/api/animations/manifest", async (req, res) => {
   try {
     const animDir = path.join(rootDir, "public", "assets", "animations");
-    if (!fs.existsSync(animDir)) return res.json({});
-    const files = fs.readdirSync(animDir);
-
-    // Carrega configurações personalizadas salvas na tabela animations
-    let dbAnims = new Map();
-    try {
-      const rs = await db.execute("SELECT * FROM animations");
-      for (const a of rs.rows) {
-        dbAnims.set(a.name || a.id.replace(/^anim_/, ""), a);
-        dbAnims.set(a.id, a);
-      }
-    } catch (e) {
-      // fallback
-    }
-
+    const rs = await db.execute("SELECT * FROM animations ORDER BY name ASC");
     const manifest = {};
-    for (const f of files) {
-      if (!f.toLowerCase().endsWith(".png")) continue;
-      const full = path.join(animDir, f);
-      const dims = getPngDimensions(full);
-      const key = f.replace(/\.png$/i, "");
-      const dbCfg = dbAnims.get(key) || dbAnims.get(`anim_${key}`) || {};
 
-      let frameW = dbCfg.cell_w || 192;
-      let frameH = dbCfg.cell_h || 192;
-      let scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.65;
-      let cols = dbCfg.columns || 5;
-      let rows = 2;
-
-      if (dims) {
-        if (dims.width === 960) {
-          // Padrão RPG Maker VX Ace / MV (5 colunas de 192px)
-          frameW = 192;
-          frameH = 192;
-          cols = 5;
-          rows = Math.max(1, Math.floor(dims.height / 192));
-          scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.38;
-        } else if (dims.width === 480) {
-          // Padrão 5 colunas de 96px
-          frameW = 96;
-          frameH = 96;
-          cols = 5;
-          rows = Math.max(1, Math.floor(dims.height / 96));
-          scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.65;
-        } else if (dims.height === 64 && dims.width % 64 === 0) {
-          // Horizontal strip 64px (Packs itch.io / BDragon / Ansimuz)
-          frameW = 64;
-          frameH = 64;
-          cols = dims.width / 64;
-          rows = 1;
-          scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.90;
-        } else if (dims.height === 128 && dims.width % 128 === 0) {
-          // Horizontal strip 128px
-          frameW = 128;
-          frameH = 128;
-          cols = dims.width / 128;
-          rows = 1;
-          scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.50;
-        } else if (dims.width % 192 === 0 && dims.height % 192 === 0) {
-          frameW = 192;
-          frameH = 192;
-          cols = dims.width / 192;
-          rows = dims.height / 192;
-          scale = dbCfg.scale !== undefined && dbCfg.scale !== null ? dbCfg.scale : 0.38;
-        } else {
-          cols = Math.max(1, Math.floor(dims.width / 96));
-          rows = Math.max(1, Math.floor(dims.height / 96));
-        }
+    for (const a of rs.rows) {
+      const key = a.name || String(a.id).replace(/^anim_/, "");
+      const url = a.sheet_url || `/assets/animations/${key}.png`;
+      let dims = null;
+      if (url.startsWith("/assets/animations/")) {
+        const full = path.join(animDir, path.basename(url));
+        if (fs.existsSync(full)) dims = getPngDimensions(full);
       }
-
-      const totalFrames = dbCfg.frame_count || (cols * rows);
+      const frameW = Number(a.cell_w) || (dims?.width === 480 ? 96 : 192);
+      const frameH = Number(a.cell_h) || frameW;
+      const cols = Number(a.columns) || (dims && frameW ? Math.max(1, Math.floor(dims.width / frameW)) : 5);
+      const rows = dims && frameH ? Math.max(1, Math.floor(dims.height / frameH)) : 2;
+      const frames = Number(a.frame_count) || (cols * rows);
       manifest[key] = {
+        id: a.id,
         key,
-        id: `anim_${key}`,
-        url: `/assets/animations/${f}`,
+        url,
+        frameW,
+        frameH,
         frameWidth: frameW,
         frameHeight: frameH,
         cols,
         rows,
-        totalFrames,
-        scale,
-        fps: dbCfg.fps || 16,
-        origin: dbCfg.origin || "target",
-        offsetX: dbCfg.offset_x || 0,
-        offsetY: dbCfg.offset_y || 0,
-        weaponStyle: dbCfg.weapon_style || "none",
-        rotation: dbCfg.rotation || 0,
-        autoRotateToTarget: dbCfg.auto_rotate_to_target ? 1 : 0
+        frames,
+        totalFrames: frames,
+        fps: Number(a.fps) || 16,
+        frameRate: Number(a.fps) || 16,
+        scale: a.scale !== undefined && a.scale !== null ? Number(a.scale) : 0.55,
+        origin: a.origin || "target",
+        offsetX: a.offset_x || 0,
+        offsetY: a.offset_y || 0,
+        weaponStyle: a.weapon_style || "none",
+        rotation: a.rotation || 0,
+        autoRotateToTarget: a.auto_rotate_to_target ? 1 : 0
       };
     }
+
     res.json(manifest);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -361,13 +311,17 @@ app.get("/api/patch-notes", async (req, res) => {
   }
 });
 
-// Mapas Prontos e Jogáveis para Viagem Rápida (Fast Travel)
+// Mapas Prontos e Jogáveis para Viagem Rápida (Fast Travel) — Fase 3 (3.1): lê monstros do JSON do mapa, sem tabela spawns
 app.get("/api/maps/ready", async (req, res) => {
   try {
-    const { db } = await import("./db/client.js");
     const result = await db.execute("SELECT id, name, width, height, ambient_theme, published_data, draft_data, is_default_spawn, map_scale FROM maps");
-    const spawnsRes = await db.execute("SELECT s.map_id, m.name FROM spawns s JOIN monsters m ON s.monster_id = m.id").catch(() => ({ rows: [] }));
-    const bossesRes = await db.execute("SELECT map_id, name, respawn_minutes, respawn_time FROM world_bosses").catch(() => ({ rows: [] }));
+    const monstersRes = await db.execute("SELECT id, code, name FROM monsters").catch(() => ({ rows: [] }));
+    const monsterNameByKey = new Map();
+    for (const mon of monstersRes.rows) {
+      monsterNameByKey.set(mon.id, mon.name);
+      monsterNameByKey.set(mon.code, mon.name);
+    }
+    const bossesRes = await db.execute("SELECT map_id, monster_id, interval_min FROM world_bosses WHERE enabled = 1").catch(() => ({ rows: [] }));
 
     const seenIds = new Set();
     const seenNames = new Set();
@@ -381,11 +335,11 @@ app.get("/api/maps/ready", async (req, res) => {
 
       let pData = {};
       try { pData = JSON.parse(m.published_data || m.draft_data || "{}"); } catch (e) {}
-      const mapMonsters = (spawnsRes.rows || [])
-        .filter(s => s.map_id === m.id)
-        .map(s => s.name);
+      const mapMonsters = (Array.isArray(pData.spawns) ? pData.spawns : [])
+        .filter((s) => s.monsterId)
+        .map((s) => monsterNameByKey.get(s.monsterId) || s.monsterId);
       const uniqueMonsters = [...new Set(mapMonsters)];
-      const mapBoss = (bossesRes.rows || []).find(b => b.map_id === m.id);
+      const mapBoss = (bossesRes.rows || []).find((b) => b.map_id === m.id);
 
       uniqueMaps.push({
         id: m.id,
@@ -397,7 +351,7 @@ app.get("/api/maps/ready", async (req, res) => {
         map_scale: Number(m.map_scale) || 1.0,
         bgImage: pData.bgImage || pData.backgroundImage || null,
         monsters: uniqueMonsters,
-        boss: mapBoss ? { name: mapBoss.name, respawn_time: mapBoss.respawn_time || `${mapBoss.respawn_minutes || 60}m` } : null
+        boss: mapBoss ? { name: monsterNameByKey.get(mapBoss.monster_id) || mapBoss.monster_id, respawn_time: `${mapBoss.interval_min || 60}m` } : null
       });
     }
     res.json(uniqueMaps);
@@ -406,16 +360,22 @@ app.get("/api/maps/ready", async (req, res) => {
   }
 });
 
-// Endpoints públicos de NPCs para clientes do jogo (diálogos, lore, lojas e listagem por mapa)
+// Endpoints públicos de NPCs para clientes do jogo (Fase 3 - 3.2: definição de `npcs` + posição do mapa)
 app.get("/api/npcs/:id", async (req, res) => {
   try {
-    const { db } = await import("./db/client.js");
     const result = await db.execute({
-      sql: "SELECT id, name, title, sprite, scale, facing, avatar_url, map_id, x, y, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids FROM npcs WHERE id = ? LIMIT 1",
+      sql: "SELECT id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids FROM npcs WHERE id = ? LIMIT 1",
       args: [req.params.id]
     });
     if (result.rows.length === 0) return res.status(404).json({ error: "NPC não encontrado" });
-    res.json(result.rows[0]);
+    const row = result.rows[0];
+    const placed = gameEngine.mapManager.npcs.get(row.id);
+    res.json({
+      ...row,
+      map_id: placed?.mapId || null,
+      x: placed?.x ?? null,
+      y: placed?.y ?? null
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -423,13 +383,32 @@ app.get("/api/npcs/:id", async (req, res) => {
 
 app.get(["/api/public/npcs/:mapId", "/api/npcs/map/:mapId"], async (req, res) => {
   try {
-    const { db } = await import("./db/client.js");
     const mapId = req.params.mapId;
-    const result = await db.execute({
-      sql: "SELECT id, name, title, sprite, scale, facing, avatar_url, map_id, x, y, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids FROM npcs WHERE map_id = ? AND is_active = 1",
-      args: [mapId]
-    });
-    res.json({ ok: true, npcs: result.rows });
+    const npcs = [];
+    for (const n of gameEngine.mapManager.npcs.values()) {
+      if (n.mapId !== mapId) continue;
+      npcs.push({
+        id: n.id,
+        name: n.name,
+        title: n.title,
+        sprite: n.sprite,
+        scale: n.scale,
+        facing: n.facing,
+        avatar_url: n.avatarUrl || null,
+        map_id: n.mapId,
+        x: n.x,
+        y: n.y,
+        interaction_radius: n.interactionRadius,
+        is_active: 1,
+        has_collision: n.hasCollision ? 1 : 0,
+        role_type: n.roleType,
+        behavior: n.behavior,
+        dialogue_data: typeof n.dialogueData === "string" ? n.dialogueData : JSON.stringify(n.dialogueData || {}),
+        shop_items: typeof n.shopItems === "string" ? n.shopItems : JSON.stringify(n.shopItems || []),
+        quest_ids: n.questIds || "[]"
+      });
+    }
+    res.json({ ok: true, npcs });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

@@ -42,8 +42,8 @@ export class Player {
     this.debuffResistance = this.hero.debuffResistance || 15;
     this.critResistance = this.hero.critResistance || 15;
 
-    // Velocidade ágil e fluida padrão MMORPG moderno (~210-230 px/s nos mapas HD)
-    this.speedScale = 1.75;
+    // Fonte única de velocidade (Fase 3 - Item 3.3: CONFIG.MOVEMENT.BASE_SPEED_SCALE)
+    this.speedScale = CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75;
     this.baseSpeed = this.moveSpeed * this.speedScale; // ~210-250 px/s
 
     // Rastreamento de Habilidades, Cooldowns e Efeitos

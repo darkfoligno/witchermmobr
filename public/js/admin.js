@@ -3174,6 +3174,17 @@ function initAdminApp() {
         changeActiveTileset("/assets/tilesets/witcher_base.png", "witcher_base");
       }
 
+      // Fase 3 (Item 3.5): Em mapas HD (imagem única), esconde ferramentas legadas de tile (Chão/Decor/Cobertura) mantendo Colisão como camada lógica
+      const isHdMap = Boolean(currentMap.bgImage || currentMap.backgroundImage);
+      document.querySelectorAll("[data-layer='ground'], [data-layer='decor'], [data-layer='over'], #btn-layer-ground, #btn-layer-decor, #btn-layer-over").forEach((el) => {
+        el.style.display = isHdMap ? "none" : "";
+      });
+      const tilesetPanel = document.getElementById("tileset-palette-section") || document.getElementById("tileset-canvas")?.closest(".dock-section, .panel-section");
+      if (tilesetPanel) tilesetPanel.style.display = isHdMap ? "none" : "";
+      if (isHdMap && ["ground", "decor", "over"].includes(activeLayer)) {
+        activeLayer = "collision";
+      }
+
       // Redimensiona os canvas conforme o mapa
       resizeMapCanvases(wTiles * 32, hTiles * 32);
 

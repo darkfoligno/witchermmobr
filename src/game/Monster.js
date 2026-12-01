@@ -18,8 +18,13 @@ export class Monster {
 
     this.hp = this.template.max_hp || this.template.maxHp || 150;
     this.maxHp = this.hp;
-    this.attack = this.template.attack_power || this.template.attack || 20;
-    this.defense = this.template.defense || 6;
+    this.attack = Number(this.template.attack_power || this.template.attack) || 20;
+    this.defense = Number(this.template.defense) || 6;
+    // Fase 3 (Item 3.4): Atributos mágicos e resistências sempre definidos (zero undefined/NaN no combate)
+    this.magicAtk = Number(this.template.magic_attack ?? this.template.magicAtk ?? Math.round(this.attack * 0.6)) || 15;
+    this.magicDef = Number(this.template.magic_defense ?? this.template.magicDef ?? Math.round(this.defense * 0.8)) || 8;
+    this.critResistance = Number(this.template.crit_resistance ?? this.template.critResistance ?? 5) || 0;
+    this.debuffResistance = Number(this.template.debuff_resistance ?? this.template.debuffResistance ?? 5) || 0;
     this.speed = (this.template.move_speed || this.template.speed || 85) * 1.15; // Proporcional à movimentação fluida dos jogadores
     this.aggroRadius = this.template.aggro_radius || this.template.aggroRadius || 160;
     this.attackRange = this.template.attack_range || this.template.attackRange || 35;

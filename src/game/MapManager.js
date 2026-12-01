@@ -258,86 +258,61 @@ export class MapManager {
   async loadNpcsFromDB() {
     try {
       this.npcs.clear();
+      // Fase 3 (3.2): Definição vem da tabela `npcs`; colocação (mapId, x, y) vem EXCLUSIVAMENTE do JSON do mapa.
       const res = await db.execute("SELECT * FROM npcs WHERE is_active = 1");
+      const npcDefs = new Map();
       for (const row of res.rows) {
         let shopItems = [];
         let dialogueData = {};
         try { shopItems = JSON.parse(row.shop_items || "[]"); } catch {}
         try { dialogueData = JSON.parse(row.dialogue_data || "{}"); } catch {}
-
-        const npcId = row.id;
-        const mapScale = this.getMap(row.map_id)?.mapScale || 1.0;
-        const x = Math.round((Number(row.x) || 500) * mapScale);
-        const y = Math.round((Number(row.y) || 500) * mapScale);
-
-        this.npcs.set(npcId, {
-          id: npcId,
-          npcId: npcId,
-          name: row.name,
-          title: row.title,
-          sprite: row.sprite,
-          scale: Number(row.scale) || 0.24,
-          facing: row.facing || "down",
-          mapId: row.map_id,
-          x,
-          y,
-          baseX: x,
-          baseY: y,
-          targetX: x,
-          targetY: y,
-          behavior: row.behavior || "fixed",
-          roleType: row.role_type || "dialogue",
-          interactionRadius: Number(row.interaction_radius) || 60,
-          wanderRadius: 96 * mapScale,
-          moveSpeed: 35,
-          nextMoveTime: Date.now() + 1500 + Math.random() * 3000,
-          isMoving: false,
-          shopItems,
-          dialogueData
-        });
+        npcDefs.set(row.id, { ...row, shopItems, dialogueData });
       }
 
-      // Também carrega NPCs definidos diretamente nos spawns dos mapas (se não constarem na tabela npcs)
       for (const [mapId, mapInfo] of this.maps.entries()) {
-        if (!mapInfo.data?.spawns) continue;
+        if (!Array.isArray(mapInfo.data?.spawns)) continue;
         const mapScale = mapInfo.mapScale || 1.0;
         for (const sp of mapInfo.data.spawns) {
           if (sp.type === "npc" || sp.npcId) {
-            const sid = sp.id || sp.npcId;
-            if (!this.npcs.has(sid)) {
-              const sx = Math.round((sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (sp.x > 100 ? sp.x : (sp.x * 32 + 16))) * mapScale);
-              const sy = Math.round((sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (sp.y > 100 ? sp.y : (sp.y * 32 + 16))) * mapScale);
-              this.npcs.set(sid, {
-                id: sid,
-                npcId: sp.npcId || sid,
-                name: sp.name || "NPC",
-                title: sp.title || "",
-                sprite: sp.sprite || "gaunter",
-                scale: Number(sp.scale) || 0.24,
-                facing: sp.facing || "down",
-                mapId: mapId,
-                x: sx,
-                y: sy,
-                baseX: sx,
-                baseY: sy,
-                targetX: sx,
-                targetY: sy,
-                behavior: sp.behavior || "fixed",
-                roleType: sp.role_type || "dialogue",
-                interactionRadius: 60,
-                wanderRadius: (sp.radius ? sp.radius * 32 : 96) * mapScale,
-                moveSpeed: 35,
-                nextMoveTime: Date.now() + 1500 + Math.random() * 3000,
-                isMoving: false,
-                shopItems: [],
-                dialogueData: {}
-              });
-            }
+            const defId = sp.npcId || sp.id;
+            const def = npcDefs.get(defId) || null;
+            const entityKey = def ? def.id : (sp.id || defId);
+            const sx = Math.round((sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 15) * 32 + 16))) * mapScale);
+            const sy = Math.round((sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 15) * 32 + 16))) * mapScale);
+
+            this.npcs.set(entityKey, {
+              id: entityKey,
+              npcId: def ? def.id : defId,
+              name: def?.name || sp.name || "NPC",
+              title: def?.title || sp.title || "",
+              sprite: def?.sprite || sp.sprite || "gaunter",
+              avatarUrl: def?.avatar_url || null,
+              scale: Number(sp.scale ?? def?.scale ?? 0.24) || 0.24,
+              facing: sp.facing || def?.facing || "down",
+              mapId: mapId,
+              x: sx,
+              y: sy,
+              baseX: sx,
+              baseY: sy,
+              targetX: sx,
+              targetY: sy,
+              behavior: def?.behavior || sp.behavior || "fixed",
+              roleType: def?.role_type || sp.role_type || "dialogue",
+              interactionRadius: Number(def?.interaction_radius) || 60,
+              hasCollision: def ? !!def.has_collision : true,
+              wanderRadius: (sp.radius ? sp.radius * 32 : 96) * mapScale,
+              moveSpeed: 35,
+              nextMoveTime: Date.now() + 1500 + Math.random() * 3000,
+              isMoving: false,
+              shopItems: def?.shopItems || [],
+              dialogueData: def?.dialogueData || {},
+              questIds: def?.quest_ids || "[]"
+            });
           }
         }
       }
 
-      console.log(`[MapManager] ${this.npcs.size} entidades de NPC ativas no motor autoritativo.`);
+      console.log(`[MapManager] ${this.npcs.size} entidades de NPC ativas no motor autoritativo (colocação via JSON do mapa).`);
     } catch (err) {
       console.error("[MapManager] Erro ao carregar NPCs:", err.message);
     }

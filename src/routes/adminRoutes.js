@@ -146,7 +146,70 @@ export function createAdminRouter(gameEngine) {
       }
     }
 
+    // Fase 3 (Item 3.6): Auditoria automática em `admin_audit_log` para TODA mutação admin (inclui futuras ações de GM)
+    if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
+      res.on("finish", () => {
+        if (res.statusCode >= 400) return;
+        const logId = `aud_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const adminId = req.adminUser?.userId || req.adminUser?.username || "admin_key";
+        const target = req.body?.id || req.params?.id || req.path;
+        const detailsObj = { status: res.statusCode, path: req.path, bodyKeys: Object.keys(req.body || {}).slice(0, 20) };
+        db.execute({
+          sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+                VALUES (?, ?, ?, ?, ?, ?)`,
+          args: [logId, String(adminId), `${req.method} ${req.path}`, String(target).slice(0, 120), JSON.stringify(detailsObj), req.ip || "127.0.0.1"]
+        }).catch(() => {});
+      });
+    }
+
     return next();
+  });
+
+  // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
+  router.get("/audit-logs", checkAdminAuth, async (_req, res) => {
+    try {
+      const rs = await db.execute("SELECT * FROM admin_audit_log ORDER BY created_at DESC LIMIT 100");
+      res.json({ ok: true, logs: rs.rows });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get("/game-events", checkAdminAuth, async (_req, res) => {
+    try {
+      const rs = await db.execute("SELECT * FROM game_events ORDER BY starts_at DESC");
+      res.json(rs.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/game-events", checkAdminAuth, async (req, res) => {
+    try {
+      const { id, name, type, multiplier, starts_at, ends_at, message, enabled } = req.body || {};
+      if (!name || typeof name !== "string") return res.status(400).json({ ok: false, error: "Nome do evento é obrigatório." });
+      const evId = id || `gev_${Date.now()}`;
+      await db.execute({
+        sql: `INSERT INTO game_events (id, name, type, multiplier, starts_at, ends_at, message, enabled)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, type = excluded.type, multiplier = excluded.multiplier,
+                starts_at = excluded.starts_at, ends_at = excluded.ends_at, message = excluded.message, enabled = excluded.enabled`,
+        args: [evId, name.slice(0, 120), type || "exp_boost", Number(multiplier) || 1.5, starts_at || new Date().toISOString(), ends_at || null, message || "", enabled ? 1 : 0]
+      });
+      res.json({ ok: true, id: evId });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/game-events/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM game_events WHERE id = ?", args: [req.params.id] });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
   });
 
   // Helper para inicializar switches e variáveis
@@ -300,8 +363,8 @@ export function createAdminRouter(gameEngine) {
         ];
 
         await db.execute({
-          sql: `INSERT INTO npcs (id, name, title, sprite, scale, facing, avatar_url, map_id, x, y, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO npcs (id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             "gaunter",
             "Gaunter O'Dimm",
@@ -310,9 +373,6 @@ export function createAdminRouter(gameEngine) {
             0.24,
             "down",
             "/sprites_padronizados/gaunter.png",
-            "pomarbranco",
-            600,
-            360,
             60,
             1,
             1,
@@ -386,8 +446,8 @@ export function createAdminRouter(gameEngine) {
       const questStr = typeof quest_ids === "object" ? JSON.stringify(quest_ids) : (quest_ids || "[]");
 
       await db.execute({
-        sql: `INSERT INTO npcs (id, name, title, sprite, scale, facing, avatar_url, map_id, x, y, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        sql: `INSERT INTO npcs (id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
               ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 title = excluded.title,
@@ -395,9 +455,6 @@ export function createAdminRouter(gameEngine) {
                 scale = excluded.scale,
                 facing = excluded.facing,
                 avatar_url = excluded.avatar_url,
-                map_id = excluded.map_id,
-                x = excluded.x,
-                y = excluded.y,
                 interaction_radius = excluded.interaction_radius,
                 is_active = excluded.is_active,
                 has_collision = excluded.has_collision,
@@ -410,7 +467,6 @@ export function createAdminRouter(gameEngine) {
         args: [
           npcId, name, title || "", sprite || "gaunter",
           parseFloat(scale) || 0.24, facing || "down", avatar_url || null,
-          map_id || "pomarbranco", parseFloat(x) || 0, parseFloat(y) || 0,
           parseFloat(interaction_radius) || 60, is_active ? 1 : 0, has_collision ? 1 : 0,
           role_type || "dialogue", behavior || "static",
           dialogueStr, shopStr, questStr
@@ -422,10 +478,11 @@ export function createAdminRouter(gameEngine) {
       }
 
       const npcScale = parseFloat(scale) || 0.24;
+      const placedNpc = gameEngine?.mapManager?.npcs?.get(npcId);
       if (gameEngine && gameEngine.io) {
         gameEngine.io.emit("npc_scale_updated", {
           npcId,
-          mapId: map_id,
+          mapId: placedNpc?.mapId || map_id || null,
           sprite: sprite || "gaunter",
           scale: npcScale,
           name
@@ -954,9 +1011,13 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
 
   router.post("/monsters", checkAdminAuth, async (req, res) => {
     try {
-      const { id, code, name, type, max_hp, attack_power, defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills, level, special_behaviors } = req.body;
+      const { id, code, name, type, max_hp, attack_power, defense, magic_attack, magic_defense, crit_resistance, debuff_resistance, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills, level, special_behaviors } = req.body;
       const monsterId = id || `m_${String(code || "mon").toLowerCase().replace(/\s+/g, "_")}`;
       const monsterLevel = parseInt(level, 10) || 1;
+      const magicAtkVal = magic_attack !== undefined && magic_attack !== null ? Number(magic_attack) : Math.round((Number(attack_power) || 20) * 0.6);
+      const magicDefVal = magic_defense !== undefined && magic_defense !== null ? Number(magic_defense) : Math.round((Number(defense) || 8) * 0.8);
+      const critResVal = crit_resistance !== undefined && crit_resistance !== null ? Number(crit_resistance) : 5;
+      const debuffResVal = debuff_resistance !== undefined && debuff_resistance !== null ? Number(debuff_resistance) : 5;
 
       // 1.2 Validação Zod de special_behaviors (whitelist de ações e limites)
       const sbCheck = validateWithSchema(SpecialBehaviorsSchema, special_behaviors, 64 * 1024);
@@ -966,8 +1027,8 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
       const specialBehaviorsStr = sbCheck.value !== null ? JSON.stringify(sbCheck.value) : null;
 
       await db.execute({
-        sql: `INSERT INTO monsters (id, code, name, type, max_hp, attack_power, defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills, level, special_behaviors)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO monsters (id, code, name, type, max_hp, attack_power, defense, magic_attack, magic_defense, crit_resistance, debuff_resistance, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, is_boss, icon_url, skills, level, special_behaviors)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 code = excluded.code,
                 name = excluded.name,
@@ -975,6 +1036,10 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
                 max_hp = excluded.max_hp,
                 attack_power = excluded.attack_power,
                 defense = excluded.defense,
+                magic_attack = excluded.magic_attack,
+                magic_defense = excluded.magic_defense,
+                crit_resistance = excluded.crit_resistance,
+                debuff_resistance = excluded.debuff_resistance,
                 move_speed = excluded.move_speed,
                 aggro_radius = excluded.aggro_radius,
                 attack_range = excluded.attack_range,
@@ -990,6 +1055,7 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
                 special_behaviors = excluded.special_behaviors`,
         args: [
           monsterId, code, name, type || "necrophage", max_hp, attack_power, defense,
+          magicAtkVal, magicDefVal, critResVal, debuffResVal,
           move_speed, aggro_radius, attack_range || 35, attack_cooldown_ms || 1400,
           exp_reward, sprite_key || "canoleta", behavior || "passive", scale || 1.0, is_boss || 0, icon_url || null, skills || null, monsterLevel, specialBehaviorsStr
         ]
@@ -997,16 +1063,28 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem tags markdown, sem blocos \`\`\
 
       await gameData.loadAll();
 
-      // Sincroniza em tempo real todas as instâncias ativas do monstro no GameEngine
+      // Sincroniza em tempo real todas as instâncias ativas do monstro no GameEngine (Critério 3.1/b: sem editar o mapa)
       const newScale = parseFloat(scale);
-      if (!isNaN(newScale) && gameEngine && gameEngine.monsters) {
+      if (gameEngine && gameEngine.monsters) {
         for (const m of gameEngine.monsters.values()) {
           if (m.templateId === monsterId || m.template?.id === monsterId || m.template?.code === code || m.sprite === sprite_key) {
-            m.scale = newScale;
+            if (!isNaN(newScale)) m.scale = newScale;
+            m.maxHp = Number(max_hp) || m.maxHp;
+            m.hp = Math.min(m.hp, m.maxHp);
+            m.attack = Number(attack_power) || m.attack;
+            m.defense = Number(defense) || m.defense;
+            m.magicAtk = magicAtkVal;
+            m.magicDef = magicDefVal;
+            m.critResistance = critResVal;
+            m.debuffResistance = debuffResVal;
             if (m.template) {
-              m.template.scale = newScale;
+              if (!isNaN(newScale)) m.template.scale = newScale;
               m.template.name = name || m.template.name;
               m.template.sprite_key = sprite_key || m.template.sprite_key;
+              m.template.magic_attack = magicAtkVal;
+              m.template.magic_defense = magicDefVal;
+              m.template.crit_resistance = critResVal;
+              m.template.debuff_resistance = debuffResVal;
             }
             if (is_boss !== undefined) m.isBoss = !!is_boss;
           }
@@ -2368,8 +2446,6 @@ function getImageDimensions(filePath) {
       const refs = [];
       const chars = await db.execute({ sql: "SELECT COUNT(*) as c FROM characters WHERE map_id = ?", args: [mapId] });
       if (Number(chars.rows[0]?.c || 0) > 0) refs.push(`characters (${chars.rows[0].c})`);
-      const npcs = await db.execute({ sql: "SELECT COUNT(*) as c FROM npcs WHERE map_id = ?", args: [mapId] });
-      if (Number(npcs.rows[0]?.c || 0) > 0) refs.push(`npcs (${npcs.rows[0].c})`);
       const wb = await db.execute({ sql: "SELECT COUNT(*) as c FROM world_bosses WHERE map_id = ?", args: [mapId] });
       if (Number(wb.rows[0]?.c || 0) > 0) refs.push(`world_bosses (${wb.rows[0].c})`);
       if (refs.length > 0) {
@@ -5048,9 +5124,10 @@ function getImageDimensions(filePath) {
           const slotNum = Number(s.slot) || 1;
           const skillId = s.id || `${id}_${slotNum}`;
           await db.execute({
-            sql: `INSERT INTO skills (id, hero_id, key_slot, slot, hotkey, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description, formula)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description, formula)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
+                    slot = excluded.slot,
                     name = excluded.name,
                     energy_cost = excluded.energy_cost,
                     cooldown_ms = excluded.cooldown_ms,
@@ -5063,7 +5140,7 @@ function getImageDimensions(filePath) {
                     description = excluded.description,
                     formula = excluded.formula`,
             args: [
-              skillId, id, String(slotNum), slotNum, String(slotNum), s.name || `Habilidade ${slotNum}`,
+              skillId, id, slotNum, s.name || `Habilidade ${slotNum}`,
               Number(s.energy_cost) || 0, Number(s.cooldown_ms) || 1000, Number(s.range) || 60,
               Number(s.damage_multiplier) || 1.0, s.effect_type || "damage", s.animation_id || "anim_slash",
               s.cast_anim || "lunge", s.icon_url || "/assets/icons/sk_sword.png",
@@ -5101,8 +5178,8 @@ function getImageDimensions(filePath) {
 
       await db.execute({
         sql: `INSERT INTO hero_classes 
-              (id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, base_speed, sprite_key, description, portrait_url, sprite_url, move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance, subclass, initial_equipment, equip_restrictions, hp_per_level, energy_per_level, attack_per_level, defense_per_level, exp_curve, stat_curves)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, sprite_key, description, portrait_url, sprite_url, move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance, subclass, initial_equipment, equip_restrictions, hp_per_level, energy_per_level, attack_per_level, defense_per_level, exp_curve, stat_curves)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 title = excluded.title,
@@ -5111,7 +5188,6 @@ function getImageDimensions(filePath) {
                 base_energy = excluded.base_energy,
                 base_attack = excluded.base_attack,
                 base_defense = excluded.base_defense,
-                base_speed = excluded.base_speed,
                 sprite_key = excluded.sprite_key,
                 description = excluded.description,
                 portrait_url = excluded.portrait_url,
@@ -5135,9 +5211,9 @@ function getImageDimensions(filePath) {
           cleanId, name, title || "Aventureiro de Teméria", archetype || "Bruxo Combatente",
           Number(base_hp) || 450, Number(base_energy) || 200,
           Number(base_attack) || 45, Number(base_defense) || 20,
-          Number(base_speed) || 120, spriteKey, description || "",
+          spriteKey, description || "",
           portraitUrl, spriteUrl,
-          Number(move_speed) || Number(base_speed) || 125,
+          Number(move_speed) || Number(base_speed) || 130,
           Number(attack_speed_ms) || 800,
           Number(magic_attack) || 35,
           Number(magic_defense) || 18,
@@ -5161,10 +5237,10 @@ function getImageDimensions(filePath) {
         const defaultSkillNames = ["Golpe Primário", "Golpe Pesado", "Sinal Rúnico", "Impacto Mágico", "Defesa Arcana", "Armadilha", "Controle Mental", "Canalização"];
         for (let s = 1; s <= 8; s++) {
           await db.execute({
-            sql: `INSERT INTO skills (id, hero_id, slot, hotkey, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             args: [
-              `${cleanId}_${s}`, cleanId, s, String(s), `${defaultSkillNames[s - 1]} (${name})`,
+              `${cleanId}_${s}`, cleanId, s, `${defaultSkillNames[s - 1]} (${name})`,
               s === 1 ? 0 : s * 8, s === 1 ? 800 : s * 1200, 60,
               1.0 + s * 0.3, s === 1 ? "damage" : "damage", "anim_slash", "lunge",
               "/assets/icons/sk_sword.png", [1, 2, 3, 5, 7, 10, 13, 16][s - 1] || 1,

@@ -1373,10 +1373,19 @@ export function registerSocketHandlers(io, gameEngine) {
           if (mailRes.rows.length === 0) return;
           const mail = mailRes.rows[0];
 
-          // Concede ouro (Item 2.1: SQL atômico + applyGoldAtomic sob withPlayerLock)
+          // Concede ouro (Item 2.1 & 3.6: SQL atômico + applyGoldAtomic + audit_transactions)
           if (mail.gold > 0) {
             await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [mail.gold, currentPlayer.id] });
             currentPlayer.applyGoldAtomic(mail.gold);
+            PersistenceManager.logAuditTransaction({
+              characterId: currentPlayer.id,
+              userId: currentPlayer.userId,
+              type: "mail_claim",
+              goldDelta: mail.gold,
+              balanceAfter: currentPlayer.gold,
+              ref: mailId,
+              ip: clientIp
+            });
             socket.emit("gold_gained", { amount: mail.gold });
           }
 
@@ -1499,6 +1508,17 @@ export function registerSocketHandlers(io, gameEngine) {
           }
 
           currentPlayer.applyGoldAtomic(-listing.buyout_price);
+          PersistenceManager.logAuditTransaction({
+            characterId: currentPlayer.id,
+            userId: currentPlayer.userId,
+            type: "market_buyout",
+            goldDelta: -listing.buyout_price,
+            itemId: listing.item_id,
+            qtyDelta: listing.qty,
+            balanceAfter: currentPlayer.gold,
+            ref: listingId,
+            ip: clientIp
+          });
           socket.emit("gold_gained", { amount: -listing.buyout_price });
 
           // Adiciona item direto ao inventário do comprador
@@ -1811,6 +1831,17 @@ export function registerSocketHandlers(io, gameEngine) {
           }
 
           currentPlayer.applyGoldAtomic(-goldCost);
+          PersistenceManager.logAuditTransaction({
+            characterId: currentPlayer.id,
+            userId: currentPlayer.userId,
+            type: "shop_buy",
+            goldDelta: -goldCost,
+            itemId,
+            qtyDelta: safeQty,
+            balanceAfter: currentPlayer.gold,
+            ref: npcId,
+            ip: clientIp
+          });
           socket.emit("gold_gained", { amount: -goldCost });
 
           await PersistenceManager.addItemToInventory(currentPlayer.id, itemId, safeQty);

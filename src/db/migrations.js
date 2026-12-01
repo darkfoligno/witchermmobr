@@ -152,6 +152,227 @@ const MIGRATIONS = [
         await client.execute("ALTER TABLE security_logs ADD COLUMN last_seen_at DATETIME");
       }
     }
+  },
+  {
+    version: "005_phase3_drop_spawns_and_npc_placements",
+    description: "Fase 3 (3.1/3.2): Remove tabela spawns e migra npcs.map_id/x/y para o JSON dos mapas.",
+    async up(client) {
+      // 3.1: Remove tabela spawns (0 linhas; spawns vivem apenas em maps.draft_data/published_data)
+      await client.execute("DROP TABLE IF EXISTS spawns");
+
+      // 3.2: Verifica se npcs ainda tem map_id/x/y
+      const npcColsRes = await client.execute("PRAGMA table_info(npcs)");
+      const npcCols = new Set(npcColsRes.rows.map((r) => String(r.name)));
+      if (npcCols.has("map_id") || npcCols.has("x") || npcCols.has("y")) {
+        const allNpcs = await client.execute("SELECT * FROM npcs");
+        const allMaps = await client.execute("SELECT id, draft_data, published_data FROM maps");
+        const mapsById = new Map(allMaps.rows.map((m) => [String(m.id), m]));
+
+        // Migra cada NPC existente para dentro de draft_data e published_data do mapa correspondente
+        for (const npc of allNpcs.rows) {
+          const mId = String(npc.map_id || "pomarbranco");
+          const mapRow = mapsById.get(mId);
+          if (!mapRow) continue;
+
+          for (const col of ["draft_data", "published_data"]) {
+            let obj = {};
+            try { obj = JSON.parse(mapRow[col] || "{}"); } catch { obj = {}; }
+            if (!Array.isArray(obj.spawns)) obj.spawns = [];
+            const already = obj.spawns.some((s) => (s.npcId || s.id) === npc.id);
+            if (!already) {
+              obj.spawns.push({
+                id: `npc_${npc.id}`,
+                type: "npc",
+                npcId: npc.id,
+                x: Math.round(Number(npc.x) || 500),
+                y: Math.round(Number(npc.y) || 500),
+                facing: npc.facing || "down"
+              });
+              mapRow[col] = JSON.stringify(obj);
+            }
+          }
+        }
+
+        for (const mapRow of mapsById.values()) {
+          await client.execute({
+            sql: "UPDATE maps SET draft_data = ?, published_data = ? WHERE id = ?",
+            args: [mapRow.draft_data, mapRow.published_data, mapRow.id]
+          });
+        }
+
+        // Recria tabela npcs sem map_id, x, y (definição pura)
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute(`
+          CREATE TABLE npcs_v3 (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            title TEXT DEFAULT '',
+            sprite TEXT DEFAULT 'gaunter',
+            scale REAL DEFAULT 0.24,
+            facing TEXT DEFAULT 'down',
+            avatar_url TEXT,
+            interaction_radius REAL DEFAULT 60,
+            is_active INTEGER DEFAULT 1,
+            has_collision INTEGER DEFAULT 1,
+            role_type TEXT DEFAULT 'dialogue',
+            behavior TEXT DEFAULT 'static',
+            dialogue_data TEXT,
+            shop_items TEXT,
+            quest_ids TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        await client.execute(`
+          INSERT INTO npcs_v3 (id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids, created_at, updated_at)
+          SELECT id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids, created_at, updated_at
+          FROM npcs
+        `);
+        await client.execute("DROP TABLE npcs");
+        await client.execute("ALTER TABLE npcs_v3 RENAME TO npcs");
+        await client.execute("PRAGMA foreign_keys = ON");
+      }
+    }
+  },
+  {
+    version: "006_phase3_tilesets_drop_legacy_cols",
+    description: "Fase 3 (3.3a): Remove colunas legadas duplicadas (passability, overhead, names) de tilesets mantendo mode/tileset_names/flags.",
+    async up(client) {
+      const cols = new Set((await client.execute("PRAGMA table_info(tilesets)")).rows.map((r) => String(r.name)));
+      if (cols.has("passability") || cols.has("overhead") || cols.has("names")) {
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute(`
+          CREATE TABLE tilesets_v3 (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            image_url TEXT,
+            columns INTEGER DEFAULT 8,
+            tile_size INTEGER DEFAULT 32,
+            mode TEXT DEFAULT 'standard',
+            tileset_names TEXT,
+            flags TEXT
+          )
+        `);
+        await client.execute(`
+          INSERT INTO tilesets_v3 (id, name, image_url, columns, tile_size, mode, tileset_names, flags)
+          SELECT id, name, image_url, columns, tile_size, mode, tileset_names, flags FROM tilesets
+        `);
+        await client.execute("DROP TABLE tilesets");
+        await client.execute("ALTER TABLE tilesets_v3 RENAME TO tilesets");
+        await client.execute("PRAGMA foreign_keys = ON");
+      }
+    }
+  },
+  {
+    version: "007_phase3_skills_unify_slot",
+    description: "Fase 3 (3.3b): Unifica key_slot/hotkey em slot (INTEGER) na tabela skills e remove colunas duplicadas.",
+    async up(client) {
+      const cols = new Set((await client.execute("PRAGMA table_info(skills)")).rows.map((r) => String(r.name)));
+      if (cols.has("key_slot") || cols.has("hotkey")) {
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute(`
+          CREATE TABLE skills_v3 (
+            id TEXT PRIMARY KEY,
+            hero_id TEXT NOT NULL,
+            slot INTEGER NOT NULL DEFAULT 1,
+            name TEXT NOT NULL,
+            description TEXT,
+            energy_cost INTEGER DEFAULT 0,
+            cooldown_ms INTEGER DEFAULT 1000,
+            range REAL DEFAULT 60,
+            damage_multiplier REAL DEFAULT 1.0,
+            effect_type TEXT DEFAULT 'damage',
+            duration_ms INTEGER DEFAULT 0,
+            icon TEXT,
+            radius REAL DEFAULT 0,
+            target_mode TEXT DEFAULT 'single',
+            cast_anim TEXT DEFAULT 'lunge',
+            animation_id TEXT DEFAULT 'anim_slash',
+            buff_key TEXT,
+            crit_bonus REAL DEFAULT 0,
+            icon_url TEXT,
+            required_level INTEGER DEFAULT 1,
+            formula TEXT
+          )
+        `);
+        await client.execute(`
+          INSERT INTO skills_v3 (id, hero_id, slot, name, description, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, duration_ms, icon, radius, target_mode, cast_anim, animation_id, buff_key, crit_bonus, icon_url, required_level, formula)
+          SELECT id, hero_id, COALESCE(slot, CAST(key_slot AS INTEGER), CAST(hotkey AS INTEGER), 1), name, description, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, duration_ms, icon, radius, target_mode, cast_anim, animation_id, buff_key, crit_bonus, icon_url, required_level, formula
+          FROM skills
+        `);
+        await client.execute("DROP TABLE skills");
+        await client.execute("ALTER TABLE skills_v3 RENAME TO skills");
+        await client.execute("PRAGMA foreign_keys = ON");
+      }
+    }
+  },
+  {
+    version: "008_phase3_hero_classes_drop_base_speed",
+    description: "Fase 3 (3.3c): Unifica base_speed em move_speed na tabela hero_classes e remove coluna duplicada base_speed.",
+    async up(client) {
+      const cols = new Set((await client.execute("PRAGMA table_info(hero_classes)")).rows.map((r) => String(r.name)));
+      if (cols.has("base_speed")) {
+        await client.execute("PRAGMA foreign_keys = OFF");
+        await client.execute(`
+          CREATE TABLE hero_classes_v3 (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            title TEXT,
+            archetype TEXT,
+            base_hp INTEGER DEFAULT 450,
+            base_energy INTEGER DEFAULT 200,
+            base_attack INTEGER DEFAULT 45,
+            base_defense INTEGER DEFAULT 20,
+            sprite_key TEXT,
+            description TEXT,
+            portrait_url TEXT,
+            sprite_url TEXT,
+            hp_per_level INTEGER DEFAULT 35,
+            energy_per_level INTEGER DEFAULT 10,
+            attack_per_level INTEGER DEFAULT 4,
+            defense_per_level INTEGER DEFAULT 2,
+            move_speed INTEGER DEFAULT 130,
+            attack_speed_ms INTEGER DEFAULT 800,
+            magic_attack INTEGER DEFAULT 35,
+            magic_defense INTEGER DEFAULT 18,
+            debuff_resistance INTEGER DEFAULT 15,
+            crit_resistance INTEGER DEFAULT 15,
+            subclass TEXT,
+            initial_equipment TEXT,
+            equip_restrictions TEXT,
+            exp_curve TEXT,
+            stat_curves TEXT
+          )
+        `);
+        await client.execute(`
+          INSERT INTO hero_classes_v3 (id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, sprite_key, description, portrait_url, sprite_url, hp_per_level, energy_per_level, attack_per_level, defense_per_level, move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance, subclass, initial_equipment, equip_restrictions, exp_curve, stat_curves)
+          SELECT id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, sprite_key, description, portrait_url, sprite_url, hp_per_level, energy_per_level, attack_per_level, defense_per_level, COALESCE(move_speed, base_speed, 130), attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance, subclass, initial_equipment, equip_restrictions, exp_curve, stat_curves
+          FROM hero_classes
+        `);
+        await client.execute("DROP TABLE hero_classes");
+        await client.execute("ALTER TABLE hero_classes_v3 RENAME TO hero_classes");
+        await client.execute("PRAGMA foreign_keys = ON");
+      }
+    }
+  },
+  {
+    version: "009_phase3_monsters_combat_stats",
+    description: "Fase 3 (3.4): Adiciona magic_attack, magic_defense, crit_resistance e debuff_resistance em monsters (corrige assimetria de combate).",
+    async up(client) {
+      const cols = new Set((await client.execute("PRAGMA table_info(monsters)")).rows.map((r) => String(r.name)));
+      if (!cols.has("magic_attack")) {
+        await client.execute("ALTER TABLE monsters ADD COLUMN magic_attack INTEGER NOT NULL DEFAULT 15");
+      }
+      if (!cols.has("magic_defense")) {
+        await client.execute("ALTER TABLE monsters ADD COLUMN magic_defense INTEGER NOT NULL DEFAULT 8");
+      }
+      if (!cols.has("crit_resistance")) {
+        await client.execute("ALTER TABLE monsters ADD COLUMN crit_resistance REAL NOT NULL DEFAULT 5");
+      }
+      if (!cols.has("debuff_resistance")) {
+        await client.execute("ALTER TABLE monsters ADD COLUMN debuff_resistance REAL NOT NULL DEFAULT 5");
+      }
+    }
   }
 ];
 

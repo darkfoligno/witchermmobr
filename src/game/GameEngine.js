@@ -1,6 +1,7 @@
 import { CombatSystem } from "./CombatSystem.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
+import { Monster } from "./Monster.js";
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { CONFIG } from "../config/config.js";

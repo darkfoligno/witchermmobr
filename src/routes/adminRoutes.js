@@ -2295,7 +2295,40 @@ function getImageDimensions(filePath) {
       if (gameEngine && gameEngine.mapManager) {
         await gameEngine.mapManager.syncWorldDataFromDB("publish", mapId);
       }
-      res.json({ ok: true, mapId, restoredVersion: snap.version, versionId: snap.id, message: `Mapa '${mapId}' restaurado para a versão ${snap.version}!` });
+
+      // Fase 2.5 (Item F): Transmite colisão/spawns atualizados ao vivo e realoca jogadores dentro de bloco via findNearestWalkable
+      const updatedMap = gameEngine?.mapManager?.getMap(mapId);
+      if (gameEngine?.io && updatedMap) {
+        gameEngine.io.emit("map_collision_updated", {
+          mapId,
+          map: updatedMap.data,
+          mapScale: updatedMap.mapScale || 1.0
+        });
+      }
+      let relocatedCount = 0;
+      if (gameEngine?.players && gameEngine?.mapManager) {
+        for (const p of gameEngine.players.values()) {
+          if (p.mapId === mapId && gameEngine.mapManager.isBlocked(mapId, p.x, p.y)) {
+            const safe = gameEngine.mapManager.findNearestWalkable(mapId, p.x, p.y, 20);
+            p.x = safe.x;
+            p.y = safe.y;
+            if (typeof p.resetMovementBudget === "function") p.resetMovementBudget();
+            if (gameEngine.io && p.socketId) {
+              gameEngine.io.to(p.socketId).emit("correct_position", { x: p.x, y: p.y });
+            }
+            relocatedCount++;
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        mapId,
+        restoredVersion: snap.version,
+        versionId: snap.id,
+        relocatedPlayers: relocatedCount,
+        message: `Mapa '${mapId}' restaurado para a versão ${snap.version}!${relocatedCount > 0 ? ` (${relocatedCount} jogador(es) realocado(s))` : ""}`
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

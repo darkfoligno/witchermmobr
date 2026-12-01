@@ -323,3 +323,153 @@ test("Itens 2.7, 2.10, 2.11 e 2.15: Storage warning, zero execFileSync, verifySe
   AuthManager.invalidateSessionCache(u.id);
   assert.equal(AuthManager._getSessionCacheStats().size, 0, "invalidateSessionCache deve limpar o cache imediatamente");
 });
+
+// ============================================================================
+// Fase 2.5 (Itens B, C, D, F): SIGTERM com 20 jogadores (< 5s), validação de faixa,
+//                              reconciliação de media_manifest e findNearestWalkable
+// ============================================================================
+test("Fase 2.5 (B): Shutdown SIGTERM salva todos os 20 jogadores em < 5s e persiste progresso", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { Player } = await import("../src/game/Player.js");
+  const { PersistenceManager } = await import("../src/db/persistence.js");
+
+  const prefix = `sigterm20_${Date.now()}`;
+  const uRes = await db.execute("SELECT id FROM users LIMIT 1");
+  const realUserId = uRes.rows[0].id;
+  const createdIds = [];
+  const playersMap = new Map();
+
+  try {
+    // Cria 20 personagens temporários no banco e move todos em memória
+    const insertStmts = [];
+    for (let i = 0; i < 20; i++) {
+      const cid = `${prefix}_${i}`;
+      createdIds.push(cid);
+      insertStmts.push({
+        sql: `INSERT INTO characters (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold, is_online)
+              VALUES (?, ?, 'geralt', ?, 5, 100, 400, 500, 80, 100, 100, 100, 'pomarbranco', 250, 1)`,
+        args: [cid, realUserId, `SigTerm${i}`]
+      });
+      const p = new Player({
+        id: cid,
+        socketId: `sock_${cid}`,
+        userId: realUserId,
+        heroId: "geralt",
+        name: `SigTerm${i}`,
+        level: 5,
+        exp: 100,
+        hp: 400,
+        energy: 80,
+        x: 100,
+        y: 100,
+        mapId: "pomarbranco",
+        gold: 250
+      });
+      // Altera posição e XP de todos os 20 jogadores antes do SIGTERM
+      p.x = 600 + i * 5;
+      p.y = 450 + i * 3;
+      p.exp = 999;
+      playersMap.set(p.socketId, p);
+    }
+    await db.batch(insertStmts, "write");
+
+    // Mede o tempo exato do fluxo de gracefulShutdown (batchSavePlayers forceAll + flushSecurityLogs + resetAllOnlineFlags)
+    const t0 = Date.now();
+    const saveRes = await PersistenceManager.batchSavePlayers(playersMap, { forceAll: true });
+    await PersistenceManager.flushSecurityLogs({ forceAll: true });
+    await PersistenceManager.resetAllOnlineFlags();
+    const elapsedMs = Date.now() - t0;
+
+    console.log(`[Fase 2.5B Medição Real] Shutdown com 20 jogadores: ${elapsedMs} ms (meta < 5000 ms), writes=${saveRes.writes}`);
+    assert.equal(saveRes.writes, 20, "Todos os 20 jogadores devem ser salvos");
+    assert.ok(elapsedMs < 5000, `Shutdown deve completar em < 5000 ms (levou ${elapsedMs} ms)`);
+
+    // Confirma no banco que TODOS os 20 tiveram pos_x, pos_y, experience e is_online=0 persistidos
+    const check = await db.execute({
+      sql: `SELECT id, pos_x, pos_y, experience, is_online FROM characters WHERE id LIKE ?`,
+      args: [`${prefix}_%`]
+    });
+    assert.equal(check.rows.length, 20);
+    for (const row of check.rows) {
+      assert.equal(Number(row.experience), 999);
+      assert.equal(Number(row.is_online), 0);
+      assert.ok(Number(row.pos_x) >= 600);
+    }
+  } finally {
+    if (createdIds.length > 0) {
+      await db.execute({ sql: `DELETE FROM characters WHERE id LIKE ?`, args: [`${prefix}_%`] });
+    }
+  }
+});
+
+test("Fase 2.5 (C): Validação de faixa antes de savePlayer rejeita NaN, negativos e fora de faixa", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { Player } = await import("../src/game/Player.js");
+  const { PersistenceManager } = await import("../src/db/persistence.js");
+
+  const charRes = await db.execute("SELECT id, user_id, hero_id, name, pos_x, pos_y, gold, map_id FROM characters LIMIT 1");
+  const orig = charRes.rows[0];
+  const p = new Player({
+    id: orig.id,
+    socketId: "sock_corrupt_test",
+    userId: orig.user_id,
+    heroId: orig.hero_id,
+    name: orig.name,
+    x: orig.pos_x,
+    y: orig.pos_y,
+    mapId: orig.map_id,
+    gold: orig.gold
+  });
+
+  // Tenta salvar com valores corrompidos (NaN, negativo, level 999)
+  p.x = NaN;
+  assert.equal(await PersistenceManager.savePlayer(p, { force: true }), false);
+  p.x = 300;
+  p.gold = -999;
+  assert.equal(await PersistenceManager.savePlayer(p, { force: true }), false);
+  p.gold = orig.gold;
+  p.level = 999;
+  assert.equal(await PersistenceManager.savePlayer(p, { force: true }), false);
+
+  // Confirma que o banco permaneceu intacto
+  const after = await db.execute({ sql: "SELECT pos_x, gold FROM characters WHERE id = ?", args: [orig.id] });
+  assert.equal(Number(after.rows[0].pos_x), Number(orig.pos_x));
+  assert.equal(Number(after.rows[0].gold), Number(orig.gold));
+});
+
+test("Fase 2.5 (D & F): Reconciliação de media_manifest remove órfãos e findNearestWalkable realoca jogador preso", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { reconcileMediaManifest, upsertMediaManifest } = await import("../src/storage/mediaStorage.js");
+  const { MapManager } = await import("../src/game/MapManager.js");
+
+  // Item D: Insere entrada órfã no media_manifest e confirma remoção na reconciliação
+  const ghostKey = `ghost_missing_${Date.now()}`;
+  await upsertMediaManifest({
+    key: ghostKey,
+    category: "spritesheet",
+    url: `/assets/sprites/${ghostKey}.png`,
+    storage: "local"
+  });
+  const rec = await reconcileMediaManifest();
+  assert.ok(rec.removed >= 1, "reconcileMediaManifest deve remover entrada cujo arquivo não existe");
+  const checkGhost = await db.execute({ sql: "SELECT id FROM media_manifest WHERE key = ?", args: [ghostKey] });
+  assert.equal(checkGhost.rows.length, 0);
+
+  // Item F: findNearestWalkable realoca jogador preso em tile bloqueado para tile livre adjacente
+  const mm = new MapManager(null);
+  const grid = new Uint8Array(10 * 10);
+  grid[5 * 10 + 5] = 1; // tile (5, 5) bloqueado -> world (176, 176)
+  mm.maps.set("test_walk_map", {
+    id: "test_walk_map",
+    width: 320,
+    height: 320,
+    spawnX: 64,
+    spawnY: 64,
+    collisionGrid: grid,
+    collisionGridWidth: 10,
+    collisionGridHeight: 10
+  });
+  assert.equal(mm.isBlocked("test_walk_map", 176, 176), true);
+  const safe = mm.findNearestWalkable("test_walk_map", 176, 176, 5);
+  assert.equal(mm.isBlocked("test_walk_map", safe.x, safe.y), false, "findNearestWalkable deve retornar coordenada caminhável");
+});

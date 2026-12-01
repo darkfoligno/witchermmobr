@@ -133,6 +133,111 @@ async function uploadToR2(objectKey, buffer, contentType) {
 }
 
 /**
+ * Remove objeto do Cloudflare R2 via AWS Signature V4 (usado para retenção de backups).
+ */
+async function deleteFromR2(objectKey) {
+  const cfg = getR2Config();
+  if (!cfg.enabled) return false;
+  const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
+  const cleanKey = String(objectKey).replace(/^\/+/, "");
+  const canonicalUri = `/${cfg.bucket}/${cleanKey.split("/").map(encodeURIComponent).join("/")}`;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const region = "auto";
+  const service = "s3";
+
+  const payloadHash = sha256Hex("");
+  const canonicalHeaders =
+    `host:${host}\n` +
+    `x-amz-content-sha256:${payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+
+  const canonicalRequest = ["DELETE", canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, credentialScope, sha256Hex(canonicalRequest)].join("\n");
+
+  const kDate = hmacSha256(`AWS4${cfg.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  const kSigning = hmacSha256(kService, "aws4_request");
+  const signature = crypto.createHmac("sha256", kSigning).update(stringToSign).digest("hex");
+
+  const res = await fetch(`https://${host}${canonicalUri}`, {
+    method: "DELETE",
+    headers: {
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate,
+      Authorization: `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+    }
+  });
+  return res.ok || res.status === 404;
+}
+
+/**
+ * Fase 2.5 (Item E): Envia backup JSON para Cloudflare R2 e mantém apenas os últimos `maxKeep` (padrão 7).
+ */
+export async function uploadBackupToR2(filename, jsonString, maxKeep = 7) {
+  const objectKey = `backups/${path.basename(filename)}`;
+  const uploaded = await uploadToR2(objectKey, Buffer.from(jsonString, "utf8"), "application/json");
+
+  let history = [];
+  try {
+    const prev = await db.execute({ sql: "SELECT meta FROM scheduler_runs WHERE job_key = 'r2_backups' LIMIT 1", args: [] });
+    if (prev.rows[0]?.meta) history = JSON.parse(prev.rows[0].meta);
+  } catch {}
+  if (!Array.isArray(history)) history = [];
+  history.unshift(objectKey);
+
+  const toDelete = history.slice(maxKeep);
+  const kept = history.slice(0, maxKeep);
+  for (const oldKey of toDelete) {
+    await deleteFromR2(oldKey).catch(() => {});
+  }
+
+  await db.execute({
+    sql: `INSERT INTO scheduler_runs (job_key, last_run_at, meta) VALUES ('r2_backups', ?, ?)
+          ON CONFLICT(job_key) DO UPDATE SET last_run_at = excluded.last_run_at, meta = excluded.meta`,
+    args: [new Date().toISOString(), JSON.stringify(kept)]
+  }).catch(() => {});
+
+  return { ...uploaded, retainedCount: kept.length, prunedCount: toDelete.length };
+}
+
+/**
+ * Fase 2.5 (Item D): Reconcilia media_manifest no boot com o disco local/Git,
+ * removendo entradas órfãs cujo arquivo não existe mais.
+ */
+export async function reconcileMediaManifest() {
+  try {
+    const res = await db.execute("SELECT id, key, url, storage FROM media_manifest");
+    let removed = 0;
+    for (const row of res.rows) {
+      if (row.storage === "r2") continue; // objetos R2 não dependem do disco local
+      const rel = String(row.url || "").replace(/^\/+/, "");
+      if (!rel) {
+        await db.execute({ sql: "DELETE FROM media_manifest WHERE id = ?", args: [row.id] });
+        removed++;
+        continue;
+      }
+      const fullPath = path.join(rootDir, "public", rel);
+      if (!fs.existsSync(fullPath)) {
+        await db.execute({ sql: "DELETE FROM media_manifest WHERE id = ?", args: [row.id] });
+        removed++;
+      }
+    }
+    if (removed > 0) {
+      console.warn(`[MediaStorage] Reconciliação no boot: ${removed} entrada(s) órfã(s) removida(s) de media_manifest.`);
+    }
+    return { checked: res.rows.length, removed };
+  } catch (err) {
+    console.warn("[MediaStorage] Aviso na reconciliação de media_manifest:", err.message);
+    return { checked: 0, removed: 0 };
+  }
+}
+
+/**
  * Salva um arquivo de mídia enviado pelo /admin.
  * - Com R2_* configurado: envia ao R2 e retorna URL pública direta de R2_PUBLIC_URL.
  * - Sem R2_*: salva em public/assets/<subdir>/<filename> (apenas desenvolvimento) com aviso.

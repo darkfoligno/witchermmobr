@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { db } from "../src/db/client.js";
+import { isR2Enabled, uploadBackupToR2 } from "../src/storage/mediaStorage.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,14 +43,30 @@ export async function exportDatabaseBackupJson() {
 }
 
 export async function runScheduledBackupToDisk(maxKeep = 7) {
-  const backupDir = path.join(rootDir, "database", "backups");
-  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
   const payload = await exportDatabaseBackupJson();
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
   const filename = `backup_${stamp}.json`;
+  const jsonStr = JSON.stringify(payload);
+
+  // Fase 2.5 (Item E): Envia para Cloudflare R2 quando configurado (retenção das últimas 7)
+  if (isR2Enabled()) {
+    const r2Res = await uploadBackupToR2(filename, jsonStr, maxKeep);
+    return {
+      filename,
+      storage: "r2",
+      url: r2Res.url,
+      retainedCount: r2Res.retainedCount,
+      tableCount: payload.tableCount,
+      counts: payload.counts
+    };
+  }
+
+  console.warn("⚠️ [Backup] R2 não configurado: backup salvo apenas em disco local (não persiste em produção).");
+  const backupDir = path.join(rootDir, "database", "backups");
+  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+
   const filePath = path.join(backupDir, filename);
-  fs.writeFileSync(filePath, JSON.stringify(payload), "utf8");
+  fs.writeFileSync(filePath, jsonStr, "utf8");
 
   // Retém apenas os últimos `maxKeep` backups JSON
   const jsonBackups = fs
@@ -64,7 +81,7 @@ export async function runScheduledBackupToDisk(maxKeep = 7) {
     } catch {}
   }
 
-  return { filename, filePath, tableCount: payload.tableCount, counts: payload.counts };
+  return { filename, storage: "local", filePath, tableCount: payload.tableCount, counts: payload.counts };
 }
 
 // Execução direta via CLI: node scripts/backup_json.mjs

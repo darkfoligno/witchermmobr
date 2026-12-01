@@ -18,6 +18,25 @@ export class PersistenceManager {
   };
 
   /**
+   * Fase 2.5 (Item C): Validação estrita de faixa antes de qualquer savePlayer.
+   * Impede sobrescrever campos no banco com NaN, valores negativos ou fora de faixa.
+   */
+  static validatePlayerForSave(player, snap) {
+    if (!player || !player.id || player._corrupted) return { ok: false, reason: "jogador marcado como inconsistente" };
+    if (!Number.isFinite(snap.x) || snap.x < 0 || snap.x > 50000) return { ok: false, reason: `x fora de faixa (${snap.x})` };
+    if (!Number.isFinite(snap.y) || snap.y < 0 || snap.y > 50000) return { ok: false, reason: `y fora de faixa (${snap.y})` };
+    if (!Number.isFinite(snap.maxHp) || snap.maxHp < 1 || snap.maxHp > 1000000) return { ok: false, reason: `maxHp inválido (${snap.maxHp})` };
+    if (!Number.isFinite(snap.hp) || snap.hp < 0 || snap.hp > Math.max(100000, snap.maxHp * 2)) return { ok: false, reason: `hp fora de faixa (${snap.hp})` };
+    if (!Number.isFinite(snap.maxEnergy) || snap.maxEnergy < 1 || snap.maxEnergy > 1000000) return { ok: false, reason: `maxEnergy inválido (${snap.maxEnergy})` };
+    if (!Number.isFinite(snap.energy) || snap.energy < 0 || snap.energy > Math.max(100000, snap.maxEnergy * 2)) return { ok: false, reason: `energy fora de faixa (${snap.energy})` };
+    if (!Number.isInteger(snap.level) || snap.level < 1 || snap.level > 200) return { ok: false, reason: `level fora de faixa (${snap.level})` };
+    if (!Number.isFinite(snap.exp) || snap.exp < 0 || snap.exp > 1e12) return { ok: false, reason: `exp fora de faixa (${snap.exp})` };
+    if (!Number.isFinite(snap.gold) || snap.gold < 0 || snap.gold > 1e9) return { ok: false, reason: `gold fora de faixa (${snap.gold})` };
+    if (!snap.mapId || typeof snap.mapId !== "string" || snap.mapId.length > 100) return { ok: false, reason: `mapId inválido (${snap.mapId})` };
+    return { ok: true };
+  }
+
+  /**
    * Monta o statement UPDATE de um jogador respeitando dirty flags e fonte única da verdade do ouro (2.1 & 2.3).
    * Regra 2.1: Se `player.gold === player._goldPersistedValue` (operações atômicas já persistiram o saldo sob lock),
    * o UPDATE NÃO toca na coluna `gold` (zero sobrescrita).
@@ -37,6 +56,12 @@ export class PersistenceManager {
       mapId: player.mapId || "pomarbranco",
       flags: typeof player.flags === "object" ? JSON.stringify(player.flags) : (player.flags || "{}")
     };
+
+    const rangeCheck = this.validatePlayerForSave(player, snap);
+    if (!rangeCheck.ok) {
+      console.warn(`[Persistência] Save abortado para ${player.name || player.id}: ${rangeCheck.reason}`);
+      return null;
+    }
 
     const dirtyFields = typeof player.getDirtyFields === "function"
       ? player.getDirtyFields(snap)

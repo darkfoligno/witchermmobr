@@ -569,7 +569,6 @@ export class Player {
       speed: Math.round(this.baseSpeed),
       partyId: this.partyId,
       isMeditating: this.isMeditating,
-      isDead: !!this.isDead,
       spawnProtectionUntil: this.spawnProtectionUntil || 0
     };
   }

@@ -8,13 +8,13 @@ import path from "path";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { CONFIG } from "./config/config.js";
-import { closeDb } from "./db/client.js";
+import { db, closeDb } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
 import { PersistenceManager } from "./db/persistence.js";
 import { GameEngine } from "./game/GameEngine.js";
 import { registerSocketHandlers } from "./network/socketHandlers.js";
 import { createAdminRouter } from "./routes/adminRoutes.js";
-import { getStorageStatus, logStorageBootStatus } from "./storage/mediaStorage.js";
+import { getStorageStatus, logStorageBootStatus, reconcileMediaManifest } from "./storage/mediaStorage.js";
 import { runScheduledBackupToDisk } from "../scripts/backup_json.mjs";
 
 // Referência para shutdown gracioso (Fase 2 - Item 2.2)
@@ -129,8 +129,9 @@ await runMigrations();
 await PersistenceManager.resetAllOnlineFlags();
 // Fase 2 (Item 2.5c): Limpeza de retenção (14 dias / máx 5.000 linhas) no boot
 await PersistenceManager.pruneSecurityLogs(14, 5000);
-// Fase 2 (Item 2.10): Aviso de storage local vs Cloudflare R2 no boot
+// Fase 2 (Item 2.10 & 2.5D): Aviso de storage local vs R2 + reconciliação de media_manifest no boot
 logStorageBootStatus();
+await reconcileMediaManifest();
 
 const gameEngine = new GameEngine(io);
 await gameEngine.init();
@@ -460,10 +461,12 @@ async function gracefulShutdown(signal, exitCode = 0) {
   isShuttingDown = true;
   console.log(`[Shutdown] Sinal ${signal} recebido. Parando tick e salvando ${gameEngine.players.size} jogador(es)...`);
 
+  // Fase 2.5 (Item C): Timeout de emergência de 3s para uncaughtException (8s para SIGTERM/SIGINT)
+  const timeoutMs = signal === "uncaughtException" ? 3000 : 8000;
   const forceTimer = setTimeout(() => {
-    console.error("[Shutdown] Timeout de 8s atingido, forçando encerramento.");
+    console.error(`[Shutdown] Timeout de ${timeoutMs}ms atingido (${signal}), forçando encerramento.`);
     process.exit(exitCode || 1);
-  }, 8000);
+  }, timeoutMs);
   forceTimer.unref?.();
 
   try {

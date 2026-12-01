@@ -1205,7 +1205,11 @@ export class UIManager {
           if (window.WitcherLoading && !document.getElementById("witcher-loading-screen")?.classList.contains("hidden")) {
             window.WitcherLoading.hide();
             selectScreen.classList.remove("hidden");
-            showError("Tempo limite de resposta do servidor ao carregar o mundo. Tente novamente.");
+            if (typeof this.showAuthError === "function") {
+              this.showAuthError("Tempo limite de resposta do servidor ao carregar o mundo. Tente novamente.");
+            } else {
+              console.error("[UIManager] Tempo limite de resposta do servidor ao carregar o mundo.");
+            }
           }
         }, 12000);
 

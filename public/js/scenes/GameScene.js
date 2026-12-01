@@ -24,6 +24,22 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    // Fase 2.5 (Item D): Textura placeholder procedural + handler seguro de loaderror (nunca quebra a cena se recurso falhar)
+    if (!this.textures.exists("__placeholder_sprite")) {
+      const g = this.make.graphics({ x: 0, y: 0, add: false });
+      g.fillStyle(0x2b1d2e, 0.9);
+      g.fillRoundedRect(2, 2, 28, 44, 6);
+      g.lineStyle(2, 0xd4af37, 1);
+      g.strokeRoundedRect(2, 2, 28, 44, 6);
+      g.fillStyle(0xd4af37, 1);
+      g.fillCircle(16, 18, 6);
+      g.generateTexture("__placeholder_sprite", 32, 48);
+      g.destroy();
+    }
+    this.load.on("loaderror", (file) => {
+      console.warn(`[GameScene] Falha ao carregar recurso '${file?.key || file?.url}'; usando placeholder visual.`);
+    });
+
     // 1. Configuração de Câmera e Mundo (Zoom responsivo para mobile e desktop)
     this.physics.world.setBounds(0, 0, 2048, 1600);
     this.cameras.main.setBounds(0, 0, 2048, 1600);

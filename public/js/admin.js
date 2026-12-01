@@ -5007,7 +5007,7 @@ function initAdminApp() {
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const spriteObj = (Array.isArray(spritesCache) && spritesCache.find(s => s.key === spriteKey)) || (adminSpritesManifest && adminSpritesManifest[spriteKey]);
+    const spriteObj = (Array.isArray(spritesCache) && spritesCache.find(s => s.key === spriteKey)) || (window.adminSpritesManifest && window.adminSpritesManifest[spriteKey]);
     const img = new Image();
     img.src = spriteObj?.url || `/sprites_padronizados/${spriteKey}.png`;
     img.onload = () => {
@@ -12912,7 +12912,7 @@ function initAdminApp() {
           showToast(`Mapa HD '${mapName}' criado e processado com sucesso!`, "success");
           document.getElementById("modal-upload-hd-map")?.classList.add("hidden");
           await loadMapsList();
-          await switchActiveMap(mapId);
+          await loadMapData(mapId);
         } else {
           if (statusEl) statusEl.innerHTML = `<span style="color:#f56565;">❌ ${data.error || 'Erro ao processar mapa.'}</span>`;
           showToast(data.error || "Erro ao processar mapa", "error");
@@ -13080,7 +13080,7 @@ function initAdminApp() {
           const banner = document.createElement("div");
           banner.id = "admin-storage-warning";
           banner.style.cssText = "background:#451a03;color:#fde68a;border-bottom:1px solid #f59e0b;padding:6px 14px;font-size:12px;text-align:center;font-weight:600;";
-          banner.textContent = "⚠️ Storage local (desenvolvimento): uploads não persistem em produção. Configure R2_* no .env para Cloudflare R2.";
+          banner.textContent = "⚠️ Storage/Backup local (desenvolvimento): uploads e backups estão apenas em disco local e não persistem em produção. Configure R2_* no .env para Cloudflare R2.";
           document.body.prepend(banner);
         }
       }

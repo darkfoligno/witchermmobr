@@ -94,7 +94,7 @@
         <div id="auth-error-box" class="auth-error-banner hidden"></div>
 
         <!-- Formulário de Entrada -->
-        <form id="auth-form" onsubmit="return false;" action="javascript:void(0);" class="login-form">
+        <form id="auth-form" class="login-form">
           <!-- Campo Usuário / E-mail -->
           <div class="input-field-group" id="group-auth-username">
             <label for="auth-username" class="field-label" id="label-auth-username" data-i18n="user_label">USUÁRIO / E-MAIL</label>
@@ -175,7 +175,7 @@
           </div>
           <p class="dialog-desc">A recuperação de senha por e-mail ainda não está ativada. Caso tenha esquecido sua senha, solicite a redefinição diretamente ao administrador do servidor.</p>
           <div id="forgot-msg-box" class="auth-error-banner hidden"></div>
-          <form id="forgot-pwd-form" onsubmit="return false;" class="login-form">
+          <form id="forgot-pwd-form" class="login-form">
             <div class="input-field-group">
               <label for="forgot-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
@@ -219,7 +219,7 @@
           </div>
           <p class="dialog-desc">Confirme o e-mail da sua conta para validar seu registro e desbloquear benefícios.</p>
           <div id="confirm-email-box" class="auth-error-banner hidden"></div>
-          <form id="confirm-email-form" onsubmit="return false;" class="login-form">
+          <form id="confirm-email-form" class="login-form">
             <div class="input-field-group">
               <label for="confirm-email-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
@@ -719,7 +719,7 @@
           <span class="notification-badge hidden" id="mail-badge" style="display: none !important;">0</span>
         </button>
         <button class="quick-btn" id="btn-quick-menu" title="Bestiário de Criaturas">
-          <img src="/assets/icons/menu_bestiary.png" alt="Bestiário" onerror="this.src='/assets/icons/menu_quests.png'">
+          <img src="/assets/icons/menu_bestiary.png" alt="Bestiário" data-fallback="/assets/icons/menu_quests.png">
           <span class="quick-btn-label">Bestiário de Criaturas</span>
         </button>
       </div>

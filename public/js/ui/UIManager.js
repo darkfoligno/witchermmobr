@@ -24,6 +24,20 @@ export class UIManager {
     this.setupSwordToggle();
     this.setupHotbarCollapse();
     this.setupZoomAndHeaderControls();
+    // P2.7: Delegação global de fallback de imagens e submit sem atributos inline (zero avisos CSP)
+    if (typeof window !== "undefined" && !window.__witcherFallbackListenerBound) {
+      window.__witcherFallbackListenerBound = true;
+      document.addEventListener("error", (e) => {
+        const img = e.target;
+        if (img && img.tagName === "IMG" && img.dataset?.fallback && !img.dataset.fallbackApplied) {
+          img.dataset.fallbackApplied = "1";
+          img.src = img.dataset.fallback;
+        }
+      }, true);
+      ["auth-form", "forgot-pwd-form", "confirm-email-form"].forEach((fid) => {
+        document.getElementById(fid)?.addEventListener("submit", (ev) => ev.preventDefault());
+      });
+    }
     this.setupListeners();
   }
 
@@ -374,6 +388,7 @@ export class UIManager {
       }
 
       if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
+      if (!e.key) return;
 
       const key = e.key.toLowerCase();
       if (key === "r") {
@@ -1142,7 +1157,7 @@ export class UIManager {
       card.innerHTML = `
         <div class="hero-card-header">
           <div class="hero-avatar">
-            <img src="${portraitSrc}" onerror="this.src='${fallbackSrc}'" alt="${escapeHtml(h.name)}">
+            <img src="${portraitSrc}" data-fallback="${fallbackSrc}" alt="${escapeHtml(h.name)}">
           </div>
           <div class="hero-info">
             <h3 style="margin: 0; font-size: 0.95rem; color: #f0e6d2;">${escapeHtml(h.name)}</h3>
@@ -1286,7 +1301,7 @@ export class UIManager {
         if (isLocked) {
           slotDiv.classList.add("skill-slot-locked");
           slotDiv.innerHTML = `
-            <div class="skill-icon-img locked-icon-filter"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
+            <div class="skill-icon-img locked-icon-filter"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" data-fallback="/assets/icons/hud_slot_${keyLabel}.png"></div>
             <div class="skill-lock-overlay">
               <span class="lock-icon" style="font-size: 11px;">🔒</span>
             </div>
@@ -1306,7 +1321,7 @@ export class UIManager {
           });
         } else {
           slotDiv.innerHTML = `
-            <div class="skill-icon-img"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
+            <div class="skill-icon-img"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" data-fallback="/assets/icons/hud_slot_${keyLabel}.png"></div>
             <span class="skill-key-badge">${keyLabel}</span>
             <div class="skill-cooldown-overlay hidden" id="cd-${slot}"></div>
           `;
@@ -1327,7 +1342,7 @@ export class UIManager {
         }
       } else if (slot === 7) {
         slotDiv.innerHTML = `
-          <div class="skill-icon-img"><img src="/assets/icons/witcher3/icon_tw3_pocion_001.png" alt="Poção" onerror="this.src='/assets/icons/hud_slot_7.png'"></div>
+          <div class="skill-icon-img"><img src="/assets/icons/witcher3/icon_tw3_pocion_001.png" alt="Poção" data-fallback="/assets/icons/hud_slot_7.png"></div>
           <span class="skill-key-badge">7</span>
         `;
         slotDiv.addEventListener("click", () => {
@@ -1344,7 +1359,7 @@ export class UIManager {
         });
       } else if (slot === 8) {
         slotDiv.innerHTML = `
-          <div class="skill-icon-img"><img src="/assets/icons/witcher3/icon_tw3_aceite_001.png" alt="Óleo" onerror="this.src='/assets/icons/hud_slot_8.png'"></div>
+          <div class="skill-icon-img"><img src="/assets/icons/witcher3/icon_tw3_aceite_001.png" alt="Óleo" data-fallback="/assets/icons/hud_slot_8.png"></div>
           <span class="skill-key-badge">8</span>
         `;
         slotDiv.addEventListener("click", () => {
@@ -1604,6 +1619,7 @@ export class UIManager {
 
     window.addEventListener("keydown", (e) => {
       if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (!e.key) return;
       if (e.key.toLowerCase() === "z") {
         const heroKey = (this.localPlayerState?.sprite || this.localPlayerState?.heroId || this.selectedHeroId || "geralt").toLowerCase();
         const isWitcher = ["geralt", "lambert", "eskel"].includes(heroKey);
@@ -1656,7 +1672,7 @@ export class UIManager {
       const isCurrent = char.heroId === currentHeroId;
       const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
       if (avatarEl) {
-        avatarEl.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" onerror="this.src='/sprites_padronizados/${spKey}.png'">`;
+        avatarEl.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" data-fallback="/sprites_padronizados/${spKey}.png">`;
       }
       if (nameEl) nameEl.textContent = char.heroName;
       if (classEl) classEl.textContent = `${char.archetype || "Guerreiro"} • Nv. ${char.level || 1}`;
@@ -1709,7 +1725,7 @@ export class UIManager {
       node.style.top = `${y}px`;
 
       const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
-      node.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" onerror="this.src='/sprites_padronizados/${spKey}.png'">`;
+      node.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" data-fallback="/sprites_padronizados/${spKey}.png">`;
 
       node.addEventListener("click", () => {
         document.querySelectorAll(".radial-hero-node").forEach(n => n.classList.remove("selected"));
@@ -1801,7 +1817,7 @@ export class UIManager {
       const iconUrl = sk.icon_url || `/assets/icons/hud_slot_${idx + 1}.png`;
       card.innerHTML = `
         <div class="skill-card-icon-box">
-          <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_1.png'">
+          <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" data-fallback="/assets/icons/hud_slot_1.png">
         </div>
         <div class="skill-card-text">
           <span class="skill-card-name">${escapeHtml(sk.name)}</span>
@@ -1836,7 +1852,7 @@ export class UIManager {
       <div>
         <div class="skill-detail-header">
           <div class="skill-detail-icon-large">
-            <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_1.png'">
+            <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" data-fallback="/assets/icons/hud_slot_1.png">
           </div>
           <div class="skill-detail-titles">
             <h3 class="skill-detail-title">${escapeHtml(sk.name)}</h3>
@@ -2348,7 +2364,7 @@ export class UIManager {
     const sheetAvatar = document.getElementById("char-sheet-avatar");
     if (sheetAvatar) {
       const spriteKey = encodeURIComponent(player.sprite || player.heroId || "geralt");
-      sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" onerror="this.src='/sprites_padronizados/${spriteKey}.png'" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
+      sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" data-fallback="/sprites_padronizados/${spriteKey}.png" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
     }
     const nameEl = document.getElementById("char-sheet-name");
     const heroDisplayName = (this.currentHero && this.currentHero.name) || player.hero_name || player.heroName || player.hero?.name || "Keira Metz";
@@ -4289,7 +4305,7 @@ export class UIManager {
 
         const iconSrc = itemRow.icon_url || typeToDefaultIcon[itemRow.type] || "/assets/icons/it_potion_red.png";
         slotDiv.innerHTML = `
-          <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(itemRow.name)}" onerror="this.src='/assets/icons/it_potion_red.png'">
+          <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(itemRow.name)}" data-fallback="/assets/icons/it_potion_red.png">
           ${Number(itemRow.quantity) > 1 ? `<span class="inv-slot-qty">${Number(itemRow.quantity)}</span>` : ""}
         `;
 

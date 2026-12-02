@@ -672,6 +672,22 @@ const MIGRATIONS = [
         )
       `);
     }
+  },
+  {
+    version: "019_bugfix_speed_scale_setting",
+    description: "P1.4: Semeia base_speed_scale (1.1, ~135 px/s) em game_settings para edição no /admin.",
+    up: async (client) => {
+      await client.execute({
+        sql: "INSERT OR IGNORE INTO game_settings (key, value) VALUES ('base_speed_scale', '1.1')",
+        args: []
+      });
+    },
+    down: async (client) => {
+      await client.execute({
+        sql: "DELETE FROM game_settings WHERE key = 'base_speed_scale'",
+        args: []
+      });
+    }
   }
 ];
 

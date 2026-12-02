@@ -90,6 +90,16 @@ export class Monster {
     this.lastDamageTime = 0;
   }
 
+  resolveTargetPlayer(playersMap) {
+    if (!this.targetPlayerId || !playersMap) return null;
+    const direct = playersMap.get(this.targetPlayerId);
+    if (direct) return direct;
+    for (const p of playersMap.values()) {
+      if (p.id === this.targetPlayerId || p.socketId === this.targetPlayerId) return p;
+    }
+    return null;
+  }
+
   isPositionBlocked(wx, wy) {
     if (!this.mapManager) return false;
     return (
@@ -278,8 +288,8 @@ export class Monster {
       return;
     }
 
-    // 3. Validação do Alvo Atual
-    let target = this.targetPlayerId ? playersMap.get(this.targetPlayerId) : null;
+    // 3. Validação do Alvo Atual (playersMap é indexado por socketId; targetPlayerId é characterId)
+    let target = this.resolveTargetPlayer(playersMap);
 
     // Se o alvo morreu ou saiu do mapa, limpa imediatamente aggro e dano
     if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId) {
@@ -289,12 +299,15 @@ export class Monster {
       }
       target = null;
 
-      // Monstros agressivos procuram alvos no raio de aggro.
+      // Monstros agressivos procuram alvos no raio de aggro (via SpatialHash O(1) quando disponível).
       // Monstros passivos/neutros NUNCA procuram alvos por proximidade — apenas atacam se forem atacados!
       const isAggro = (this.behavior === "aggressive" || (this.isBoss && this.behavior !== "passive" && this.behavior !== "neutral"));
       if (isAggro) {
         let closestDist = this.aggroRadius;
-        for (const player of playersMap.values()) {
+        const candidates = spatialCtx?.playerHash
+          ? spatialCtx.playerHash.queryRadius(this.x, this.y, this.aggroRadius)
+          : playersMap.values();
+        for (const player of candidates) {
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
           if (dist <= closestDist) {
@@ -367,9 +380,12 @@ export class Monster {
       const dy = target.y - this.y;
       const dist = Math.hypot(dx, dy);
 
-      // Verificação de Limite de Perseguição (Leash): ao ultrapassar o raio máximo do spawn, desiste e retorna
+      // Verificação de Limite de Perseguição (Leash configurável em game_settings.monster_max_leash_px)
       const distFromSpawn = Math.hypot(this.x - this.spawnX, this.y - this.spawnY);
-      const maxLeashDist = Math.max(600, this.leashRange * 1.5);
+      const cfgLeash = Number(gameData.settings?.get("monster_max_leash_px"));
+      const maxLeashDist = (Number.isFinite(cfgLeash) && cfgLeash >= 200)
+        ? Math.max(cfgLeash, this.leashRange)
+        : Math.max(650, this.leashRange * 1.5);
       if (distFromSpawn > maxLeashDist) {
         this.targetPlayerId = null;
         this.damageContributors.clear();
@@ -594,7 +610,7 @@ export class Monster {
       if (!act || !act.type) continue;
       switch (act.type) {
         case "teleport": {
-          const tgt = player || (this.targetPlayerId ? playersMap?.get(this.targetPlayerId) : null);
+          const tgt = player || this.resolveTargetPlayer(playersMap);
           if (tgt) {
             const angle = Math.random() * Math.PI * 2;
             const offset = 45;
@@ -681,7 +697,7 @@ export class Monster {
         if (Math.random() > chance) continue;
       }
       if (rule.trigger === "onTargetDistance") {
-        const tgt = context?.player || (this.targetPlayerId ? context?.playersMap?.get(this.targetPlayerId) : null);
+        const tgt = context?.player || this.resolveTargetPlayer(context?.playersMap);
         if (!tgt) continue;
         const d = Math.hypot(tgt.x - this.x, tgt.y - this.y);
         if (rule.condition?.distanceAbove && d <= rule.condition.distanceAbove) continue;

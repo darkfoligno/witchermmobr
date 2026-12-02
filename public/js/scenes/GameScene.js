@@ -88,17 +88,18 @@ export class GameScene extends Phaser.Scene {
     // Atalhos 1 a 6 (Sinais/Habilidades), R, F, T (Consumíveis), 0 (Mochila)
     window.addEventListener("keydown", (e) => {
       if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-      if (e.repeat) return;
+      if (e.repeat || !e.key) return;
       const npcDialog = document.getElementById("modal-npc-dialog");
       if (npcDialog && !npcDialog.classList.contains("hidden")) return;
+      const kLower = e.key.toLowerCase();
       if (e.key >= "1" && e.key <= "6") {
         const slot = parseInt(e.key, 10);
         this.castSkill(slot);
-      } else if (e.key === "7" || e.key.toLowerCase() === "r") {
+      } else if (e.key === "7" || kLower === "r") {
         this.castSkill(7);
-      } else if (e.key === "8" || e.key.toLowerCase() === "f") {
+      } else if (e.key === "8" || kLower === "f") {
         this.castSkill(8);
-      } else if (e.key === "9" || e.key.toLowerCase() === "t") {
+      } else if (e.key === "9" || kLower === "t") {
         this.castSkill(9);
       } else if (e.key === "0") {
         this.castSkill(10);
@@ -1222,13 +1223,6 @@ export class GameScene extends Phaser.Scene {
       });
     }
 
-    // Renderiza Camada Superior / Telhados (Overlay Parallax - Depth 50000 garantido acima de jogadores)
-    const overlayUrl = map.overlayImage || map.data?.overlayImage;
-    if (overlayUrl) {
-      const overlayKey = `map_overlay_${map.id}`;
-      this._renderParallaxLayer(overlayKey, overlayUrl, 50000, mapScale);
-    }
-
     // Camadas em Tiles legadas (Renderizadas apenas se houver tiles > 0 ou sem Parallax)
     const isBq = map.tilesetId === "bq_tilesheet";
     const tilesetKey = isBq ? "bq_tiles" : ((map.tilesetId === "witcher_base") ? "witcher_base_img" : "vizima_base_img");
@@ -1801,7 +1795,8 @@ export class GameScene extends Phaser.Scene {
     this.interpolateRemoteEntities(dt);
 
     const serverSpeed = Number(this.localPlayer?.speed) || 0;
-    const baseSpeed = serverSpeed >= 150 ? serverSpeed : Math.round((Number(this.localPlayer?.moveSpeed) || 125) * 1.75);
+    const serverScale = Number(this.localPlayer?.baseSpeedScale) || 1.1;
+    const baseSpeed = serverSpeed > 0 ? serverSpeed : Math.round((Number(this.localPlayer?.moveSpeed) || 125) * serverScale);
     let dx = 0;
     let dy = 0;
 

@@ -38,6 +38,7 @@
   "devDependencies": {
     "eslint": "^10.16.0",
     "jsdom": "^31.0.1",
+    "playwright": "^1.65.2",
     "socket.io-client": "^4.8.4"
   }
 }

@@ -102,68 +102,6 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
     }
   });
 
-  // Upload Direto do PC para a pasta /public/assets/maps/ (Parallax Mapping)
-  router.post("/maps/upload-parallax", checkAdminAuth, async (req, res) => {
-    try {
-      const { filename, base64Data, type } = req.body;
-      if (!filename || !base64Data) {
-        return res.status(400).json({ ok: false, error: "Nome de arquivo e dados base64 são obrigatórios." });
-      }
-
-      // 1.8 Validação de magic bytes, MIME real, bloqueio de SVG/script e limite de 15MB
-      const upCheck = validateBase64Upload(base64Data, { kind: "image", maxBytes: 15 * 1024 * 1024 });
-      if (!upCheck.ok) {
-        return res.status(400).json({ ok: false, error: upCheck.error });
-      }
-      const cleanKey = sanitizeSafeKey(filename, "map");
-      const cleanName = `${cleanKey}${upCheck.ext}`;
-      const buffer = upCheck.buffer;
-
-      const mapsDir = path.join(rootDir, "public", "assets", "maps");
-      if (!fs.existsSync(mapsDir)) fs.mkdirSync(mapsDir, { recursive: true });
-
-      const targetPath = safeResolveInside(mapsDir, cleanName);
-      if (!targetPath) return res.status(400).json({ ok: false, error: "Nome de arquivo inválido." });
-      fs.writeFileSync(targetPath, buffer);
-
-      // Se não for webp, gera automaticamente uma versão webp de alta qualidade (quality=92)
-      let webpFilename = null;
-      if (!cleanName.endsWith(".webp")) {
-        try {
-          const targetWebpPath = safeResolveInside(mapsDir, `${cleanKey}.webp`);
-          if (targetWebpPath) {
-            await runHeavyTask(() => execFileAsync("python", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], 'WEBP', quality=92, method=6)", targetPath, targetWebpPath], { timeout: 20000 }));
-            if (fs.existsSync(targetWebpPath)) {
-              webpFilename = `${cleanKey}.webp`;
-            }
-          }
-        } catch (webpErr) {
-          console.warn("[Upload Parallax] Aviso ao converter para WebP:", webpErr.message);
-        }
-      }
-
-      const dims = getImageDimensions(targetPath);
-      const cols = Math.ceil(dims.width / 32);
-      const rows = Math.ceil(dims.height / 32);
-
-      res.json({
-        ok: true,
-        filename: webpFilename || cleanName,
-        originalFilename: cleanName,
-        webpFilename: webpFilename,
-        url: `/assets/maps/${webpFilename || cleanName}`,
-        width: dims.width,
-        height: dims.height,
-        cols,
-        rows,
-        type: type || "ground",
-        message: `Imagem '${cleanName}' salva com sucesso em /public/assets/maps/ (${dims.width}x${dims.height}px - ${cols}x${rows} tiles)${webpFilename ? ` e versão WebP otimizada gerada (${webpFilename})!` : '!'}`
-      });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
   // 0.2 UPLOAD DIRETO DE MAPA HD (.png / .jpg / .jfif / .webp) VIA ADMIN
   router.post("/maps/upload-hd", checkAdminAuth, async (req, res) => {
     try {

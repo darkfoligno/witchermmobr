@@ -24,7 +24,7 @@ export const CONFIG = {
   
   // Fonte única de velocidade de movimento (Fase 3 - Item 3.3, compartilhada com cliente)
   MOVEMENT: {
-    BASE_SPEED_SCALE: 1.75,
+    BASE_SPEED_SCALE: 1.1,
     DEFAULT_MOVE_SPEED: 130
   },
 

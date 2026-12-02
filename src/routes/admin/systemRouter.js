@@ -230,7 +230,9 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
     start_map: { type: "map", defaultValue: "pomarbranco", label: "Mapa inicial padrão" },
     market_listing_fee_pct: { type: "number", min: 0, max: 50, defaultValue: "5", label: "Taxa de anúncio no leilão (%)" },
     party_hp_scaling_enabled: { type: "boolean", defaultValue: "true", label: "Escalonamento de HP em grupo" },
-    party_hp_scaling_per_player: { type: "number", min: 0, max: 2, defaultValue: "0.35", label: "Bônus de HP por jogador extra no grupo" }
+    party_hp_scaling_per_player: { type: "number", min: 0, max: 2, defaultValue: "0.35", label: "Bônus de HP por jogador extra no grupo" },
+    base_speed_scale: { type: "number", min: 0.4, max: 3.0, defaultValue: "1.1", label: "Escala de velocidade base (BASE_SPEED_SCALE)" },
+    monster_max_leash_px: { type: "int", min: 200, max: 2000, defaultValue: "650", label: "Raio máximo de perseguição de monstros (px)" }
   };
 
   router.get("/settings", checkAdminAuth, async (_req, res) => {
@@ -298,6 +300,14 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
         args: [key, normalizedValue]
       });
       await gameData.loadAll();
+      if (key === "base_speed_scale" && gameEngine?.players) {
+        const newScale = Number(normalizedValue) || 1.1;
+        for (const p of gameEngine.players.values()) {
+          p.speedScale = newScale;
+          p.baseSpeed = p.moveSpeed * newScale;
+          p.resetMovementBudget?.();
+        }
+      }
       res.json({ ok: true, key, value: normalizedValue });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

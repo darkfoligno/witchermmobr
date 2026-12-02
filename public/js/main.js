@@ -34,6 +34,7 @@ const config = {
 };
 
 const game = new Phaser.Game(config);
+window.__witcherGame = game;
 
 // Quando o jogador entra no mundo com sucesso
 socket.on("join_success", (data) => {

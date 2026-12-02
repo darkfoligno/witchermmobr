@@ -72,14 +72,11 @@
 
     <!-- Grupo 6: Utilidades do Mapa -->
     <div class="tool-section fullmap-tools-section" style="display: flex; gap: 3px; align-items: center; border-left: 1px solid #3d2c1c; padding-left: 6px;">
-      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Auto-Colisão">Auto-Colisão</button>
-      <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar Retângulos de Colisão manualmente (Camada Colisão + Ferramenta Retângulo R)">🧱 Retângulo Colisão</button>
+      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Detectar obstáculos na imagem HD como proposta de retângulos (requer aprovação)">Auto-Colisão</button>
+      <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo Colisão</button>
       <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
-      <button id="btn-load-full-map-bg" class="tb-btn" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;" title="Parallax Mapping: Carregar mapa inteiro pronto e camada superior de telhados">🖼️ Fundo / Parallax</button>
       <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
       <button id="btn-open-map-bgm" class="tb-btn" style="background: #4a2840; border-color: #d53f8c; color: #fed7e2; font-weight: bold;" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 BGM</button>
-      <button id="btn-toggle-overlay-layer" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Alternar visibilidade dos Telhados/Copas (Overlay Parallax)">👁️ Telhados</button>
-      <input type="file" id="input-full-bg-image-file" accept="image/*" style="display: none;">
       <button id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar árvore lateral)">◀/▶</button>
     </div>
 
@@ -153,6 +150,13 @@
             </div>
           </div>
 
+          <!-- Barra de Proposta de Auto-Colisão (Aprovação Obrigatória) -->
+          <div id="auto-collision-proposal-bar" class="hidden" style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1001; background: #1c150e; border: 2px solid #ecc94b; border-radius: 6px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.85);">
+            <span id="auto-collision-proposal-text" style="font-size: 0.8rem; color: #f6e05e; font-weight: bold;">0 retângulos propostos</span>
+            <button type="button" id="btn-approve-auto-collision" class="tb-btn highlight" style="background: #22543d; border-color: #48bb78; color: #c6f6d5; padding: 4px 10px;">✅ Aprovar (Adicionar)</button>
+            <button type="button" id="btn-discard-auto-collision" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 10px;">✖ Descartar</button>
+          </div>
+
           <!-- Quick Floating Zoom Bar Docked over Canvas Viewport -->
           <div class="canvas-floating-zoom" id="canvas-floating-zoom">
             <button type="button" id="float-zoom-out" class="float-zoom-btn" title="Diminuir Zoom (-)">🔍−</button>
@@ -167,8 +171,8 @@
           <!-- Barra de Status Inferior do Editor de Mapas -->
           <footer class="canvas-status-bar">
             <div class="status-cell" id="status-cursor-coords">Tile X: 0, Y: 0 (0, 0 px)</div>
-            <div class="status-cell" id="status-active-layer">Camada: 1: Chão</div>
-            <div class="status-cell" id="status-editor-mode">Modo: 🎨 Tiles (F5)</div>
+            <div class="status-cell" id="status-active-layer">Colisões: 0</div>
+            <div class="status-cell" id="status-editor-mode">Modo: ⚡ Eventos (F6)</div>
             <div class="status-cell" id="status-spawn-coords" style="color: #ecc94b; font-weight: bold;">🚩 Início (Spawn): (0, 0)</div>
             <div class="status-cell" id="status-map-dimensions">Tamanho: 64 x 50 Tiles (2048 x 1600 px)</div>
             <div class="status-cell right" id="status-events-count">Eventos: 0</div>
@@ -215,6 +219,15 @@
                 <span class="xray-count" id="xray-count-events">0</span>
               </summary>
               <div class="xray-list" id="xray-list-events"></div>
+            </details>
+
+            <!-- Acordeão 4: Colisões HD -->
+            <details class="xray-group" open id="xray-group-collisions">
+              <summary class="xray-group-title">
+                <span>🧱 Colisões HD</span>
+                <span class="xray-count" id="xray-count-collisions">0</span>
+              </summary>
+              <div class="xray-list" id="xray-list-collisions"></div>
             </details>
           </div>
         </aside>
@@ -3541,172 +3554,6 @@
             <button type="submit" class="btn-action save">Confirmar Mapa</button>
           </div>
         </form>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: PARALLAX MAPPING PRO (MODO MAPA PRONTO) -->
-  <div id="modal-full-map-bg" class="rpg-dialog-overlay hidden">
-    <div class="rpg-dialog-window medieval-panel" style="max-width: 720px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">
-      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid #705335; background: #1c150e;">
-        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1.05rem; display: flex; align-items: center; gap: 8px;">
-          <span>🗺️</span> Parallax Mapping Pro — Modo "Mapa Pronto"
-        </span>
-        <button type="button" id="btn-close-full-map-bg" class="modal-close-btn">&times;</button>
-      </div>
-
-      <div style="padding: 16px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; background: #0c0907; color: #d0c0a0; font-size: 0.85rem;">
-        <div style="background: rgba(97, 175, 239, 0.08); border-left: 3px solid #61afef; padding: 8px 12px; border-radius: 4px; font-size: 0.8rem; line-height: 1.4;">
-          Suba uma imagem inteira pronta (PNG/WEBP de qualquer resolução). O editor redimensiona os tiles automaticamente para bater com a imagem. Você só precisa pintar a colisão por cima e colocar monstros/portais!
-        </div>
-
-        <!-- SEÇÃO 1: CAMADA BASE (GROUND / TERRENO) -->
-        <div style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <label style="font-weight: bold; color: #f6e05e; display: flex; align-items: center; gap: 6px;">
-              <span>🏞️</span> 1. Imagem de Fundo (Ground / Terreno) <span style="color: #fc8181;">*Obrigatório</span>
-            </label>
-            <button type="button" id="btn-refresh-parallax-files" class="btn-micro" style="padding: 2px 8px; font-size: 0.75rem;" title="Recarregar imagens da pasta /public/assets/maps/">🔄 Atualizar Pasta</button>
-          </div>
-
-          <div style="display: flex; gap: 8px; margin-bottom: 8px;">
-            <select id="sel-preset-full-bg" style="flex: 1; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px 8px; font-size: 0.82rem;">
-              <option value="">Carregando imagens de /public/assets/maps/...</option>
-            </select>
-            <button type="button" id="btn-choose-from-pc-bg" class="btn-micro" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4; padding: 6px 12px; white-space: nowrap;">📂 Subir do PC (.png/.webp)</button>
-            <input type="file" id="input-upload-full-bg-file" accept="image/png,image/webp,image/jpeg" style="display: none;">
-          </div>
-
-          <!-- Prévia e Metadados do Fundo -->
-          <div id="full-bg-preview-box" style="display: none; background: #120e0a; border: 1px solid #3d2c1c; border-radius: 4px; padding: 8px; text-align: center;">
-            <img id="full-bg-preview-img" style="max-width: 100%; max-height: 140px; border: 1px solid #705335; border-radius: 3px; image-rendering: pixelated;">
-            <div id="full-bg-info-text" style="margin-top: 6px; font-size: 0.78rem; color: #68d391; font-weight: bold;"></div>
-          </div>
-        </div>
-
-        <!-- SEÇÃO 2: CAMADA SUPERIOR / TELHADOS (OVERLAY / OVERHEAD) -->
-        <div style="background: #18130e; border: 1px solid #3b82f6; border-radius: 6px; padding: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <label style="font-weight: bold; color: #90cdf4; font-size: 0.92rem; display: flex; align-items: center; gap: 6px;">
-              <span>🌲</span> 2. Camada Superior / Telhados (Overlay Transparente) <span style="background: #1e3a8a; color: #bfdbfe; font-size: 0.7rem; padding: 2px 6px; border-radius: 3px;">OPCIONAL</span>
-            </label>
-            <button type="button" id="btn-clear-overlay-image" class="btn-micro" style="background: #4a2828; color: #feb2b2; padding: 2px 8px; font-size: 0.75rem; display: none;">❌ Remover Overlay</button>
-          </div>
-
-          <!-- GUIA VISUAL DE CAMADAS (DEPTH EXPLAINER) -->
-          <div style="background: #0f172a; border: 1px solid #1e3a8a; border-radius: 6px; padding: 10px; margin-bottom: 12px; font-size: 0.76rem; color: #cbd5e1; line-height: 1.45;">
-            <div style="font-weight: bold; color: #60a5fa; margin-bottom: 6px; display: flex; align-items: center; gap: 5px;">
-              <span>📚</span> Como Funciona a Camada Superior no The Witcher MMO?
-            </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin-bottom: 8px;">
-              <div style="background: #1e293b; border-left: 3px solid #60a5fa; padding: 6px 8px; border-radius: 3px;">
-                <div style="color: #93c5fd; font-weight: bold;">🌲 Camada 3: Overlay (Depth 20)</div>
-                <div style="font-size: 0.72rem; color: #94a3b8;">Fica <b>NA FRENTE</b> do herói. Usado para telhados, beirais de casas, pontes elevadas e copas de árvores.</div>
-              </div>
-              <div style="background: #1e293b; border-left: 3px solid #f59e0b; padding: 6px 8px; border-radius: 3px;">
-                <div style="color: #fde68a; font-weight: bold;">🧙‍♂️ Camada 2: Jogadores & NPCs (Depth 10)</div>
-                <div style="font-size: 0.72rem; color: #94a3b8;">Onde o bruxo e os monstros andam. Passam <b>por baixo</b> dos telhados e <b>por cima</b> do chão.</div>
-              </div>
-              <div style="background: #1e293b; border-left: 3px solid #10b981; padding: 6px 8px; border-radius: 3px;">
-                <div style="color: #a7f3d0; font-weight: bold;">🧱 Camada 1: Chão / Terreno (Depth 0)</div>
-                <div style="font-size: 0.72rem; color: #94a3b8;">Grama, estradas, pedras, pisos internos de casas e lagos.</div>
-              </div>
-            </div>
-            <div style="display: flex; gap: 8px; align-items: center; background: rgba(239, 68, 68, 0.1); border: 1px solid #7f1d1d; border-radius: 4px; padding: 6px 10px; color: #fca5a5;">
-              <span style="font-size: 1rem;">⚠️</span>
-              <span style="font-size: 0.73rem;">
-                <b>REGRA CRÍTICA:</b> A imagem do Overlay <b>PRECISA ser um arquivo PNG ou WebP com fundo transparente</b>! Não use JPEG ou imagens sólidas, pois elas cobrirão a tela inteira e esconderão os jogadores. Se o mapa não tem telhados separados, selecione <i>"Nenhuma Camada Superior"</i>.
-              </span>
-            </div>
-          </div>
-
-          <div style="display: flex; gap: 8px; margin-bottom: 8px; align-items: center;">
-            <select id="sel-preset-overlay-bg" style="flex: 1; background: #221a12; color: #90cdf4; border: 1px solid #705335; border-radius: 4px; padding: 7px 10px; font-size: 0.82rem;">
-              <option value="">-- 🚫 Nenhuma Camada Superior (Apenas Mapa Base de Chão) --</option>
-            </select>
-            <button type="button" id="btn-choose-from-pc-overlay" class="btn-micro" style="background: #23384e; border-color: #63b3ed; color: #bee3f8; padding: 7px 14px; font-weight: bold; white-space: nowrap;">📂 Subir Overlay Transparente (.png/.webp)</button>
-            <input type="file" id="input-upload-overlay-file" accept="image/png,image/webp" style="display: none;">
-          </div>
-
-          <!-- Prévia do Overlay com fundo quadriculado de transparência -->
-          <div id="overlay-preview-box" style="display: none; background: repeating-conic-gradient(#1e293b 0% 25%, #0f172a 0% 50%) 50% / 16px 16px; border: 1px solid #3b82f6; border-radius: 6px; padding: 10px; text-align: center;">
-            <img id="overlay-preview-img" style="max-width: 100%; max-height: 140px; border: 1px solid #63b3ed; border-radius: 4px; image-rendering: pixelated; box-shadow: 0 4px 10px rgba(0,0,0,0.5);">
-            <div id="overlay-info-text" style="margin-top: 6px; font-size: 0.78rem; color: #90cdf4; font-weight: bold;"></div>
-            <div id="overlay-alert-text" style="margin-top: 3px; font-size: 0.73rem;"></div>
-          </div>
-        </div>
-
-        <!-- SEÇÃO 3: AJUSTES E PADRONIZAÇÃO INTELIGENTE RPG MAKER MV (GRID 32x32 SEM PERDA) -->
-        <div style="background: #18130e; border: 1px solid #705335; border-radius: 6px; padding: 12px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label style="font-weight: bold; color: #ecc94b; display: flex; align-items: center; gap: 6px; font-size: 0.85rem;">
-              <span>📐</span> 3. Redimensionar & Padronizar Grid 32x32 RPG Maker MV (Lossless)
-            </label>
-            <span style="font-size: 0.72rem; color: #a0aec0; background: #261e16; padding: 2px 6px; border-radius: 3px; border: 1px solid #4a3828;">IA / Multi-Pass Bicubic Resampling</span>
-          </div>
-          <p style="margin: 0 0 8px 0; font-size: 0.76rem; color: #cbd5e0;">
-            Padronize o mapa pronto para a grade perfeita de 32x32 tiles sem distorção e sem perda de qualidade visual:
-          </p>
-          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <select id="sel-rpgmaker-standard-size" style="flex: 1; min-width: 250px; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px 8px; font-size: 0.82rem;">
-              <option value="auto_snap">🧠 Arredondamento Inteligente (Ajustar ao Grid 32x32 Mais Próximo)</option>
-              <option value="80x60" selected>🌐 Grande Região / Vale Aberto MMO (2560 x 1920 px — 80 x 60 Tiles) [RECOMENDADO MMO]</option>
-              <option value="100x75">⚔️ Continente / Campo de Batalha Épico (3200 x 2400 px — 100 x 75 Tiles)</option>
-              <option value="120x90">🌍 Mega Mundo Aberto MMO (3840 x 2880 px — 120 x 90 Tiles)</option>
-              <option value="64x48">🏰 Cidade / Povoado Central MMO (2048 x 1536 px — 64 x 48 Tiles)</option>
-              <option value="50x40">🌲 Floresta / Bosque Regional (1600 x 1280 px — 50 x 40 Tiles)</option>
-              <option value="40x30">🗡️ Fortaleza / Castelo / Masmorra (1280 x 960 px — 40 x 30 Tiles) [Kaer Morhen]</option>
-              <option value="32x24">🏠 Taverna / Interior / Vila Compacta (1024 x 768 px — 32 x 24 Tiles)</option>
-              <option value="28x16">🏝️ Padrão Ilha Parallax (896 x 512 px — 28 x 16 Tiles) [Ilha Tarrafa]</option>
-            </select>
-            <button type="button" id="btn-resize-parallax-standard" class="btn-micro" style="background: #4c1d95; border: 1px solid #a78bfa; color: #f5f3ff; padding: 7px 16px; font-weight: bold; cursor: pointer;" title="Redimensiona sem perda de qualidade para o grid 32x32 escolhido">
-              🪄 Redimensionar Sem Perder Qualidade
-            </button>
-          </div>
-          <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px; font-size: 0.74rem; color: #a0aec0;">
-            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-              <input type="checkbox" id="chk-lossless-crisp" checked style="accent-color: #ecc94b;">
-              <span>Preservar Nitidez de Bordas & Pixel Art (Filtro Anti-Blur Inteligente)</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- OPÇÃO: MODO DE APLICAÇÃO (MAPA ATUAL OU NOVO MAPA JOGÁVEL DO ZERO) -->
-        <div style="background: #18130e; border: 1px solid #705335; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
-          <label style="font-weight: bold; color: #ecc94b; font-size: 0.85rem; display: flex; align-items: center; gap: 6px;">
-            <span>🕹️</span> 4. Destino do Mapa Parallax:
-          </label>
-          <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: #fff; cursor: pointer;">
-              <input type="radio" name="parallax-target-mode" id="rad-parallax-current" value="current" checked style="accent-color: #48bb78;">
-              <span>Substituir no Mapa Atual Selecionado</span>
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: #ecc94b; cursor: pointer;">
-              <input type="radio" name="parallax-target-mode" id="rad-parallax-new" value="new" style="accent-color: #ecc94b;">
-              <span>✨ Criar Novo Mapa Jogável (do Zero)</span>
-            </label>
-          </div>
-          <div id="box-new-map-name" style="display: none; margin-top: 6px; display: none; gap: 8px; align-items: center;">
-            <label style="font-size: 0.78rem; color: #a0aec0; white-space: nowrap;">Nome do Novo Mapa:</label>
-            <input type="text" id="input-new-parallax-map-name" placeholder="Ex: Floresta de Brokilon" style="flex: 1; background: #14110e; border: 1px solid #705335; color: #fff; padding: 5px 8px; border-radius: 3px; font-size: 0.8rem;">
-          </div>
-        </div>
-
-        <!-- OPÇÃO DE PRESERVAÇÃO DE COLISÕES -->
-        <div style="background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; padding: 10px; display: flex; align-items: center; gap: 8px;">
-          <input type="checkbox" id="chk-preserve-collisions" checked style="accent-color: #48bb78; cursor: pointer;">
-          <label for="chk-preserve-collisions" style="font-size: 0.8rem; color: #e2e8f0; cursor: pointer;">
-            Preservar colisões e eventos já pintados (se o novo tamanho for igual ou maior, adapta a matriz sem perder o que já foi feito).
-          </label>
-        </div>
-      </div>
-
-      <div style="padding: 12px 20px; background: #16110c; border-top: 1px solid #3d2c1c; display: flex; justify-content: space-between; align-items: center;">
-        <span id="parallax-action-status" style="font-size: 0.78rem; color: #cbd5e0;"></span>
-        <div style="display: flex; gap: 10px;">
-          <button type="button" id="btn-cancel-full-map-bg" class="btn-action">Cancelar</button>
-          <button type="button" id="btn-confirm-full-map-bg" class="btn-action save" style="background: #2b5c8f; border-color: #528bff; font-weight: bold; padding: 6px 18px;">🚀 Aplicar Parallax ao Mapa</button>
-        </div>
       </div>
     </div>
   </div>

@@ -377,21 +377,6 @@ function initAdminApp() {
     document.getElementById("btn-show-shortcuts")?.addEventListener("click", showAdminShortcutsModal);
     document.getElementById("btn-show-mmo-docs")?.addEventListener("click", () => openHelpTopic("maps"));
 
-    // Alternar Visibilidade dos Telhados / Camada de Cobertura (Overlay)
-    let isOverlayVisible = true;
-    document.getElementById("btn-toggle-overlay-layer")?.addEventListener("click", () => {
-      isOverlayVisible = !isOverlayVisible;
-      const btn = document.getElementById("btn-toggle-overlay-layer");
-      if (btn) {
-        btn.innerText = isOverlayVisible ? "👁️ Telhados" : "🕶️ Telhados (Oculto)";
-        btn.style.opacity = isOverlayVisible ? "1" : "0.55";
-        btn.style.borderColor = isOverlayVisible ? "#63b3ed" : "#a0aec0";
-      }
-      window._adminShowOverlay = isOverlayVisible;
-      renderFullMapCanvas();
-      showToast(isOverlayVisible ? "Camada de Telhados/Overlay visível." : "Camada de Telhados/Overlay oculta no editor.", "info");
-    });
-
     // Teste Rápido no Jogo e Edição Rápida de Nome
     document.getElementById("btn-quick-playtest-map")?.addEventListener("click", async () => {
       if (!currentMap) {
@@ -456,10 +441,9 @@ function initAdminApp() {
     // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Retângulo Colisão, Alcançabilidade BFS, Preencher, Importar)
     document.getElementById("btn-auto-detect-collision")?.addEventListener("click", autoDetectCollisions);
     document.getElementById("btn-rect-collision-tool")?.addEventListener("click", () => {
-      setEditorMode("tiles");
-      setLayer("collision");
+      setEditorMode("collision");
       setDrawTool("rect");
-      showToast("🧱 Modo Retângulo de Colisão ativo: arraste no mapa para pintar blocos sólidos!", "info");
+      showToast("🧱 Modo Retângulo de Colisão HD ativo: arraste para criar, clique para mover/redimensionar!", "info");
     });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
@@ -486,618 +470,6 @@ function initAdminApp() {
       }
     });
 
-    // Modal de Fundo Completo / Parallax Mapping Pro
-    let selectedFullBgUrl = null;
-    let selectedOverlayUrl = null;
-
-    async function loadParallaxFilesList() {
-      try {
-        const res = await fetch("/api/admin/maps/files", { headers: getHeaders() });
-        const files = await res.json();
-        const selGround = document.getElementById("sel-preset-full-bg");
-        const selOverlay = document.getElementById("sel-preset-overlay-bg");
-
-        if (selGround) {
-          selGround.innerHTML = '<option value="">-- Escolha uma imagem de /public/assets/maps/ --</option>';
-          files.forEach(f => {
-            const opt = document.createElement("option");
-            opt.value = f.url;
-            opt.textContent = `${f.filename} (${f.width}x${f.height} px — ${f.cols}x${f.rows} tiles)`;
-            selGround.appendChild(opt);
-          });
-        }
-
-        if (selOverlay) {
-          selOverlay.innerHTML = '<option value="">-- 🚫 Nenhuma Camada Superior (Apenas Mapa Base de Chão) --</option>';
-          
-          const specificOverlays = files.filter(f => {
-            const lower = f.filename.toLowerCase();
-            return f.isOverlay || lower.includes("overlay") || lower.includes("telhado") || lower.includes("roof") || lower.includes("top") || lower.includes("copa");
-          });
-
-          const otherFiles = files.filter(f => !specificOverlays.includes(f));
-
-          if (specificOverlays.length > 0) {
-            const grpSpecific = document.createElement("optgroup");
-            grpSpecific.label = "✨ Overlays & Telhados Detectados (Recomendados)";
-            specificOverlays.forEach(f => {
-              const opt = document.createElement("option");
-              opt.value = f.url;
-              opt.textContent = `⭐ ${f.filename} (${f.width}x${f.height} px — ${f.cols}x${f.rows} tiles)`;
-              grpSpecific.appendChild(opt);
-            });
-            selOverlay.appendChild(grpSpecific);
-          }
-
-          if (otherFiles.length > 0) {
-            const grpOther = document.createElement("optgroup");
-            grpOther.label = "📁 Outras Imagens do Servidor (Requer PNG transparente)";
-            otherFiles.forEach(f => {
-              const opt = document.createElement("option");
-              opt.value = f.url;
-              const isJpg = f.filename.toLowerCase().endsWith(".jpg") || f.filename.toLowerCase().endsWith(".jpeg");
-              opt.textContent = `${isJpg ? "⚠️ [JPG Opaco] " : "🖼️ "}${f.filename} (${f.width}x${f.height} px)`;
-              grpOther.appendChild(opt);
-            });
-            selOverlay.appendChild(grpOther);
-          }
-        }
-      } catch (e) {
-        console.warn("[Parallax] Erro ao listar arquivos de mapas:", e);
-      }
-    }
-
-    document.getElementById("btn-load-full-map-bg")?.addEventListener("click", async () => {
-      document.getElementById("modal-full-map-bg")?.classList.remove("hidden");
-      await loadParallaxFilesList();
-      if (currentMap) {
-        const currBg = currentMap.bgImage || currentMap.data?.bgImage || currentMap.backgroundImage;
-        if (currBg) {
-          const selGround = document.getElementById("sel-preset-full-bg");
-          if (selGround) selGround.value = currBg;
-          setFullBgPreview(currBg);
-        }
-        const currOv = currentMap.overlayImage || currentMap.data?.overlayImage;
-        if (currOv) {
-          const selOverlay = document.getElementById("sel-preset-overlay-bg");
-          if (selOverlay) selOverlay.value = currOv;
-          setOverlayPreview(currOv);
-        }
-      }
-    });
-
-    document.getElementById("btn-close-full-map-bg")?.addEventListener("click", () => {
-      document.getElementById("modal-full-map-bg")?.classList.add("hidden");
-    });
-    document.getElementById("btn-cancel-full-map-bg")?.addEventListener("click", () => {
-      document.getElementById("modal-full-map-bg")?.classList.add("hidden");
-    });
-
-    // Atualizar lista da pasta
-    document.getElementById("btn-refresh-parallax-files")?.addEventListener("click", async () => {
-      await loadParallaxFilesList();
-      showToast("Pasta /public/assets/maps/ atualizada!", "info");
-    });
-
-    // Seletor de Modo: Atual vs Novo Mapa
-    document.getElementById("rad-parallax-new")?.addEventListener("change", (e) => {
-      const box = document.getElementById("box-new-map-name");
-      if (box) box.style.display = e.target.checked ? "flex" : "none";
-      const confirmBtn = document.getElementById("btn-confirm-full-map-bg");
-      if (confirmBtn) confirmBtn.textContent = "✨ Criar Novo Mapa Jogável";
-    });
-    document.getElementById("rad-parallax-current")?.addEventListener("change", (e) => {
-      const box = document.getElementById("box-new-map-name");
-      if (box) box.style.display = e.target.checked ? "none" : "flex";
-      const confirmBtn = document.getElementById("btn-confirm-full-map-bg");
-      if (confirmBtn) confirmBtn.textContent = "🚀 Aplicar Parallax ao Mapa";
-    });
-
-    function setFullBgPreview(url) {
-      selectedFullBgUrl = url;
-      const previewImg = document.getElementById("full-bg-preview-img");
-      const previewBox = document.getElementById("full-bg-preview-box");
-      const infoText = document.getElementById("full-bg-info-text");
-      if (previewImg && previewBox) {
-        previewImg.src = url;
-        previewBox.style.display = "block";
-        if (infoText) infoText.innerText = "Carregando imagem...";
-        previewImg.onload = () => {
-          const wTiles = Math.ceil(previewImg.naturalWidth / 32);
-          const hTiles = Math.ceil(previewImg.naturalHeight / 32);
-          if (infoText) infoText.innerText = `Dimensões: ${previewImg.naturalWidth}x${previewImg.naturalHeight} px (${wTiles} x ${hTiles} tiles de 32px)`;
-        };
-      }
-    }
-
-    function setOverlayPreview(url) {
-      selectedOverlayUrl = url;
-      const previewImg = document.getElementById("overlay-preview-img");
-      const previewBox = document.getElementById("overlay-preview-box");
-      const infoText = document.getElementById("overlay-info-text");
-      const alertText = document.getElementById("overlay-alert-text");
-      const clearBtn = document.getElementById("btn-clear-overlay-image");
-      if (previewImg && previewBox) {
-        previewImg.src = url;
-        previewBox.style.display = "block";
-        if (clearBtn) clearBtn.style.display = "inline-block";
-        if (infoText) infoText.innerText = "Carregando overlay...";
-        if (alertText) alertText.innerHTML = "";
-        previewImg.onload = () => {
-          const w = previewImg.naturalWidth;
-          const h = previewImg.naturalHeight;
-          const isJpg = url.toLowerCase().includes(".jpg") || url.toLowerCase().includes(".jpeg");
-          if (infoText) {
-            infoText.innerText = `Camada Superior: ${w}x${h} px (${Math.ceil(w/32)}x${Math.ceil(h/32)} tiles — Depth 20)`;
-          }
-          if (alertText) {
-            if (isJpg) {
-              alertText.innerHTML = `<span style="color: #f87171; font-weight: bold;">⚠️ Atenção: Este arquivo é JPG e não tem transparência! Ele cobrirá toda a tela. Recomendamos usar PNG transparente.</span>`;
-            } else {
-              alertText.innerHTML = `<span style="color: #34d399;">✅ Formato compatível com transparência (PNG/WebP). O quadriculado ao fundo mostra o que é transparente.</span>`;
-            }
-          }
-        };
-      }
-    }
-
-    // Mudança no Select de Fundo Ground
-    document.getElementById("sel-preset-full-bg")?.addEventListener("change", (e) => {
-      if (e.target.value) setFullBgPreview(e.target.value);
-    });
-
-    // Mudança no Select de Overlay
-    document.getElementById("sel-preset-overlay-bg")?.addEventListener("change", (e) => {
-      if (e.target.value) {
-        setOverlayPreview(e.target.value);
-      } else {
-        selectedOverlayUrl = null;
-        const previewBox = document.getElementById("overlay-preview-box");
-        if (previewBox) previewBox.style.display = "none";
-        const clearBtn = document.getElementById("btn-clear-overlay-image");
-        if (clearBtn) clearBtn.style.display = "none";
-        const alertText = document.getElementById("overlay-alert-text");
-        if (alertText) alertText.innerHTML = "";
-      }
-    });
-
-    // Botão de upload Fundo Ground do PC
-    document.getElementById("btn-choose-from-pc-bg")?.addEventListener("click", () => {
-      document.getElementById("input-upload-full-bg-file")?.click();
-    });
-
-    // Botão de upload Overlay do PC
-    document.getElementById("btn-choose-from-pc-overlay")?.addEventListener("click", () => {
-      document.getElementById("input-upload-overlay-file")?.click();
-    });
-
-    // Botão remover Overlay
-    document.getElementById("btn-clear-overlay-image")?.addEventListener("click", () => {
-      selectedOverlayUrl = null;
-      const previewBox = document.getElementById("overlay-preview-box");
-      if (previewBox) previewBox.style.display = "none";
-      const selOverlay = document.getElementById("sel-preset-overlay-bg");
-      if (selOverlay) selOverlay.value = "";
-      document.getElementById("btn-clear-overlay-image").style.display = "none";
-      showToast("Camada superior (overlay) removida.", "info");
-    });
-
-    // Upload do Fundo Ground via API
-    document.getElementById("input-upload-full-bg-file")?.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async (rev) => {
-        const base64Data = rev.target.result;
-        try {
-          const res = await fetch("/api/admin/maps/upload-parallax", {
-            method: "POST",
-            headers: getHeaders(),
-            body: JSON.stringify({ filename: file.name, base64Data, type: "ground" })
-          });
-          const data = await res.json();
-          if (data.ok) {
-            setFullBgPreview(data.url);
-            await loadParallaxFilesList();
-            const selGround = document.getElementById("sel-preset-full-bg");
-            if (selGround) selGround.value = data.url;
-            showToast(`Imagem '${data.filename}' enviada com sucesso! (${data.width}x${data.height}px)`, "success");
-          } else {
-            setFullBgPreview(base64Data);
-            showToast("Imagem carregada localmente: " + data.error, "warning");
-          }
-        } catch (err) {
-          setFullBgPreview(base64Data);
-          showToast("Imagem carregada localmente.", "info");
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-
-    // Upload do Overlay via API
-    document.getElementById("input-upload-overlay-file")?.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async (rev) => {
-        const base64Data = rev.target.result;
-        try {
-          const res = await fetch("/api/admin/maps/upload-parallax", {
-            method: "POST",
-            headers: getHeaders(),
-            body: JSON.stringify({ filename: file.name, base64Data, type: "overlay" })
-          });
-          const data = await res.json();
-          if (data.ok) {
-            setOverlayPreview(data.url);
-            await loadParallaxFilesList();
-            const selOverlay = document.getElementById("sel-preset-overlay-bg");
-            if (selOverlay) selOverlay.value = data.url;
-            showToast(`Overlay '${data.filename}' enviado com sucesso!`, "success");
-          } else {
-            setOverlayPreview(base64Data);
-            showToast("Overlay carregado localmente: " + data.error, "warning");
-          }
-        } catch (err) {
-          setOverlayPreview(base64Data);
-          showToast("Overlay carregado localmente.", "info");
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-
-    // Função inteligente de redimensionamento multi-passo (Lossless / Anti-Blur)
-    function smartLosslessResizeCanvas(sourceImg, targetW, targetH, keepCrisp = true) {
-      const srcW = sourceImg.naturalWidth || sourceImg.width;
-      const srcH = sourceImg.naturalHeight || sourceImg.height;
-
-      // Se já estiver no tamanho exato, retorna direto
-      if (srcW === targetW && srcH === targetH) {
-        const can = document.createElement("canvas");
-        can.width = targetW; can.height = targetH;
-        const ctx = can.getContext("2d");
-        ctx.drawImage(sourceImg, 0, 0);
-        return can;
-      }
-
-      // Step-Down Halving para reduções grandes (evita aliasing e perda de pixels)
-      let curW = srcW;
-      let curH = srcH;
-      let curCanvas = document.createElement("canvas");
-      curCanvas.width = curW;
-      curCanvas.height = curH;
-      let curCtx = curCanvas.getContext("2d");
-      curCtx.drawImage(sourceImg, 0, 0);
-
-      if (curW > targetW * 2 || curH > targetH * 2) {
-        while (curW > targetW * 2 || curH > targetH * 2) {
-          const nextW = Math.max(targetW, Math.floor(curW / 2));
-          const nextH = Math.max(targetH, Math.floor(curH / 2));
-          const nextCanvas = document.createElement("canvas");
-          nextCanvas.width = nextW;
-          nextCanvas.height = nextH;
-          const nextCtx = nextCanvas.getContext("2d");
-          nextCtx.imageSmoothingEnabled = true;
-          nextCtx.imageSmoothingQuality = "high";
-          nextCtx.drawImage(curCanvas, 0, 0, nextW, nextH);
-          curCanvas = nextCanvas;
-          curW = nextW;
-          curH = nextH;
-        }
-      }
-
-      // Renderização final no canvas alvo
-      const finalCanvas = document.createElement("canvas");
-      finalCanvas.width = targetW;
-      finalCanvas.height = targetH;
-      const finalCtx = finalCanvas.getContext("2d");
-      finalCtx.imageSmoothingEnabled = true;
-      finalCtx.imageSmoothingQuality = "high";
-      finalCtx.drawImage(curCanvas, 0, 0, targetW, targetH);
-
-      // Filtro de nitidez suave (Sharpening / Unsharp Mask) se checkbox ativado
-      if (keepCrisp && targetW >= 320 && targetH >= 240) {
-        try {
-          const imgData = finalCtx.getImageData(0, 0, targetW, targetH);
-          const data = imgData.data;
-          const copy = new Uint8ClampedArray(data);
-          const w = targetW;
-          const h = targetH;
-          const amount = 0.18; // Ganho moderado sem ruído
-          for (let y = 1; y < h - 1; y++) {
-            for (let x = 1; x < w - 1; x++) {
-              const idx = (y * w + x) * 4;
-              for (let c = 0; c < 3; c++) {
-                const center = copy[idx + c];
-                const up = copy[((y - 1) * w + x) * 4 + c];
-                const down = copy[((y + 1) * w + x) * 4 + c];
-                const left = copy[(y * w + (x - 1)) * 4 + c];
-                const right = copy[(y * w + (x + 1)) * 4 + c];
-                const sharpVal = center + amount * (center * 4 - up - down - left - right);
-                data[idx + c] = Math.min(255, Math.max(0, sharpVal));
-              }
-            }
-          }
-          finalCtx.putImageData(imgData, 0, 0);
-        } catch (e) {
-          // Ignora caso haja restrição de CORS em imagem remota
-        }
-      }
-
-      return finalCanvas;
-    }
-
-    // 4: Redimensionar para Tamanho Padrão RPG Maker MV (Grid 32x32) com Inteligência Lossless
-    document.getElementById("btn-resize-parallax-standard")?.addEventListener("click", () => {
-      let bgToUse = selectedFullBgUrl;
-      if (!bgToUse && currentMap) {
-        bgToUse = currentMap.bgImage || currentMap.backgroundImage || currentMap.data?.bgImage || currentMap.data?.backgroundImage;
-      }
-      if (!bgToUse) {
-        customAlert("Selecione ou carregue uma imagem de fundo (Ground) primeiro para redimensionar!");
-        return;
-      }
-      selectedFullBgUrl = bgToUse;
-      const sizeVal = document.getElementById("sel-rpgmaker-standard-size")?.value || "auto_snap";
-      const keepCrisp = document.getElementById("chk-lossless-crisp")?.checked ?? true;
-
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        let tilesW = 0;
-        let tilesH = 0;
-        let targetW = 0;
-        let targetH = 0;
-
-        if (sizeVal === "auto_snap") {
-          // Arredondamento inteligente: encaixa na grade de 32x32 mais próxima sem distorção
-          tilesW = Math.max(1, Math.round(img.naturalWidth / 32));
-          tilesH = Math.max(1, Math.round(img.naturalHeight / 32));
-          targetW = tilesW * 32;
-          targetH = tilesH * 32;
-        } else {
-          const [twStr, thStr] = sizeVal.split("x");
-          tilesW = parseInt(twStr, 10);
-          tilesH = parseInt(thStr, 10);
-          targetW = tilesW * 32;
-          targetH = tilesH * 32;
-        }
-
-        const offCanvas = smartLosslessResizeCanvas(img, targetW, targetH, keepCrisp);
-        selectedFullBgUrl = offCanvas.toDataURL("image/png");
-
-        const previewImg = document.getElementById("full-bg-preview-img");
-        const infoText = document.getElementById("full-bg-info-text");
-        const previewBox = document.getElementById("full-bg-preview-box");
-        if (previewBox) previewBox.style.display = "block";
-        if (previewImg) previewImg.src = selectedFullBgUrl;
-        if (infoText) {
-          infoText.innerText = `Padronizado: ${targetW}x${targetH} px (${tilesW}x${tilesH} Tiles de 32x32) — Padrão RPG Maker MV (Lossless)`;
-        }
-
-        // Se houver overlay carregado, redimensiona também para as mesmas dimensões exatas
-        if (selectedOverlayUrl) {
-          const ovImg = new Image();
-          ovImg.crossOrigin = "anonymous";
-          ovImg.onload = () => {
-            const ovCanvas = smartLosslessResizeCanvas(ovImg, targetW, targetH, keepCrisp);
-            selectedOverlayUrl = ovCanvas.toDataURL("image/png");
-            const ovPreview = document.getElementById("overlay-preview-img");
-            const ovInfo = document.getElementById("overlay-info-text");
-            const ovBox = document.getElementById("overlay-preview-box");
-            if (ovBox) ovBox.style.display = "block";
-            if (ovPreview) ovPreview.src = selectedOverlayUrl;
-            if (ovInfo) ovInfo.innerText = `Overlay Padronizado: ${targetW}x${targetH} px (Grid 32x32)`;
-          };
-          ovImg.src = selectedOverlayUrl;
-        }
-
-        showToast(`✨ Mapa padronizado para ${tilesW}x${tilesH} tiles (${targetW}x${targetH} px) com qualidade preservada!`, "success");
-      };
-      img.src = selectedFullBgUrl;
-    });
-
-    // Salvar e Aplicar Parallax (Mapa Atual ou Criar Novo Mapa Jogável do Zero)
-    document.getElementById("btn-confirm-full-map-bg")?.addEventListener("click", () => {
-      if (!selectedFullBgUrl) {
-        customAlert("Selecione ou carregue uma imagem primeiro!");
-        return;
-      }
-
-      const isNewMap = document.getElementById("rad-parallax-new")?.checked;
-      if (!isNewMap && !currentMap) {
-        customAlert("Selecione um mapa ativo primeiro ou escolha a opção 'Criar Novo Mapa Jogável'!");
-        return;
-      }
-
-      const tempImg = new Image();
-      tempImg.onload = async () => {
-        pushUndoState();
-        const wTiles = Math.ceil(tempImg.naturalWidth / 32);
-        const hTiles = Math.ceil(tempImg.naturalHeight / 32);
-        const totalTiles = wTiles * hTiles;
-
-        if (isNewMap) {
-          // =========================================================================
-          // CRIAÇÃO DE NOVO MAPA JOGÁVEL DO ZERO (TOTALMENTE INTEGRADO AO MMO)
-          // =========================================================================
-          const inputName = document.getElementById("input-new-parallax-map-name")?.value.trim();
-          const newMapName = inputName || `Mapa Parallax (${wTiles}x${hTiles})`;
-          const newMapId = "map_parallax_" + Date.now().toString().slice(-6);
-
-          // Grade de colisão padrão: bordas externas sólidas (1) para não cair no vácuo
-          const newCollision = new Array(totalTiles).fill(0);
-          for (let cy = 0; cy < hTiles; cy++) {
-            for (let cx = 0; cx < wTiles; cx++) {
-              if (cx === 0 || cx === wTiles - 1 || cy === 0 || cy === hTiles - 1) {
-                newCollision[cy * wTiles + cx] = 1;
-              }
-            }
-          }
-
-          const newMapData = {
-            id: newMapId,
-            name: newMapName,
-            width: wTiles,
-            height: hTiles,
-            tileSize: 32,
-            bgImage: selectedFullBgUrl,
-            backgroundImage: selectedFullBgUrl,
-            overlayImage: selectedOverlayUrl || null,
-            playerSpawn: { x: Math.floor(wTiles / 2) * 32, y: Math.floor(hTiles / 2) * 32 },
-            spawns: [],
-            events: [
-              {
-                id: `notice_${newMapId}`,
-                name: `Placa de Boas-Vindas - ${newMapName}`,
-                x: Math.floor(wTiles / 2) + 2,
-                y: Math.floor(hTiles / 2),
-                trigger: "click",
-                commands: [
-                  { type: "show_text", speaker: "Guia de Exploração", text: `Bem-vindo a ${newMapName}! Este mapa foi gerado em modo Parallax Pro 100% jogável.` }
-                ]
-              }
-            ],
-            layers: {
-              ground: new Array(totalTiles).fill(0),
-              decor: new Array(totalTiles).fill(-1),
-              over: new Array(totalTiles).fill(-1),
-              collision: newCollision
-            },
-            ambient: "forest"
-          };
-
-          try {
-            // 1. Cadastra na tabela de mapas
-            await fetch("/api/admin/maps", {
-              method: "POST",
-              headers: getHeaders(),
-              body: JSON.stringify({
-                id: newMapId,
-                name: newMapName,
-                width: wTiles * 32,
-                height: hTiles * 32,
-                ambient_theme: "forest",
-                tilesetId: "Outside_A2"
-              })
-            });
-
-            // 2. Salva o rascunho completo
-            await fetch(`/api/admin/maps/${newMapId}/draft`, {
-              method: "PUT",
-              headers: getHeaders(),
-              body: JSON.stringify({ draft_data: newMapData })
-            });
-
-            // 3. Publica para o jogo
-            await fetch(`/api/admin/maps/${newMapId}/publish`, {
-              method: "POST",
-              headers: getHeaders()
-            });
-
-            await loadMapsList();
-            await loadMapData(newMapId);
-            document.getElementById("modal-full-map-bg")?.classList.add("hidden");
-            showToast(`✨ Novo mapa jogável '${newMapName}' criado do zero e pronto para jogar!`, "success");
-          } catch (err) {
-            customAlert("Erro ao criar novo mapa: " + err.message);
-          }
-          return;
-        }
-
-        // =========================================================================
-        // APLICAÇÃO AO MAPA ATUAL EXISTENTE
-        // =========================================================================
-        const oldW = currentMap.width || 32;
-        const oldH = currentMap.height || 24;
-        const preserve = document.getElementById("chk-preserve-collisions")?.checked !== false;
-
-        currentMap.width = wTiles;
-        currentMap.height = hTiles;
-        currentMap.bgImage = selectedFullBgUrl;
-        currentMap.backgroundImage = selectedFullBgUrl;
-        currentMap.overlayImage = selectedOverlayUrl || null;
-
-        if (!currentMap.data) currentMap.data = { layers: {} };
-        currentMap.data.bgImage = selectedFullBgUrl;
-        currentMap.data.backgroundImage = selectedFullBgUrl;
-        currentMap.data.overlayImage = selectedOverlayUrl || null;
-        currentMap.data.width = wTiles;
-        currentMap.data.height = hTiles;
-
-        const oldCollision = currentMap.data.layers?.collision || [];
-        const newCollision = new Array(totalTiles).fill(0);
-
-        if (preserve && oldCollision.length > 0) {
-          for (let oy = 0; oy < oldH && oy < hTiles; oy++) {
-            for (let ox = 0; ox < oldW && ox < wTiles; ox++) {
-              newCollision[oy * wTiles + ox] = oldCollision[oy * oldW + ox] || 0;
-            }
-          }
-        }
-        currentMap.data.layers.collision = newCollision;
-
-        // Calibra Ponto de Início / Respawn dentro dos novos limites do mapa
-        let curSpX = currentMap.data?.playerSpawn?.tileX;
-        let curSpY = currentMap.data?.playerSpawn?.tileY;
-        if (curSpX === undefined || curSpX >= wTiles || curSpY >= hTiles || curSpX < 0 || curSpY < 0) {
-          curSpX = Math.floor(wTiles / 2);
-          curSpY = Math.floor(hTiles / 2);
-        }
-        currentMap.data.playerSpawn = { x: curSpX * 32 + 16, y: curSpY * 32 + 16, tileX: curSpX, tileY: curSpY };
-        currentMap.spawn_x = curSpX * 32 + 16;
-        currentMap.spawn_y = curSpY * 32 + 16;
-        if (newCollision[curSpY * wTiles + curSpX] === 1) {
-          newCollision[curSpY * wTiles + curSpX] = 0;
-        }
-
-        // Limpa camadas ground, decor e over para o parallax aparecer limpo
-        currentMap.data.layers.ground = new Array(totalTiles).fill(0);
-        currentMap.data.layers.decor = new Array(totalTiles).fill(-1);
-        currentMap.data.layers.over = new Array(totalTiles).fill(-1);
-
-        currentMap._bgImgObj = tempImg;
-        if (selectedOverlayUrl) {
-          currentMap._overlayImgObj = new Image();
-          currentMap._overlayImgObj.src = selectedOverlayUrl;
-        } else {
-          currentMap._overlayImgObj = null;
-        }
-
-        resizeMapCanvases(wTiles * 32, hTiles * 32);
-        updateMapStatusBar();
-        renderFullMapCanvas();
-        renderMapGrid();
-        renderMapEventsOverlay();
-        document.getElementById("modal-full-map-bg")?.classList.add("hidden");
-        showToast(`🖼️ Parallax aplicado com sucesso! Resolução: ${tempImg.naturalWidth}x${tempImg.naturalHeight}px (${wTiles}x${hTiles} tiles).`, "success");
-
-        // Salvar e publicar automaticamente no Turso SQLite
-        try {
-          await fetch(`/api/admin/maps/${currentMap.id}`, {
-            method: "PUT",
-            headers: getHeaders(),
-            body: JSON.stringify({
-              name: currentMap.name,
-              mapData: currentMap.data,
-              publish: true
-            })
-          });
-          await fetch(`/api/admin/maps/${currentMap.id}/draft`, {
-            method: "PUT",
-            headers: getHeaders(),
-            body: JSON.stringify({ draft_data: currentMap.data })
-          });
-          await fetch(`/api/admin/maps/${currentMap.id}/publish`, {
-            method: "POST",
-            headers: getHeaders()
-          });
-        } catch (e) {
-          console.warn("[Parallax] Falha ao auto-salvar no banco:", e);
-        }
-      };
-      tempImg.src = selectedFullBgUrl;
-    });
   }
 
   function setEditorMode(mode) {
@@ -1838,6 +1210,51 @@ function initAdminApp() {
   // =========================================================================
   // 5. FERRAMENTAS DE PINTURA E RENDERIZAÇÃO DO CANVAS DO MAPA
   // =========================================================================
+  let selectedCollisionIdx = -1;
+  let collisionDragState = null;
+  let pendingAutoCollisionRects = [];
+
+  function getCanvasPointerCoords(canvas, e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? (canvas.width / rect.width) : (1 / (currentZoom || 1));
+    const scaleY = rect.height > 0 ? (canvas.height / rect.height) : (1 / (currentZoom || 1));
+    const px = Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * scaleX));
+    const py = Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * scaleY));
+    return {
+      px: Math.round(px),
+      py: Math.round(py),
+      tileX: Math.floor(px / 32),
+      tileY: Math.floor(py / 32)
+    };
+  }
+
+  function hitTestCollisionHandle(box, px, py) {
+    const bw = box.w !== undefined ? box.w : (box.width || 32);
+    const bh = box.h !== undefined ? box.h : (box.height || 32);
+    const r = 10;
+    const corners = [
+      { id: "resize-nw", cx: box.x, cy: box.y },
+      { id: "resize-ne", cx: box.x + bw, cy: box.y },
+      { id: "resize-sw", cx: box.x, cy: box.y + bh },
+      { id: "resize-se", cx: box.x + bw, cy: box.y + bh }
+    ];
+    for (const c of corners) {
+      if (Math.abs(px - c.cx) <= r && Math.abs(py - c.cy) <= r) return c.id;
+    }
+    return null;
+  }
+
+  function findCollisionRectAt(px, py) {
+    const list = currentMap?.data?.collisions || [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i];
+      const bw = b.w !== undefined ? b.w : (b.width || 32);
+      const bh = b.h !== undefined ? b.h : (b.height || 32);
+      if (px >= b.x && px <= b.x + bw && py >= b.y && py <= b.y + bh) return i;
+    }
+    return -1;
+  }
+
   function setupDrawingTools() {
     document.querySelectorAll(".draw-tool-btn").forEach((btn) => {
       btn.addEventListener("click", () => setDrawTool(btn.dataset.tool));
@@ -1847,37 +1264,119 @@ function initAdminApp() {
       btn.addEventListener("click", () => setLayer(btn.dataset.layer));
     });
 
+    // Proposta de Auto-Colisão: Aprovar / Descartar
+    document.getElementById("btn-approve-auto-collision")?.addEventListener("click", () => {
+      if (!currentMap || pendingAutoCollisionRects.length === 0) return;
+      pushUndoState();
+      if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+      currentMap.data.collisions.push(...pendingAutoCollisionRects);
+      const added = pendingAutoCollisionRects.length;
+      pendingAutoCollisionRects = [];
+      document.getElementById("auto-collision-proposal-bar")?.classList.add("hidden");
+      renderFullMapCanvas();
+      renderMapXRaySidebar();
+      saveMapDraft();
+      showToast(`✅ ${added} retângulos de colisão adicionados ao rascunho (existentes preservados).`, "success");
+    });
+
+    document.getElementById("btn-discard-auto-collision")?.addEventListener("click", () => {
+      pendingAutoCollisionRects = [];
+      document.getElementById("auto-collision-proposal-bar")?.classList.add("hidden");
+      renderFullMapCanvas();
+      showToast("Proposta de Auto-Colisão descartada.", "info");
+    });
+
     const canvas = document.getElementById("map-editor-canvas");
     const reticle = document.getElementById("editor-mouse-reticle");
 
-    // Rastreamento do mouse no canvas
+    // Rastreamento do mouse no canvas (coordenadas precisas independente de zoom/scroll)
     canvas?.parentElement?.addEventListener("mousemove", (e) => {
       if (!currentMap) return;
-      const rect = canvas.getBoundingClientRect();
-      const scale = currentZoom;
-      const mouseX = (e.clientX - rect.left) / scale;
-      const mouseY = (e.clientY - rect.top) / scale;
-
-      const tileX = Math.floor(mouseX / 32);
-      const tileY = Math.floor(mouseY / 32);
+      const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
 
       if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
         currentHoverTile = { x: tileX, y: tileY };
         if (reticle) {
-          reticle.style.display = "block";
-          reticle.style.left = `${tileX * 32 * scale}px`;
-          reticle.style.top = `${tileY * 32 * scale}px`;
-          const selW = paletteSelection.width || 1;
-          const selH = paletteSelection.height || 1;
-          const brushSize = parseInt(document.getElementById("sel-brush-size")?.value || "1", 10);
-          reticle.style.width = `${selW * brushSize * 32 * scale}px`;
-          reticle.style.height = `${selH * brushSize * 32 * scale}px`;
+          if (editorMode === "collision") {
+            reticle.style.display = "none";
+          } else {
+            reticle.style.display = "block";
+            reticle.style.left = `${tileX * 32}px`;
+            reticle.style.top = `${tileY * 32}px`;
+            reticle.style.width = "32px";
+            reticle.style.height = "32px";
+          }
         }
 
         const coordsEl = document.getElementById("status-cursor-coords");
-        if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${tileX * 32}, ${tileY * 32} px)`;
+        if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
 
-        if (isPainting && (activeTool === "area-select" || (editorMode === "collision" && activeTool === "rect")) && paintStartTile) {
+        // Arraste ativo de colisão HD (criar, mover ou redimensionar)
+        if (editorMode === "collision" && collisionDragState) {
+          const st = collisionDragState;
+          if (st.mode === "create") {
+            renderMapEventsOverlay();
+            const ovCanvas = document.getElementById("map-events-overlay-canvas");
+            if (ovCanvas) {
+              const ovCtx = ovCanvas.getContext("2d");
+              const x = Math.min(st.startPx, px);
+              const y = Math.min(st.startPy, py);
+              const w = Math.max(4, Math.abs(px - st.startPx));
+              const h = Math.max(4, Math.abs(py - st.startPy));
+              ovCtx.save();
+              ovCtx.fillStyle = "rgba(229, 62, 62, 0.35)";
+              ovCtx.strokeStyle = "#f6e05e";
+              ovCtx.lineWidth = 2;
+              ovCtx.setLineDash([6, 4]);
+              ovCtx.fillRect(x, y, w, h);
+              ovCtx.strokeRect(x, y, w, h);
+              ovCtx.setLineDash([]);
+              ovCtx.fillStyle = "#fff";
+              ovCtx.font = "bold 12px Inter, sans-serif";
+              ovCtx.fillText(`${w}x${h}px`, x + 4, Math.max(14, y - 4));
+              ovCtx.restore();
+            }
+          } else if (st.mode === "move" && st.rectIdx >= 0) {
+            const box = currentMap.data.collisions?.[st.rectIdx];
+            if (box) {
+              const bw = box.w !== undefined ? box.w : (box.width || 32);
+              const bh = box.h !== undefined ? box.h : (box.height || 32);
+              box.x = Math.max(0, Math.min(canvas.width - bw, Math.round(st.origRect.x + (px - st.startPx))));
+              box.y = Math.max(0, Math.min(canvas.height - bh, Math.round(st.origRect.y + (py - st.startPy))));
+              renderFullMapCanvas();
+            }
+          } else if (st.mode.startsWith("resize-") && st.rectIdx >= 0) {
+            const box = currentMap.data.collisions?.[st.rectIdx];
+            if (box) {
+              const o = st.origRect;
+              let nx = o.x, ny = o.y, nw = o.w, nh = o.h;
+              const dx = px - st.startPx;
+              const dy = py - st.startPy;
+              if (st.mode.includes("e")) nw = Math.max(8, o.w + dx);
+              if (st.mode.includes("s")) nh = Math.max(8, o.h + dy);
+              if (st.mode.includes("w")) {
+                const maxShift = o.w - 8;
+                const shift = Math.min(maxShift, dx);
+                nx = Math.max(0, o.x + shift);
+                nw = o.w - (nx - o.x);
+              }
+              if (st.mode.includes("n")) {
+                const maxShift = o.h - 8;
+                const shift = Math.min(maxShift, dy);
+                ny = Math.max(0, o.y + shift);
+                nh = o.h - (ny - o.y);
+              }
+              box.x = Math.round(nx);
+              box.y = Math.round(ny);
+              box.w = Math.round(nw);
+              box.h = Math.round(nh);
+              renderFullMapCanvas();
+            }
+          }
+          return;
+        }
+
+        if (isPainting && activeTool === "area-select" && paintStartTile) {
           renderMapEventsOverlay();
           const ovCanvas = document.getElementById("map-events-overlay-canvas");
           if (ovCanvas) {
@@ -1905,12 +1404,10 @@ function initAdminApp() {
       if (reticle) reticle.style.display = "none";
     });
 
-    // Pressionar botão do mouse (somente botão esquerdo pinta)
+    // Pressionar botão do mouse (somente botão esquerdo)
     canvas?.parentElement?.addEventListener("mousedown", (e) => {
       if (!currentMap || e.button !== 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const tileX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
-      const tileY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
+      const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
 
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
@@ -1922,9 +1419,37 @@ function initAdminApp() {
       }
 
       if (editorMode === "collision") {
-        isPainting = true;
-        paintStartTile = { x: tileX, y: tileY };
-        pushUndoState();
+        if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+        // 1. Verifica handles de redimensionamento do retângulo selecionado
+        if (selectedCollisionIdx >= 0 && currentMap.data.collisions[selectedCollisionIdx]) {
+          const box = currentMap.data.collisions[selectedCollisionIdx];
+          const handle = hitTestCollisionHandle(box, px, py);
+          if (handle) {
+            pushUndoState();
+            const bw = box.w !== undefined ? box.w : (box.width || 32);
+            const bh = box.h !== undefined ? box.h : (box.height || 32);
+            collisionDragState = { mode: handle, rectIdx: selectedCollisionIdx, startPx: px, startPy: py, origRect: { x: box.x, y: box.y, w: bw, h: bh } };
+            return;
+          }
+        }
+        // 2. Verifica clique dentro de um retângulo existente para selecionar/mover
+        const hitIdx = findCollisionRectAt(px, py);
+        if (hitIdx >= 0) {
+          selectedCollisionIdx = hitIdx;
+          const box = currentMap.data.collisions[hitIdx];
+          const bw = box.w !== undefined ? box.w : (box.width || 32);
+          const bh = box.h !== undefined ? box.h : (box.height || 32);
+          pushUndoState();
+          collisionDragState = { mode: "move", rectIdx: hitIdx, startPx: px, startPy: py, origRect: { x: box.x, y: box.y, w: bw, h: bh } };
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+          return;
+        }
+        // 3. Arrastar no vazio para criar um novo retângulo de colisão HD
+        selectedCollisionIdx = -1;
+        collisionDragState = { mode: "create", rectIdx: -1, startPx: px, startPy: py };
+        renderFullMapCanvas();
+        return;
       } else if (editorMode === "events") {
         // 1. Procura se clicou em um evento existente
         const existingEvent = currentMap.data.events?.find((ev) => {
@@ -2040,43 +1565,21 @@ function initAdminApp() {
 
       menuItems.push(
         {
-          icon: hasCollision ? "🟢" : "🚫",
-          label: hasCollision ? "Liberar Colisão (Passável)" : "Bloquear Colisão (Parede/Obstáculo)",
+          icon: "🚫",
+          label: "Adicionar Bloco de Colisão HD Aqui (32x32)",
           action: () => {
-            if (!currentMap.data.layers.collision) {
-              currentMap.data.layers.collision = new Array(currentMap.width * currentMap.height).fill(0);
-            }
-            currentMap.data.layers.collision[colIdx] = hasCollision ? 0 : 1;
+            pushUndoState();
+            if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+            currentMap.data.collisions.push({ x: tileX * 32, y: tileY * 32, w: 32, h: 32, type: "manual_hd_rect" });
             renderFullMapCanvas();
-            showToast(hasCollision ? `Passagem liberada em (${tileX}, ${tileY}).` : `Colisão ativada em (${tileX}, ${tileY}).`, "info");
+            renderMapXRaySidebar();
+            showToast(`Colisão HD adicionada em (${tileX * 32}, ${tileY * 32}).`, "info");
           }
         },
         {
           icon: "🚩",
           label: `Definir Spawn Inicial Aqui (${tileX}, ${tileY})`,
           action: () => setMapPlayerSpawn(tileX, tileY)
-        },
-        { separator: true },
-        {
-          icon: "🧹",
-          label: `Apagar Camada Ativa (${activeLayer}) neste Tile`,
-          action: () => {
-            pushUndoState();
-            if (currentMap.data.layers[activeLayer]) {
-              currentMap.data.layers[activeLayer][colIdx] = 0;
-              renderFullMapCanvas();
-              showToast(`Tile (${tileX}, ${tileY}) apagado na camada ${activeLayer}.`, "info");
-            }
-          }
-        },
-        {
-          icon: "📋",
-          label: "Copiar Tile (Pipeta)",
-          action: () => {
-            const tId = currentMap.data.layers[activeLayer]?.[colIdx] || 0;
-            paletteSelection = { x: 0, y: 0, width: 1, height: 1, tileId: tId };
-            showToast(`Tile ID ${tId} copiado para o pincel.`, "info");
-          }
         }
       );
 
@@ -2086,18 +1589,41 @@ function initAdminApp() {
     let selectedMapArea = null;
 
     window.addEventListener("mouseup", (e) => {
+      if (editorMode === "collision" && collisionDragState && currentMap) {
+        const st = collisionDragState;
+        collisionDragState = null;
+        if (st.mode === "create") {
+          const { px, py } = getCanvasPointerCoords(canvas, e);
+          const x = Math.min(st.startPx, px);
+          const y = Math.min(st.startPy, py);
+          const w = Math.abs(px - st.startPx);
+          const h = Math.abs(py - st.startPy);
+          if (w >= 8 && h >= 8) {
+            pushUndoState();
+            if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+            currentMap.data.collisions.push({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), type: "manual_hd_rect" });
+            selectedCollisionIdx = currentMap.data.collisions.length - 1;
+            renderFullMapCanvas();
+            renderMapEventsOverlay();
+            renderMapXRaySidebar();
+            saveMapDraft();
+          } else {
+            renderMapEventsOverlay();
+          }
+        } else {
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+          saveMapDraft();
+        }
+        return;
+      }
       if (!isPainting || !currentMap) return;
       isPainting = false;
 
-      if (editorMode === "collision" && activeTool === "rect" && paintStartTile) {
-        const rect = canvas.getBoundingClientRect();
-        const endX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
-        const endY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
-        applyCollisionRect(paintStartTile.x, paintStartTile.y, endX, endY);
-      } else if (activeTool === "area-select" && paintStartTile) {
-        const rect = canvas.getBoundingClientRect();
-        const endX = Math.max(0, Math.min(currentMap.width - 1, Math.floor((e.clientX - rect.left) / currentZoom / 32)));
-        const endY = Math.max(0, Math.min(currentMap.height - 1, Math.floor((e.clientY - rect.top) / currentZoom / 32)));
+      if (activeTool === "area-select" && paintStartTile) {
+        const { tileX: endXRaw, tileY: endYRaw } = getCanvasPointerCoords(canvas, e);
+        const endX = Math.max(0, Math.min(currentMap.width - 1, endXRaw));
+        const endY = Math.max(0, Math.min(currentMap.height - 1, endYRaw));
         const minX = Math.min(paintStartTile.x, endX);
         const maxX = Math.max(paintStartTile.x, endX);
         const minY = Math.min(paintStartTile.y, endY);
@@ -2120,7 +1646,7 @@ function initAdminApp() {
       paintStartTile = null;
     });
 
-    // Ações do Menu Flutuante de Seleção de Área (Multi-Tile)
+    // Ações do Menu Flutuante de Seleção de Área (Multi-Tile -> Retângulos HD)
     async function saveMapWithCollisionLive() {
       if (!currentMap) return;
       try {
@@ -2147,38 +1673,40 @@ function initAdminApp() {
     document.getElementById("btn-area-apply-collision")?.addEventListener("click", async () => {
       if (!currentMap || !selectedMapArea) return;
       pushUndoState();
-      if (!currentMap.data.layers) currentMap.data.layers = {};
-      if (!currentMap.data.layers.collision) {
-        currentMap.data.layers.collision = new Array(currentMap.width * currentMap.height).fill(0);
-      }
-      for (let y = selectedMapArea.y; y < selectedMapArea.y + selectedMapArea.h; y++) {
-        for (let x = selectedMapArea.x; x < selectedMapArea.x + selectedMapArea.w; x++) {
-          if (x >= 0 && x < currentMap.width && y >= 0 && y < currentMap.height) {
-            currentMap.data.layers.collision[y * currentMap.width + x] = 1;
-          }
-        }
-      }
+      if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+      currentMap.data.collisions.push({
+        x: selectedMapArea.x * 32,
+        y: selectedMapArea.y * 32,
+        w: selectedMapArea.w * 32,
+        h: selectedMapArea.h * 32,
+        type: "manual_hd_rect"
+      });
       renderFullMapCanvas();
+      renderMapXRaySidebar();
       document.getElementById("area-select-popup")?.classList.add("hidden");
       await saveMapWithCollisionLive();
-      showToast(`🚫 Colisão em bloco aplicada e ativa no jogo (${selectedMapArea.w}x${selectedMapArea.h} tiles)!`, "success");
+      showToast(`🚫 Colisão HD aplicada e ativa no jogo (${selectedMapArea.w * 32}x${selectedMapArea.h * 32} px)!`, "success");
     });
 
     document.getElementById("btn-area-remove-collision")?.addEventListener("click", async () => {
       if (!currentMap || !selectedMapArea) return;
       pushUndoState();
-      if (!currentMap.data.layers?.collision) return;
-      for (let y = selectedMapArea.y; y < selectedMapArea.y + selectedMapArea.h; y++) {
-        for (let x = selectedMapArea.x; x < selectedMapArea.x + selectedMapArea.w; x++) {
-          if (x >= 0 && x < currentMap.width && y >= 0 && y < currentMap.height) {
-            currentMap.data.layers.collision[y * currentMap.width + x] = 0;
-          }
-        }
+      const ax1 = selectedMapArea.x * 32, ay1 = selectedMapArea.y * 32;
+      const ax2 = ax1 + selectedMapArea.w * 32, ay2 = ay1 + selectedMapArea.h * 32;
+      if (Array.isArray(currentMap.data.collisions)) {
+        currentMap.data.collisions = currentMap.data.collisions.filter((b) => {
+          const bw = b.w !== undefined ? b.w : (b.width || 32);
+          const bh = b.h !== undefined ? b.h : (b.height || 32);
+          const overlaps = !(b.x + bw <= ax1 || b.x >= ax2 || b.y + bh <= ay1 || b.y >= ay2);
+          return !overlaps;
+        });
       }
+      selectedCollisionIdx = -1;
       renderFullMapCanvas();
+      renderMapXRaySidebar();
       document.getElementById("area-select-popup")?.classList.add("hidden");
       await saveMapWithCollisionLive();
-      showToast(`🧹 Colisão removida e sincronizada no jogo!`, "info");
+      showToast(`🧹 Colisões na área removidas e sincronizadas no jogo!`, "info");
     });
 
     document.getElementById("btn-area-bind-event")?.addEventListener("click", () => {
@@ -2251,24 +1779,37 @@ function initAdminApp() {
       customAlert("Nenhum mapa selecionado!");
       return;
     }
-    pushUndoState();
 
     const w = currentMap.width;
     const h = currentMap.height;
-    if (!currentMap.data.layers.collision) {
-      currentMap.data.layers.collision = new Array(w * h).fill(0);
+    const wPx = w * 32;
+    const hPx = h * 32;
+
+    // Lê pixels da imagem HD original (sem sobreposição de colisões já pintadas)
+    const offCanvas = document.createElement("canvas");
+    offCanvas.width = wPx;
+    offCanvas.height = hPx;
+    const offCtx = offCanvas.getContext("2d");
+    if (currentMap._bgImgObj && currentMap._bgImgObj.complete && currentMap._bgImgObj.naturalWidth > 0) {
+      offCtx.drawImage(currentMap._bgImgObj, 0, 0, wPx, hPx);
+    } else {
+      const mainCanvas = document.getElementById("map-editor-canvas");
+      if (!mainCanvas) return;
+      offCtx.drawImage(mainCanvas, 0, 0, wPx, hPx);
     }
 
-    const canvas = document.getElementById("map-editor-canvas");
-    const ctx = canvas.getContext("2d");
-    const imgData = ctx.getImageData(0, 0, w * 32, h * 32);
+    let imgData;
+    try {
+      imgData = offCtx.getImageData(0, 0, wPx, hPx);
+    } catch (err) {
+      customAlert("Não foi possível ler pixels da imagem HD: " + err.message);
+      return;
+    }
     const data = imgData.data;
-
-    let detectedCount = 0;
+    const grid = new Uint8Array(w * h);
 
     for (let ty = 0; ty < h; ty++) {
       for (let tx = 0; tx < w; tx++) {
-        const tileIdx = ty * w + tx;
         let rSum = 0, gSum = 0, bSum = 0;
         let edgeCount = 0;
         let sampleCount = 0;
@@ -2277,89 +1818,109 @@ function initAdminApp() {
           for (let px = 4; px < 28; px += 4) {
             const pixelX = tx * 32 + px;
             const pixelY = ty * 32 + py;
-            const pIdx = (pixelY * (w * 32) + pixelX) * 4;
-            const r = data[pIdx];
-            const g = data[pIdx + 1];
-            const b = data[pIdx + 2];
-            const a = data[pIdx + 3];
-
+            const pIdx = (pixelY * wPx + pixelX) * 4;
+            const r = data[pIdx], g = data[pIdx + 1], b = data[pIdx + 2], a = data[pIdx + 3];
             if (a < 20) continue;
-            rSum += r;
-            gSum += g;
-            bSum += b;
+            rSum += r; gSum += g; bSum += b;
             sampleCount++;
-
-            const nextIdx = (pixelY * (w * 32) + (pixelX + 2)) * 4;
+            const nextIdx = (pixelY * wPx + Math.min(wPx - 1, pixelX + 2)) * 4;
             const diff = Math.abs(r - data[nextIdx]) + Math.abs(g - data[nextIdx + 1]) + Math.abs(b - data[nextIdx + 2]);
             if (diff > 55) edgeCount++;
           }
         }
-
         if (sampleCount === 0) continue;
-        const avgR = rSum / sampleCount;
-        const avgG = gSum / sampleCount;
-        const avgB = bSum / sampleCount;
-
-        // Heurísticas de detecção de obstáculos Witcher / RPG:
-        // 1. Água profunda / rio: azul dominante
+        const avgR = rSum / sampleCount, avgG = gSum / sampleCount, avgB = bSum / sampleCount;
+        // Detecta em imagem HD: água profunda (azul dominante), telhados escuros/terracota e muros/penhascos com alto contraste de borda
         const isWater = (avgB > avgR + 25 && avgB > avgG + 10 && avgB > 70);
-        // 2. Telhados de casas (ardósia azul, telhas vermelhas/terracota ou palha escura)
         const isRoofBlue = (avgB > 75 && avgR < 70 && avgG < 80);
         const isRoofRed = (avgR > 130 && avgG < 80 && avgB < 70);
-        // 3. Paredes de pedra / estruturas de alvenaria maciça com contraste de bordas
         const isWallOrCliff = (edgeCount >= 10 && (avgR + avgG + avgB) / 3 < 100);
-        // 4. Objetos na camada decorativa ou telhados overhead
-        const hasDecorOrOver = (currentMap.data.layers.decor?.[tileIdx] >= 0 || currentMap.data.layers.over?.[tileIdx] >= 0);
-
-        if (isWater || isRoofBlue || isRoofRed || isWallOrCliff || hasDecorOrOver) {
-          currentMap.data.layers.collision[tileIdx] = 1;
-          detectedCount++;
+        if (isWater || isRoofBlue || isRoofRed || isWallOrCliff) {
+          grid[ty * w + tx] = 1;
         }
       }
     }
 
-    setLayer("collision");
+    // Mescla células contíguas em retângulos HD (algoritmo guloso horizontal -> vertical)
+    const visited = new Uint8Array(w * h);
+    const proposed = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!grid[y * w + x] || visited[y * w + x]) continue;
+        let rw = 1;
+        while (x + rw < w && grid[y * w + (x + rw)] && !visited[y * w + (x + rw)]) rw++;
+        let rh = 1;
+        outer: while (y + rh < h) {
+          for (let dx = 0; dx < rw; dx++) {
+            if (!grid[(y + rh) * w + (x + dx)] || visited[(y + rh) * w + (x + dx)]) break outer;
+          }
+          rh++;
+        }
+        for (let dy = 0; dy < rh; dy++) {
+          for (let dx = 0; dx < rw; dx++) visited[(y + dy) * w + (x + dx)] = 1;
+        }
+        proposed.push({ x: x * 32, y: y * 32, w: rw * 32, h: rh * 32, type: "auto_detected_rect" });
+      }
+    }
+
+    pendingAutoCollisionRects = proposed;
+    setEditorMode("collision");
     renderFullMapCanvas();
-    customAlert(`✨ Auto-Colisão concluída com sucesso!\n${detectedCount} blocos de obstáculos (paredes, telhados, água e penhascos) detectados e marcados automaticamente.`);
+
+    const bar = document.getElementById("auto-collision-proposal-bar");
+    const txt = document.getElementById("auto-collision-proposal-text");
+    if (proposed.length === 0) {
+      if (bar) bar.classList.add("hidden");
+      showToast("Auto-Colisão: nenhum obstáculo óbvio detectado nesta imagem HD.", "info");
+    } else {
+      if (txt) txt.textContent = `Proposta: ${proposed.length} retângulos detectados (água, telhados, muros) — nada foi sobrescrito.`;
+      if (bar) bar.classList.remove("hidden");
+      showToast(`✨ ${proposed.length} retângulos propostos em amarelo. Clique em Aprovar para adicionar ou Descartar.`, "info");
+    }
   }
 
-  function applyCollisionRect(x1, y1, x2, y2) {
-    if (!currentMap) return;
-    const minX = Math.max(0, Math.min(x1, x2));
-    const maxX = Math.min(currentMap.width - 1, Math.max(x1, x2));
-    const minY = Math.max(0, Math.min(y1, y2));
-    const maxY = Math.min(currentMap.height - 1, Math.max(y1, y2));
-    if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
-    currentMap.data.collisions.push({
-      x: minX * 32,
-      y: minY * 32,
-      w: (maxX - minX + 1) * 32 - 1,
-      h: (maxY - minY + 1) * 32 - 1,
-      type: "manual_hd_rect"
-    });
+  function snapshotMapEditorState() {
+    if (!currentMap || !currentMap.data) return null;
+    const snap = {
+      collisions: Array.isArray(currentMap.data.collisions) ? currentMap.data.collisions : [],
+      spawns: Array.isArray(currentMap.data.spawns) ? currentMap.data.spawns : [],
+      events: Array.isArray(currentMap.data.events) ? currentMap.data.events : []
+    };
+    return JSON.parse(JSON.stringify(snap));
+  }
+
+  function applyMapEditorSnapshot(snap) {
+    if (!currentMap || !currentMap.data || !snap) return;
+    currentMap.data.collisions = Array.isArray(snap.collisions) ? snap.collisions : [];
+    currentMap.data.spawns = Array.isArray(snap.spawns) ? snap.spawns : [];
+    currentMap.data.events = Array.isArray(snap.events) ? snap.events : [];
+    selectedCollisionIdx = -1;
     renderFullMapCanvas();
-    saveMapDraft();
+    renderMapEventsOverlay();
+    renderMapXRaySidebar();
+    updateMapStatusBar();
   }
 
   function pushUndoState() {
-    if (!currentMap) return;
-    undoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
+    const snap = snapshotMapEditorState();
+    if (!snap) return;
+    undoStack.push(snap);
     if (undoStack.length > 30) undoStack.shift();
     redoStack.length = 0;
   }
 
   function triggerUndo() {
     if (undoStack.length === 0 || !currentMap) return;
-    redoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
-    currentMap.data.layers = undoStack.pop();
-    renderFullMapCanvas();
+    const cur = snapshotMapEditorState();
+    if (cur) redoStack.push(cur);
+    applyMapEditorSnapshot(undoStack.pop());
   }
 
   function triggerRedo() {
     if (redoStack.length === 0 || !currentMap) return;
-    undoStack.push(JSON.parse(JSON.stringify(currentMap.data.layers)));
-    currentMap.data.layers = redoStack.pop();
-    renderFullMapCanvas();
+    const cur = snapshotMapEditorState();
+    if (cur) undoStack.push(cur);
+    applyMapEditorSnapshot(redoStack.pop());
   }
 
   function renderFullMapCanvas() {
@@ -2402,35 +1963,48 @@ function initAdminApp() {
       }
     }
 
-    // 3.1 Camada Superior / Telhados Parallax (Overlay)
-    let overlayUrl = currentMap.overlayImage || currentMap.data?.overlayImage;
-    if (overlayUrl && !overlayUrl.startsWith("/") && !overlayUrl.startsWith("data:") && !overlayUrl.startsWith("http")) {
-      overlayUrl = "/assets/maps/" + overlayUrl;
-    }
-    if (overlayUrl) {
-      if (!currentMap._overlayImgObj || currentMap._overlayImgObj._sourceUrl !== overlayUrl) {
-        currentMap._overlayImgObj = new Image();
-        currentMap._overlayImgObj._sourceUrl = overlayUrl;
-        currentMap._overlayImgObj.onload = () => { renderFullMapCanvas(); };
-        currentMap._overlayImgObj.src = overlayUrl;
-      }
-      if (window._adminShowOverlay !== false && currentMap._overlayImgObj.complete && currentMap._overlayImgObj.naturalWidth > 0) {
-        ctx.drawImage(currentMap._overlayImgObj, 0, 0, w * 32, h * 32);
-      }
-    }
-
-    // 4. Colisões HD (retângulos) e eventual layers.collision (compatibilidade de rollback)
+    // 4. Colisões HD (retângulos + handles no selecionado + prévia de auto-colisão)
     const hdRects = currentMap.data?.collisions || [];
     if (hdRects.length > 0) {
-      ctx.fillStyle = "rgba(230, 80, 80, 0.32)";
-      ctx.strokeStyle = "#fc8181";
-      ctx.lineWidth = 1.5;
-      for (const box of hdRects) {
+      for (let i = 0; i < hdRects.length; i++) {
+        const box = hdRects[i];
         const bw = box.w !== undefined ? box.w : (box.width || 32);
         const bh = box.h !== undefined ? box.h : (box.height || 32);
+        const isSel = i === selectedCollisionIdx;
+        ctx.fillStyle = isSel ? "rgba(246, 224, 94, 0.32)" : "rgba(230, 80, 80, 0.32)";
+        ctx.strokeStyle = isSel ? "#f6e05e" : "#fc8181";
+        ctx.lineWidth = isSel ? 2.5 : 1.5;
         ctx.fillRect(box.x, box.y, bw, bh);
-        ctx.strokeRect(box.x + 0.5, box.y + 0.5, bw - 1, bh - 1);
+        ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, bw - 1), Math.max(1, bh - 1));
+        if (isSel) {
+          ctx.fillStyle = "#f6e05e";
+          ctx.strokeStyle = "#1a202c";
+          ctx.lineWidth = 1;
+          const hs = 8;
+          const corners = [
+            [box.x, box.y],
+            [box.x + bw, box.y],
+            [box.x, box.y + bh],
+            [box.x + bw, box.y + bh]
+          ];
+          for (const [cx, cy] of corners) {
+            ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+            ctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
+          }
+        }
       }
+    }
+    if (pendingAutoCollisionRects.length > 0) {
+      ctx.save();
+      ctx.fillStyle = "rgba(236, 201, 75, 0.28)";
+      ctx.strokeStyle = "#ecc94b";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      for (const box of pendingAutoCollisionRects) {
+        ctx.fillRect(box.x, box.y, box.w, box.h);
+        ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
+      }
+      ctx.restore();
     }
     const legacyCol = currentMap.data?.layers?.collision || [];
     if (legacyCol.length > 0) {
@@ -2939,6 +2513,52 @@ function initAdminApp() {
         });
         eventsListEl.appendChild(itemEl);
       });
+    }
+
+    // 4. Colisões HD (lista interativa com seleção e exclusão)
+    const colListEl = document.getElementById("xray-list-collisions");
+    const countColEl = document.getElementById("xray-count-collisions");
+    const statusColEl = document.getElementById("status-active-layer");
+    const collisions = currentMap.data.collisions || [];
+    if (countColEl) countColEl.textContent = String(collisions.length);
+    if (statusColEl) statusColEl.innerText = `Colisões: ${collisions.length}`;
+    if (colListEl) {
+      colListEl.innerHTML = "";
+      if (collisions.length === 0) {
+        colListEl.innerHTML = `<div style="color:#718096; font-size:0.72rem; padding:4px;">Nenhum retângulo de colisão</div>`;
+      } else {
+        collisions.forEach((box, idx) => {
+          const bw = box.w !== undefined ? box.w : (box.width || 32);
+          const bh = box.h !== undefined ? box.h : (box.height || 32);
+          const itemEl = document.createElement("div");
+          itemEl.className = "xray-item" + (idx === selectedCollisionIdx ? " active" : "");
+          itemEl.style.borderLeft = idx === selectedCollisionIdx ? "3px solid #f6e05e" : "3px solid #fc8181";
+          itemEl.innerHTML = `
+            <div style="flex:1; min-width:0;">
+              <div style="font-size:0.74rem; color:#fed7d7; font-weight:bold;">#${idx + 1} ${escapeHtml(box.type || "rect")}</div>
+              <div style="font-size:0.68rem; color:#a0aec0;">(${Math.round(box.x)}, ${Math.round(box.y)}) ${Math.round(bw)}×${Math.round(bh)}px</div>
+            </div>
+            <button type="button" class="btn-micro btn-xray-del-col" title="Excluir retângulo" style="background:#5c1d1d; color:#fed7d7; padding:2px 6px;">🗑️</button>
+          `;
+          itemEl.addEventListener("click", () => {
+            selectedCollisionIdx = idx;
+            setEditorMode("collision");
+            renderFullMapCanvas();
+            renderMapXRaySidebar();
+          });
+          itemEl.querySelector(".btn-xray-del-col").addEventListener("click", (e) => {
+            e.stopPropagation();
+            pushUndoState();
+            currentMap.data.collisions.splice(idx, 1);
+            if (selectedCollisionIdx === idx) selectedCollisionIdx = -1;
+            else if (selectedCollisionIdx > idx) selectedCollisionIdx--;
+            renderFullMapCanvas();
+            renderMapXRaySidebar();
+            saveMapDraft();
+          });
+          colListEl.appendChild(itemEl);
+        });
+      }
     }
   }
 

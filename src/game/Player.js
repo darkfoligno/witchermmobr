@@ -42,9 +42,12 @@ export class Player {
     this.debuffResistance = this.hero.debuffResistance || 15;
     this.critResistance = this.hero.critResistance || 15;
 
-    // Fonte única de velocidade (Fase 3 - Item 3.3: CONFIG.MOVEMENT.BASE_SPEED_SCALE)
-    this.speedScale = CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75;
-    this.baseSpeed = this.moveSpeed * this.speedScale; // ~210-250 px/s
+    // Fonte única de velocidade (game_settings.base_speed_scale -> CONFIG.MOVEMENT.BASE_SPEED_SCALE)
+    const configuredScale = Number(gameData.settings?.get("base_speed_scale"));
+    this.speedScale = Number.isFinite(configuredScale) && configuredScale > 0
+      ? configuredScale
+      : (CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1);
+    this.baseSpeed = this.moveSpeed * this.speedScale; // ~135 px/s com 1.1
 
     // Rastreamento de Habilidades, Cooldowns e Efeitos
     this.cooldowns = new Map(); // slotId -> timestamp que termina
@@ -306,6 +309,11 @@ export class Player {
     if (this.buffs.has("slow")) {
       const slowSt = gameData.getStatusEffect?.("slow");
       speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
+    }
+    const liveScale = Number(gameData.settings?.get("base_speed_scale"));
+    if (Number.isFinite(liveScale) && liveScale > 0 && liveScale !== this.speedScale) {
+      this.speedScale = liveScale;
+      this.baseSpeed = this.moveSpeed * this.speedScale;
     }
     const effectiveSpeed = this.baseSpeed * speedMult;
 

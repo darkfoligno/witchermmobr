@@ -381,7 +381,7 @@ export function registerSocketHandlers(io, gameEngine) {
             reconnected: true,
             player: restored.toSnapshot(),
             movementConfig: {
-              baseSpeedScale: CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75,
+              baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
               moveSpeed: restored.moveSpeed,
               speed: Math.round(restored.baseSpeed)
             },
@@ -435,7 +435,7 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("join_success", {
           player: player.toSnapshot(),
           movementConfig: {
-            baseSpeedScale: CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75,
+            baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
             moveSpeed: player.moveSpeed,
             speed: Math.round(player.baseSpeed)
           },

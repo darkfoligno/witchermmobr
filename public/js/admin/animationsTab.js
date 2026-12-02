@@ -171,14 +171,43 @@ export function createAnimationsModule(ctx) {
     return vfxEnemiesList[activeVfxEnemyIndex] || vfxEnemiesList[0];
   }
 
-  function getVfxActorImage(url) {
+  function getVfxActorImage(url, fallbackUrl = null) {
     if (!vfxActorImageCache[url]) {
       const img = new Image();
-      img.src = url;
       img.onload = () => renderDummyTestCanvas();
+      img.onerror = () => {
+        if (fallbackUrl && !img._triedFallback) {
+          img._triedFallback = true;
+          img.src = fallbackUrl;
+        }
+      };
+      img.src = url;
       vfxActorImageCache[url] = img;
     }
     return vfxActorImageCache[url];
+  }
+
+  function computeActorFrameRect(img, rowIdx = 0, colIdx = 1) {
+    const nw = img.naturalWidth || 0;
+    const nh = img.naturalHeight || 0;
+    if (nw <= 0 || nh <= 0) return null;
+    // Detecta grade real da folha (HD 4x4 1024x1024/512x512, clássica 4x4 128x192, ou RPG Maker 3x4 96x192/144x192)
+    let cols = 4;
+    let rows = 4;
+    if ((nw === 96 || nw === 144 || nw === 288) && (nh === 192 || nh === 384)) {
+      cols = 3;
+      rows = 4;
+    } else if (nw < 128 && nh < 128) {
+      cols = 1;
+      rows = 1;
+    }
+    const fw = Math.floor(nw / cols);
+    const fh = Math.floor(nh / rows);
+    const col = Math.min(cols - 1, Math.max(0, colIdx));
+    const row = Math.min(rows - 1, Math.max(0, rowIdx));
+    const targetH = 56;
+    const targetW = Math.max(28, Math.round(targetH * (fw / fh)));
+    return { sx: col * fw, sy: row * fh, sw: fw, sh: fh, dw: targetW, dh: targetH };
   }
 
   function updateVfxActorLabels() {
@@ -276,13 +305,12 @@ export function createAnimationsModule(ctx) {
     ctx.fill();
     ctx.stroke();
 
-    const heroImg = getVfxActorImage(activeHero.url);
-    if (heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
-      const fw = activeHero.frameW || 32;
-      const fh = activeHero.frameH || 48;
-      const row = 2; // Virado para a direita em direção ao monstro
-      const col = 1; // Pose neutra
-      ctx.drawImage(heroImg, col * fw, row * fh, fw, fh, -fw / 2, -fh + 4, fw, fh);
+    const heroImg = getVfxActorImage(activeHero.url, `/assets/sprites/${activeHero.key}.png`);
+    const heroFrame = (heroImg && heroImg.complete && heroImg.naturalWidth > 0)
+      ? computeActorFrameRect(heroImg, 2, 1) // Virado para a direita em direção ao monstro, pose neutra
+      : null;
+    if (heroFrame) {
+      ctx.drawImage(heroImg, heroFrame.sx, heroFrame.sy, heroFrame.sw, heroFrame.sh, -heroFrame.dw / 2, -heroFrame.dh + 6, heroFrame.dw, heroFrame.dh);
     } else {
       ctx.fillStyle = "#2b6cb0";
       ctx.fillRect(-8, -24, 16, 24);
@@ -309,13 +337,12 @@ export function createAnimationsModule(ctx) {
     ctx.fill();
     ctx.stroke();
 
-    const enemyImg = getVfxActorImage(activeEnemy.url);
-    if (enemyImg && enemyImg.complete && enemyImg.naturalWidth > 0) {
-      const fw = activeEnemy.frameW || 32;
-      const fh = activeEnemy.frameH || 48;
-      const row = 1; // Virado para a esquerda encarando o herói
-      const col = 1; // Pose neutra
-      ctx.drawImage(enemyImg, col * fw, row * fh, fw, fh, -fw / 2, -fh + 4, fw, fh);
+    const enemyImg = getVfxActorImage(activeEnemy.url, `/assets/sprites/${activeEnemy.key}.png`);
+    const enemyFrame = (enemyImg && enemyImg.complete && enemyImg.naturalWidth > 0)
+      ? computeActorFrameRect(enemyImg, 1, 1) // Virado para a esquerda encarando o herói, pose neutra
+      : null;
+    if (enemyFrame) {
+      ctx.drawImage(enemyImg, enemyFrame.sx, enemyFrame.sy, enemyFrame.sw, enemyFrame.sh, -enemyFrame.dw / 2, -enemyFrame.dh + 6, enemyFrame.dw, enemyFrame.dh);
     } else {
       ctx.fillStyle = "#9b2c2c";
       ctx.fillRect(-8, -24, 16, 24);

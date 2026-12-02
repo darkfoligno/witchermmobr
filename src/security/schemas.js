@@ -649,7 +649,9 @@ export const GameSettingPayloadSchema = z.object({
     "start_map",
     "market_listing_fee_pct",
     "party_hp_scaling_enabled",
-    "party_hp_scaling_per_player"
+    "party_hp_scaling_per_player",
+    "base_speed_scale",
+    "monster_max_leash_px"
   ]),
   value: z.union([z.string().max(120), z.number().finite(), z.boolean()])
 }).strict();

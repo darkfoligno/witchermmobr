@@ -20,4 +20,4 @@ Itens observados durante a execução da Fase 4 que **não quebram o jogo nem o 
 
 5. **Limpeza HD (Itens opcionais pós-Fechamento Final):**
    - Handler de `#modal-upload-hd-map`: ainda reside em `public/js/admin/npcsTab.js:775-846` (funcional; mover para módulo de mapas quando fatiar `admin.js`).
-   - `#modal-full-map-bg` / `POST /maps/upload-parallax`: mantido opcionalmente para eventual uso futuro de `overlayImage` (0 dos 3 mapas atuais usam `overlayImage`).
+   - Colisões internas dos 3 mapas HD (`pomarbranco`, `encruzilhadadopomar`, `ilhatarrafa`): nunca existiram no backup pré-Fase 1; agora podem ser desenhadas/aprovadas no editor de colisão corrigido e publicadas.

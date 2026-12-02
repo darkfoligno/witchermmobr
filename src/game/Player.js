@@ -186,20 +186,28 @@ export class Player {
     const baseStats = calculateHeroBaseStats(this.level, heroClass);
 
     let bonusAtk = 0;
+    let bonusMagicAtk = 0;
     let bonusDef = 0;
+    let bonusMagicDef = 0;
     let bonusHp = 0;
     let bonusEnergy = 0;
     let bonusSpeed = 0;
+    let bonusResDebuff = 0;
+    let bonusResCrit = 0;
 
     for (const item of (this.inventory || [])) {
       if (item.equipped === 1 && item.stat_bonus) {
         try {
           const stats = typeof item.stat_bonus === "string" ? JSON.parse(item.stat_bonus) : item.stat_bonus;
-          if (stats.attack) bonusAtk += Number(stats.attack);
-          if (stats.defense) bonusDef += Number(stats.defense);
+          if (stats.attack || stats.atk) bonusAtk += Number(stats.attack || stats.atk);
+          if (stats.magic_atk || stats.magicAtk) bonusMagicAtk += Number(stats.magic_atk || stats.magicAtk);
+          if (stats.defense || stats.def) bonusDef += Number(stats.defense || stats.def);
+          if (stats.magic_def || stats.magicDef) bonusMagicDef += Number(stats.magic_def || stats.magicDef);
           if (stats.hp) bonusHp += Number(stats.hp);
           if (stats.energy) bonusEnergy += Number(stats.energy);
           if (stats.speed) bonusSpeed += Number(stats.speed);
+          if (stats.res_debuff || stats.debuff_resistance) bonusResDebuff += Number(stats.res_debuff || stats.debuff_resistance);
+          if (stats.res_crit || stats.crit_resistance) bonusResCrit += Number(stats.res_crit || stats.crit_resistance);
         } catch (e) {}
       }
     }
@@ -211,9 +219,11 @@ export class Player {
     this.attack = baseStats.physAtk + bonusAtk;
     this.defense = baseStats.physDef + bonusDef;
     this.physAtk = this.attack;
-    this.magicAtk = baseStats.magicAtk;
+    this.magicAtk = baseStats.magicAtk + bonusMagicAtk;
     this.physDef = this.defense;
-    this.magicDef = baseStats.magicDef;
+    this.magicDef = baseStats.magicDef + bonusMagicDef;
+    this.debuffResistance = Math.min(100, (Number(heroClass?.debuff_resistance) || 0) + bonusResDebuff);
+    this.critResistance = Math.min(100, (Number(heroClass?.crit_resistance) || 0) + bonusResCrit);
     this.moveSpeed = baseStats.speed + bonusSpeed;
     this.baseSpeed = this.moveSpeed * this.speedScale;
   }

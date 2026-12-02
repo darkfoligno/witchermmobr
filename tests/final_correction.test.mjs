@@ -279,3 +279,168 @@ test("Item 6: Admin settings (validação tipo/faixa) e leitura de inventário/c
   assert.ok(Array.isArray(assetsData.inventory));
   assert.ok(Array.isArray(assetsData.mail));
 });
+
+test("Item 7: initial_equipment equipa itens na criação e stat_bonus (magic_atk, magic_def, res_debuff, res_crit) soma em Player.recalculateStats", async () => {
+  const { PersistenceManager } = await import("../src/db/persistence.js");
+  await gameData.loadAll();
+
+  // 1. Testa stat_bonus completo em Player.recalculateStats()
+  const p = new Player({ id: "p_stat_test", name: "MagoTeste", heroId: "yennefer", x: 100, y: 100, mapId: "pomarbranco" });
+  const baseMagicAtk = p.magicAtk;
+  const baseMagicDef = p.magicDef;
+  const baseResDebuff = p.debuffResistance || 0;
+  const baseResCrit = p.critResistance || 0;
+
+  p.inventory = [{
+    id: "inv_test_relic",
+    equipped: 1,
+    stat_bonus: JSON.stringify({ magic_atk: 25, magic_def: 18, res_debuff: 12, res_crit: 15, attack: 10, defense: 5 })
+  }];
+  p.recalculateStats();
+
+  assert.equal(p.magicAtk, baseMagicAtk + 25, "magic_atk de stat_bonus deve somar em player.magicAtk");
+  assert.equal(p.magicDef, baseMagicDef + 18, "magic_def de stat_bonus deve somar em player.magicDef");
+  assert.equal(p.debuffResistance, Math.min(100, baseResDebuff + 12), "res_debuff deve somar em player.debuffResistance");
+  assert.equal(p.critResistance, Math.min(100, baseResCrit + 15), "res_crit deve somar em player.critResistance");
+
+  // 2. Testa PersistenceManager.grantInitialEquipment com um item real ativo do banco
+  const activeItem = (await db.execute("SELECT id FROM items WHERE status = 'active' LIMIT 1")).rows[0];
+  assert.ok(activeItem?.id, "Deve existir ao menos 1 item ativo no banco");
+  const testCharId = `char_init_eq_${Date.now()}`;
+  const adminUser = (await db.execute("SELECT id FROM users LIMIT 1")).rows[0];
+  try {
+    await db.execute({
+      sql: `INSERT INTO characters (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+            VALUES (?, ?, 'geralt', 'InitEqTest', 1, 0, 500, 500, 200, 200, 400, 400, 'pomarbranco', 50)`,
+      args: [testCharId, adminUser.id]
+    });
+    const granted = await PersistenceManager.grantInitialEquipment(testCharId, {
+      initial_equipment: JSON.stringify({ weapon: activeItem.id })
+    });
+    assert.deepEqual(granted, [activeItem.id], "grantInitialEquipment deve equipar o item configurado");
+    const inv = await PersistenceManager.getInventory(testCharId);
+    assert.equal(inv.length, 1);
+    assert.equal(inv[0].item_id, activeItem.id);
+    assert.equal(Number(inv[0].equipped), 1);
+  } finally {
+    await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ?", args: [testCharId] }).catch(() => {});
+    await db.execute({ sql: "DELETE FROM characters WHERE id = ?", args: [testCharId] }).catch(() => {});
+  }
+});
+
+test("Item 9: Teste real de reinício com SIGINT — mover personagem, parar com SIGINT, reabrir e conferir posição e ouro antes/depois", async () => {
+  const { spawn } = await import("node:child_process");
+  const TEST_PORT = 3099;
+  const TEST_URL = `http://127.0.0.1:${TEST_PORT}`;
+
+  const startServer = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["src/server.js"], {
+      env: { ...process.env, PORT: String(TEST_PORT), NODE_ENV: "development" },
+      stdio: ["ignore", "pipe", "pipe", "ipc"]
+    });
+    child._stdoutLog = "";
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      reject(new Error(`Timeout subindo servidor na porta ${TEST_PORT}: ${child._stdoutLog}`));
+    }, 15000);
+    child.stdout.on("data", (chunk) => {
+      child._stdoutLog += chunk.toString();
+      if (child._stdoutLog.includes("SERVIDOR ONLINE")) {
+        clearTimeout(timer);
+        resolve(child);
+      }
+    });
+    child.stderr.on("data", (chunk) => { child._stdoutLog += chunk.toString(); });
+  });
+
+  const stopWithSigint = (child) => new Promise((resolve) => {
+    const t = setTimeout(() => { try { child.kill(); } catch {} resolve(); }, 8000);
+    child.once("exit", () => { clearTimeout(t); resolve(); });
+    if (process.platform === "win32" && child.connected) {
+      child.send("SIGINT");
+    } else {
+      child.kill("SIGINT");
+    }
+  });
+
+  const testUserId = `u_sigint_${Date.now()}`;
+  const testCharId = `char_${testUserId}_geralt`;
+  const startX = 420;
+  const startY = 380;
+  const startGold = 321;
+
+  await db.execute({
+    sql: `INSERT INTO users (id, username, email, password_hash, is_admin, is_banned, token_version)
+          VALUES (?, ?, ?, 'dummyhash', 0, 0, 1)`,
+    args: [testUserId, `SigIntTester_${Date.now().toString().slice(-4)}`, `${testUserId}@local.test`]
+  });
+  await db.execute({
+    sql: `INSERT INTO characters (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+          VALUES (?, ?, 'geralt', 'ViajanteSigint', 1, 0, 520, 520, 200, 200, ?, ?, 'pomarbranco', ?)`,
+    args: [testCharId, testUserId, startX, startY, startGold]
+  });
+
+  const token = AuthManager.generateToken({ userId: testUserId, username: "ViajanteSigint", isAdmin: false, tokenVersion: 1 });
+  let srv1 = null;
+  let srv2 = null;
+
+  try {
+    // 1. Sobe servidor 1, conecta, move personagem por ~1.2s e para com SIGINT
+    srv1 = await startServer();
+    const s1 = ioc(TEST_URL, { transports: ["websocket"] });
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("Timeout join srv1")), 6000);
+      s1.once("join_success", () => { clearTimeout(t); resolve(); });
+      s1.on("connect", () => s1.emit("join_game", { token, userId: testUserId, charName: "ViajanteSigint", heroId: "geralt" }));
+    });
+
+    // Envia inputs de movimento em passos válidos (x, y) para a direita/baixo
+    let curX = startX;
+    let curY = startY;
+    for (let i = 0; i < 10; i++) {
+      curX += 12;
+      curY += 5;
+      s1.emit("player_move_input", { x: curX, y: curY, facing: "right", isMoving: true });
+      await new Promise(r => setTimeout(r, 120));
+    }
+    s1.emit("player_move_input", { x: curX, y: curY, facing: "right", isMoving: false });
+    await new Promise(r => setTimeout(r, 150));
+
+    // Para o servidor 1 com SIGINT (com o cliente ainda conectado para testar flush no shutdown!)
+    const srv1Ref = srv1;
+    await stopWithSigint(srv1);
+    srv1 = null;
+    s1.disconnect();
+    assert.ok(srv1Ref._stdoutLog.includes("[Shutdown] Sinal SIGINT recebido"), "servidor 1 deve ter executado gracefulShutdown(SIGINT)");
+
+    const dbAfterSigint = (await db.execute({ sql: "SELECT pos_x, pos_y, gold FROM characters WHERE id = ?", args: [testCharId] })).rows[0];
+    const movedX = Math.round(Number(dbAfterSigint.pos_x));
+    const movedY = Math.round(Number(dbAfterSigint.pos_y));
+    const savedGold = Number(dbAfterSigint.gold);
+    assert.ok(movedX > startX + 20, `pos_x deve ter avançado após movimento + SIGINT (antes=${startX}, depois=${movedX})`);
+    assert.equal(savedGold, startGold, "gold deve estar preservado após SIGINT");
+
+    // 2. Reabre servidor 2 e reconecta para confirmar posição e ouro restaurados ao vivo
+    srv2 = await startServer();
+    const s2 = ioc(TEST_URL, { transports: ["websocket"] });
+    const join2 = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("Timeout join srv2")), 6000);
+      s2.once("join_success", (d) => { clearTimeout(t); resolve(d); });
+      s2.on("connect", () => s2.emit("join_game", { token, userId: testUserId, charName: "ViajanteSigint", heroId: "geralt" }));
+    });
+    const reopenedX = Math.round(Number(join2.player.x));
+    const reopenedY = Math.round(Number(join2.player.y));
+    const reopenedGold = Number(join2.player.gold);
+    console.log(`[Item 9 SIGINT] Antes=(${startX}, ${startY}, gold=${startGold}) -> Pós-SIGINT DB=(${movedX}, ${movedY}, gold=${savedGold}) -> Reaberto=(${reopenedX}, ${reopenedY}, gold=${reopenedGold})`);
+    assert.equal(reopenedX, movedX, "pos_x após reabrir servidor deve bater com DB pós-SIGINT");
+    assert.equal(reopenedY, movedY, "pos_y após reabrir servidor deve bater com DB pós-SIGINT");
+    assert.equal(reopenedGold, startGold, "gold após reabrir servidor deve bater");
+    s2.disconnect();
+  } finally {
+    if (srv1) await stopWithSigint(srv1);
+    if (srv2) await stopWithSigint(srv2);
+    await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ?", args: [testCharId] }).catch(() => {});
+    await db.execute({ sql: "DELETE FROM characters WHERE id = ?", args: [testCharId] }).catch(() => {});
+    await db.execute({ sql: "DELETE FROM users WHERE id = ?", args: [testUserId] }).catch(() => {});
+  }
+});

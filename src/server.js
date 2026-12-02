@@ -467,6 +467,13 @@ async function gracefulShutdown(signal, exitCode = 0) {
 shutdownHandler = gracefulShutdown;
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM", 0));
 process.on("SIGINT", () => gracefulShutdown("SIGINT", 0));
+// No Windows, child.kill('SIGINT') faz TerminateProcess sem disparar handlers JS;
+// permite encaminhar SIGINT via IPC (ex.: testes automatizados de reinício real).
+if (typeof process.send === "function") {
+  process.on("message", (msg) => {
+    if (msg === "SIGINT") process.emit("SIGINT");
+  });
+}
 
 // Inicialização do Servidor HTTP
 server.listen(CONFIG.PORT, () => {

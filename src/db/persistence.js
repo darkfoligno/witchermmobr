@@ -284,6 +284,44 @@ export class PersistenceManager {
   }
 
   /**
+   * Concede e equipa automaticamente os itens definidos em hero_classes.initial_equipment na criação do personagem.
+   */
+  static async grantInitialEquipment(characterId, heroClass) {
+    if (!characterId || !heroClass?.initial_equipment) return [];
+    let raw = heroClass.initial_equipment;
+    if (typeof raw === "string") {
+      try { raw = JSON.parse(raw); } catch { return []; }
+    }
+    const itemIds = Array.isArray(raw)
+      ? raw.filter(Boolean)
+      : (raw && typeof raw === "object" ? Object.values(raw).filter(Boolean) : []);
+    if (itemIds.length === 0) return [];
+
+    const granted = [];
+    let slotIdx = 0;
+    for (const itemId of itemIds) {
+      try {
+        const itRes = await db.execute({
+          sql: "SELECT id, status FROM items WHERE id = ? LIMIT 1",
+          args: [String(itemId)]
+        });
+        if (itRes.rows.length === 0 || itRes.rows[0].status === "unimplemented") continue;
+        const invId = `inv_init_${characterId}_${slotIdx}_${Date.now()}`;
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO inventory (id, character_id, item_id, slot_index, quantity, equipped)
+                VALUES (?, ?, ?, ?, 1, 1)`,
+          args: [invId, characterId, String(itemId), slotIdx]
+        });
+        granted.push(String(itemId));
+        slotIdx++;
+      } catch (err) {
+        console.warn(`[InitialEquip] Aviso ao equipar ${itemId} em ${characterId}:`, err.message);
+      }
+    }
+    return granted;
+  }
+
+  /**
    * Registra violações anti-cheat com agregação por janela de 60s (1 linha por jogador/evento/janela com contador).
    * Nunca grava 1 linha por pacote (Fase 2 - Item 2.5b).
    */

@@ -288,6 +288,7 @@ export function registerSocketHandlers(io, gameEngine) {
                   VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
             args: [charId, finalUserId, heroId, initialCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
           });
+          await PersistenceManager.grantInitialEquipment(charId, hero);
 
           charRow = {
             id: charId,
@@ -706,6 +707,7 @@ export function registerSocketHandlers(io, gameEngine) {
                   VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
             args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
           });
+          await PersistenceManager.grantInitialEquipment(charId, hero);
           charRow = {
             id: charId,
             user_id: userId,
@@ -729,8 +731,9 @@ export function registerSocketHandlers(io, gameEngine) {
         currentPlayer.name = charRow.name || hero.name;
         currentPlayer.switchHero(heroId, charRow);
 
-        // 4. Carrega inventário do novo herói
+        // 4. Carrega inventário do novo herói e recalcula atributos com equipamentos
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        currentPlayer.recalculateStats();
 
         // 5. Obtém as habilidades exatas do novo herói
         const heroSkills = gameData.getSkillsForHero(heroId);

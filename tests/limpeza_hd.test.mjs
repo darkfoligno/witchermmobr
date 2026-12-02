@@ -145,6 +145,39 @@ test("Etapa 2: colisão de ilhatarrafa migrada para retângulo HD é 100% idênt
   assert.equal(blockedCount, 16, "16 células escaladas bloqueadas em mapScale=1.35, idênticas ao pré-migração");
 });
 
+test("Etapa 4: JSON dos 3 mapas sem arrays vazios de tile (<4KB); rollback para snapshot antigo em map_versions (com tiles) continua funcionando", async () => {
+  const headers = await getAdminHeaders();
+  const rows = (await db.execute("SELECT id, draft_data, published_data FROM maps")).rows;
+  for (const r of rows) {
+    const pub = JSON.parse(r.published_data || "{}");
+    assert.equal(pub.layers, undefined, `Mapa ${r.id} não deve conter layers de tile vazios`);
+    assert.ok(Buffer.byteLength(r.published_data || "", "utf8") < 4096, `Mapa ${r.id} deve estar enxuto (<4KB), atual=${Buffer.byteLength(r.published_data || "", "utf8")}B`);
+  }
+
+  // Encontra um snapshot antigo em map_versions que contenha layers (com tiles) para testar rollback
+  const oldSnapRes = await db.execute("SELECT id, map_id, data FROM map_versions WHERE map_id = 'pomarbranco' AND data LIKE '%\"layers\"%' ORDER BY created_at ASC LIMIT 1");
+  assert.ok(oldSnapRes.rows.length >= 1, "Deve existir snapshot antigo em map_versions com layers");
+  const snap = oldSnapRes.rows[0];
+
+  // Guarda estado limpo atual para restaurar ao final
+  const cleanBefore = (await db.execute("SELECT draft_data, published_data, version FROM maps WHERE id = 'pomarbranco'")).rows[0];
+  try {
+    const rbRes = await fetch(`${BASE}/api/admin/maps/pomarbranco/rollback`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ versionId: snap.id })
+    });
+    assert.equal(rbRes.status, 200, "Rollback para snapshot antigo com tiles deve retornar 200");
+    const reachRes = await fetch(`${BASE}/api/admin/maps/pomarbranco/reachability`, { headers });
+    assert.equal(reachRes.status, 200, "Alcançabilidade após rollback antigo deve continuar funcionando");
+  } finally {
+    await db.execute({
+      sql: "UPDATE maps SET draft_data = ?, published_data = ?, version = ? WHERE id = 'pomarbranco'",
+      args: [cleanBefore.draft_data, cleanBefore.published_data, cleanBefore.version]
+    });
+  }
+});
+
 test("Gate comum: 3 mapas ativos abrem, salvam rascunho, publicam e passam na alcançabilidade BFS", async () => {
   const headers = await getAdminHeaders();
   for (const mapId of ["pomarbranco", "ilhatarrafa", "encruzilhadadopomar"]) {

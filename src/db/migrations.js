@@ -613,6 +613,44 @@ const MIGRATIONS = [
         args: [newDraft, newPub]
       });
     }
+  },
+  {
+    version: "017_clean_empty_tile_layers_from_maps",
+    description: "Limpeza HD (Etapa 4): Remove arrays vazios de tile (layers.ground/decor/over/collision zerados) de maps sem tocar em map_versions.",
+    async up(client) {
+      const stripEmptyTileLayers = (raw) => {
+        if (!raw) return raw;
+        let obj;
+        try { obj = JSON.parse(raw); } catch { return raw; }
+        if (!obj || typeof obj !== "object" || !obj.layers) return raw;
+        const layers = { ...obj.layers };
+        for (const k of ["ground", "decor", "over", "collision"]) {
+          const arr = layers[k];
+          if (Array.isArray(arr)) {
+            const hasActive = arr.some(v => v !== 0 && v !== -1 && v !== null && v !== undefined);
+            if (!hasActive) delete layers[k];
+          }
+        }
+        if (Object.keys(layers).length === 0) {
+          delete obj.layers;
+        } else {
+          obj.layers = layers;
+        }
+        return JSON.stringify(obj);
+      };
+
+      const mapsRes = await client.execute("SELECT id, draft_data, published_data FROM maps");
+      for (const row of mapsRes.rows) {
+        const cleanDraft = stripEmptyTileLayers(row.draft_data);
+        const cleanPub = stripEmptyTileLayers(row.published_data);
+        if (cleanDraft !== row.draft_data || cleanPub !== row.published_data) {
+          await client.execute({
+            sql: "UPDATE maps SET draft_data = ?, published_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [cleanDraft, cleanPub, row.id]
+          });
+        }
+      }
+    }
   }
 ];
 

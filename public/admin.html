@@ -3114,6 +3114,38 @@
     </section>
 
     <!-- =========================================================================
+         ABA 4E: ASSISTENTE DE IA ÚNICO (RASCUNHO -> VALIDAÇÃO -> APLICAR -> DESFAZER)
+         ========================================================================= -->
+    <section id="tab-ai-assistant" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>🤖 Assistente de IA Seguro (Rascunho → Validação → Aplicar → Desfazer)</h2>
+          <span id="ai-assistant-status-badge" style="font-size:0.85rem; font-weight:bold; color:#ecc94b;">⚪ Desativado (AI_ENABLED=false)</span>
+        </div>
+        <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:14px; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <label style="color:#ecc94b; font-weight:bold;">Tipo:</label>
+            <select id="ai-assist-target" style="background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px;">
+              <option value="monster">Monstro</option>
+              <option value="npc">NPC</option>
+              <option value="item">Item</option>
+              <option value="status_effect">Estado (Buff/Debuff)</option>
+              <option value="event">Evento</option>
+            </select>
+            <input type="text" id="ai-assist-prompt" placeholder="Descreva o registro desejado..." style="flex:1; min-width:240px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px;">
+            <button type="button" id="btn-ai-assist-draft" class="btn-action">📝 Gerar Rascunho</button>
+          </div>
+          <div id="ai-assist-validation" style="font-size:0.82rem; color:#cbd5e0;">Nenhuma alteração é gravada sem clicar em Aplicar.</div>
+          <textarea id="ai-assist-draft-json" rows="12" readonly style="width:100%; background:#0b0806; color:#a3e635; font-family:Consolas, monospace; border:1px solid #4a3828; border-radius:4px; padding:10px;"></textarea>
+          <div style="display:flex; gap:10px;">
+            <button type="button" id="btn-ai-assist-apply" class="btn-action save" disabled>✅ Aplicar no Banco</button>
+            <button type="button" id="btn-ai-assist-undo" class="btn-action" disabled>↩️ Desfazer Última Aplicação</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
 
   </main>
 
@@ -3149,6 +3181,7 @@
         <button type="button" class="dropdown-item" data-tab="tab-security">🛡️ Auditoria & Logs</button>
         <button type="button" class="dropdown-item" data-tab="tab-gm-tools">⚡ Ferramentas GM</button>
         <button type="button" class="dropdown-item" data-tab="tab-states">✨ Estados (Buffs/Debuffs)</button>
+        <button type="button" class="dropdown-item" data-tab="tab-ai-assistant">🤖 Assistente IA</button>
       </div>
     </div>
 

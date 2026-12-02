@@ -5,6 +5,7 @@ import { runMigrations } from "../src/db/migrations.js";
 import { gameData } from "../src/game/GameData.js";
 import { GameEngine } from "../src/game/GameEngine.js";
 import { Player } from "../src/game/Player.js";
+import { generateAiDraft, applyAiDraft, undoAiApply } from "../src/services/aiAssistant.js";
 
 test("Fase 4B: Ferramentas GM bloqueiam não-admin (403 + security_logs) e auditam ações de admin", async () => {
   await gameData.loadAll();
@@ -118,4 +119,38 @@ test("Fase 4C: Migração 012 status_effects preserva dano/duração dos buffs (
 
   assert.equal(dmgAfterIron, dmgBeforeIron, "Dano com iron_skin mudou após migração 012!");
   assert.equal(dmgAfterFury, dmgBeforeFury, "Dano com dwarf_fury mudou após migração 012!");
+});
+
+test("Fase 4E: Assistente IA respeita AI_ENABLED=false por padrão e executa rascunho -> validação -> Aplicar -> Desfazer", async () => {
+  const prevEnv = process.env.AI_ENABLED;
+  try {
+    delete process.env.AI_ENABLED;
+    const blocked = await generateAiDraft({ targetType: "status_effect", prompt: "Aura de Prata" });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.status, 503);
+
+    process.env.AI_ENABLED = "true";
+    const draftRes = await generateAiDraft({ targetType: "status_effect", prompt: "Aura Prata Teste 4E" });
+    assert.equal(draftRes.ok, true);
+    assert.ok(draftRes.draft.draftId);
+    assert.equal(draftRes.draft.validation.ok, true);
+
+    const applyRes = await applyAiDraft({ draftId: draftRes.draft.draftId, adminUserId: "ADM_4E" });
+    assert.equal(applyRes.ok, true);
+    assert.ok(applyRes.undoId);
+
+    const rowAfterApply = await db.execute({ sql: "SELECT id FROM status_effects WHERE id = ?", args: [applyRes.id] });
+    assert.equal(rowAfterApply.rows.length, 1);
+
+    const undoRes = await undoAiApply({ undoId: applyRes.undoId, adminUserId: "ADM_4E" });
+    assert.equal(undoRes.ok, true);
+
+    const rowAfterUndo = await db.execute({ sql: "SELECT id FROM status_effects WHERE id = ?", args: [applyRes.id] });
+    assert.equal(rowAfterUndo.rows.length, 0);
+
+    await db.execute({ sql: "DELETE FROM admin_audit_log WHERE admin_user_id = 'ADM_4E'", args: [] });
+  } finally {
+    if (prevEnv === undefined) delete process.env.AI_ENABLED;
+    else process.env.AI_ENABLED = prevEnv;
+  }
 });

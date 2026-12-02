@@ -14,6 +14,7 @@ import { registerCatalogRoutes } from "./admin/catalogRouter.js";
 import { registerMediaRoutes } from "./admin/mediaRouter.js";
 import { registerSystemRoutes } from "./admin/systemRouter.js";
 import { registerGmRoutes } from "./admin/gmRouter.js";
+import { registerAiAssistantRoutes } from "./admin/aiRouter.js";
 
 export function createAdminRouter(gameEngine) {
   const router = express.Router();
@@ -34,6 +35,7 @@ export function createAdminRouter(gameEngine) {
   registerMapsRoutes(router, ctx);
   registerCatalogRoutes(router, ctx);
   registerGmRoutes(router, ctx);
+  registerAiAssistantRoutes(router, ctx);
 
   return router;
 }

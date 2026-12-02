@@ -1,0 +1,280 @@
+import { db } from "../db/client.js";
+import { gameData } from "../game/GameData.js";
+import { MonsterPayloadSchema, NpcPayloadSchema, ItemPayloadSchema } from "../security/schemas.js";
+
+const draftsStore = new Map();
+const undoStore = new Map();
+
+export function isAiEnabled() {
+  return String(process.env.AI_ENABLED || "false").toLowerCase() === "true";
+}
+
+export function getAiAssistantStatus() {
+  return {
+    aiEnabled: isAiEnabled(),
+    hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    supportedTargets: ["monster", "npc", "item", "status_effect", "event"]
+  };
+}
+
+function slugify(text, fallback) {
+  const s = String(text || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32);
+  return s || fallback;
+}
+
+function buildDeterministicDraft(targetType, prompt) {
+  const cleanPrompt = String(prompt || "").trim().slice(0, 500);
+  const slug = slugify(cleanPrompt.split(/\s+/).slice(0, 3).join("_"), `${targetType}_${Date.now()}`);
+  const id = `ai_${targetType}_${slug}`;
+
+  if (targetType === "monster") {
+    return {
+      id,
+      code: slug,
+      name: cleanPrompt.slice(0, 50) || "Monstro Rascunho IA",
+      type: "necrophage",
+      level: 5,
+      max_hp: 320,
+      attack_power: 28,
+      defense: 12,
+      magic_attack: 15,
+      magic_defense: 10,
+      move_speed: 95,
+      aggro_radius: 180,
+      attack_range: 48,
+      attack_cooldown_ms: 1400,
+      exp_reward: 65,
+      sprite_key: "afogador",
+      behavior: "aggressive",
+      scale: 0.28,
+      respawn_sec: 30
+    };
+  }
+  if (targetType === "npc") {
+    return {
+      id,
+      name: cleanPrompt.slice(0, 50) || "NPC Rascunho IA",
+      title: "Viajante do Continente",
+      sprite: "vesemir",
+      scale: 0.24,
+      facing: "down",
+      interaction_radius: 60,
+      is_active: 1,
+      has_collision: 1,
+      role_type: "dialogue",
+      behavior: "static",
+      dialogue_data: {
+        pages: [{ id: "p1", speaker: cleanPrompt.slice(0, 30) || "NPC", text: `Saudações, bruxo. (${cleanPrompt.slice(0, 120)})`, options: [{ text: "Adeus.", action: "close" }] }]
+      },
+      shop_items: []
+    };
+  }
+  if (targetType === "item") {
+    return {
+      id,
+      code: slug,
+      name: cleanPrompt.slice(0, 50) || "Item Rascunho IA",
+      type: "consumable",
+      rarity: "rare",
+      price: 150,
+      description: cleanPrompt.slice(0, 200) || "Criado via Assistente de IA.",
+      icon_url: "/assets/icons/slot_mochila.png",
+      use_effect: { healHp: 80 }
+    };
+  }
+  if (targetType === "status_effect") {
+    return {
+      id,
+      name: cleanPrompt.slice(0, 50) || "Estado Rascunho IA",
+      type: "buff",
+      icon: "✨",
+      duration_ms: 6000,
+      tick_ms: 1000,
+      dot_damage: 0,
+      hot_heal: 15,
+      defense_flat: 10,
+      defense_mult: 1.0,
+      attack_mult: 1.1,
+      speed_mult: 1.0,
+      shield_reflect: 0,
+      blocks_action: 0,
+      stackable: 0,
+      description: cleanPrompt.slice(0, 200)
+    };
+  }
+  return {
+    id,
+    name: cleanPrompt.slice(0, 50) || "Evento Rascunho IA",
+    trigger: "PLAYER_INTERACT_E",
+    conditions: [],
+    thenActions: [{ type: "show_message", text: cleanPrompt.slice(0, 180) || "Evento acionado!" }],
+    elseActions: []
+  };
+}
+
+function validateDraftPayload(targetType, payload) {
+  if (targetType === "monster") {
+    const res = MonsterPayloadSchema.safeParse(payload);
+    return res.success ? { ok: true } : { ok: false, errors: res.error.issues.map(i => `${i.path.join(".")}: ${i.message}`) };
+  }
+  if (targetType === "npc") {
+    const res = NpcPayloadSchema.safeParse(payload);
+    return res.success ? { ok: true } : { ok: false, errors: res.error.issues.map(i => `${i.path.join(".")}: ${i.message}`) };
+  }
+  if (targetType === "item") {
+    const res = ItemPayloadSchema.safeParse(payload);
+    return res.success ? { ok: true } : { ok: false, errors: res.error.issues.map(i => `${i.path.join(".")}: ${i.message}`) };
+  }
+  if (!payload || !payload.id || !payload.name) {
+    return { ok: false, errors: ["id e name são obrigatórios"] };
+  }
+  return { ok: true };
+}
+
+export async function generateAiDraft({ targetType, prompt }) {
+  if (!isAiEnabled()) {
+    return {
+      ok: false,
+      status: 503,
+      aiEnabled: false,
+      error: "Assistente de IA desativado (AI_ENABLED=false). Defina AI_ENABLED=true no ambiente para gerar rascunhos."
+    };
+  }
+  const type = String(targetType || "").trim().toLowerCase();
+  if (!["monster", "npc", "item", "status_effect", "event"].includes(type)) {
+    return { ok: false, status: 400, error: `Tipo de alvo inválido: ${type}` };
+  }
+  const cleanPrompt = String(prompt || "").trim();
+  if (cleanPrompt.length < 3) {
+    return { ok: false, status: 400, error: "Prompt muito curto (mínimo 3 caracteres)." };
+  }
+
+  const payload = buildDeterministicDraft(type, cleanPrompt);
+  const validation = validateDraftPayload(type, payload);
+  if (!validation.ok) {
+    return { ok: false, status: 400, error: "Rascunho rejeitado pela validação de schema.", details: validation.errors };
+  }
+
+  const draftId = `draft_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const draft = {
+    draftId,
+    targetType: type,
+    prompt: cleanPrompt,
+    source: process.env.GEMINI_API_KEY ? "gemini_ready_local_draft" : "local_structured_draft",
+    payload,
+    validation,
+    createdAt: new Date().toISOString()
+  };
+  draftsStore.set(draftId, draft);
+  if (draftsStore.size > 100) {
+    const firstKey = draftsStore.keys().next().value;
+    draftsStore.delete(firstKey);
+  }
+  return { ok: true, draft };
+}
+
+export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "127.0.0.1" }) {
+  const draft = draftsStore.get(String(draftId || ""));
+  if (!draft) return { ok: false, status: 404, error: "Rascunho não encontrado ou expirado." };
+
+  const validation = validateDraftPayload(draft.targetType, draft.payload);
+  if (!validation.ok) {
+    return { ok: false, status: 400, error: "Validação falhou antes de aplicar.", details: validation.errors };
+  }
+
+  const p = draft.payload;
+  let table = null;
+  let prevRow = null;
+
+  if (draft.targetType === "status_effect") {
+    table = "status_effects";
+    const prev = await db.execute({ sql: "SELECT * FROM status_effects WHERE id = ?", args: [p.id] });
+    prevRow = prev.rows[0] || null;
+    await db.execute({
+      sql: `INSERT INTO status_effects
+            (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, type=excluded.type, duration_ms=excluded.duration_ms, description=excluded.description`,
+      args: [p.id, p.name, p.type, p.icon, p.duration_ms, p.tick_ms, p.dot_damage, p.hot_heal, p.defense_flat, p.defense_mult, p.attack_mult, p.speed_mult, p.shield_reflect, p.blocks_action ? 1 : 0, p.stackable ? 1 : 0, p.description]
+    });
+  } else if (draft.targetType === "monster") {
+    table = "monsters";
+    const prev = await db.execute({ sql: "SELECT * FROM monsters WHERE id = ?", args: [p.id] });
+    prevRow = prev.rows[0] || null;
+    await db.execute({
+      sql: `INSERT INTO monsters (id, code, name, type, level, max_hp, attack_power, defense, magic_attack, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, respawn_sec)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, max_hp=excluded.max_hp, attack_power=excluded.attack_power`,
+      args: [p.id, p.code, p.name, p.type, p.level, p.max_hp, p.attack_power, p.defense, p.magic_attack, p.magic_defense, p.move_speed, p.aggro_radius, p.attack_range, p.attack_cooldown_ms, p.exp_reward, p.sprite_key, p.behavior, p.scale, p.respawn_sec]
+    });
+  } else if (draft.targetType === "npc") {
+    table = "npcs";
+    const prev = await db.execute({ sql: "SELECT * FROM npcs WHERE id = ?", args: [p.id] });
+    prevRow = prev.rows[0] || null;
+    await db.execute({
+      sql: `INSERT INTO npcs (id, name, title, sprite, scale, facing, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, title=excluded.title, dialogue_data=excluded.dialogue_data`,
+      args: [p.id, p.name, p.title, p.sprite, p.scale, p.facing, p.interaction_radius, p.is_active, p.has_collision, p.role_type, p.behavior, JSON.stringify(p.dialogue_data || {}), JSON.stringify(p.shop_items || [])]
+    });
+  } else if (draft.targetType === "item") {
+    table = "items";
+    const prev = await db.execute({ sql: "SELECT * FROM items WHERE id = ?", args: [p.id] });
+    prevRow = prev.rows[0] || null;
+    await db.execute({
+      sql: `INSERT INTO items (id, code, name, type, rarity, price, description, icon_url, use_effect)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, price=excluded.price`,
+      args: [p.id, p.code, p.name, p.type, p.rarity, p.price, p.description, p.icon_url, JSON.stringify(p.use_effect || {})]
+    });
+  } else {
+    return { ok: true, undoId: null, id: p.id, payload: p, message: "Rascunho de evento pronto para colar no Editor de Eventos." };
+  }
+
+  await gameData.loadAll();
+
+  const undoId = `undo_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  undoStore.set(undoId, { undoId, table, id: p.id, targetType: draft.targetType, prevRow, createdAt: new Date().toISOString() });
+
+  await db.execute({
+    sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [`aud_ai_${Date.now()}_${Math.floor(Math.random() * 10000)}`, String(adminUserId), `AI_APPLY:${draft.targetType}`, p.id, JSON.stringify({ draftId, undoId }).slice(0, 1000), ip]
+  }).catch(() => {});
+
+  return { ok: true, undoId, id: p.id, table, message: `Rascunho '${p.name}' aplicado em ${table}. Você pode desfazer a qualquer momento.` };
+}
+
+export async function undoAiApply({ undoId, adminUserId = "admin_key", ip = "127.0.0.1" }) {
+  const entry = undoStore.get(String(undoId || ""));
+  if (!entry) return { ok: false, status: 404, error: "Registro de Desfazer não encontrado ou já utilizado." };
+
+  const ALLOWED_TABLES = new Set(["status_effects", "monsters", "npcs", "items"]);
+  if (!ALLOWED_TABLES.has(entry.table)) {
+    return { ok: false, status: 400, error: "Tabela de desfazer inválida." };
+  }
+
+  if (!entry.prevRow) {
+    await db.execute({ sql: `DELETE FROM ${entry.table} WHERE id = ?`, args: [entry.id] });
+  } else {
+    const cols = Object.keys(entry.prevRow);
+    const placeholders = cols.map(() => "?").join(", ");
+    await db.execute({
+      sql: `INSERT OR REPLACE INTO ${entry.table} (${cols.join(", ")}) VALUES (${placeholders})`,
+      args: cols.map((c) => entry.prevRow[c])
+    });
+  }
+
+  undoStore.delete(undoId);
+  await gameData.loadAll();
+
+  await db.execute({
+    sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [`aud_aiu_${Date.now()}_${Math.floor(Math.random() * 10000)}`, String(adminUserId), `AI_UNDO:${entry.targetType}`, entry.id, JSON.stringify({ undoId, restored: Boolean(entry.prevRow) }), ip]
+  }).catch(() => {});
+
+  return { ok: true, id: entry.id, table: entry.table, message: `Alteração em ${entry.table} ('${entry.id}') desfeita com sucesso!` };
+}

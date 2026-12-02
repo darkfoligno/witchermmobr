@@ -88,7 +88,6 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/patch-notes$/, schema: PatchNotePayloadSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+\/bgm$/, schema: MapBgmPayloadSchema },
     { method: "POST", re: /^\/maps$/, schema: MapCreatePayloadSchema },
-    { method: "PUT",  re: /^\/tilesets\/[^/]+\/flags$/, schema: TilesetFlagsPayloadSchema },
     { method: "POST", re: /^\/switches\/[^/]+$/, schema: SwitchPayloadSchema },
     { method: "POST", re: /^\/variables\/[^/]+$/, schema: VariablePayloadSchema },
     { method: "POST", re: /^\/ai-presets\/apply$/, schema: AiPresetApplySchema },

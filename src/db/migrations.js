@@ -651,6 +651,27 @@ const MIGRATIONS = [
         }
       }
     }
+  },
+  {
+    version: "018_drop_legacy_tilesets_table",
+    description: "Limpeza HD (Etapa 5): Remove a tabela legada tilesets (não utilizada por mapas HD), com método down() para rollback.",
+    async up(client) {
+      await client.execute("DROP TABLE IF EXISTS tilesets");
+    },
+    async down(client) {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS tilesets (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          image_url TEXT NOT NULL,
+          columns INTEGER DEFAULT 8,
+          tile_size INTEGER DEFAULT 32,
+          mode INTEGER DEFAULT 1,
+          tileset_names TEXT,
+          flags TEXT
+        )
+      `);
+    }
   }
 ];
 

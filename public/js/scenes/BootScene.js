@@ -7,27 +7,15 @@ export class BootScene extends Phaser.Scene {
     if (window.WitcherLoading) {
       window.WitcherLoading.show({
         title: "Carregando o Universo The Witcher...",
-        subtitle: "Baixando spritesheets animados, tilesets medievais e magias arcanas..."
+        subtitle: "Baixando mapas HD, spritesheets animados e magias arcanas..."
       });
     }
 
-    // 1. Carrega os Tilesets Reais de Alta Definição 32x32 como Spritesheets Nativos
+    // 1. Carrega Mapas HD e Sprites de Sistema
     this.load.image("vizima_full_map", `/assets/maps/vizima_full.png?v=${Date.now()}`);
     this.load.image("pomarbranco", `/assets/maps/pomarbranco.png?v=${Date.now()}`);
     this.load.image("encruzilhadadopomar", `/assets/maps/encruzilhadadopomar.png?v=${Date.now()}`);
     this.load.json("vizima_collision", "/assets/maps/vizima_collision.json");
-    this.load.spritesheet("bq_tiles", "/assets/tilesets/browserquest/tilesheet_32.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
-    this.load.spritesheet("vizima_base_img", "/assets/tilesets/vizima_base.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
-    this.load.spritesheet("witcher_base_img", "/assets/tilesets/witcher_base.png", {
-      frameWidth: 32,
-      frameHeight: 32
-    });
     this.load.spritesheet("system_weapons1", "/assets/system/Weapons1.png", {
       frameWidth: 96,
       frameHeight: 64

@@ -178,6 +178,20 @@ test("Etapa 4: JSON dos 3 mapas sem arrays vazios de tile (<4KB); rollback para 
   }
 });
 
+test("Etapa 5: tabela tilesets removida (migração 018 com down), rotas /tilesets 404 e BootScene sem preload legado", async () => {
+  const headers = await getAdminHeaders();
+  const tbl = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tilesets'");
+  assert.equal(tbl.rows.length, 0, "Tabela tilesets deve ter sido removida pela migração 018");
+
+  const r1 = await fetch(`${BASE}/api/admin/tilesets`, { headers });
+  assert.equal(r1.status, 404, "GET /api/admin/tilesets deve retornar 404");
+
+  const bootSrc = fs.readFileSync(path.resolve("public/js/scenes/BootScene.js"), "utf8");
+  assert.ok(!bootSrc.includes("bq_tiles"), "BootScene não deve precarregar bq_tiles");
+  assert.ok(!bootSrc.includes("vizima_base_img"), "BootScene não deve precarregar vizima_base_img");
+  assert.ok(!bootSrc.includes("witcher_base_img"), "BootScene não deve precarregar witcher_base_img");
+});
+
 test("Gate comum: 3 mapas ativos abrem, salvam rascunho, publicam e passam na alcançabilidade BFS", async () => {
   const headers = await getAdminHeaders();
   for (const mapId of ["pomarbranco", "ilhatarrafa", "encruzilhadadopomar"]) {

@@ -33,7 +33,8 @@ import {
   GameEventPayloadSchema,
   HeroSkillsBatchSchema,
   MapUpdatePayloadSchema,
-  GameSettingPayloadSchema
+  GameSettingPayloadSchema,
+  MapUploadHdSchema
 } from "../../security/schemas.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -105,6 +106,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/heroes\/[^/]+\/skills$/, schema: HeroSkillsBatchSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+$/, schema: MapUpdatePayloadSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+\/draft$/, schema: MapUpdatePayloadSchema },
+    { method: "POST", re: /^\/maps\/upload-hd$/, schema: MapUploadHdSchema },
     { method: "PUT",  re: /^\/settings$/, schema: GameSettingPayloadSchema }
   ];
 

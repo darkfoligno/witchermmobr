@@ -11,7 +11,6 @@ import os
 import sys
 import json
 import argparse
-import sqlite3
 from PIL import Image
 
 def process_map(input_path="public/assets/sprites/tilesetmap.jfif", output_dir="public/assets/maps", map_id="vila_teste_hd", map_name="Vila de Teste (HD)"):
@@ -149,35 +148,7 @@ def process_map(input_path="public/assets/sprites/tilesetmap.jfif", output_dir="
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(map_meta, f, indent=2, ensure_ascii=False)
     print(f"      Metadados salvos em: {out_json}")
-
-    print("[4/4] Sincronizando com o banco de dados do jogo (database/local.db)...")
-    db_path = "database/local.db"
-    if os.path.exists(db_path):
-        try:
-            conn = sqlite3.connect(db_path)
-            cur = conn.cursor()
-            pub_json = json.dumps(map_meta, ensure_ascii=False)
-            
-            cur.execute("""
-                INSERT INTO maps (id, name, width, height, spawn_x, spawn_y, ambient_theme, published_data, version, is_test_only, is_default_spawn)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    width = excluded.width,
-                    height = excluded.height,
-                    spawn_x = excluded.spawn_x,
-                    spawn_y = excluded.spawn_y,
-                    ambient_theme = excluded.ambient_theme,
-                    published_data = excluded.published_data,
-                    version = excluded.version
-            """, (map_id, map_name, cols, rows, float(default_spawn_x), float(default_spawn_y), "temeria_forest", pub_json))
-            conn.commit()
-            conn.close()
-            print(f"      Mapa registrado no banco SQLite ({map_id}) com sucesso!")
-        except Exception as e:
-            print(f"      [Aviso] Falha ao atualizar banco de dados: {e}")
-
-    print("\nProcessamento do mapa 2D HD concluído com sucesso!")
+    print("\nProcessamento de arquivos do mapa 2D HD concluído (persistência delegada ao servidor Node).")
 
 def main():
     parser = argparse.ArgumentParser(description="Processador de Mapa 2D HD para The Witcher MMO.")

@@ -187,14 +187,59 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       if (!rawTempPath) return res.status(400).json({ ok: false, error: "ID de mapa inválido." });
       fs.writeFileSync(rawTempPath, upCheck.buffer);
 
-      // Executa scripts/process_map.py via execFile assíncrono em fila de concorrência 1 com timeout (Item 2.11)
+      // Executa scripts/process_map.py (somente geração de arquivos png/webp/json)
       const processScript = path.join(rootDir, "scripts", "process_map.py");
       try {
         await runHeavyTask(() => execFileAsync("python", [processScript, "--input", rawTempPath, "--map-id", cleanId, "--map-name", cleanMapName], { cwd: rootDir, encoding: "utf8", timeout: 60000 }));
       } catch (pyErr) {
         console.error("[Upload HD Map] Erro ao executar process_map.py:", pyErr.message);
         return res.status(500).json({ ok: false, error: `Falha ao processar mapa HD com Python: ${pyErr.message}` });
+      } finally {
+        try { if (fs.existsSync(rawTempPath)) fs.unlinkSync(rawTempPath); } catch (_) {}
       }
+
+      // Lê o JSON gerado pelo script e grava no banco via libSQL (local/Turso) com draft_data + published_data + map_versions
+      const metaPath = safeResolveInside(mapsDir, `${cleanId}.json`);
+      if (!metaPath || !fs.existsSync(metaPath)) {
+        return res.status(500).json({ ok: false, error: "Arquivo JSON de metadados do mapa não foi gerado." });
+      }
+      const mapMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+      const pixelW = Math.max(64, Number(mapMeta.pixelWidth) || Number(mapMeta.width) * 32 || 1024);
+      const pixelH = Math.max(64, Number(mapMeta.pixelHeight) || Number(mapMeta.height) * 32 || 768);
+      const spawnX = Math.max(16, Math.min(pixelW - 16, Number(mapMeta.playerSpawn?.x) || Math.floor(pixelW / 2)));
+      const spawnY = Math.max(16, Math.min(pixelH - 16, Number(mapMeta.playerSpawn?.y) || Math.floor(pixelH / 2)));
+      const ambient = String(mapMeta.ambient || "temeria_forest").slice(0, 64);
+
+      const existing = await db.execute({ sql: "SELECT version FROM maps WHERE id = ? LIMIT 1", args: [cleanId] });
+      const nextVersion = existing.rows.length > 0 ? Number(existing.rows[0].version || 1) + 1 : 1;
+      mapMeta.version = nextVersion;
+      mapMeta.map_scale = Number(mapMeta.map_scale) || 1.0;
+      const serialized = JSON.stringify(mapMeta);
+
+      await db.execute({
+        sql: `INSERT INTO maps (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version, is_test_only, is_default_spawn, map_scale, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                width = excluded.width,
+                height = excluded.height,
+                spawn_x = excluded.spawn_x,
+                spawn_y = excluded.spawn_y,
+                ambient_theme = excluded.ambient_theme,
+                draft_data = excluded.draft_data,
+                published_data = excluded.published_data,
+                version = excluded.version,
+                map_scale = excluded.map_scale,
+                updated_at = CURRENT_TIMESTAMP`,
+        args: [cleanId, cleanMapName, pixelW, pixelH, spawnX, spawnY, ambient, serialized, serialized, nextVersion, mapMeta.map_scale]
+      });
+
+      const versionId = `mv_${cleanId}_v${nextVersion}_${Date.now()}`;
+      await db.execute({
+        sql: `INSERT INTO map_versions (id, map_id, version, data, created_by)
+              VALUES (?, ?, ?, ?, ?)`,
+        args: [versionId, cleanId, nextVersion, serialized, req.adminUser?.username || "admin"]
+      });
 
       // Recarrega todos os mapas no MapManager autoritativo do MMO
       await gameEngine.mapManager.loadAllMaps();
@@ -203,6 +248,8 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         ok: true,
         mapId: cleanId,
         mapName: cleanMapName,
+        version: nextVersion,
+        versionId,
         urlPng: `/assets/maps/${cleanId}.png`,
         urlWebp: `/assets/maps/${cleanId}.webp`,
         urlJson: `/assets/maps/${cleanId}.json`,

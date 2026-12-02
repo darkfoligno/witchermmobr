@@ -653,3 +653,10 @@ export const GameSettingPayloadSchema = z.object({
   ]),
   value: z.union([z.string().max(120), z.number().finite(), z.boolean()])
 }).strict();
+
+export const MapUploadHdSchema = z.object({
+  filename: z.string().trim().min(1).max(200),
+  base64Data: z.string().min(32).max(22_000_000),
+  mapId: z.string().trim().min(1).max(64).optional(),
+  mapName: z.string().trim().min(1).max(80).optional()
+}).strict();

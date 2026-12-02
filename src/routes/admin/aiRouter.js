@@ -5,7 +5,7 @@ import {
   undoAiApply
 } from "../../services/aiAssistant.js";
 
-export function registerAiAssistantRoutes(router, { checkAdminAuth }) {
+export function registerAiAssistantRoutes(router, { gameEngine, checkAdminAuth }) {
   router.get("/ai/status", checkAdminAuth, (_req, res) => {
     res.json({ ok: true, ...getAiAssistantStatus() });
   });
@@ -21,7 +21,8 @@ export function registerAiAssistantRoutes(router, { checkAdminAuth }) {
     const result = await applyAiDraft({
       draftId,
       adminUserId: req.adminUser?.username || "admin_key",
-      ip: req.ip || "127.0.0.1"
+      ip: req.ip || "127.0.0.1",
+      gameEngine
     });
     return res.status(result.ok ? 200 : (result.status || 400)).json(result);
   });
@@ -31,7 +32,8 @@ export function registerAiAssistantRoutes(router, { checkAdminAuth }) {
     const result = await undoAiApply({
       undoId,
       adminUserId: req.adminUser?.username || "admin_key",
-      ip: req.ip || "127.0.0.1"
+      ip: req.ip || "127.0.0.1",
+      gameEngine
     });
     return res.status(result.ok ? 200 : (result.status || 400)).json(result);
   });

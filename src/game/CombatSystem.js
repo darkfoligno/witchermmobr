@@ -186,23 +186,37 @@ export class CombatSystem {
               rawDmg = Math.round(rawDmg * critMult);
             }
 
-            // Bônus de Habilidades e Buffs
+            // Bônus de Habilidades e Buffs (lidos dinamicamente de status_effects com fallback seguro)
             if (player.buffs.has("bard_damage_boost")) {
-              rawDmg = Math.round(rawDmg * 1.4); // Dandelion +40%
+              const st = gameData.getStatusEffect?.("bard_damage_boost");
+              const mult = st && Number.isFinite(Number(st.attack_mult)) ? Number(st.attack_mult) : 1.4;
+              rawDmg = Math.round(rawDmg * mult);
             }
             if (player.buffs.has("chaos_channeling")) {
-              rawDmg = Math.round(rawDmg * 1.5); // Yennefer +50% poder mágico
+              const st = gameData.getStatusEffect?.("chaos_channeling");
+              const mult = st && Number.isFinite(Number(st.attack_mult)) ? Number(st.attack_mult) : 1.5;
+              rawDmg = Math.round(rawDmg * mult);
             }
             if (player.buffs.has("dwarf_frenzy")) {
               const missingHpPct = Math.max(0, 1 - (player.hp / player.maxHp));
               rawDmg = Math.round(rawDmg * (1 + missingHpPct * 0.85)); // Zoltan mais dano conforme perde HP
             }
-            if (player.transformedSprite) {
-              const atkBonus = player.transformationBonuses?.atkBonus || 1.6;
+            if (player.transformedSprite || player.buffs.has("transformation")) {
+              const st = gameData.getStatusEffect?.("transformation");
+              const atkBonus = player.transformationBonuses?.atkBonus || (st && Number.isFinite(Number(st.attack_mult)) ? Number(st.attack_mult) : 1.6);
               rawDmg = Math.round(rawDmg * atkBonus);
               // Vampirismo/Regeneração durante transformação
               const healFromAtk = Math.max(1, Math.round(rawDmg * 0.15));
               player.heal(healFromAtk);
+            }
+            // Fechamento (Item 4): Aplica attack_mult de qualquer estado customizado criado na aba Estados
+            const BUILTIN_ATK_STATES = new Set(["bard_damage_boost", "chaos_channeling", "transformation", "dwarf_frenzy"]);
+            for (const buffKey of player.buffs.keys()) {
+              if (BUILTIN_ATK_STATES.has(buffKey)) continue;
+              const customSt = gameData.getStatusEffect?.(buffKey);
+              if (customSt && Number(customSt.attack_mult) && Number(customSt.attack_mult) !== 1) {
+                rawDmg = Math.round(rawDmg * Number(customSt.attack_mult));
+              }
             }
 
             // Lambert Slot 2: 20% de chance de Hitkill em monstros comuns (não boss)
@@ -442,6 +456,27 @@ export class CombatSystem {
           });
         }
         break;
+      }
+    }
+
+    // Fechamento (Item 4): Se a skill referenciar um estado via state_id, aplica direto de status_effects sem tocar no código
+    if (skill.state_id) {
+      const stDef = gameData.getStatusEffect?.(skill.state_id);
+      if (stDef) {
+        const durMs = Math.max(500, Number(stDef.duration_ms || 5000));
+        if (stDef.type === "buff") {
+          player.buffs.set(stDef.id, {
+            expiresAt: Date.now() + durMs,
+            statusEffect: stDef
+          });
+          events.push({
+            type: "status_applied",
+            targetId: player.id,
+            stateId: stDef.id,
+            name: stDef.name,
+            durationMs: durMs
+          });
+        }
       }
     }
 

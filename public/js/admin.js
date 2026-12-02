@@ -503,8 +503,14 @@ function initAdminApp() {
       renderMapGrid();
     });
 
-    // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Alcançabilidade BFS, Preencher, Importar)
+    // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Retângulo Colisão, Alcançabilidade BFS, Preencher, Importar)
     document.getElementById("btn-auto-detect-collision")?.addEventListener("click", autoDetectCollisions);
+    document.getElementById("btn-rect-collision-tool")?.addEventListener("click", () => {
+      setEditorMode("tiles");
+      setLayer("collision");
+      setDrawTool("rect");
+      showToast("🧱 Modo Retângulo de Colisão ativo: arraste no mapa para pintar blocos sólidos!", "info");
+    });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
       try {

@@ -5,6 +5,16 @@ import { MonsterPayloadSchema, NpcPayloadSchema, ItemPayloadSchema } from "../se
 const draftsStore = new Map();
 const undoStore = new Map();
 
+export const SUPPORTED_EVENT_ACTION_TYPES = [
+  "show_message",
+  "give_gold",
+  "heal",
+  "set_switch",
+  "teleport",
+  "give_item",
+  "set_variable"
+];
+
 export function isAiEnabled() {
   return String(process.env.AI_ENABLED || "false").toLowerCase() === "true";
 }
@@ -13,7 +23,30 @@ export function getAiAssistantStatus() {
   return {
     aiEnabled: isAiEnabled(),
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
     supportedTargets: ["monster", "npc", "item", "status_effect", "event"]
+  };
+}
+
+/**
+ * Monta contexto vivo direto do banco (mapas, itens ativos, monstros, NPCs, estados e ações de evento com handler).
+ */
+export async function buildLiveDbContext() {
+  const [mapsRes, itemsRes, monsRes, npcsRes, statesRes] = await Promise.all([
+    db.execute("SELECT id, name FROM maps ORDER BY id ASC LIMIT 30").catch(() => ({ rows: [] })),
+    db.execute("SELECT id, code, name, type FROM items WHERE COALESCE(status,'active') != 'unimplemented' ORDER BY id ASC LIMIT 80").catch(() => ({ rows: [] })),
+    db.execute("SELECT id, code, name FROM monsters ORDER BY id ASC LIMIT 40").catch(() => ({ rows: [] })),
+    db.execute("SELECT id, name FROM npcs ORDER BY id ASC LIMIT 40").catch(() => ({ rows: [] })),
+    db.execute("SELECT id, name, type, duration_ms FROM status_effects ORDER BY id ASC LIMIT 40").catch(() => ({ rows: [] }))
+  ]);
+
+  return {
+    eventActionTypes: SUPPORTED_EVENT_ACTION_TYPES,
+    maps: mapsRes.rows.map(r => ({ id: r.id, name: r.name })),
+    items: itemsRes.rows.map(r => ({ id: r.id, code: r.code, name: r.name, type: r.type })),
+    monsters: monsRes.rows.map(r => ({ id: r.id, code: r.code, name: r.name })),
+    npcs: npcsRes.rows.map(r => ({ id: r.id, name: r.name })),
+    statusEffects: statesRes.rows.map(r => ({ id: r.id, name: r.name, type: r.type, duration_ms: r.duration_ms }))
   };
 }
 
@@ -24,94 +57,98 @@ function slugify(text, fallback) {
   return s || fallback;
 }
 
-function buildDeterministicDraft(targetType, prompt) {
+function buildDeterministicDraft(targetType, prompt, liveCtx) {
   const cleanPrompt = String(prompt || "").trim().slice(0, 500);
   const slug = slugify(cleanPrompt.split(/\s+/).slice(0, 3).join("_"), `${targetType}_${Date.now()}`);
   const id = `ai_${targetType}_${slug}`;
 
   if (targetType === "monster") {
     return {
-      id,
-      code: slug,
-      name: cleanPrompt.slice(0, 50) || "Monstro Rascunho IA",
-      type: "necrophage",
-      level: 5,
-      max_hp: 320,
-      attack_power: 28,
-      defense: 12,
-      magic_attack: 15,
-      magic_defense: 10,
-      move_speed: 95,
-      aggro_radius: 180,
-      attack_range: 48,
-      attack_cooldown_ms: 1400,
-      exp_reward: 65,
-      sprite_key: "afogador",
-      behavior: "aggressive",
-      scale: 0.28,
-      respawn_sec: 30
+      id, code: slug, name: cleanPrompt.slice(0, 50) || "Monstro Rascunho IA",
+      type: "necrophage", level: 5, max_hp: 320, attack_power: 28, defense: 12,
+      magic_attack: 15, magic_defense: 10, move_speed: 95, aggro_radius: 180,
+      attack_range: 48, attack_cooldown_ms: 1400, exp_reward: 65,
+      sprite_key: "afogador", behavior: "aggressive", scale: 0.28, respawn_sec: 30
     };
   }
   if (targetType === "npc") {
     return {
-      id,
-      name: cleanPrompt.slice(0, 50) || "NPC Rascunho IA",
-      title: "Viajante do Continente",
-      sprite: "vesemir",
-      scale: 0.24,
-      facing: "down",
-      interaction_radius: 60,
-      is_active: 1,
-      has_collision: 1,
-      role_type: "dialogue",
-      behavior: "static",
-      dialogue_data: {
-        pages: [{ id: "p1", speaker: cleanPrompt.slice(0, 30) || "NPC", text: `Saudações, bruxo. (${cleanPrompt.slice(0, 120)})`, options: [{ text: "Adeus.", action: "close" }] }]
-      },
+      id, name: cleanPrompt.slice(0, 50) || "NPC Rascunho IA", title: "Viajante do Continente",
+      sprite: "vesemir", scale: 0.24, facing: "down", interaction_radius: 60,
+      is_active: 1, has_collision: 1, role_type: "dialogue", behavior: "static",
+      dialogue_data: { pages: [{ id: "p1", speaker: cleanPrompt.slice(0, 30) || "NPC", text: `Saudações, bruxo. (${cleanPrompt.slice(0, 120)})`, options: [{ text: "Adeus.", action: "close" }] }] },
       shop_items: []
     };
   }
   if (targetType === "item") {
     return {
-      id,
-      code: slug,
-      name: cleanPrompt.slice(0, 50) || "Item Rascunho IA",
-      type: "consumable",
-      rarity: "rare",
-      price: 150,
+      id, code: slug, name: cleanPrompt.slice(0, 50) || "Item Rascunho IA",
+      type: "consumable", rarity: "rare", price: 150,
       description: cleanPrompt.slice(0, 200) || "Criado via Assistente de IA.",
-      icon_url: "/assets/icons/slot_mochila.png",
-      use_effect: { healHp: 80 }
+      icon_url: "/assets/icons/slot_mochila.png", use_effect: { healHp: 80 }
     };
   }
   if (targetType === "status_effect") {
     return {
-      id,
-      name: cleanPrompt.slice(0, 50) || "Estado Rascunho IA",
-      type: "buff",
-      icon: "✨",
-      duration_ms: 6000,
-      tick_ms: 1000,
-      dot_damage: 0,
-      hot_heal: 15,
-      defense_flat: 10,
-      defense_mult: 1.0,
-      attack_mult: 1.1,
-      speed_mult: 1.0,
-      shield_reflect: 0,
-      blocks_action: 0,
-      stackable: 0,
-      description: cleanPrompt.slice(0, 200)
+      id, name: cleanPrompt.slice(0, 50) || "Estado Rascunho IA",
+      type: "buff", icon: "✨", duration_ms: 6000, tick_ms: 1000,
+      dot_damage: 0, hot_heal: 15, defense_flat: 10, defense_mult: 1.0,
+      attack_mult: 1.1, speed_mult: 1.0, shield_reflect: 0,
+      blocks_action: 0, stackable: 0, description: cleanPrompt.slice(0, 200)
     };
   }
+
+  // Event draft aware of live map & potion IDs
+  const defaultMapId = liveCtx?.maps?.[0]?.id || "pomarbranco";
+  const potionItem = (liveCtx?.items || []).find(i => /pot|pocao|swallow/i.test(i.id) || /po[çc][ãa]o/i.test(i.name));
   return {
     id,
+    mapId: defaultMapId,
+    x: 16,
+    y: 16,
     name: cleanPrompt.slice(0, 50) || "Evento Rascunho IA",
     trigger: "PLAYER_INTERACT_E",
     conditions: [],
-    thenActions: [{ type: "show_message", text: cleanPrompt.slice(0, 180) || "Evento acionado!" }],
+    thenActions: [
+      ...(potionItem ? [{ type: "give_item", itemId: potionItem.id, qty: 1 }] : []),
+      { type: "show_message", text: cleanPrompt.slice(0, 180) || "Evento acionado!" }
+    ],
     elseActions: []
   };
+}
+
+async function callGeminiForDraft(targetType, prompt, liveCtx) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const systemInstruction = [
+    "Você é o Assistente de IA do painel /admin de The Witcher MMO 2D.",
+    "Responda EXCLUSIVAMENTE com um objeto JSON válido (sem markdown, sem comentários).",
+    `Tipo solicitado: ${targetType}.`,
+    "Use SOMENTE IDs existentes no banco ao vivo abaixo:",
+    JSON.stringify(liveCtx),
+    targetType === "event"
+      ? `Para eventos, retorne: { id, mapId, x, y, name, trigger: "PLAYER_INTERACT_E", conditions: [], thenActions: [...], elseActions: [] }. Use apenas action.type em ${JSON.stringify(SUPPORTED_EVENT_ACTION_TYPES)}.`
+      : ""
+  ].join("\n");
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\nPedido do admin: ${prompt}` }] }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.2 }
+    })
+  });
+  if (!res.ok) {
+    throw new Error(`Gemini HTTP ${res.status}`);
+  }
+  const body = await res.json();
+  const rawText = body?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  return JSON.parse(cleaned);
 }
 
 function validateDraftPayload(targetType, payload) {
@@ -126,6 +163,16 @@ function validateDraftPayload(targetType, payload) {
   if (targetType === "item") {
     const res = ItemPayloadSchema.safeParse(payload);
     return res.success ? { ok: true } : { ok: false, errors: res.error.issues.map(i => `${i.path.join(".")}: ${i.message}`) };
+  }
+  if (targetType === "event") {
+    if (!payload || !payload.id || !payload.name) return { ok: false, errors: ["id e name são obrigatórios"] };
+    const actions = [...(payload.thenActions || []), ...(payload.elseActions || [])];
+    for (const act of actions) {
+      if (!SUPPORTED_EVENT_ACTION_TYPES.includes(act.type)) {
+        return { ok: false, errors: [`Ação de evento sem handler no servidor: ${act.type}`] };
+      }
+    }
+    return { ok: true };
   }
   if (!payload || !payload.id || !payload.name) {
     return { ok: false, errors: ["id e name são obrigatórios"] };
@@ -151,7 +198,21 @@ export async function generateAiDraft({ targetType, prompt }) {
     return { ok: false, status: 400, error: "Prompt muito curto (mínimo 3 caracteres)." };
   }
 
-  const payload = buildDeterministicDraft(type, cleanPrompt);
+  const liveCtx = await buildLiveDbContext();
+  let payload = null;
+  let source = "local_structured_draft";
+
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      payload = await callGeminiForDraft(type, cleanPrompt, liveCtx);
+      source = "gemini_api";
+    } catch (err) {
+      return { ok: false, status: 502, error: `Falha ao consultar Gemini: ${err.message}` };
+    }
+  } else {
+    payload = buildDeterministicDraft(type, cleanPrompt, liveCtx);
+  }
+
   const validation = validateDraftPayload(type, payload);
   if (!validation.ok) {
     return { ok: false, status: 400, error: "Rascunho rejeitado pela validação de schema.", details: validation.errors };
@@ -162,9 +223,16 @@ export async function generateAiDraft({ targetType, prompt }) {
     draftId,
     targetType: type,
     prompt: cleanPrompt,
-    source: process.env.GEMINI_API_KEY ? "gemini_ready_local_draft" : "local_structured_draft",
+    source,
     payload,
     validation,
+    contextSummary: {
+      maps: liveCtx.maps.length,
+      items: liveCtx.items.length,
+      monsters: liveCtx.monsters.length,
+      npcs: liveCtx.npcs.length,
+      statusEffects: liveCtx.statusEffects.length
+    },
     createdAt: new Date().toISOString()
   };
   draftsStore.set(draftId, draft);
@@ -175,7 +243,7 @@ export async function generateAiDraft({ targetType, prompt }) {
   return { ok: true, draft };
 }
 
-export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "127.0.0.1" }) {
+export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "127.0.0.1", gameEngine = null }) {
   const draft = draftsStore.get(String(draftId || ""));
   if (!draft) return { ok: false, status: 404, error: "Rascunho não encontrado ou expirado." };
 
@@ -187,6 +255,49 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
   const p = draft.payload;
   let table = null;
   let prevRow = null;
+
+  if (draft.targetType === "event") {
+    table = "maps";
+    const targetMapId = String(p.mapId || "pomarbranco");
+    const mRes = await db.execute({ sql: "SELECT id, published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [targetMapId] });
+    if (mRes.rows.length === 0) return { ok: false, status: 404, error: `Mapa '${targetMapId}' não encontrado.` };
+    prevRow = mRes.rows[0];
+    const pubData = JSON.parse(prevRow.published_data || "{}");
+    const draftData = JSON.parse(prevRow.draft_data || prevRow.published_data || "{}");
+    if (!Array.isArray(pubData.events)) pubData.events = [];
+    if (!Array.isArray(draftData.events)) draftData.events = [];
+
+    const evObj = {
+      id: p.id,
+      name: p.name,
+      x: Number(p.x ?? 16),
+      y: Number(p.y ?? 16),
+      trigger: p.trigger || "PLAYER_INTERACT_E",
+      conditions: p.conditions || [],
+      thenActions: p.thenActions || [],
+      elseActions: p.elseActions || []
+    };
+    pubData.events = [...pubData.events.filter(e => e.id !== evObj.id), evObj];
+    draftData.events = [...draftData.events.filter(e => e.id !== evObj.id), evObj];
+
+    await db.execute({
+      sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      args: [JSON.stringify(pubData), JSON.stringify(draftData), targetMapId]
+    });
+    if (gameEngine?.mapManager) {
+      await gameEngine.mapManager.syncWorldDataFromDB("maps", targetMapId);
+    }
+
+    const undoId = `undo_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    undoStore.set(undoId, { undoId, table: "maps", id: targetMapId, targetType: "event", prevRow, createdAt: new Date().toISOString() });
+    await db.execute({
+      sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+            VALUES (?, ?, 'AI_APPLY:event', ?, ?, ?)`,
+      args: [`aud_ai_${Date.now()}_${Math.floor(Math.random() * 10000)}`, String(adminUserId), `${targetMapId}:${evObj.id}`, JSON.stringify({ draftId, undoId }).slice(0, 1000), ip]
+    }).catch(() => {});
+
+    return { ok: true, undoId, id: evObj.id, mapId: targetMapId, table: "maps", event: evObj, message: `Evento '${evObj.name}' aplicado no mapa '${targetMapId}'.` };
+  }
 
   if (draft.targetType === "status_effect") {
     table = "status_effects";
@@ -229,8 +340,6 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
             ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, price=excluded.price`,
       args: [p.id, p.code, p.name, p.type, p.rarity, p.price, p.description, p.icon_url, JSON.stringify(p.use_effect || {})]
     });
-  } else {
-    return { ok: true, undoId: null, id: p.id, payload: p, message: "Rascunho de evento pronto para colar no Editor de Eventos." };
   }
 
   await gameData.loadAll();
@@ -247,16 +356,24 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
   return { ok: true, undoId, id: p.id, table, message: `Rascunho '${p.name}' aplicado em ${table}. Você pode desfazer a qualquer momento.` };
 }
 
-export async function undoAiApply({ undoId, adminUserId = "admin_key", ip = "127.0.0.1" }) {
+export async function undoAiApply({ undoId, adminUserId = "admin_key", ip = "127.0.0.1", gameEngine = null }) {
   const entry = undoStore.get(String(undoId || ""));
   if (!entry) return { ok: false, status: 404, error: "Registro de Desfazer não encontrado ou já utilizado." };
 
-  const ALLOWED_TABLES = new Set(["status_effects", "monsters", "npcs", "items"]);
+  const ALLOWED_TABLES = new Set(["status_effects", "monsters", "npcs", "items", "maps"]);
   if (!ALLOWED_TABLES.has(entry.table)) {
     return { ok: false, status: 400, error: "Tabela de desfazer inválida." };
   }
 
-  if (!entry.prevRow) {
+  if (entry.table === "maps" && entry.prevRow) {
+    await db.execute({
+      sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      args: [entry.prevRow.published_data, entry.prevRow.draft_data, entry.id]
+    });
+    if (gameEngine?.mapManager) {
+      await gameEngine.mapManager.syncWorldDataFromDB("maps", entry.id);
+    }
+  } else if (!entry.prevRow) {
     await db.execute({ sql: `DELETE FROM ${entry.table} WHERE id = ?`, args: [entry.id] });
   } else {
     const cols = Object.keys(entry.prevRow);

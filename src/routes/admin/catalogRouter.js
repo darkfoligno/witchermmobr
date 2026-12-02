@@ -172,7 +172,7 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     try {
       const {
         name, energy_cost, cooldown_ms, damage_multiplier, description,
-        animation_id, icon_url, required_level, range, formula, effect_type, duration_ms
+        animation_id, icon_url, required_level, range, formula, effect_type, duration_ms, state_id
       } = req.body;
 
       // 1.1 Rejeita fórmulas fora da whitelist no salvar
@@ -195,7 +195,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                 range = COALESCE(?, range),
                 formula = COALESCE(?, formula),
                 effect_type = COALESCE(?, effect_type),
-                duration_ms = COALESCE(?, duration_ms)
+                duration_ms = COALESCE(?, duration_ms),
+                state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END
               WHERE id = ?`,
         args: [
           name, energy_cost, cooldown_ms, damage_multiplier, description,
@@ -205,6 +206,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
           formula !== undefined ? formula : null,
           effect_type !== undefined ? effect_type : null,
           duration_ms !== undefined && duration_ms !== null ? parseInt(duration_ms, 10) : null,
+          state_id !== undefined ? state_id : null,
+          state_id !== undefined ? state_id : null,
           req.params.id
         ]
       });

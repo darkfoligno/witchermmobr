@@ -185,7 +185,7 @@ const moveTimer = setInterval(() => {
     st.angle += 0.35;
     st.x = Math.max(120, Math.min(900, st.x + Math.cos(st.angle) * 14));
     st.y = Math.max(120, Math.min(640, st.y + Math.sin(st.angle) * 14));
-    sock.emit("player_move", {
+    sock.emit("player_move_input", {
       x: Math.round(st.x),
       y: Math.round(st.y),
       facing: Math.cos(st.angle) >= 0 ? "right" : "left",

@@ -381,7 +381,8 @@ export const SkillPayloadSchema = z.object({
   range: numNonNeg(2000).optional(),
   formula: z.string().max(200).nullable().optional(),
   effect_type: z.string().max(60).nullable().optional(),
-  duration_ms: numNonNeg(600000).optional()
+  duration_ms: numNonNeg(600000).optional(),
+  state_id: z.string().max(80).nullable().optional()
 });
 
 export const LootTablePayloadSchema = z.object({

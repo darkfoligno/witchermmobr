@@ -487,6 +487,29 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "014_phase5_extra_status_effects_and_skill_state_id",
+    description: "Fechamento (Item 4): Migra bard_damage_boost, chaos_channeling e transformation para status_effects e adiciona skills.state_id.",
+    async up(client) {
+      const extraStates = [
+        ["bard_damage_boost", "Balada do Bardo", "buff", "🎵", 10000, 1000, 0, 0, 0, 1.0, 1.4, 1.0, 0, 0, 0, "Aumenta o dano causado em +40%."],
+        ["chaos_channeling", "Canalização do Caos", "buff", "🔮", 8000, 1000, 0, 0, 0, 1.0, 1.5, 1.0, 0, 0, 0, "Amplia o poder mágico em +50%."],
+        ["transformation", "Transformação Bestial", "buff", "🐺", 15000, 1000, 0, 0, 0, 1.0, 1.6, 1.15, 0, 0, 0, "Transforma o herói aumentando dano em +60% e concedendo vampirismo."]
+      ];
+      for (const s of extraStates) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO status_effects
+                (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: s
+        });
+      }
+      const skillCols = new Set((await client.execute("PRAGMA table_info(skills)")).rows.map(r => String(r.name)));
+      if (!skillCols.has("state_id")) {
+        await client.execute("ALTER TABLE skills ADD COLUMN state_id TEXT");
+      }
+    }
   }
 ];
 

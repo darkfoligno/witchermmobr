@@ -1,0 +1,663 @@
+import { escapeHtml, showToast, customAlert, customConfirm, customPrompt, getHeaders } from "./ui.js";
+
+export function createAnimationsModule(ctx) {
+  // =========================================================================
+  // 13. GERENCIADOR DE ANIMAÇÕES RPG MAKER (VFX) & COMPOSER
+  // =========================================================================
+  let animationsCache = [];
+  let currentAnim = null;
+  let animTimer = null;
+
+  async function loadAnimations() {
+    try {
+      const res = await fetch("/api/admin/animations", { headers: getHeaders() });
+      animationsCache = await res.json();
+      ctx.state.animationsCache = animationsCache;
+      const list = document.getElementById("animations-list");
+      if (!list) return;
+      list.innerHTML = "";
+
+      animationsCache.forEach((a) => {
+        const div = document.createElement("div");
+        div.className = "entity-item";
+        div.innerHTML = `<span>🎬</span> <span>${escapeHtml(a.name)}</span>`;
+        div.addEventListener("click", () => selectAnimation(a));
+        list.appendChild(div);
+      });
+
+      const listTitle = document.getElementById("vfx-list-title");
+      if (listTitle) listTitle.textContent = `Biblioteca VFX (${animationsCache.length} Animações)`;
+
+      populateVfxActorsDropdowns();
+      if (animationsCache.length > 0) selectAnimation(animationsCache[0]);
+    } catch (e) {
+      console.warn("Erro ao carregar animações:", e);
+    }
+  }
+
+  function selectAnimation(a) {
+    currentAnim = a;
+    const idEl = document.getElementById("vfx-id");
+    const nameEl = document.getElementById("vfx-name");
+    const fpsEl = document.getElementById("vfx-fps");
+    const scaleEl = document.getElementById("vfx-scale");
+    const sizePxEl = document.getElementById("vfx-size-px");
+    const rangeEl = document.getElementById("vfx-range");
+    const originEl = document.getElementById("vfx-origin");
+    const offXEl = document.getElementById("vfx-offset-x");
+    const offYEl = document.getElementById("vfx-offset-y");
+    const weaponStyleEl = document.getElementById("vfx-weapon-style");
+    const rotEl = document.getElementById("vfx-rotation");
+    const rotSlider = document.getElementById("vfx-rotation-slider");
+    const autoRotEl = document.getElementById("vfx-auto-rotate");
+
+    if (idEl) idEl.value = a.id || "";
+    if (nameEl) nameEl.value = a.name || "";
+    if (fpsEl) fpsEl.value = a.fps || 16;
+    if (scaleEl) scaleEl.value = a.scale !== undefined ? String(a.scale) : "1.0";
+    if (sizePxEl) sizePxEl.value = Math.round(96 * (a.scale || 1.0));
+    if (rangeEl) rangeEl.value = a.range_px || 160;
+    if (originEl) originEl.value = a.origin || "target";
+    if (offXEl) offXEl.value = a.offset_x || 0;
+    if (offYEl) offYEl.value = a.offset_y || 0;
+    if (weaponStyleEl) weaponStyleEl.value = a.weapon_style || "none";
+    if (rotEl) rotEl.value = a.rotation || 0;
+    if (rotSlider) rotSlider.value = a.rotation || 0;
+    if (autoRotEl) autoRotEl.checked = !!a.auto_rotate_to_target;
+
+    syncOffsetPresetDropdown(a.offset_x || 0, a.offset_y || 0);
+    updateVfxActorLabels();
+    renderDummyTestCanvas();
+  }
+
+  function syncOffsetPresetDropdown(x, y) {
+    const presetEl = document.getElementById("vfx-offset-preset");
+    if (!presetEl) return;
+    if (x === 0 && y === -24) presetEl.value = "trunk";
+    else if (x === 0 && y === 0) presetEl.value = "feet";
+    else if (x === 0 && y === -48) presetEl.value = "head";
+    else if (x === 28 && y === -24) presetEl.value = "front";
+    else if (x === 0 && y === -24) presetEl.value = "impact";
+    else presetEl.value = "custom";
+  }
+
+  // Coordenadas interativas do Simulador de Animações / Batalha (Origem e Alvo)
+  let vfxOrigin = { x: 60, y: 140 };
+  let vfxTarget = { x: 220, y: 140 };
+  let activeVfxPick = "origin";
+
+  // Catálogo de Heróis e Monstros Reais para o Simulador de VFX
+  const vfxHeroesList = [
+    { key: "geralt", name: "Geralt de Rívia", url: "/sprites_padronizados/geralt.png", frameW: 48, frameH: 48 },
+    { key: "ciri", name: "Ciri de Cintra", url: "/sprites_padronizados/ciri.png", frameW: 48, frameH: 48 },
+    { key: "yennefer", name: "Yennefer de Vengerberg", url: "/sprites_padronizados/yennefer.png", frameW: 48, frameH: 48 },
+    { key: "triss", name: "Triss Merigold", url: "/sprites_padronizados/triss.png", frameW: 48, frameH: 48 },
+    { key: "eskel", name: "Bruxo Eskel", url: "/sprites_padronizados/eskel.png", frameW: 48, frameH: 48 },
+    { key: "lambert", name: "Bruxo Lambert", url: "/sprites_padronizados/lambert.png", frameW: 48, frameH: 48 },
+    { key: "zoltan", name: "Zoltan Chivay", url: "/sprites_padronizados/zoltan.png", frameW: 48, frameH: 48 },
+    { key: "dandelion", name: "Bardo Dandelion", url: "/sprites_padronizados/dandelion.png", frameW: 48, frameH: 48 },
+    { key: "keira", name: "Keira Metz", url: "/sprites_padronizados/keira.png", frameW: 48, frameH: 48 }
+  ];
+
+  let vfxEnemiesList = [
+    { key: "afogador", name: "Afogador do Pântano", url: "/sprites_padronizados/afogador.png", frameW: 32, frameH: 48 },
+    { key: "endriuga", name: "Endriúga Insetóide", url: "/sprites_padronizados/endriuga.png", frameW: 32, frameH: 48 },
+    { key: "liche", name: "Liche Ancestral", url: "/sprites_padronizados/liche.png", frameW: 32, frameH: 48 },
+    { key: "canoleta", name: "Bandido de Teméria", url: "/sprites_padronizados/canoleta.png", frameW: 32, frameH: 48 },
+    { key: "enemyspritesheet2_p3", name: "Gárgula Alada", url: "/sprites_padronizados/enemyspritesheet2_p3.png", frameW: 32, frameH: 48 }
+  ];
+
+  let activeVfxHeroIndex = 0;
+  let activeVfxEnemyIndex = 0;
+  const vfxActorImageCache = {};
+
+  function populateVfxActorsDropdowns() {
+    const heroSel = document.getElementById("vfx-sim-hero-select");
+    const enemySel = document.getElementById("vfx-sim-enemy-select");
+
+    if (heroSel && heroSel.children.length === 0) {
+      vfxHeroesList.forEach((h, i) => {
+        const opt = document.createElement("option");
+        opt.value = i;
+        opt.textContent = h.name;
+        heroSel.appendChild(opt);
+      });
+      heroSel.value = activeVfxHeroIndex;
+      heroSel.addEventListener("change", (e) => {
+        activeVfxHeroIndex = parseInt(e.target.value, 10) || 0;
+        updateVfxActorLabels();
+        renderDummyTestCanvas();
+      });
+    }
+
+    if (enemySel) {
+      enemySel.innerHTML = "";
+      if (Array.isArray(ctx.state.monstersCache) && ctx.state.monstersCache.length > 0) {
+        ctx.state.monstersCache.forEach((m, i) => {
+          const opt = document.createElement("option");
+          opt.value = i;
+          opt.textContent = m.name || m.id;
+          enemySel.appendChild(opt);
+        });
+      } else {
+        vfxEnemiesList.forEach((m, i) => {
+          const opt = document.createElement("option");
+          opt.value = i;
+          opt.textContent = m.name;
+          enemySel.appendChild(opt);
+        });
+      }
+      enemySel.value = activeVfxEnemyIndex;
+      enemySel.addEventListener("change", (e) => {
+        activeVfxEnemyIndex = parseInt(e.target.value, 10) || 0;
+        updateVfxActorLabels();
+        renderDummyTestCanvas();
+      });
+    }
+  }
+
+  function getActiveEnemyActor() {
+    if (Array.isArray(ctx.state.monstersCache) && ctx.state.monstersCache.length > 0) {
+      const m = ctx.state.monstersCache[activeVfxEnemyIndex] || ctx.state.monstersCache[0];
+      const spriteKey = m.sprite_key || "afogador";
+      return {
+        key: m.id || spriteKey,
+        name: m.name || m.id,
+        url: `/sprites_padronizados/${spriteKey}.png`,
+        frameW: 32,
+        frameH: 48
+      };
+    }
+    return vfxEnemiesList[activeVfxEnemyIndex] || vfxEnemiesList[0];
+  }
+
+  function getVfxActorImage(url) {
+    if (!vfxActorImageCache[url]) {
+      const img = new Image();
+      img.src = url;
+      img.onload = () => renderDummyTestCanvas();
+      vfxActorImageCache[url] = img;
+    }
+    return vfxActorImageCache[url];
+  }
+
+  function updateVfxActorLabels() {
+    const hero = vfxHeroesList[activeVfxHeroIndex] || vfxHeroesList[0];
+    const enemy = getActiveEnemyActor();
+    const heroLbl = document.getElementById("vfx-hero-label");
+    const enemyLbl = document.getElementById("vfx-enemy-label");
+    if (heroLbl) heroLbl.innerText = `🧙 ${hero.name}`;
+    if (enemyLbl) enemyLbl.innerText = `👹 ${enemy.name}`;
+
+    const heroSel = document.getElementById("vfx-sim-hero-select");
+    const enemySel = document.getElementById("vfx-sim-enemy-select");
+    if (heroSel && heroSel.value != activeVfxHeroIndex) heroSel.value = activeVfxHeroIndex;
+    if (enemySel && enemySel.value != activeVfxEnemyIndex) enemySel.value = activeVfxEnemyIndex;
+  }
+
+  function randomizeVfxActors() {
+    activeVfxHeroIndex = Math.floor(Math.random() * vfxHeroesList.length);
+    const maxEnemies = (Array.isArray(ctx.state.monstersCache) && ctx.state.monstersCache.length > 0) ? ctx.state.monstersCache.length : vfxEnemiesList.length;
+    activeVfxEnemyIndex = Math.floor(Math.random() * maxEnemies);
+    updateVfxActorLabels();
+    renderDummyTestCanvas();
+    const enemy = getActiveEnemyActor();
+    showToast(`🎲 Sorteados: ${vfxHeroesList[activeVfxHeroIndex].name} vs ${enemy.name}`, "info");
+  }
+
+  function updateVfxCoordsDisplay() {
+    const oEl = document.getElementById("vfx-origin-coords");
+    if (oEl) oEl.textContent = `${vfxOrigin.x}, ${vfxOrigin.y}`;
+    const tEl = document.getElementById("vfx-target-coords");
+    if (tEl) tEl.textContent = `${vfxTarget.x}, ${vfxTarget.y}`;
+
+    // Auto-calcula alcance em linha reta (distância euclidiana)
+    const dist = Math.round(Math.hypot(vfxTarget.x - vfxOrigin.x, vfxTarget.y - vfxOrigin.y));
+    const rangeInp = document.getElementById("vfx-range");
+    if (rangeInp) rangeInp.value = dist;
+  }
+
+  function renderDummyTestCanvas() {
+    const canvas = document.getElementById("anim-test-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Chão de arena com grade tática medieval
+    ctx.fillStyle = "#14100c";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = "rgba(180, 140, 60, 0.15)";
+    ctx.lineWidth = 1;
+    for (let x = 20; x < canvas.width; x += 20) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+    for (let y = 20; y < canvas.height; y += 20) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+    }
+
+    // Borda decorada da arena
+    ctx.strokeStyle = "rgba(180, 140, 60, 0.4)";
+    ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+
+    // Círculo de Alcance (Range) do Herói
+    const rangeVal = parseInt(document.getElementById("vfx-range")?.value || "160", 10);
+    ctx.save();
+    ctx.strokeStyle = "rgba(72, 187, 120, 0.25)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(vfxOrigin.x, vfxOrigin.y, rangeVal, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Linha de Trajetória da Habilidade (Herói -> Alvo)
+    ctx.save();
+    ctx.strokeStyle = activeVfxPick === "origin" ? "rgba(72, 187, 120, 0.7)" : "rgba(229, 62, 62, 0.7)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(vfxOrigin.x, vfxOrigin.y);
+    ctx.lineTo(vfxTarget.x, vfxTarget.y);
+    ctx.stroke();
+    ctx.restore();
+
+    const activeHero = vfxHeroesList[activeVfxHeroIndex] || vfxHeroesList[0];
+    const activeEnemy = getActiveEnemyActor();
+
+    // 1. HERÓI REAL (Ponto de Partida / Origem)
+    ctx.save();
+    ctx.translate(vfxOrigin.x, vfxOrigin.y);
+    ctx.fillStyle = activeVfxPick === "origin" ? "rgba(72, 187, 120, 0.45)" : "rgba(72, 187, 120, 0.2)";
+    ctx.strokeStyle = "#48bb78";
+    ctx.lineWidth = activeVfxPick === "origin" ? 2 : 1;
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 18, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const heroImg = getVfxActorImage(activeHero.url);
+    if (heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
+      const fw = activeHero.frameW || 32;
+      const fh = activeHero.frameH || 48;
+      const row = 2; // Virado para a direita em direção ao monstro
+      const col = 1; // Pose neutra
+      ctx.drawImage(heroImg, col * fw, row * fh, fw, fh, -fw / 2, -fh + 4, fw, fh);
+    } else {
+      ctx.fillStyle = "#2b6cb0";
+      ctx.fillRect(-8, -24, 16, 24);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.beginPath(); ctx.arc(0, -28, 6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.fillStyle = "#a7f3d0";
+    ctx.font = "bold 9px sans-serif";
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#000";
+    ctx.shadowBlur = 4;
+    ctx.fillText(`${activeHero.name.split(" ")[0]} (Origem)`, 0, 16);
+    ctx.restore();
+
+    // 2. INIMIGO REAL (Ponto de Chegada / Destino)
+    ctx.save();
+    ctx.translate(vfxTarget.x, vfxTarget.y);
+    ctx.fillStyle = activeVfxPick === "target" ? "rgba(229, 62, 62, 0.45)" : "rgba(229, 62, 62, 0.2)";
+    ctx.strokeStyle = "#e53e3e";
+    ctx.lineWidth = activeVfxPick === "target" ? 2 : 1;
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 18, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const enemyImg = getVfxActorImage(activeEnemy.url);
+    if (enemyImg && enemyImg.complete && enemyImg.naturalWidth > 0) {
+      const fw = activeEnemy.frameW || 32;
+      const fh = activeEnemy.frameH || 48;
+      const row = 1; // Virado para a esquerda encarando o herói
+      const col = 1; // Pose neutra
+      ctx.drawImage(enemyImg, col * fw, row * fh, fw, fh, -fw / 2, -fh + 4, fw, fh);
+    } else {
+      ctx.fillStyle = "#9b2c2c";
+      ctx.fillRect(-8, -24, 16, 24);
+      ctx.fillStyle = "#feb2b2";
+      ctx.beginPath(); ctx.arc(0, -28, 6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.fillStyle = "#fed7d7";
+    ctx.font = "bold 9px sans-serif";
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#000";
+    ctx.shadowBlur = 4;
+    ctx.fillText(`${activeEnemy.name.split(" ")[0]} (Alvo)`, 0, 16);
+    ctx.restore();
+  }
+
+  // Interação de Clique para Definir Ponto de Partida e Saída
+  const animTestCanvas = document.getElementById("anim-test-canvas");
+  animTestCanvas?.addEventListener("click", (e) => {
+    const rect = animTestCanvas.getBoundingClientRect();
+    const scaleX = animTestCanvas.width / rect.width;
+    const scaleY = animTestCanvas.height / rect.height;
+    const x = Math.round((e.clientX - rect.left) * scaleX);
+    const y = Math.round((e.clientY - rect.top) * scaleY);
+
+    if (activeVfxPick === "origin") {
+      vfxOrigin = { x, y };
+      showToast(`🟢 Ponto de Origem (Herói) posicionado em (${x}, ${y})`, "info");
+    } else {
+      vfxTarget = { x, y };
+      showToast(`🔴 Ponto de Destino (Alvo) posicionado em (${x}, ${y})`, "info");
+    }
+    updateVfxCoordsDisplay();
+    renderDummyTestCanvas();
+  });
+
+  document.getElementById("btn-pick-vfx-origin")?.addEventListener("click", () => {
+    activeVfxPick = "origin";
+    document.getElementById("btn-pick-vfx-origin")?.classList.add("active");
+    document.getElementById("btn-pick-vfx-target")?.classList.remove("active");
+    renderDummyTestCanvas();
+  });
+
+  document.getElementById("btn-pick-vfx-target")?.addEventListener("click", () => {
+    activeVfxPick = "target";
+    document.getElementById("btn-pick-vfx-target")?.classList.add("active");
+    document.getElementById("btn-pick-vfx-origin")?.classList.remove("active");
+    renderDummyTestCanvas();
+  });
+
+  document.getElementById("btn-randomize-vfx-actors")?.addEventListener("click", () => {
+    randomizeVfxActors();
+  });
+
+  // Presets Rápidos de Offset
+  document.getElementById("vfx-offset-preset")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    const xInp = document.getElementById("vfx-offset-x");
+    const yInp = document.getElementById("vfx-offset-y");
+    if (!xInp || !yInp) return;
+
+    if (val === "trunk") { xInp.value = 0; yInp.value = -24; }
+    else if (val === "feet") { xInp.value = 0; yInp.value = 0; }
+    else if (val === "head") { xInp.value = 0; yInp.value = -48; }
+    else if (val === "front") { xInp.value = 28; yInp.value = -24; }
+    else if (val === "impact") { xInp.value = 0; yInp.value = -24; }
+    showToast(`Posição ajustada para preset: ${val}`, "info");
+  });
+
+  // Botões de Nudge / Ajuste Fino
+  document.getElementById("vfx-nudge-up")?.addEventListener("click", () => {
+    const yInp = document.getElementById("vfx-offset-y");
+    if (yInp) { yInp.value = (parseInt(yInp.value, 10) || 0) - 4; syncOffsetPresetDropdown(); }
+  });
+  document.getElementById("vfx-nudge-down")?.addEventListener("click", () => {
+    const yInp = document.getElementById("vfx-offset-y");
+    if (yInp) { yInp.value = (parseInt(yInp.value, 10) || 0) + 4; syncOffsetPresetDropdown(); }
+  });
+  document.getElementById("vfx-nudge-left")?.addEventListener("click", () => {
+    const xInp = document.getElementById("vfx-offset-x");
+    if (xInp) { xInp.value = (parseInt(xInp.value, 10) || 0) - 4; syncOffsetPresetDropdown(); }
+  });
+  document.getElementById("vfx-nudge-right")?.addEventListener("click", () => {
+    const xInp = document.getElementById("vfx-offset-x");
+    if (xInp) { xInp.value = (parseInt(xInp.value, 10) || 0) + 4; syncOffsetPresetDropdown(); }
+  });
+  document.getElementById("vfx-nudge-reset")?.addEventListener("click", () => {
+    const xInp = document.getElementById("vfx-offset-x");
+    const yInp = document.getElementById("vfx-offset-y");
+    if (xInp) xInp.value = 0;
+    if (yInp) yInp.value = 0;
+    syncOffsetPresetDropdown(0, 0);
+    showToast("Offset resetado para (0, 0)", "info");
+  });
+
+  // Rotação Slider <-> Input
+  document.getElementById("vfx-rotation-slider")?.addEventListener("input", (e) => {
+    const rotInp = document.getElementById("vfx-rotation");
+    if (rotInp) rotInp.value = e.target.value;
+  });
+  document.getElementById("vfx-rotation")?.addEventListener("input", (e) => {
+    const slider = document.getElementById("vfx-rotation-slider");
+    if (slider) slider.value = e.target.value;
+  });
+
+  // Sincronização entre vfx-size-px e vfx-scale
+  document.getElementById("vfx-size-px")?.addEventListener("input", (e) => {
+    const px = parseInt(e.target.value, 10) || 96;
+    const scaleSelect = document.getElementById("vfx-scale");
+    if (scaleSelect) {
+      const scaleVal = (px / 96).toFixed(2);
+      for (const opt of scaleSelect.options) {
+        if (Math.abs(parseFloat(opt.value) - parseFloat(scaleVal)) < 0.15) {
+          scaleSelect.value = opt.value;
+          break;
+        }
+      }
+    }
+  });
+
+  document.getElementById("vfx-scale")?.addEventListener("change", (e) => {
+    const scale = parseFloat(e.target.value) || 1.0;
+    const sizeInp = document.getElementById("vfx-size-px");
+    if (sizeInp) sizeInp.value = Math.round(96 * scale);
+  });
+
+  document.getElementById("vfx-range")?.addEventListener("input", () => {
+    renderDummyTestCanvas();
+  });
+
+  // Operações CRUD de Animações VFX (Salvar, Clonar, Excluir)
+  document.getElementById("btn-save-vfx")?.addEventListener("click", async () => {
+    if (!currentAnim) {
+      showToast("Nenhuma animação selecionada para salvar.", "warning");
+      return;
+    }
+    const id = document.getElementById("vfx-id")?.value.trim();
+    const name = document.getElementById("vfx-name")?.value.trim();
+    const fps = parseInt(document.getElementById("vfx-fps")?.value, 10) || 16;
+    const scale = parseFloat(document.getElementById("vfx-scale")?.value) || 1.0;
+    const range_px = parseInt(document.getElementById("vfx-range")?.value, 10) || 160;
+    const origin = document.getElementById("vfx-origin")?.value || "target";
+    const offset_x = parseInt(document.getElementById("vfx-offset-x")?.value, 10) || 0;
+    const offset_y = parseInt(document.getElementById("vfx-offset-y")?.value, 10) || 0;
+    const weapon_style = document.getElementById("vfx-weapon-style")?.value || "none";
+    const rotation = parseInt(document.getElementById("vfx-rotation")?.value, 10) || 0;
+    const auto_rotate_to_target = document.getElementById("vfx-auto-rotate")?.checked ? 1 : 0;
+
+    try {
+      const res = await fetch("/api/admin/animations", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          id, name, fps, scale, range_px, origin, offset_x, offset_y,
+          weapon_style, rotation, auto_rotate_to_target,
+          sheet_url: currentAnim.url || currentAnim.sheet_url,
+          cell_w: currentAnim.cell_w || currentAnim.frame_w || 192,
+          cell_h: currentAnim.cell_h || currentAnim.frame_h || 192,
+          columns: currentAnim.columns || 5,
+          frame_count: currentAnim.frame_count || 15
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast("💾 Configurações da Animação VFX salvas com sucesso!", "success");
+        await loadAnimations();
+        const updated = animationsCache.find(x => x.id === id);
+        if (updated) selectAnimation(updated);
+      } else {
+        showToast("Erro ao salvar: " + (data.error || "Desconhecido"), "error");
+      }
+    } catch (err) {
+      showToast("Falha de conexão ao salvar: " + err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-clone-vfx")?.addEventListener("click", async () => {
+    if (!currentAnim) return;
+    const newId = await customPrompt("Digite o ID para a cópia clonada:", `${currentAnim.id}_copy`);
+    if (!newId) return;
+    const newName = await customPrompt("Digite o Nome amigável:", `${currentAnim.name} (Clone)`);
+    if (!newName) return;
+
+    try {
+      const res = await fetch("/api/admin/animations/clone", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ sourceId: currentAnim.id, newId, newName })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast("📋 Animação clonada com sucesso!", "success");
+        await loadAnimations();
+        const cloned = animationsCache.find(x => x.id === newId);
+        if (cloned) selectAnimation(cloned);
+      } else {
+        showToast("Erro ao clonar: " + (data.error || "Desconhecido"), "error");
+      }
+    } catch (err) {
+      showToast("Falha ao clonar: " + err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-delete-vfx")?.addEventListener("click", async () => {
+    if (!currentAnim) return;
+    if (!await customConfirm(`Deseja realmente excluir permanentemente a animação VFX [${currentAnim.name}]?`)) return;
+
+    try {
+      const res = await fetch(`/api/admin/animations/${currentAnim.id}`, {
+        method: "DELETE",
+        headers: getHeaders()
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast("🗑️ Animação VFX excluída com sucesso!", "success");
+        currentAnim = null;
+        await loadAnimations();
+      } else {
+        showToast("Erro ao excluir: " + (data.error || "Desconhecido"), "error");
+      }
+    } catch (err) {
+      showToast("Falha ao excluir: " + err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-trigger-vfx-test")?.addEventListener("click", () => {
+    if (!currentAnim) return;
+    const animImg = new Image();
+    animImg.src = currentAnim.url;
+    animImg.onload = () => {
+      const canvas = document.getElementById("anim-test-canvas");
+      const ctx = canvas.getContext("2d");
+      const fps = parseInt(document.getElementById("vfx-fps")?.value, 10) || 15;
+      const scale = parseFloat(document.getElementById("vfx-scale")?.value) || 1.0;
+      const customPx = parseInt(document.getElementById("vfx-size-px")?.value, 10);
+      const offsetX = parseInt(document.getElementById("vfx-offset-x")?.value || "0", 10);
+      const offsetY = parseInt(document.getElementById("vfx-offset-y")?.value || "0", 10);
+      const weaponStyle = document.getElementById("vfx-weapon-style")?.value || "none";
+      const originMode = document.getElementById("vfx-origin")?.value || "target";
+      const rotDeg = parseInt(document.getElementById("vfx-rotation")?.value, 10) || 0;
+      const autoRotate = document.getElementById("vfx-auto-rotate")?.checked;
+
+      // RPG Maker MV padrão: 5 colunas por folha
+      const fw = animImg.width >= 480 ? Math.floor(animImg.width / 5) : (animImg.width >= 240 ? Math.floor(animImg.width / 5) : 96);
+      const fh = fw;
+      const totalCols = 5;
+      const totalRows = Math.max(1, Math.floor(animImg.height / fh));
+      const totalFrames = Math.min(totalCols * totalRows, 30);
+      
+      const displayScale = (customPx ? (customPx / fw) : (fw >= 192 ? 0.5 : 1.0)) * scale;
+      const dw = fw * displayScale;
+      const dh = fh * displayScale;
+
+      let frame = 0;
+
+      if (animTimer) clearInterval(animTimer);
+      animTimer = setInterval(() => {
+        renderDummyTestCanvas();
+        const col = frame % totalCols;
+        const row = Math.floor(frame / totalCols);
+
+        // Posição no canvas calculada pela origem configurada e pelos pontos interativos
+        let posX = vfxTarget.x;
+        let posY = vfxTarget.y;
+
+        if (originMode === "caster" || originMode === "caster_allies_area") {
+          posX = vfxOrigin.x;
+          posY = vfxOrigin.y;
+        } else if (originMode === "allies_area") {
+          posX = vfxOrigin.x + 20;
+          posY = vfxOrigin.y - 10;
+        } else if (originMode === "projectile") {
+          // Interpolação suave do Herói até o Alvo
+          const t = Math.min(1.0, frame / Math.max(1, totalFrames - 1));
+          posX = vfxOrigin.x + (vfxTarget.x - vfxOrigin.x) * t;
+          posY = vfxOrigin.y + (vfxTarget.y - vfxOrigin.y) * t;
+        } else if (originMode === "ground") {
+          posX = vfxTarget.x;
+          posY = vfxTarget.y + 12;
+        } else if (originMode === "screen") {
+          posX = canvas.width / 2;
+          posY = canvas.height / 2;
+        }
+
+        const finalDrawX = posX + offsetX;
+        const finalDrawY = posY + offsetY;
+
+        // Ângulo de rotação
+        let angleRad = (rotDeg * Math.PI) / 180;
+        if (autoRotate) {
+          angleRad = Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x);
+        }
+
+        ctx.save();
+        ctx.translate(finalDrawX, finalDrawY);
+        if (angleRad !== 0) ctx.rotate(angleRad);
+        ctx.drawImage(animImg, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+
+        // Se for área de aliados, desenha também um clone secundário suave
+        if (originMode === "caster_allies_area") {
+          ctx.save();
+          ctx.translate(vfxOrigin.x + 35, vfxOrigin.y - 15);
+          ctx.globalAlpha = 0.65;
+          ctx.drawImage(animImg, col * fw, row * fh, fw, fh, -dw * 0.4, -dh * 0.4, dw * 0.8, dh * 0.8);
+          ctx.restore();
+        }
+
+        // Visualização do estilo de arma / corte (APENAS se weaponStyle != "none")
+        if (weaponStyle !== "none" && frame > 2 && frame < 18) {
+          ctx.save();
+          ctx.lineWidth = 3;
+          if (weaponStyle === "silver") ctx.strokeStyle = "rgba(220, 240, 255, 0.85)";
+          else if (weaponStyle === "steel") ctx.strokeStyle = "rgba(200, 40, 40, 0.85)";
+          else if (weaponStyle === "igni_blade") ctx.strokeStyle = "rgba(255, 120, 20, 0.9)";
+          else if (weaponStyle === "poison_blade") ctx.strokeStyle = "rgba(40, 220, 60, 0.9)";
+          else if (weaponStyle === "arcane_pulse") ctx.strokeStyle = "rgba(180, 50, 255, 0.9)";
+          else ctx.strokeStyle = "rgba(255, 215, 0, 0.9)";
+
+          ctx.beginPath();
+          ctx.arc(finalDrawX, finalDrawY, 28 * scale, -0.6 * Math.PI, 0.4 * Math.PI);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const counter = document.getElementById("anim-frame-counter");
+        if (counter) counter.innerText = `Frame: ${frame + 1} / ${totalFrames}`;
+
+        frame++;
+        if (frame >= totalFrames) {
+          clearInterval(animTimer);
+          setTimeout(renderDummyTestCanvas, 400);
+        }
+      }, 1000 / fps);
+    };
+  });
+
+
+  return {
+    loadAnimations,
+    selectAnimation,
+    populateVfxActorsDropdowns,
+    renderDummyTestCanvas
+  };
+}

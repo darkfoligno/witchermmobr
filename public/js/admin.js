@@ -112,38 +112,9 @@ function initAdminApp() {
   };
   let isSelectingPalette = false;
   let activePalTab = "A";
-  let activePalSubTab = "A2";
-  let activeFlagMode = "none";
-  let rmmvTilesetsCache = [];
-  let currentTilesetFlags = new Array(8192).fill(0);
-
-  // Cache de sheets de RPG Maker MV para renderização fidedigna de mapas importados
-  const rmmvSheets = {
-    A1: new Image(),
-    A2: new Image(),
-    A3: new Image(),
-    A4: new Image(),
-    A5: new Image(),
-    B: new Image(),
-    C: new Image()
-  };
-  rmmvSheets.A1.src = "/assets/tilesets/rpgmaker/Outside_A1.png";
-  rmmvSheets.A2.src = "/assets/tilesets/rpgmaker/Outside_A2.png";
-  rmmvSheets.A3.src = "/assets/tilesets/rpgmaker/Outside_A3.png";
-  rmmvSheets.A4.src = "/assets/tilesets/rpgmaker/Outside_A4.png";
-  rmmvSheets.A5.src = "/assets/tilesets/rpgmaker/Outside_A5.png";
-  rmmvSheets.B.src = "/assets/tilesets/rpgmaker/Outside_B.png";
-  rmmvSheets.C.src = "/assets/tilesets/rpgmaker/Outside_C.png";
-
-  Object.values(rmmvSheets).forEach((img) => {
-    img.onload = () => {
-      if (currentMap?.isRmmv) renderFullMapCanvas();
-    };
-  });
-
-  let activeLayer = "ground";      // ground, decor, over, collision
-  let activeTool = "pencil";       // pencil, rect, fill, eraser
-  let editorMode = "tiles";        // tiles (F5) ou events (F6)
+  let activeLayer = "collision";
+  let activeTool = "rect";         // rect (colisão HD), area-select
+  let editorMode = "events";       // events (F6), collision, spawn (F7)
   let currentZoom = 1.0;
   let showGrid = true;
   let isPainting = false;
@@ -173,8 +144,6 @@ function initAdminApp() {
     setupRibbonAndMenus();
     setupKeyboardShortcuts();
     setupDrawingTools();
-    setupTilesetPalette();
-    setupTilesetImporter();
     setupMapTree();
     setupSpriteImporter();
     setupEventModal();
@@ -187,8 +156,6 @@ function initAdminApp() {
     try {
       await Promise.all([
         loadMapsList(),
-        loadRmmvTilesetDefinitions(),
-        loadTilesetsList(),
         loadSwitches(),
         loadVariables(),
         loadAIPresets(),
@@ -328,11 +295,6 @@ function initAdminApp() {
       // Ignora se estiver digitando em campos de texto
       if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
 
-      // F5 - Modo de Tiles
-      if (e.key === "F5") {
-        e.preventDefault();
-        setEditorMode("tiles");
-      }
       // F6 - Modo de Eventos
       if (e.key === "F6") {
         e.preventDefault();
@@ -396,11 +358,6 @@ function initAdminApp() {
         e.preventDefault();
         triggerRedo();
       }
-      // Ferramentas de desenho
-      if (e.key.toLowerCase() === "p") setDrawTool("pencil");
-      if (e.key.toLowerCase() === "r") setDrawTool("rect");
-      if (e.key.toLowerCase() === "b") setDrawTool("fill");
-      if (e.key.toLowerCase() === "e") setDrawTool("eraser");
     });
   }
 
@@ -471,11 +428,9 @@ function initAdminApp() {
       }
     });
 
-    // Modos F5 / F6 / F7
-    document.getElementById("btn-mode-tiles")?.addEventListener("click", () => setEditorMode("tiles"));
+    // Modos F6 / F7 / Colisão HD
     document.getElementById("btn-mode-events")?.addEventListener("click", () => setEditorMode("events"));
     document.getElementById("btn-mode-spawn")?.addEventListener("click", () => setEditorMode("spawn"));
-    document.getElementById("menu-mode-tiles")?.addEventListener("click", () => setEditorMode("tiles"));
     document.getElementById("menu-mode-events")?.addEventListener("click", () => setEditorMode("events"));
 
     // Zoom
@@ -517,21 +472,6 @@ function initAdminApp() {
       } catch (err) {
         customAlert("Falha na verificação BFS: " + err.message);
       }
-    });
-
-    document.getElementById("btn-fill-entire-layer")?.addEventListener("click", async () => {
-      if (!currentMap) return;
-      if (!await customConfirm(`Deseja preencher TODA a camada '${activeLayer}' com o tile atual?`)) return;
-      pushUndoState();
-      const w = currentMap.width;
-      const h = currentMap.height;
-      const total = w * h;
-      if (activeLayer === "collision") {
-        currentMap.data.layers.collision = new Array(total).fill(1);
-      } else {
-        currentMap.data.layers[activeLayer] = new Array(total).fill(selectedTileIndex);
-      }
-      renderFullMapCanvas();
     });
 
     document.getElementById("btn-toggle-left-dock")?.addEventListener("click", () => {
@@ -1161,37 +1101,25 @@ function initAdminApp() {
   }
 
   function setEditorMode(mode) {
-    editorMode = mode;
-    const tilesBtn = document.getElementById("btn-mode-tiles");
+    editorMode = mode === "tiles" ? "collision" : mode;
     const eventsBtn = document.getElementById("btn-mode-events");
     const spawnBtn = document.getElementById("btn-mode-spawn");
-    const menuTiles = document.getElementById("menu-mode-tiles");
+    const rectCollBtn = document.getElementById("btn-rect-collision-tool");
     const menuEvents = document.getElementById("menu-mode-events");
-    const drawTools = document.getElementById("draw-tools-group");
-    const layersGroup = document.getElementById("layers-group");
     const statusMode = document.getElementById("status-editor-mode");
 
-    tilesBtn?.classList.toggle("active", mode === "tiles");
-    eventsBtn?.classList.toggle("active", mode === "events");
-    spawnBtn?.classList.toggle("active", mode === "spawn");
+    eventsBtn?.classList.toggle("active", editorMode === "events");
+    spawnBtn?.classList.toggle("active", editorMode === "spawn");
+    rectCollBtn?.classList.toggle("active", editorMode === "collision");
 
-    if (mode === "tiles") {
-      menuTiles?.classList.add("active-mode");
+    if (editorMode === "collision") {
       menuEvents?.classList.remove("active-mode");
-      if (drawTools) drawTools.style.display = "flex";
-      if (layersGroup) layersGroup.style.display = "flex";
-      if (statusMode) statusMode.innerText = "Modo: 🎨 Tiles (F5)";
-    } else if (mode === "events") {
-      menuTiles?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🧱 Colisão HD (Retângulo)";
+    } else if (editorMode === "events") {
       menuEvents?.classList.add("active-mode");
-      if (drawTools) drawTools.style.display = "none";
-      if (layersGroup) layersGroup.style.display = "none";
       if (statusMode) statusMode.innerText = "Modo: ⚡ Eventos (F6)";
-    } else if (mode === "spawn") {
-      menuTiles?.classList.remove("active-mode");
+    } else if (editorMode === "spawn") {
       menuEvents?.classList.remove("active-mode");
-      if (drawTools) drawTools.style.display = "none";
-      if (layersGroup) layersGroup.style.display = "none";
       if (statusMode) statusMode.innerText = "Modo: 🚩 Início / Respawn (F7)";
     }
     renderMapEventsOverlay();
@@ -1255,551 +1183,6 @@ function initAdminApp() {
       document.getElementById("btn-zoom-200")?.classList.add("active");
       document.getElementById("float-zoom-200")?.classList.add("active");
     }
-  }
-
-  // =========================================================================
-  // 3. PALETA DE TILESETS (ABAS A, B, C, R E SELEÇÃO DINÂMICA)
-  // =========================================================================
-  let availableTilesets = [];
-  let tilesetCols = 8;
-  let tilesetRows = 16;
-  let tilesetTileSize = 32;
-
-  async function loadTilesetsList() {
-    try {
-      const res = await fetch("/api/admin/tilesets", { headers: getHeaders() });
-      availableTilesets = await res.json();
-      const select = document.getElementById("select-active-tileset");
-      const propSelect = document.getElementById("prop-map-tileset");
-      if (select) {
-        select.innerHTML = "";
-        const cats = {};
-        availableTilesets.forEach((t) => {
-          if (!cats[t.category]) cats[t.category] = [];
-          cats[t.category].push(t);
-        });
-        for (const [catName, tList] of Object.entries(cats)) {
-          const optGroup = document.createElement("optgroup");
-          optGroup.label = catName;
-          tList.forEach((t) => {
-            const opt = document.createElement("option");
-            opt.value = t.id;
-            opt.dataset.url = t.url;
-            opt.innerText = `${t.name}`;
-            optGroup.appendChild(opt);
-          });
-          select.appendChild(optGroup);
-        }
-      }
-      if (propSelect && select) {
-        propSelect.innerHTML = select.innerHTML;
-      }
-    } catch (e) {
-      console.warn("Falha ao listar tilesets:", e);
-    }
-  }
-
-  function setupTilesetImporter() {
-    document.getElementById("btn-refresh-tilesets")?.addEventListener("click", async () => {
-      await loadTilesetsList();
-      customAlert(`Lista de tilesets atualizada! ${availableTilesets.length} arquivos disponíveis.`);
-    });
-
-    // Ao clicar em importar tileset, abre as opções da pasta do projeto (ao invés de upload livre da máquina)
-    document.getElementById("btn-import-tileset-file")?.addEventListener("click", () => {
-      const modalTilesetLib = document.getElementById("modal-tileset-library");
-      if (typeof window._renderTilesetLibCards === "function") {
-        window._renderTilesetLibCards();
-      }
-      modalTilesetLib?.classList.remove("hidden");
-    });
-
-    const fileInput = document.getElementById("input-import-tileset-file");
-    fileInput?.addEventListener("change", async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async (evt) => {
-        const base64Data = evt.target.result;
-        const cleanName = await customPrompt("Nome identificador para o Tileset:", file.name.replace(/\.[^/.]+$/, "")) || file.name;
-        try {
-          const res = await fetch("/api/admin/tilesets/upload", {
-            method: "POST",
-            headers: getHeaders(),
-            body: JSON.stringify({ id: cleanName, base64Data })
-          });
-          const data = await res.json();
-          if (data.ok) {
-            customAlert(`✨ Tileset '${cleanName}' importado com sucesso!`);
-            await loadTilesetsList();
-            changeActiveTileset(data.url, data.id);
-          } else {
-            customAlert("Erro ao importar tileset: " + (data.error || "Falha"));
-          }
-        } catch (err) {
-          customAlert("Erro na conexão: " + err.message);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function changeActiveTileset(url, id = null) {
-    tilesetImage.src = url;
-    tilesetImage.onload = () => {
-      tilesetTileSize = (url.includes("MV") || url.includes("Town") || url.includes("City")) ? 48 : 32;
-      tilesetCols = Math.max(4, Math.floor(tilesetImage.naturalWidth / tilesetTileSize));
-      tilesetRows = Math.max(4, Math.floor(tilesetImage.naturalHeight / tilesetTileSize));
-
-      const paletteCanvas = document.getElementById("tileset-palette-canvas");
-      if (paletteCanvas) {
-        paletteCanvas.width = Math.min(tilesetCols * 32, 512);
-        paletteCanvas.height = Math.min(tilesetRows * 32, 1024);
-      }
-      if (currentMap && id) {
-        currentMap.tilesetId = id;
-        currentMap.tilesetColumns = tilesetCols;
-      }
-      renderTilesetPalette();
-      renderActiveTilePreview();
-      renderMap();
-    };
-  }
-
-  function setupTilesetPalette() {
-    // Carrega sheet inicial Outside_A2 para tab A
-    tilesetImage.src = "/assets/tilesets/rpgmaker/Outside_A2.png";
-    tilesetImage.onload = () => {
-      renderTilesetPalette();
-      renderActiveTilePreview();
-    };
-
-    document.getElementById("select-active-tileset")?.addEventListener("change", (e) => {
-      const opt = e.target.selectedOptions[0];
-      if (opt && opt.dataset.url) {
-        changeActiveTileset(opt.dataset.url, opt.value);
-      }
-    });
-
-    // 5 Abas Oficiais do RPG Maker (A, B, C, D, E, R)
-    document.querySelectorAll(".pal-tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        document.querySelectorAll(".pal-tab").forEach((t) => t.classList.remove("active"));
-        tab.classList.add("active");
-        activePalTab = tab.dataset.paltab || "A";
-
-        const subtabsA = document.getElementById("palette-subtabs-a");
-        if (subtabsA) {
-          subtabsA.style.display = activePalTab === "A" ? "flex" : "none";
-        }
-
-        switchPaletteTab(activePalTab, activePalSubTab);
-      });
-    });
-
-    // Sub-abas da Aba A (A1..A5)
-    document.querySelectorAll(".pal-subtab").forEach((subtab) => {
-      subtab.addEventListener("click", () => {
-        document.querySelectorAll(".pal-subtab").forEach((st) => {
-          st.classList.remove("active");
-          st.style.color = "#cbd5e0";
-          st.style.borderColor = "#4a3828";
-        });
-        subtab.classList.add("active");
-        subtab.style.color = "#ecc94b";
-        subtab.style.borderColor = "#ecc94b";
-        activePalSubTab = subtab.dataset.subtab || "A1";
-        switchPaletteTab("A", activePalSubTab);
-      });
-    });
-
-    // Modos de Edição de Flags 16-Bit (Passagem, 4-Direções, Escada, Arbusto, Balcão, Dano, Terreno)
-    document.querySelectorAll(".btn-flag-mode").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".btn-flag-mode").forEach((b) => {
-          b.classList.remove("active");
-          b.style.background = "#261e16";
-        });
-        btn.classList.add("active");
-        btn.style.background = "#4a3828";
-        activeFlagMode = btn.dataset.flagmode || "none";
-        renderTilesetPalette();
-      });
-    });
-
-    // Seleção com Arrastar e Soltar (Box Selection de Blocos NxM)
-    const paletteCanvas = document.getElementById("tileset-palette-canvas");
-    let palDragStart = null;
-
-    paletteCanvas?.addEventListener("mousedown", (e) => {
-      const rect = paletteCanvas.getBoundingClientRect();
-      const x = Math.floor((e.clientX - rect.left) / 32);
-      const y = Math.floor((e.clientY - rect.top) / 32);
-
-      const maxC = 8;
-      const maxR = Math.max(16, Math.floor(paletteCanvas.height / 32));
-      if (x < 0 || x >= maxC || y < 0 || y >= maxR) return;
-
-      if (activeFlagMode !== "none") {
-        toggleTileFlag(x, y);
-        renderTilesetPalette();
-        return;
-      }
-
-      isSelectingPalette = true;
-      palDragStart = { x, y };
-      updatePaletteSelection(x, y, x, y);
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (!isSelectingPalette || !palDragStart) return;
-      const paletteCanvas = document.getElementById("tileset-palette-canvas");
-      if (!paletteCanvas) return;
-      const rect = paletteCanvas.getBoundingClientRect();
-      const maxC = 8;
-      const maxR = Math.max(16, Math.floor(paletteCanvas.height / 32));
-      const x = Math.max(0, Math.min(maxC - 1, Math.floor((e.clientX - rect.left) / 32)));
-      const y = Math.max(0, Math.min(maxR - 1, Math.floor((e.clientY - rect.top) / 32)));
-      updatePaletteSelection(palDragStart.x, palDragStart.y, x, y);
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (isSelectingPalette) {
-        isSelectingPalette = false;
-        palDragStart = null;
-      }
-    });
-  }
-
-  function switchPaletteTab(tab, subtab) {
-    activePalTab = tab;
-    let url = "/assets/tilesets/rpgmaker/Outside_A2.png";
-
-    if (tab === "A") {
-      activePalSubTab = subtab || "A2";
-      if (activePalSubTab === "A1") url = "/assets/tilesets/rpgmaker/Outside_A1.png";
-      else if (activePalSubTab === "A2") url = "/assets/tilesets/rpgmaker/Outside_A2.png";
-      else if (activePalSubTab === "A3") url = "/assets/tilesets/rpgmaker/Outside_A3.png";
-      else if (activePalSubTab === "A4") url = "/assets/tilesets/rpgmaker/Outside_A4.png";
-      else if (activePalSubTab === "A5") url = "/assets/tilesets/rpgmaker/Outside_A5.png";
-    } else if (tab === "B") {
-      url = "/assets/tilesets/rpgmaker/Outside_B.png";
-    } else if (tab === "C") {
-      url = "/assets/tilesets/rpgmaker/Outside_C.png";
-    } else if (tab === "D") {
-      url = "/assets/tilesets/rpgmaker/Dungeon_B.png";
-    } else if (tab === "E") {
-      url = "/assets/tilesets/rpgmaker/SF_Outside_B.png";
-    } else if (tab === "R") {
-      url = "/assets/tilesets/witcher_base.png";
-    }
-
-    tilesetImage.src = url;
-    tilesetImage.onload = () => {
-      const canvas = document.getElementById("tileset-palette-canvas");
-      if (canvas) {
-        canvas.width = 256;
-        if (tab === "B" || tab === "C" || tab === "D" || tab === "E") {
-          canvas.height = 1024;
-        } else if (tab === "A" && activePalSubTab === "A5") {
-          canvas.height = 512;
-        } else {
-          canvas.height = 512;
-        }
-      }
-      updatePaletteSelection(0, 0, 0, 0);
-      renderTilesetPalette();
-      renderActiveTilePreview();
-    };
-  }
-
-  function getTileIdFromPalettePos(c, r) {
-    if (activePalTab === "A") {
-      if (activePalSubTab === "A1") return 2048 + (r * 8 + c) * 48;
-      if (activePalSubTab === "A2") return 2816 + (r * 8 + c) * 48;
-      if (activePalSubTab === "A3") return 4352 + (r * 8 + c) * 48;
-      if (activePalSubTab === "A4") return 5888 + (r * 8 + c) * 48;
-      if (activePalSubTab === "A5") return 1536 + (r * 8 + c);
-    } else if (activePalTab === "B") {
-      if (r === 0 && c === 0) return -1; // Tile 0 da Aba B é sempre borracha/vazio
-      if (r < 16) return r * 8 + c;
-      return (r - 16) * 8 + (c + 8);
-    } else if (activePalTab === "C") {
-      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
-      return 256 + idx;
-    } else if (activePalTab === "D") {
-      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
-      return 512 + idx;
-    } else if (activePalTab === "E") {
-      const idx = r < 16 ? r * 8 + c : (r - 16) * 8 + (c + 8);
-      return 768 + idx;
-    }
-    return r * 8 + c;
-  }
-
-  function updatePaletteSelection(x1, y1, x2, y2) {
-    const minCol = Math.min(x1, x2);
-    const maxCol = Math.max(x1, x2);
-    const minRow = Math.min(y1, y2);
-    const maxRow = Math.max(y1, y2);
-    const width = maxCol - minCol + 1;
-    const height = maxRow - minRow + 1;
-
-    const tiles = [];
-    for (let r = minRow; r <= maxRow; r++) {
-      const rowTiles = [];
-      for (let c = minCol; c <= maxCol; c++) {
-        rowTiles.push(getTileIdFromPalettePos(c, r));
-      }
-      tiles.push(rowTiles);
-    }
-
-    paletteSelection = {
-      startCol: x1,
-      startRow: y1,
-      endCol: x2,
-      endRow: y2,
-      minCol,
-      minRow,
-      width,
-      height,
-      tiles
-    };
-    selectedTileIndex = tiles[0][0];
-
-    const selBox = document.getElementById("tileset-selection-rect");
-    if (selBox) {
-      selBox.style.display = "block";
-      selBox.style.left = `${minCol * 32}px`;
-      selBox.style.top = `${minRow * 32}px`;
-      selBox.style.width = `${width * 32}px`;
-      selBox.style.height = `${height * 32}px`;
-    }
-
-    renderActiveTilePreview();
-  }
-
-  function renderTilesetPalette() {
-    const canvas = document.getElementById("tileset-palette-canvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    const isSplitSheet = (activePalTab === "B" || activePalTab === "C" || activePalTab === "D" || activePalTab === "E");
-
-    if (isSplitSheet && tilesetImage.complete && tilesetImage.naturalWidth >= 512) {
-      // Divide folha 512x512 em duas metades verticais de 256x512 na grade de 8 colunas (altura total 1024)
-      ctx.drawImage(tilesetImage, 0, 0, 256, 512, 0, 0, 256, 512);
-      ctx.drawImage(tilesetImage, 256, 0, 256, 512, 0, 512, 256, 512);
-
-      // Tile 0 da Aba B é transparente/vazio (Borracha)
-      if (activePalTab === "B") {
-        ctx.fillStyle = "rgba(40, 25, 20, 0.85)";
-        ctx.fillRect(0, 0, 32, 32);
-        ctx.strokeStyle = "#e53e3e";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(1, 1, 30, 30);
-        ctx.fillStyle = "#feb2b2";
-        ctx.font = "bold 13px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("🧹", 16, 16);
-      }
-    } else {
-      ctx.drawImage(tilesetImage, 0, 0, canvas.width, canvas.height);
-    }
-
-    // Grade translúcida 32x32
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= canvas.width; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= canvas.height; y += 32) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(canvas.width, y);
-      ctx.stroke();
-    }
-
-    // Renderização de Flags 16-bit quando algum modo de inspeção estiver ativo
-    if (activeFlagMode !== "none") {
-      const rows = Math.floor(canvas.height / 32);
-      ctx.font = "bold 14px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < 8; c++) {
-          const tileId = getTileIdFromPalettePos(c, r);
-          const flag = getTileFlag(tileId);
-          const cx = c * 32 + 16;
-          const cy = r * 32 + 16;
-
-          if (activeFlagMode === "passage") {
-            if ((flag & 0x0010) !== 0) {
-              ctx.fillStyle = "#ecc94b"; // Estrela Overhead
-              ctx.fillText("★", cx, cy);
-            } else if ((flag & 0x000F) === 0x000F) {
-              ctx.fillStyle = "#f56565"; // Bloqueado
-              ctx.fillText("×", cx, cy);
-            } else {
-              ctx.fillStyle = "#48bb78"; // Passável
-              ctx.fillText("○", cx, cy);
-            }
-          } else if (activeFlagMode === "passage4dir") {
-            // Setas direcionais
-            ctx.fillStyle = (flag & 0x01) ? "#f56565" : "#48bb78"; // Down
-            ctx.fillRect(c * 32 + 12, r * 32 + 24, 8, 4);
-            ctx.fillStyle = (flag & 0x02) ? "#f56565" : "#48bb78"; // Left
-            ctx.fillRect(c * 32 + 4, r * 32 + 12, 4, 8);
-            ctx.fillStyle = (flag & 0x04) ? "#f56565" : "#48bb78"; // Right
-            ctx.fillRect(c * 32 + 24, r * 32 + 12, 4, 8);
-            ctx.fillStyle = (flag & 0x08) ? "#f56565" : "#48bb78"; // Up
-            ctx.fillRect(c * 32 + 12, r * 32 + 4, 8, 4);
-          } else if (activeFlagMode === "ladder") {
-            if ((flag & 0x0020) !== 0) {
-              ctx.fillStyle = "#ed8936";
-              ctx.fillText("🪜", cx, cy);
-            }
-          } else if (activeFlagMode === "bush") {
-            if ((flag & 0x0040) !== 0) {
-              ctx.fillStyle = "#38a169";
-              ctx.fillText("🌿", cx, cy);
-            }
-          } else if (activeFlagMode === "counter") {
-            if ((flag & 0x0080) !== 0) {
-              ctx.fillStyle = "#4299e1";
-              ctx.fillText("◆", cx, cy);
-            }
-          } else if (activeFlagMode === "damage") {
-            if ((flag & 0x0100) !== 0) {
-              ctx.fillStyle = "#e53e3e";
-              ctx.fillText("▲▲", cx, cy);
-            }
-          } else if (activeFlagMode === "terrain") {
-            const tag = (flag >> 12) & 0x07;
-            if (tag > 0) {
-              ctx.fillStyle = "#9f7aea";
-              ctx.fillText(`${tag}`, cx, cy);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  function renderActiveTilePreview() {
-    const previewCanvas = document.getElementById("active-tile-preview");
-    if (!previewCanvas) return;
-    const pCtx = previewCanvas.getContext("2d");
-    pCtx.imageSmoothingEnabled = false;
-
-    const w = paletteSelection.width || 1;
-    const h = paletteSelection.height || 1;
-    previewCanvas.width = 32;
-    previewCanvas.height = 32;
-    pCtx.clearRect(0, 0, 32, 32);
-
-    if (w === 1 && h === 1) {
-      drawTile(pCtx, selectedTileIndex, 0, 0, 32, 32);
-    } else {
-      const sw = 32 / w;
-      const sh = 32 / h;
-      for (let r = 0; r < h; r++) {
-        for (let c = 0; c < w; c++) {
-          const tId = paletteSelection.tiles?.[r]?.[c] ?? selectedTileIndex;
-          drawTile(pCtx, tId, c * sw, r * sh, sw, sh);
-        }
-      }
-    }
-
-    const infoEl = document.getElementById("active-tile-info");
-    const coordsEl = document.getElementById("active-tile-coords");
-    if (infoEl) {
-      infoEl.innerText = (w > 1 || h > 1) 
-        ? `Bloco ${w}x${h} (${w * h} tiles)` 
-        : `Tile #${selectedTileIndex}`;
-    }
-    if (coordsEl) {
-      coordsEl.innerText = (w > 1 || h > 1)
-        ? `Col [${paletteSelection.minCol}..${paletteSelection.minCol + w - 1}], Lin [${paletteSelection.minRow}..${paletteSelection.minRow + h - 1}]`
-        : `Col: ${paletteSelection.minCol}, Linha: ${paletteSelection.minRow}`;
-    }
-  }
-
-  async function loadRmmvTilesetDefinitions() {
-    try {
-      const res = await fetch("/api/admin/tilesets/rpgmaker-definitions", { headers: getHeaders() });
-      if (res.ok) {
-        rmmvTilesetsCache = await res.json();
-        const first = rmmvTilesetsCache[0];
-        if (first && first.flags && first.flags.length > 0) {
-          currentTilesetFlags = first.flags;
-        }
-      }
-    } catch (e) {
-      console.warn("Aviso ao carregar definições de tilesets:", e);
-    }
-  }
-
-  function getTileFlag(tileId) {
-    if (tileId < 0) return 0;
-    return currentTilesetFlags[tileId] || 0;
-  }
-
-  function toggleTileFlag(c, r) {
-    const tileId = getTileIdFromPalettePos(c, r);
-    if (tileId < 0) return;
-    let flag = currentTilesetFlags[tileId] || 0;
-
-    if (activeFlagMode === "passage") {
-      if ((flag & 0x0010) !== 0) {
-        flag = (flag & ~0x0010) & ~0x000F; // Passável (○)
-      } else if ((flag & 0x000F) === 0x000F) {
-        flag = (flag & ~0x000F) | 0x0010; // Estrela Overhead (★)
-      } else {
-        flag = flag | 0x000F; // Bloqueado (×)
-      }
-    } else if (activeFlagMode === "passage4dir") {
-      flag = (flag & ~0x000F) | (((flag & 0x000F) + 1) & 0x000F);
-    } else if (activeFlagMode === "ladder") {
-      flag ^= 0x0020;
-    } else if (activeFlagMode === "bush") {
-      flag ^= 0x0040;
-    } else if (activeFlagMode === "counter") {
-      flag ^= 0x0080;
-    } else if (activeFlagMode === "damage") {
-      flag ^= 0x0100;
-    } else if (activeFlagMode === "terrain") {
-      let tag = (flag >> 12) & 0x07;
-      tag = (tag + 1) % 8;
-      flag = (flag & 0x0FFF) | (tag << 12);
-    }
-
-    currentTilesetFlags[tileId] = flag;
-    saveActiveTilesetFlags();
-  }
-
-  let saveFlagsTimeout = null;
-  function saveActiveTilesetFlags() {
-    clearTimeout(saveFlagsTimeout);
-    saveFlagsTimeout = setTimeout(async () => {
-      try {
-        const tsId = currentMap?.tilesetId || "rmmv_exterior";
-        await fetch(`/api/admin/tilesets/${tsId}/flags`, {
-          method: "PUT",
-          headers: getHeaders(),
-          body: JSON.stringify({ flags: currentTilesetFlags })
-        });
-      } catch (e) {
-        console.warn("Erro ao salvar flags do tileset:", e);
-      }
-    }, 1000);
   }
 
   // =========================================================================
@@ -2375,31 +1758,11 @@ function initAdminApp() {
       const quickName = document.getElementById("map-quick-name-input");
       if (quickName) quickName.value = currentMap.name || "";
 
-      // Garante estrutura de camadas padrão
-      if (!currentMap.data.layers) currentMap.data.layers = {};
-      const totalTiles = wTiles * hTiles;
-      if (!currentMap.data.layers.ground) currentMap.data.layers.ground = new Array(totalTiles).fill(0);
-      if (!currentMap.data.layers.decor) currentMap.data.layers.decor = new Array(totalTiles).fill(-1);
-      if (!currentMap.data.layers.over) currentMap.data.layers.over = new Array(totalTiles).fill(-1);
-      if (!currentMap.data.layers.collision) currentMap.data.layers.collision = new Array(totalTiles).fill(0);
-      if (!currentMap.data.events) currentMap.data.events = [];
-
-      // Seleção de tileset apropriado para mapas em tiles
-      const mapTilesetId = mapRow.tilesetId || rawData.tilesetId;
-      if (mapTilesetId === "witcher_base" || mapRow.id === "pomar_branco") {
-        changeActiveTileset("/assets/tilesets/witcher_base.png", "witcher_base");
-      }
-
-      // Fase 3 (Item 3.5): Em mapas HD (imagem única), esconde ferramentas legadas de tile (Chão/Decor/Cobertura) mantendo Colisão como camada lógica
-      const isHdMap = Boolean(currentMap.bgImage || currentMap.backgroundImage);
-      document.querySelectorAll("[data-layer='ground'], [data-layer='decor'], [data-layer='over'], #btn-layer-ground, #btn-layer-decor, #btn-layer-over").forEach((el) => {
-        el.style.display = isHdMap ? "none" : "";
-      });
-      const tilesetPanel = document.getElementById("tileset-palette-section") || document.getElementById("tileset-canvas")?.closest(".dock-section, .panel-section");
-      if (tilesetPanel) tilesetPanel.style.display = isHdMap ? "none" : "";
-      if (isHdMap && ["ground", "decor", "over"].includes(activeLayer)) {
-        activeLayer = "collision";
-      }
+      // Garante estrutura HD (colisões em retângulos, eventos e spawns — sem criar arrays de tile vazios)
+      if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+      if (!Array.isArray(currentMap.data.events)) currentMap.data.events = [];
+      if (!Array.isArray(currentMap.data.spawns)) currentMap.data.spawns = [];
+      activeLayer = "collision";
 
       // Redimensiona os canvas conforme o mapa
       resizeMapCanvases(wTiles * 32, hTiles * 32);
@@ -2514,10 +1877,7 @@ function initAdminApp() {
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${tileX * 32}, ${tileY * 32} px)`;
 
-        if (isPainting && editorMode === "tiles" && activeTool === "pencil") {
-          applyTilePaint(tileX, tileY);
-        }
-        if (isPainting && activeTool === "area-select" && paintStartTile) {
+        if (isPainting && (activeTool === "area-select" || (editorMode === "collision" && activeTool === "rect")) && paintStartTile) {
           renderMapEventsOverlay();
           const ovCanvas = document.getElementById("map-events-overlay-canvas");
           if (ovCanvas) {
@@ -2561,13 +1921,10 @@ function initAdminApp() {
         return;
       }
 
-      if (editorMode === "tiles") {
+      if (editorMode === "collision") {
         isPainting = true;
         paintStartTile = { x: tileX, y: tileY };
         pushUndoState();
-
-        if (activeTool === "pencil") applyTilePaint(tileX, tileY);
-        if (activeTool === "fill") applyFloodFill(tileX, tileY);
       } else if (editorMode === "events") {
         // 1. Procura se clicou em um evento existente
         const existingEvent = currentMap.data.events?.find((ev) => {
@@ -2732,11 +2089,11 @@ function initAdminApp() {
       if (!isPainting || !currentMap) return;
       isPainting = false;
 
-      if (activeTool === "rect" && paintStartTile) {
+      if (editorMode === "collision" && activeTool === "rect" && paintStartTile) {
         const rect = canvas.getBoundingClientRect();
         const endX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
         const endY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
-        applyRectPaint(paintStartTile.x, paintStartTile.y, endX, endY);
+        applyCollisionRect(paintStartTile.x, paintStartTile.y, endX, endY);
       } else if (activeTool === "area-select" && paintStartTile) {
         const rect = canvas.getBoundingClientRect();
         const endX = Math.max(0, Math.min(currentMap.width - 1, Math.floor((e.clientX - rect.left) / currentZoom / 32)));
@@ -2889,38 +2246,6 @@ function initAdminApp() {
     renderFullMapCanvas();
   }
 
-  function applyTilePaint(x, y) {
-    if (!currentMap) return;
-    const brushSize = parseInt(document.getElementById("sel-brush-size")?.value || "1", 10);
-    const selW = paletteSelection.width || 1;
-    const selH = paletteSelection.height || 1;
-
-    for (let by = 0; by < brushSize; by++) {
-      for (let bx = 0; bx < brushSize; bx++) {
-        const originX = x + bx * selW;
-        const originY = y + by * selH;
-
-        for (let r = 0; r < selH; r++) {
-          for (let c = 0; c < selW; c++) {
-            const tx = originX + c;
-            const ty = originY + r;
-            if (tx < 0 || tx >= currentMap.width || ty < 0 || ty >= currentMap.height) continue;
-            const idx = ty * currentMap.width + tx;
-            const tileVal = paletteSelection.tiles?.[r]?.[c] ?? selectedTileIndex;
-
-            if (activeLayer === "collision") {
-              currentMap.data.layers.collision[idx] = activeTool === "eraser" ? 0 : 1;
-            } else {
-              const appliedVal = activeTool === "eraser" ? (activeLayer === "ground" ? 0 : -1) : tileVal;
-              currentMap.data.layers[activeLayer][idx] = appliedVal;
-            }
-          }
-        }
-      }
-    }
-    renderFullMapCanvas();
-  }
-
   function autoDetectCollisions() {
     if (!currentMap) {
       customAlert("Nenhum mapa selecionado!");
@@ -2998,49 +2323,22 @@ function initAdminApp() {
     customAlert(`✨ Auto-Colisão concluída com sucesso!\n${detectedCount} blocos de obstáculos (paredes, telhados, água e penhascos) detectados e marcados automaticamente.`);
   }
 
-  function applyRectPaint(x1, y1, x2, y2) {
+  function applyCollisionRect(x1, y1, x2, y2) {
+    if (!currentMap) return;
     const minX = Math.max(0, Math.min(x1, x2));
     const maxX = Math.min(currentMap.width - 1, Math.max(x1, x2));
     const minY = Math.max(0, Math.min(y1, y2));
     const maxY = Math.min(currentMap.height - 1, Math.max(y1, y2));
-
-    for (let py = minY; py <= maxY; py++) {
-      for (let px = minX; px <= maxX; px++) {
-        applyTilePaint(px, py);
-      }
-    }
-  }
-
-  function applyFloodFill(startX, startY) {
-    if (!currentMap) return;
-    const w = currentMap.width;
-    const h = currentMap.height;
-    const layer = activeLayer === "collision" ? currentMap.data.layers.collision : currentMap.data.layers[activeLayer];
-    const targetTile = layer[startY * w + startX];
-    const fillVal = activeTool === "eraser" ? (activeLayer === "ground" ? 0 : -1) : selectedTileIndex;
-
-    if (targetTile === fillVal) return;
-
-    const queue = [[startX, startY]];
-    const visited = new Uint8Array(w * h);
-
-    while (queue.length > 0) {
-      const [cx, cy] = queue.pop();
-      const idx = cy * w + cx;
-
-      if (cx < 0 || cx >= w || cy < 0 || cy >= h) continue;
-      if (visited[idx]) continue;
-      visited[idx] = 1;
-
-      if (layer[idx] === targetTile) {
-        layer[idx] = fillVal;
-        if (cx + 1 < w) queue.push([cx + 1, cy]);
-        if (cx - 1 >= 0) queue.push([cx - 1, cy]);
-        if (cy + 1 < h) queue.push([cx, cy + 1]);
-        if (cy - 1 >= 0) queue.push([cx, cy - 1]);
-      }
-    }
+    if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
+    currentMap.data.collisions.push({
+      x: minX * 32,
+      y: minY * 32,
+      w: (maxX - minX + 1) * 32 - 1,
+      h: (maxY - minY + 1) * 32 - 1,
+      type: "manual_hd_rect"
+    });
     renderFullMapCanvas();
+    saveMapDraft();
   }
 
   function pushUndoState() {
@@ -3104,45 +2402,6 @@ function initAdminApp() {
       }
     }
 
-    // 1. Chão (Ground) - Se houver parallax ativo, não desenha o tile 0 genérico por cima
-    const ground = currentMap.data.layers.ground || [];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const t = ground[y * w + x];
-        if (bgUrl && (t <= 0 || t === null || t === undefined)) continue;
-        if (t !== undefined && t >= 0) drawTile(ctx, t, x * 32, y * 32);
-      }
-    }
-
-    // 2. Decoração (Decor)
-    const decor = currentMap.data.layers.decor || [];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const t = decor[y * w + x];
-        if (bgUrl && (t <= 0 || t === null || t === undefined)) continue;
-        if (t !== undefined && t > 0) drawTile(ctx, t, x * 32, y * 32);
-        else if (!bgUrl && t !== undefined && t >= 0) drawTile(ctx, t, x * 32, y * 32);
-      }
-    }
-
-    // 3. Cobertura (Overhead em tiles)
-    const over = currentMap.data.layers.over || [];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const t = over[y * w + x];
-        if (bgUrl && (t <= 0 || t === null || t === undefined)) continue;
-        if (t !== undefined && t > 0) {
-          ctx.globalAlpha = 0.88;
-          drawTile(ctx, t, x * 32, y * 32);
-          ctx.globalAlpha = 1.0;
-        } else if (!bgUrl && t !== undefined && t >= 0) {
-          ctx.globalAlpha = 0.88;
-          drawTile(ctx, t, x * 32, y * 32);
-          ctx.globalAlpha = 1.0;
-        }
-      }
-    }
-
     // 3.1 Camada Superior / Telhados Parallax (Overlay)
     let overlayUrl = currentMap.overlayImage || currentMap.data?.overlayImage;
     if (overlayUrl && !overlayUrl.startsWith("/") && !overlayUrl.startsWith("data:") && !overlayUrl.startsWith("http")) {
@@ -3160,97 +2419,33 @@ function initAdminApp() {
       }
     }
 
-    // 4. Camada de Colisão (Exibida como marcação translúcida 🚫)
-    if (activeLayer === "collision") {
-      const col = currentMap.data.layers.collision || [];
+    // 4. Colisões HD (retângulos) e eventual layers.collision (compatibilidade de rollback)
+    const hdRects = currentMap.data?.collisions || [];
+    if (hdRects.length > 0) {
+      ctx.fillStyle = "rgba(230, 80, 80, 0.32)";
+      ctx.strokeStyle = "#fc8181";
+      ctx.lineWidth = 1.5;
+      for (const box of hdRects) {
+        const bw = box.w !== undefined ? box.w : (box.width || 32);
+        const bh = box.h !== undefined ? box.h : (box.height || 32);
+        ctx.fillRect(box.x, box.y, bw, bh);
+        ctx.strokeRect(box.x + 0.5, box.y + 0.5, bw - 1, bh - 1);
+      }
+    }
+    const legacyCol = currentMap.data?.layers?.collision || [];
+    if (legacyCol.length > 0) {
       ctx.fillStyle = "rgba(230, 80, 80, 0.45)";
       ctx.strokeStyle = "#e53e3e";
       ctx.lineWidth = 1;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          if (col[y * w + x] === 1) {
+          if (legacyCol[y * w + x] === 1) {
             ctx.fillRect(x * 32, y * 32, 32, 32);
             ctx.strokeRect(x * 32 + 0.5, y * 32 + 0.5, 31, 31);
           }
         }
       }
     }
-  }
-
-  function drawTile(ctx, tileIndex, dx, dy, dw = 32, dh = 32) {
-    if (tileIndex === undefined || tileIndex < 0) return;
-
-    if (currentMap?.isRmmv || tileIndex > 255) {
-      if (tileIndex >= 1536 && tileIndex < 1664) {
-        // Tile A5 (Terrenos Normais)
-        const sheet = rmmvSheets.A5;
-        if (!sheet || !sheet.complete) return;
-        const index = tileIndex - 1536;
-        const col = index % 8;
-        const row = Math.floor(index / 8);
-        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex >= 2816 && tileIndex < 4352) {
-        // Autotile A2 (Chão/Terreno/Grama/Terra)
-        const sheet = rmmvSheets.A2;
-        if (!sheet || !sheet.complete) return;
-        const kind = Math.floor((tileIndex - 2816) / 48);
-        const col = kind % 8;
-        const row = Math.floor(kind / 8);
-        ctx.drawImage(sheet, (col * 2 + 1) * 48, (row * 3 + 1) * 48, 48, 48, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex >= 4352 && tileIndex < 5888) {
-        // Autotile A3/A4 (Paredes/Telhados)
-        const sheet = rmmvSheets.A4;
-        if (!sheet || !sheet.complete) return;
-        const kind = Math.floor((tileIndex - 4352) / 48);
-        const col = kind % 8;
-        const row = Math.floor(kind / 8);
-        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex >= 5888 && tileIndex < 8192) {
-        // Autotile A4 (Muralhas de Pedra e Edifícios)
-        const sheet = rmmvSheets.A4;
-        if (!sheet || !sheet.complete) return;
-        const kind = Math.floor((tileIndex - 5888) / 48);
-        const col = kind % 8;
-        const row = Math.floor(kind / 8);
-        ctx.drawImage(sheet, col * 48, (row * 2) * 48, 48, 48, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex >= 2048 && tileIndex < 2816) {
-        // Autotile A1 (Água / Mar)
-        const sheet = rmmvSheets.A1;
-        if (!sheet || !sheet.complete) return;
-        ctx.drawImage(sheet, 0, 0, 48, 48, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex < 256) {
-        // Tile B (Objetos, Decorações, Árvores)
-        const sheet = (currentMap?.isRmmv && rmmvSheets.B.complete) ? rmmvSheets.B : tilesetImage;
-        if (!sheet || !sheet.complete) return;
-        const tileW = (sheet === tilesetImage && sheet.naturalWidth <= 256) ? 32 : 48;
-        const cols = Math.max(1, Math.floor(sheet.naturalWidth / tileW));
-        const col = tileIndex % cols;
-        const row = Math.floor(tileIndex / cols);
-        ctx.drawImage(sheet, col * tileW, row * tileW, tileW, tileW, dx, dy, dw, dh);
-        return;
-      } else if (tileIndex >= 256 && tileIndex < 512) {
-        // Tile C (Estruturas Superiores)
-        const sheet = rmmvSheets.C;
-        if (!sheet || !sheet.complete) return;
-        const index = tileIndex - 256;
-        const col = index % 16;
-        const row = Math.floor(index / 16);
-        ctx.drawImage(sheet, col * 48, row * 48, 48, 48, dx, dy, dw, dh);
-        return;
-      }
-    }
-
-    if (!tilesetImage || !tilesetImage.complete) return;
-    const tileW = 32;
-    const cols = Math.max(1, Math.floor((tilesetImage.naturalWidth || tilesetImage.width || 256) / tileW));
-    const col = tileIndex % cols;
-    const row = Math.floor(tileIndex / cols);
-    ctx.drawImage(tilesetImage, col * tileW, row * tileW, tileW, tileW, dx, dy, dw, dh);
   }
 
   function renderMapGrid() {

@@ -89,34 +89,15 @@
       <button id="tb-redo" class="tb-btn" title="Refazer (Ctrl+Y)">↪️</button>
     </div>
 
-    <!-- Grupo 2: Modos RPG Maker (F5 / F6 / F7) -->
+    <!-- Grupo 2: Modos do Editor HD (F6 / F7) -->
     <div class="tool-section mode-toggle-section">
-      <button id="btn-mode-tiles" class="tb-toggle-btn active" title="Modo Desenho de Tiles (F5)">🎨 Tiles (F5)</button>
-      <button id="btn-mode-events" class="tb-toggle-btn event-glow" title="Modo Eventos e NPCs (F6)">⚡ Eventos (F6)</button>
+      <button id="btn-mode-events" class="tb-toggle-btn active event-glow" title="Modo Eventos e NPCs (F6)">⚡ Eventos (F6)</button>
       <button id="btn-mode-spawn" class="tb-toggle-btn" style="background: #2a2010; border-color: #ecc94b; color: #f6e05e; font-weight: bold;" title="Definir Ponto de Início / Respawn do Jogador (F7 — Clique no mapa para posicionar a bandeira)">🚩 Início / Respawn (F7)</button>
     </div>
 
-    <!-- Grupo 3: Ferramentas de Desenho -->
+    <!-- Grupo 3: Seleção de Área HD -->
     <div class="tool-section draw-tools-section" id="draw-tools-group">
-      <button class="draw-tool-btn active" data-tool="pencil" title="Lápis [P]">✏️</button>
-      <button class="draw-tool-btn" data-tool="rect" title="Retângulo [R]">⬛</button>
-      <button class="draw-tool-btn" data-tool="fill" title="Balde [B]">🪣</button>
-      <button class="draw-tool-btn" data-tool="eraser" title="Borracha [E]">🧹</button>
       <button class="draw-tool-btn" data-tool="area-select" id="btn-tool-area-select" title="Seleção por Área / Retângulo (Arraste no mapa para colisão em bloco ou eventos)" style="background: #2b394e; border-color: #63b3ed; color: #bee3f8; font-weight: bold;">📐 Área</button>
-      <select id="sel-brush-size" class="zoom-select" title="Tamanho do Pincel" style="width: 68px;">
-        <option value="1">1x1</option>
-        <option value="2">2x2</option>
-        <option value="3">3x3</option>
-        <option value="4">4x4</option>
-      </select>
-    </div>
-
-    <!-- Grupo 4: Camadas RPG Maker -->
-    <div class="tool-section layers-section" id="layers-group">
-      <button class="layer-btn active" data-layer="ground" title="Camada 1: Chão">1: Chão</button>
-      <button class="layer-btn" data-layer="decor" title="Camada 2: Decorações">2: Decor</button>
-      <button class="layer-btn" data-layer="over" title="Camada 3: Cobertura">3: Cobertura</button>
-      <button class="layer-btn collision-btn" data-layer="collision" title="Camada de Colisão (🚫)">🚫 Colisão</button>
     </div>
 
     <!-- Grupo 5: Controles de Zoom RPG Maker (1:4, 1:2, 1:1, 2:1 + Barra Deslizante) -->
@@ -147,8 +128,7 @@
       <button id="btn-open-map-bgm" class="tb-btn" style="background: #4a2840; border-color: #d53f8c; color: #fed7e2; font-weight: bold;" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 BGM</button>
       <button id="btn-toggle-overlay-layer" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Alternar visibilidade dos Telhados/Copas (Overlay Parallax)">👁️ Telhados</button>
       <input type="file" id="input-full-bg-image-file" accept="image/*" style="display: none;">
-      <button id="btn-fill-entire-layer" class="tb-btn" title="Preencher toda a camada com o tile atual">🌊 Preencher</button>
-      <button id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar paleta lateral)">◀/▶</button>
+      <button id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar árvore lateral)">◀/▶</button>
     </div>
 
     <!-- Grupo 7: Nome do Mapa & Teste Rápido -->
@@ -174,78 +154,10 @@
 <section id="tab-map-editor" class="engine-tab-content active">
       <div class="rpg-editor-layout">
 
-        <!-- LADO ESQUERDO: PALETA DE TILESET (SUPERIOR) + ÁRVORE DE MAPAS (INFERIOR) -->
+        <!-- LADO ESQUERDO: ÁRVORE DE MAPAS HD -->
         <aside class="rpg-left-dock">
 
-          <!-- 1. PALETA DE TILESETS ESTILO RPG MAKER (A, B, C, D, E, R) -->
-          <div class="tileset-palette-card">
-            <!-- Top Bar Compacta: Tileset Select & Modo de Pintura/Flags -->
-            <div class="palette-card-header" style="display: flex; justify-content: space-between; align-items: center; padding: 3px 6px; background: #16120e; border-bottom: 1px solid #3d2c1c;">
-              <div style="display: flex; align-items: center; gap: 4px; flex: 1;">
-                <span style="font-size: 0.7rem; color: #ecc94b; font-weight: bold;">Tileset:</span>
-                <select id="select-active-tileset" style="flex: 1; font-size: 0.72rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 3px; padding: 1px 3px;">
-                  <option value="witcher_base">witcher_base.png (Padrão 32x32)</option>
-                  <option value="vizima_base">vizima_base.png (Vizima Nobre)</option>
-                </select>
-                <button id="btn-refresh-tilesets" class="btn-micro" title="Recarregar tilesets">🔄</button>
-                <input type="file" id="input-import-tileset-file" accept="image/*" style="display: none;">
-              </div>
-            </div>
-
-            <!-- Linha de Modos & Atalhos -->
-            <div style="display: flex; gap: 4px; padding: 2px 6px; background: #1a1510; border-bottom: 1px solid #3d2c1c; align-items: center;">
-              <select id="select-flag-mode-dropdown" style="flex: 1; font-size: 0.7rem; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; padding: 1px 3px;">
-                <option value="none">Modo: 🎨 Pintar Tiles</option>
-                <option value="passage">Modo: ○/×/★ Passagem</option>
-                <option value="passage4dir">Modo: ▲▼◄► 4-Direções</option>
-                <option value="ladder">Modo: 🪜 Escada</option>
-                <option value="bush">Modo: 🌿 Arbusto</option>
-                <option value="counter">Modo: 🪵 Balcão</option>
-                <option value="damage">Modo: ⚡ Piso de Dano</option>
-                <option value="terrain">Modo: 🏷️ Terreno</option>
-              </select>
-            </div>
-
-            <!-- Grade com os Tiles Renderizados (Canvas com Scrollbar 8 colunas = 256px) -->
-            <div class="tileset-scrollable-viewport">
-              <div class="tileset-relative-container">
-                <canvas id="tileset-palette-canvas" width="256" height="512"></canvas>
-                <div id="tileset-selection-rect" class="tile-cursor-box"></div>
-              </div>
-            </div>
-
-            <!-- Abas A, B, C, D, E, R DOCKADAS NA BASE DA PALETA (ESTILO RPG MAKER) -->
-            <div class="palette-bottom-tabs" style="display: flex; gap: 2px; padding: 3px 6px; background: #16120e; border-top: 1px solid #3d2c1c;">
-              <button class="pal-tab active" data-paltab="A">A</button>
-              <button class="pal-tab" data-paltab="B">B</button>
-              <button class="pal-tab" data-paltab="C">C</button>
-              <button class="pal-tab" data-paltab="D">D</button>
-              <button class="pal-tab" data-paltab="E">E</button>
-              <button class="pal-tab" data-paltab="R">R</button>
-            </div>
-
-            <!-- Sub-abas da Aba A (A1..A5) -->
-            <div id="palette-subtabs-a" class="palette-subtabs" style="display: flex; gap: 2px; padding: 2px 6px; background: #120e0a; border-top: 1px solid #2d2014;">
-              <button class="pal-subtab active" data-subtab="A1" style="flex: 1; font-size: 0.65rem; padding: 1px 2px; background: #261e16; color: #ecc94b; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A1 (Água)</button>
-              <button class="pal-subtab" data-subtab="A2" style="flex: 1; font-size: 0.65rem; padding: 1px 2px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A2 (Chão)</button>
-              <button class="pal-subtab" data-subtab="A3" style="flex: 1; font-size: 0.65rem; padding: 1px 2px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A3 (Telhado)</button>
-              <button class="pal-subtab" data-subtab="A4" style="flex: 1; font-size: 0.65rem; padding: 1px 2px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A4 (Muro)</button>
-              <button class="pal-subtab" data-subtab="A5" style="flex: 1; font-size: 0.65rem; padding: 1px 2px; background: #261e16; color: #cbd5e0; border: 1px solid #4a3828; border-radius: 2px; cursor: pointer;">A5 (Normal)</button>
-            </div>
-
-            <!-- Rodapé Minimalista com Prévia do Tile Selecionado -->
-            <div class="palette-card-footer" style="height: 36px; padding: 2px 6px; background: #181410; border-top: 1px solid #3d2c1c;">
-              <div class="active-tile-preview-cluster">
-                <canvas id="active-tile-preview" width="28" height="28" style="width: 28px; height: 28px;"></canvas>
-                <div class="active-tile-labels">
-                  <span id="active-tile-info" class="tile-code" style="font-size: 0.72rem;">Tile #0</span>
-                  <span id="active-tile-coords" class="tile-coords-label" style="font-size: 0.65rem;">Col: 0, Linha: 0</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. ÁRVORE HIERÁRQUICA DE MAPAS ESTILO RPG MAKER (MAP TREE) -->
+          <!-- ÁRVORE HIERÁRQUICA DE MAPAS HD (MAP TREE) -->
           <div class="map-tree-card">
             <div class="map-tree-header">
               <span>Árvore de Mapas <button type="button" class="btn-help-topic" data-topic="maps" title="Ajuda sobre Mapas & Tilesets">?</button></span>

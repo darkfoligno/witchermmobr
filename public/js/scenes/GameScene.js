@@ -285,12 +285,24 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    // 3. Remove ouvintes anteriores para evitar duplicação e registra os novos
-    this.socket.off("world_update");
-    this.socket.off("skill_executed");
-    this.socket.off("combat_event");
-    this.socket.off("event_actions");
-    this.socket.off("correct_position");
+    // 3. Fase 5 (5.5): Remove TODOS os ouvintes anteriores para evitar duplicação ao trocar de mapa ou reconectar
+    [
+      "world_update", "skill_executed", "combat_event", "event_actions", "correct_position",
+      "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
+      "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left"
+    ].forEach((evName) => this.socket.off(evName));
+
+    // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE
+    this._worldPlayersCache = new Map();
+    this._worldMonstersCache = new Map();
+    this._activeVfxCount = 0;
+    this._maxActiveVfx = 24;
+    this._activeAoECount = 0;
+    this._maxActiveAoE = 4;
+    this._maxStatusIcons = 4;
+    if (typeof window.showAllDamageNumbers === "undefined") {
+      window.showAllDamageNumbers = false;
+    }
 
     this.socket.on("world_update", (data) => this.handleWorldUpdate(data));
     this.socket.on("skill_executed", (data) => this.handleSkillExecuted(data));
@@ -2093,7 +2105,62 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  handleWorldUpdate(data) {
+  handleWorldUpdate(rawData) {
+    let data = rawData;
+    // Fase 5 (5.2): Decodificador de delta compacto (AOI) para manter compatibilidade total com o renderer
+    if (rawData && rawData.d === 1) {
+      if (!this._worldPlayersCache) this._worldPlayersCache = new Map();
+      if (!this._worldMonstersCache) this._worldMonstersCache = new Map();
+
+      if (Array.isArray(rawData.rp)) {
+        for (const id of rawData.rp) this._worldPlayersCache.delete(id);
+      }
+      if (Array.isArray(rawData.rm)) {
+        for (const id of rawData.rm) this._worldMonstersCache.delete(id);
+      }
+      if (Array.isArray(rawData.p)) {
+        for (const cp of rawData.p) {
+          const prev = this._worldPlayersCache.get(cp.i) || { id: cp.i };
+          if (cp.n !== undefined) prev.name = cp.n;
+          if (cp.s !== undefined) prev.sprite = cp.s;
+          if (cp.x !== undefined) prev.x = cp.x;
+          if (cp.y !== undefined) prev.y = cp.y;
+          if (cp.f !== undefined) prev.facing = cp.f;
+          if (cp.m !== undefined) prev.isMoving = Boolean(cp.m);
+          if (cp.h !== undefined) prev.hp = cp.h;
+          if (cp.mh !== undefined) prev.maxHp = cp.mh;
+          if (cp.l !== undefined) prev.level = cp.l;
+          if (cp.d !== undefined) prev.isDead = Boolean(cp.d);
+          this._worldPlayersCache.set(cp.i, prev);
+        }
+      }
+      if (Array.isArray(rawData.m)) {
+        for (const cm of rawData.m) {
+          const prev = this._worldMonstersCache.get(cm.i) || { id: cm.i, instanceId: cm.i };
+          if (cm.c !== undefined) prev.code = cm.c;
+          if (cm.n !== undefined) prev.name = cm.n;
+          if (cm.s !== undefined) prev.sprite = cm.s;
+          if (cm.sc !== undefined) prev.scale = cm.sc;
+          if (cm.x !== undefined) prev.x = cm.x;
+          if (cm.y !== undefined) prev.y = cm.y;
+          if (cm.f !== undefined) prev.facing = cm.f;
+          if (cm.mv !== undefined) prev.isMoving = Boolean(cm.mv);
+          if (cm.h !== undefined) prev.hp = cm.h;
+          if (cm.mh !== undefined) prev.maxHp = cm.mh;
+          if (cm.l !== undefined) prev.level = cm.l;
+          if (cm.st !== undefined) prev.state = cm.st;
+          if (cm.ib !== undefined) prev.isBoss = Boolean(cm.ib);
+          this._worldMonstersCache.set(cm.i, prev);
+        }
+      }
+      data = {
+        t: rawData.t,
+        players: Array.from(this._worldPlayersCache.values()),
+        monsters: Array.from(this._worldMonstersCache.values())
+      };
+    }
+    if (!data || !Array.isArray(data.players) || !Array.isArray(data.monsters)) return;
+
     window.dispatchEvent(new CustomEvent("world_entities_update", {
       detail: { players: data.players, monsters: data.monsters }
     }));
@@ -2313,12 +2380,28 @@ export class GameScene extends Phaser.Scene {
           mSprite.shadow.setPosition(mSprite.x, mSprite.y);
           mSprite.shadow.setDepth(mDepth - 1);
         }
+        // Fase 5 (5.6): Nametag e barra de HP apenas do alvo, hover, boss ou proximidade (<= 220px)
+        const distToLocal = this.localPlayerSprite
+          ? Math.hypot(mSprite.x - this.localPlayerSprite.x, mSprite.y - this.localPlayerSprite.y)
+          : 0;
+        const showOverhead = Boolean(
+          mSprite._isBoss ||
+          mSprite._isHovered ||
+          m.id === this.selectedTargetId ||
+          m.id === this.combatTargetId ||
+          distToLocal <= 220
+        );
         if (mSprite.nameTag) {
+          mSprite.nameTag.setVisible(showOverhead);
           mSprite.nameTag.x = mSprite.x;
           mSprite.nameTag.y = mSprite.y - mSprite.displayHeight - (mSprite._isBoss ? 24 : 14);
           mSprite.nameTag.setDepth(mDepth + 1);
         }
-        this.drawMonsterHpBar(mSprite, m.hp, m.maxHp, mSprite._isBoss, mDepth);
+        if (showOverhead) {
+          this.drawMonsterHpBar(mSprite, m.hp, m.maxHp, mSprite._isBoss, mDepth);
+        } else if (mSprite.hpBar) {
+          mSprite.hpBar.clear();
+        }
 
         const sKey = mSprite.texture?.key || m.sprite || "endriuga";
         this.ensureHeroAnimations(sKey);
@@ -2558,6 +2641,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   showAoETelegraph(x, y, radius, duration = 280, color = 0xd4af37) {
+    // Fase 5 (5.6): Limite global de destaques de AoE simultâneos
+    if ((this._activeAoECount || 0) >= (this._maxActiveAoE || 4)) return;
+    this._activeAoECount = (this._activeAoECount || 0) + 1;
+    this.time.delayedCall(duration + 40, () => {
+      this._activeAoECount = Math.max(0, (this._activeAoECount || 1) - 1);
+    });
     const gfx = this.add.graphics().setDepth(6);
     gfx.setPosition(x, y);
 
@@ -2892,16 +2981,17 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 3. Processamento de Eventos de Dano e Números Flutuantes
+    // 3. Processamento de Eventos de Dano e Números Flutuantes (Fase 5 - 5.6: Limpeza visual)
     if (data.events && data.events.length > 0) {
+      const isLocalCaster = !data.casterId || data.casterId === this.localPlayer?.id || data.playerId === this.localPlayer?.id;
       const combatHits = data.events.filter(ev => ev.type === "combat_hit");
-      if (combatHits.length > 1) {
-        // Indicador visual no centro do impacto de quantos inimigos foram atingidos
+      if (isLocalCaster && combatHits.length >= 3) {
+        // Fase 5 (5.6): "X ALVOS ATINGIDOS" apenas para o conjurador quando X >= 3
         this.showFloatingText(rawImpactX, rawImpactY - 48, `🎯 ${combatHits.length} ALVOS ATINGIDOS!`, "#f6e05e", true);
       }
 
-      // Telegraph de área no solo mostrando o raio da habilidade
-      if (combatHits.length > 0) {
+      // Telegraph de área no solo apenas para o conjurador (limitado por _maxActiveAoE)
+      if (isLocalCaster && combatHits.length > 0) {
         const areaRadius = Math.max(70, combatHits.length > 1 ? 120 : 80);
         this.showAoETelegraph(rawImpactX, rawImpactY, areaRadius, 260, 0xd4af37);
       }
@@ -2911,23 +3001,27 @@ export class GameScene extends Phaser.Scene {
           const mSprite = this.monsters.get(ev.targetId);
           const monX = ev.x || mSprite?.x || rawImpactX;
           const monY = ev.y || mSprite?.y || rawImpactY;
+          const isCurrentTarget = ev.targetId === this.selectedTargetId || ev.targetId === this.combatTargetId;
+          const shouldShowDamage = Boolean(window.showAllDamageNumbers || isLocalCaster || isCurrentTarget || ev.targetId === this.localPlayer?.id);
 
           if (ev.immune) {
-            this.showFloatingText(monX, monY - 25, "IMUNE", "#00d2ff", true);
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "IMUNE", "#00d2ff", true);
             if (mSprite) {
               mSprite.setTint(0x00d2ff);
               this.time.delayedCall(160, () => mSprite.clearTint());
             }
           } else if (ev.isReflected) {
-            this.showFloatingText(monX, monY - 35, `REFLETIDO! -${ev.damage}`, "#ff79c6", true);
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 35, `REFLETIDO! -${ev.damage}`, "#ff79c6", true);
             if (this.localPlayerSprite && ev.targetId === this.localPlayer?.id) {
               this.localPlayerSprite.setTint(0xff79c6);
               this.time.delayedCall(150, () => this.localPlayerSprite.clearTint());
             }
           } else {
-            const hitText = ev.isCrit ? `CRÍTICO! -${ev.damage}` : `-${ev.damage}`;
-            const hitColor = ev.isCrit ? "#ecc94b" : "#ff3333";
-            this.showFloatingText(monX, monY - 25, hitText, hitColor, ev.isCrit);
+            if (shouldShowDamage) {
+              const hitText = ev.isCrit ? `CRÍTICO! -${ev.damage}` : `-${ev.damage}`;
+              const hitColor = ev.isCrit ? "#ecc94b" : "#ff3333";
+              this.showFloatingText(monX, monY - 25, hitText, hitColor, ev.isCrit);
+            }
 
             if (mSprite && mSprite.visible && !mSprite.isDying) {
               // 1. Flash duplo de impacto (Branco relâmpago 50ms -> Vermelho vivo 80ms)
@@ -2943,16 +3037,20 @@ export class GameScene extends Phaser.Scene {
                 }
               });
 
-              // 2. Animação de impacto / corte localizada no monstro
+              // 2. Animação de impacto com limite global de VFX simultâneos (Fase 5 - 5.6)
               const impactKey = this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null);
-              if (impactKey) {
+              if (impactKey && (this._activeVfxCount || 0) < (this._maxActiveVfx || 24)) {
+                this._activeVfxCount = (this._activeVfxCount || 0) + 1;
                 const targetH = mSprite.displayHeight || 40;
                 const hitVfx = this.add.sprite(monX, monY - targetH * 0.45, impactKey)
                   .setOrigin(0.5, 0.5)
                   .setDepth((mSprite.depth || 100) + 4)
                   .setScale(0.65);
                 hitVfx.play(impactKey);
-                hitVfx.on("animationcomplete", () => hitVfx.destroy());
+                hitVfx.on("animationcomplete", () => {
+                  this._activeVfxCount = Math.max(0, (this._activeVfxCount || 1) - 1);
+                  hitVfx.destroy();
+                });
               }
             }
           }
@@ -3003,7 +3101,9 @@ export class GameScene extends Phaser.Scene {
           setTimeout(() => vignette.classList.remove("damage-pulse"), 160);
         }
       } else if (targetSprite) {
-        this.showFloatingText(targetSprite.x, targetSprite.y - 30, `-${evt.damage}`, "#fc8181", false);
+        if (window.showAllDamageNumbers) {
+          this.showFloatingText(targetSprite.x, targetSprite.y - 30, `-${evt.damage}`, "#fc8181", false);
+        }
         targetSprite.setTint(0xff3333);
         this.time.delayedCall(120, () => targetSprite.clearTint());
       }

@@ -230,11 +230,25 @@ app.get("/api/animations/manifest", async (req, res) => {
 });
 
 app.get("/api/status", (req, res) => {
+  const mem = process.memoryUsage();
   res.json({
+    ok: true,
+    uptimeSec: Math.round(process.uptime()),
     onlinePlayers: gameEngine.players.size,
     monstersAlive: Array.from(gameEngine.monsters.values()).filter((m) => m.state !== "DEAD").length,
     tickRate: CONFIG.TICK_RATE,
-    tickInterval: `${CONFIG.TICK_INTERVAL_MS}ms`
+    tickInterval: `${CONFIG.TICK_INTERVAL_MS}ms`,
+    tickMs: gameEngine.getPerformanceStats(),
+    entities: {
+      players: gameEngine.players.size,
+      monsters: gameEngine.monsters.size,
+      npcs: gameEngine.mapManager.npcs.size,
+      maps: gameEngine.mapManager.maps.size
+    },
+    memoryMb: {
+      rss: Number((mem.rss / 1024 / 1024).toFixed(1)),
+      heapUsed: Number((mem.heapUsed / 1024 / 1024).toFixed(1))
+    }
   });
 });
 

@@ -323,6 +323,11 @@ export class MapManager {
       console.log(`[MapManager] Sincronização autoritativa Hot-Reload (DB -> RAM): type=${type}, mapId=${mapId}`);
       if (type === "maps" || type === "draft" || type === "publish" || type === "all") {
         await this.loadAllMaps();
+        if (mapId) {
+          this.relocateEntitiesOutOfCollision(mapId);
+        } else {
+          for (const mid of this.maps.keys()) this.relocateEntitiesOutOfCollision(mid);
+        }
       }
       if (type === "monsters" || type === "spawns" || type === "all") {
         await gameData.loadAll();
@@ -444,5 +449,43 @@ export class MapManager {
       unreachableNpcs,
       unreachableEvents
     };
+  }
+
+  /**
+   * Fase 5 (5.4): Ao pintar colisão ao vivo no editor, realoca jogadores e monstros presos no bloco novo.
+   */
+  relocateEntitiesOutOfCollision(mapId) {
+    let relocatedPlayers = 0;
+    let relocatedMonsters = 0;
+    if (!this.maps.has(mapId)) return { relocatedPlayers, relocatedMonsters };
+
+    if (this.engine?.players) {
+      for (const p of this.engine.players.values()) {
+        if (p.mapId !== mapId) continue;
+        if (this.isBlocked(mapId, p.x, p.y)) {
+          const safe = this.findNearestWalkable(mapId, p.x, p.y, 12);
+          p.x = safe.x;
+          p.y = safe.y;
+          p.markDirty?.("position");
+          if (this.engine.io && p.socketId) {
+            this.engine.io.to(p.socketId).emit("correct_position", { x: p.x, y: p.y });
+          }
+          relocatedPlayers++;
+        }
+      }
+    }
+
+    if (this.engine?.monsters) {
+      for (const m of this.engine.monsters.values()) {
+        if (m.mapId !== mapId || m.state === "DEAD") continue;
+        if (this.isBlocked(mapId, m.x, m.y)) {
+          const safe = this.findNearestWalkable(mapId, m.x, m.y, 12);
+          m.x = safe.x;
+          m.y = safe.y;
+          relocatedMonsters++;
+        }
+      }
+    }
+    return { relocatedPlayers, relocatedMonsters };
   }
 }

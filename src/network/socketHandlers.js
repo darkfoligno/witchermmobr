@@ -353,6 +353,48 @@ export function registerSocketHandlers(io, gameEngine) {
           }).catch(() => {});
         }
 
+        // Fase 5 (5.12): Reconexão dentro de combat_log_seconds restaura o personagem vivo sem duplicar
+        let existingCombatLogEntry = null;
+        for (const [oldSid, existingP] of gameEngine.players.entries()) {
+          if (existingP.id === charRow.id) {
+            existingCombatLogEntry = { oldSid, player: existingP };
+            break;
+          }
+        }
+        if (existingCombatLogEntry && existingCombatLogEntry.player.isCombatLogging) {
+          const restored = existingCombatLogEntry.player;
+          if (restored.combatLogTimer) {
+            clearTimeout(restored.combatLogTimer);
+            restored.combatLogTimer = null;
+          }
+          restored.isCombatLogging = false;
+          gameEngine.players.delete(existingCombatLogEntry.oldSid);
+          restored.socketId = socket.id;
+          restored.isAdmin = !!authPayload.isAdmin;
+          gameEngine.addPlayer(socket.id, restored);
+          currentPlayer = restored;
+          socket.join(restored.mapId);
+          const restoredMap = gameEngine.mapManager.getMap(restored.mapId) || mapInfo;
+          const heroSkills = gameData.getSkillsForHero(restored.heroId || heroId);
+          return socket.emit("join_success", {
+            reconnected: true,
+            player: restored.toSnapshot(),
+            movementConfig: {
+              baseSpeedScale: CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.75,
+              moveSpeed: restored.moveSpeed,
+              speed: Math.round(restored.baseSpeed)
+            },
+            skills: heroSkills,
+            inventory: restored.inventory || preloadedInventory || [],
+            map: {
+              id: restoredMap.id,
+              name: restoredMap.name,
+              version: restoredMap.version,
+              ...restoredMap.data
+            }
+          });
+        }
+
         const player = new Player({
           id: charRow.id,
           socketId: socket.id,
@@ -1509,6 +1551,23 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("system_event", { category: "system", text: "Item não encontrado no alforje para leiloar." });
         }
 
+        // Fase 5 (5.8): Cobra taxa de listagem configurável em game_settings (padrão 5%)
+        const feePct = Number(gameData.getSetting("market_listing_fee_pct", 5)) || 0;
+        const listingFee = feePct > 0 ? Math.max(1, Math.ceil(minPrice * (feePct / 100))) : 0;
+        if (listingFee > 0) {
+          if (Number(currentPlayer.gold || 0) < listingFee) {
+            return socket.emit("system_event", { category: "system", text: `Ouro insuficiente para a taxa de listagem (${listingFee} ouro).` });
+          }
+          currentPlayer.gold -= listingFee;
+          currentPlayer.markDirty?.("gold");
+          await PersistenceManager.savePlayer(currentPlayer, { force: true });
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                  VALUES (?, ?, ?, 'market_listing_fee', ?, ?, ?, ?, ?)`,
+            args: [`tx_mfee_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, -listingFee, invRow.item_id, qty, currentPlayer.gold, `fee_${feePct}pct`]
+          }).catch(() => {});
+        }
+
         // Remove item do inventário para custódia do leilão
         if (invRow.quantity > qty) {
           await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [qty, invRow.id] });
@@ -1913,6 +1972,166 @@ export function registerSocketHandlers(io, gameEngine) {
           socket.emit("system_event", { category: "system", text: `Compra concluída (${safeQty}x) por ${goldCost} Coroas!` });
         } catch (err) {
           console.error("[Shop] Erro ao comprar item da loja:", err.message);
+        }
+      });
+    });
+
+    // Fase 5 (5.8): Lance (market_bid) e Cancelar Anúncio (market_cancel)
+    socket.on("market_bid", async ({ listingId, bidAmount } = {}) => {
+      if (!currentPlayer) return;
+      const safeBid = Math.floor(Number(bidAmount));
+      if (!Number.isFinite(safeBid) || safeBid <= 0 || safeBid > 10000000) {
+        return socket.emit("system_event", { category: "system", text: "Valor de lance inválido." });
+      }
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
+          if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado ou encerrado." });
+          const listing = listRes.rows[0];
+          if (listing.seller_character_id === currentPlayer.id) {
+            return socket.emit("system_event", { category: "system", text: "Você não pode dar lance no próprio anúncio." });
+          }
+          const minRequired = Math.max(Number(listing.min_price || 1), Number(listing.current_bid || 0) + 1);
+          if (safeBid < minRequired) {
+            return socket.emit("system_event", { category: "system", text: `Lance mínimo necessário: ${minRequired} ouro.` });
+          }
+          if (Number(currentPlayer.gold || 0) < safeBid) {
+            return socket.emit("system_event", { category: "system", text: "Ouro insuficiente para este lance." });
+          }
+          currentPlayer.gold -= safeBid;
+          currentPlayer.markDirty?.("gold");
+          await PersistenceManager.savePlayer(currentPlayer, { force: true });
+
+          if (listing.highest_bidder_id && Number(listing.current_bid || 0) > 0) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
+                    VALUES (?, ?, 'Casa de Leilões', 'Lance Superado', ?, ?, '[]')`,
+              args: [`mail_ref_${Date.now()}_${Math.floor(Math.random() * 10000)}`, listing.highest_bidder_id, `Seu lance de ${listing.current_bid} ouro foi superado e devolvido.`, Number(listing.current_bid)]
+            });
+          }
+
+          await db.execute({
+            sql: "UPDATE market_listings SET current_bid = ?, highest_bidder_id = ? WHERE id = ?",
+            args: [safeBid, currentPlayer.id, listingId]
+          });
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                  VALUES (?, ?, ?, 'market_bid', ?, ?, ?, ?, ?)`,
+            args: [`tx_mbid_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, -safeBid, listing.item_id, listing.qty, currentPlayer.gold, listingId]
+          }).catch(() => {});
+
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("system_event", { category: "system", text: `Lance de ${safeBid} ouro registrado com sucesso!` });
+        } catch (err) {
+          console.error("[Market] Erro em market_bid:", err.message);
+        }
+      });
+    });
+
+    socket.on("market_cancel", async ({ listingId } = {}) => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
+          if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado." });
+          const listing = listRes.rows[0];
+          if (listing.seller_character_id !== currentPlayer.id) {
+            return socket.emit("system_event", { category: "system", text: "Apenas o vendedor pode cancelar este anúncio." });
+          }
+          if (listing.highest_bidder_id && Number(listing.current_bid || 0) > 0) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
+                    VALUES (?, ?, 'Casa de Leilões', 'Leilão Cancelado (Reembolso)', ?, ?, '[]')`,
+              args: [`mail_cref_${Date.now()}_${Math.floor(Math.random() * 10000)}`, listing.highest_bidder_id, `O vendedor cancelou o anúncio. Seu lance de ${listing.current_bid} ouro foi devolvido.`, Number(listing.current_bid)]
+            });
+          }
+          await db.execute({ sql: "UPDATE market_listings SET status = 'cancelled' WHERE id = ?", args: [listingId] });
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
+                  VALUES (?, ?, 'Casa de Leilões', 'Anúncio Cancelado', 'Seu item foi devolvido ao correio.', 0, ?)`,
+            args: [`mail_ret_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, JSON.stringify([{ itemId: listing.item_id, qty: listing.qty }])]
+          });
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, ref)
+                  VALUES (?, ?, ?, 'market_cancel', 0, ?, ?, ?)`,
+            args: [`tx_mcan_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, listing.item_id, listing.qty, listingId]
+          }).catch(() => {});
+          socket.emit("system_event", { category: "system", text: "Anúncio cancelado! O item foi devolvido ao seu correio." });
+        } catch (err) {
+          console.error("[Market] Erro em market_cancel:", err.message);
+        }
+      });
+    });
+
+    // Fase 5 (5.10): Missões por personagem (quest_accept, quest_progress, quest_turn_in)
+    socket.on("quest_accept", async ({ questId } = {}) => {
+      if (!currentPlayer || !questId) return;
+      try {
+        const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
+        if (qRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não encontrada." });
+        const q = qRes.rows[0];
+        const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
+                VALUES (?, ?, ?, 'active', 0, ?)`,
+          args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, targetCount]
+        });
+        socket.emit("quest_accepted", { questId, targetCount, status: "active", progress: 0 });
+      } catch (err) {
+        console.error("[Quest] Erro em quest_accept:", err.message);
+      }
+    });
+
+    socket.on("quest_turn_in", async ({ questId } = {}) => {
+      if (!currentPlayer || !questId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const cqRes = await db.execute({
+            sql: "SELECT * FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'active' LIMIT 1",
+            args: [currentPlayer.id, questId]
+          });
+          if (cqRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não está ativa." });
+          const cq = cqRes.rows[0];
+          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
+          const q = qRes.rows[0] || {};
+          const needed = Math.max(1, Number(cq.target_count || 1));
+
+          // Suporte a objetivo de entrega (item) OU caça (progress >= target_count)
+          if (q.target_item_id) {
+            const invItem = (currentPlayer.inventory || []).find(i => i.item_id === q.target_item_id && i.quantity >= needed);
+            if (!invItem) return socket.emit("system_event", { category: "system", text: "Itens necessários para entrega insuficientes." });
+            if (invItem.quantity > needed) {
+              await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [needed, invItem.id] });
+            } else {
+              await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [invItem.id] });
+            }
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          } else if (Number(cq.progress || 0) < needed) {
+            return socket.emit("system_event", { category: "system", text: `Progresso insuficiente (${cq.progress}/${needed}).` });
+          }
+
+          await db.execute({
+            sql: "UPDATE character_quests SET status = 'completed', progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [needed, cq.id]
+          });
+
+          const rewardGold = Math.max(0, Number(q.reward_gold || 50));
+          const rewardExp = Math.max(0, Number(q.reward_exp || 100));
+          currentPlayer.gold = Number(currentPlayer.gold || 0) + rewardGold;
+          if (rewardExp > 0) currentPlayer.addExp(rewardExp);
+          currentPlayer.markDirty?.("gold");
+          await PersistenceManager.savePlayer(currentPlayer, { force: true });
+
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, balance_after, ref)
+                  VALUES (?, ?, ?, 'quest_turn_in', ?, ?, ?)`,
+            args: [`tx_qti_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, rewardGold, currentPlayer.gold, questId]
+          }).catch(() => {});
+
+          socket.emit("quest_completed", { questId, rewardGold, rewardExp });
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        } catch (err) {
+          console.error("[Quest] Erro em quest_turn_in:", err.message);
         }
       });
     });

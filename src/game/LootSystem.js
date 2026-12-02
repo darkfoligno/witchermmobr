@@ -76,6 +76,42 @@ export class LootSystem {
             quantity: qty,
             slotIndex: res.slotIndex
           });
+        } else {
+          // Fase 5 (5.7): Mochila cheia -> envia o espólio para o correio e grava audit_transactions
+          const mailId = `mail_loot_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
+                  VALUES (?, ?, 'Espólio de Caça', ?, ?, 0, ?)`,
+            args: [
+              mailId,
+              killerPlayer.id,
+              `Mochila Cheia: ${item.name}`,
+              `Sua mochila estava cheia ao derrotar o monstro. O item ${qty}x ${item.name} foi enviado ao seu correio.`,
+              JSON.stringify([{ itemId: item.id, qty }])
+            ]
+          });
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, ref)
+                  VALUES (?, ?, ?, 'loot_to_mail', 0, ?, ?, ?)`,
+            args: [
+              `tx_ltm_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+              killerPlayer.id,
+              killerPlayer.userId || null,
+              item.id,
+              qty,
+              mailId
+            ]
+          }).catch(() => {});
+          awardedDrops.push({
+            itemId: item.id,
+            name: item.name,
+            code: item.code,
+            type: item.type,
+            icon: item.icon,
+            quantity: qty,
+            sentToMail: true,
+            mailId
+          });
         }
       }
     }

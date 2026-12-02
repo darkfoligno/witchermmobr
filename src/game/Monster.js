@@ -1,4 +1,5 @@
 import { MONSTERS_DATA } from "./data/monsters.js";
+import { gameData } from "./GameData.js";
 
 export class Monster {
   constructor(instanceId, templateId, spawnX, spawnY, mapId, dbTemplate = null, mapManager = null) {
@@ -207,8 +208,9 @@ export class Monster {
 
   /**
    * Atualização a cada tick da máquina de estados do monstro.
+   * Fase 5 (5.1 & 5.3): aceita spatial hashes (playerHash, monsterHash) para aggro O(1) e separação suave entre monstros.
    */
-  update(dt, playersMap, onMonsterAttack) {
+  update(dt, playersMap, onMonsterAttack, spatialCtx = null) {
     const now = Date.now();
 
     // 1. Estado MORTO: contagem regressiva para respawn anti-macro
@@ -217,6 +219,27 @@ export class Monster {
         this.respawn();
       }
       return;
+    }
+
+    // Fase 5 (5.11): Escalonamento dinâmico de HP por jogadores próximos (configurável em game_settings, desligável)
+    if (spatialCtx?.playerHash && this.state === "CHASE" && !this._scaledForEncounter) {
+      const enabled = gameData.getSetting("party_hp_scaling_enabled", false);
+      if (enabled === true || enabled === "true") {
+        const perPlayer = Number(gameData.getSetting("party_hp_scaling_per_player", 0.25)) || 0.25;
+        const nearby = spatialCtx.playerHash.queryRadius(this.x, this.y, 420);
+        const extraPlayers = Math.max(0, nearby.length - 1);
+        if (extraPlayers > 0) {
+          const mult = 1 + Math.min(2.0, extraPlayers * perPlayer);
+          const baseMax = Number(this.template?.max_hp || this.maxHp);
+          const newMax = Math.round(baseMax * mult);
+          if (newMax > this.maxHp) {
+            const ratio = this.hp / Math.max(1, this.maxHp);
+            this.maxHp = newMax;
+            this.hp = Math.round(newMax * ratio);
+          }
+          this._scaledForEncounter = true;
+        }
+      }
     }
 
     const dtSec = dt / 1000;
@@ -442,8 +465,58 @@ export class Monster {
       }
     }
 
+    // Fase 5 (5.1): Separação suave APENAS entre monstros, respeitando paredes (sem colisão rígida jogador-monstro)
+    if (spatialCtx?.monsterHash && this.state !== "DEAD") {
+      this.applySoftMonsterSeparation(dtSec, spatialCtx.monsterHash);
+    }
+
     // Detector Anti-Stuck: impede qualquer monstro de ficar travado > 1.5s em árvores/bordas
     this.checkAntiStuck(dt);
+  }
+
+  /**
+   * Fase 5 (5.1): Separação suave entre monstros próximos para formar arco sem sobreposição total, respeitando paredes.
+   */
+  applySoftMonsterSeparation(dtSec, monsterHash) {
+    const minSep = 36;
+    const neighbors = monsterHash.queryRadius(this.x, this.y, minSep + 6);
+    if (neighbors.length <= 1) return;
+
+    let pushX = 0;
+    let pushY = 0;
+    for (let i = 0; i < neighbors.length; i++) {
+      const other = neighbors[i];
+      if (other === this || other.state === "DEAD" || other.mapId !== this.mapId) continue;
+      let dx = this.x - other.x;
+      let dy = this.y - other.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist >= minSep) continue;
+      if (dist < 0.01) {
+        // Desempate determinístico por hash do instanceId para evitar sobreposição exata
+        const seed = (String(this.instanceId).charCodeAt(String(this.instanceId).length - 1) || 1) * 1.618;
+        dx = Math.cos(seed);
+        dy = Math.sin(seed);
+        dist = 1;
+      }
+      const strength = (minSep - dist) / minSep;
+      pushX += (dx / dist) * strength;
+      pushY += (dy / dist) * strength;
+    }
+
+    const mag = Math.hypot(pushX, pushY);
+    if (mag > 0.01) {
+      const step = Math.min(18, Math.max(2.5, this.speed * 0.55 * dtSec * Math.min(1.5, mag)));
+      const nx = this.x + (pushX / mag) * step;
+      const ny = this.y + (pushY / mag) * step;
+      if (!this.isPositionBlocked(nx, ny)) {
+        this.x = nx;
+        this.y = ny;
+      } else if (!this.isPositionBlocked(nx, this.y)) {
+        this.x = nx;
+      } else if (!this.isPositionBlocked(this.x, ny)) {
+        this.y = ny;
+      }
+    }
   }
 
   takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical") {

@@ -2,11 +2,13 @@ import { CombatSystem } from "./CombatSystem.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
 import { Monster } from "./Monster.js";
+import { SpatialHash } from "./SpatialHash.js";
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
+import { performance } from "perf_hooks";
 
 export class GameEngine {
   constructor(io) {
@@ -28,6 +30,54 @@ export class GameEngine {
     this.lastTickTime = Date.now();
     this.lastBroadcastTime = 0;
     this.lastSelfStatsTime = 0;
+
+    // Fase 5 (5.2 & 5.3): Spatial Hashes por mapa, cache de delta AOI por socket e ring buffer de tickMs
+    this.playerHashByMap = new Map();
+    this.monsterHashByMap = new Map();
+    this.socketAoiState = new Map(); // socketId -> { mapId, players: Map<id, strSig>, monsters: Map<id, strSig> }
+    this.tickSamples = [];
+    this.maxTickSamples = 1200;
+    this.aoiRadius = 950;
+  }
+
+  getPerformanceStats() {
+    const n = this.tickSamples.length;
+    if (n === 0) return { avg: 0, p95: 0, p99: 0, max: 0, samples: 0 };
+    const sorted = [...this.tickSamples].sort((a, b) => a - b);
+    const sum = sorted.reduce((acc, v) => acc + v, 0);
+    const p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))];
+    const p99 = sorted[Math.min(n - 1, Math.floor(n * 0.99))];
+    return {
+      avg: Number((sum / n).toFixed(2)),
+      p95: Number(p95.toFixed(2)),
+      p99: Number(p99.toFixed(2)),
+      max: Number(sorted[n - 1].toFixed(2)),
+      samples: n
+    };
+  }
+
+  _rebuildSpatialHashes() {
+    for (const h of this.playerHashByMap.values()) h.clear();
+    for (const h of this.monsterHashByMap.values()) h.clear();
+
+    for (const p of this.players.values()) {
+      let h = this.playerHashByMap.get(p.mapId);
+      if (!h) {
+        h = new SpatialHash(160);
+        this.playerHashByMap.set(p.mapId, h);
+      }
+      h.insert(p);
+    }
+
+    for (const m of this.monsters.values()) {
+      if (m.state === "DEAD") continue;
+      let h = this.monsterHashByMap.get(m.mapId);
+      if (!h) {
+        h = new SpatialHash(160);
+        this.monsterHashByMap.set(m.mapId, h);
+      }
+      h.insert(m);
+    }
   }
 
   async init() {
@@ -125,6 +175,7 @@ export class GameEngine {
   }
 
   tick() {
+    const t0 = performance.now();
     const now = Date.now();
     const dt = now - this.lastTickTime;
     this.lastTickTime = now;
@@ -138,12 +189,19 @@ export class GameEngine {
       }
     }
 
-    // 2. Atualização dos Monstros (FSM com isolamento de erro por instância)
+    // Fase 5 (5.3): Reconstrói Spatial Hash por mapa em O(N) antes de atualizar monstros e AOI
+    this._rebuildSpatialHashes();
+
+    // 2. Atualização dos Monstros (FSM com isolamento de erro por instância + separação suave)
     for (const monster of this.monsters.values()) {
       try {
+        const spatialCtx = {
+          playerHash: this.playerHashByMap.get(monster.mapId) || null,
+          monsterHash: this.monsterHashByMap.get(monster.mapId) || null
+        };
         monster.update(dt, this.players, (mon, targetPlayer) => {
           this.handleMonsterAttack(mon, targetPlayer);
-        });
+        }, spatialCtx);
       } catch (err) {
         console.error(`[GameEngine] Erro no tick do monstro ${monster?.instanceId}:`, err.message);
       }
@@ -174,6 +232,13 @@ export class GameEngine {
       } catch (err) {
         console.error("[GameEngine] Erro no broadcastSelfStats:", err.message);
       }
+    }
+
+    // Fase 5 (5.3): Registra duração do tick no ring buffer (até 1200 amostras)
+    const elapsedMs = performance.now() - t0;
+    this.tickSamples.push(elapsedMs);
+    if (this.tickSamples.length > this.maxTickSamples) {
+      this.tickSamples.shift();
     }
   }
 
@@ -381,8 +446,32 @@ export class GameEngine {
     }
     const scaledExp = Math.max(1, Math.round(monster.exp * expRatio));
 
-    // EXP dividida proporcionalmente entre os participantes do grupo / combate
-    const splitExp = Math.max(1, Math.floor(scaledExp / allEligible.length));
+    // Fase 5 (5.11): Direito ao loot por maior dano causado (fallback killerPlayer)
+    let topDamagePlayer = killerPlayer;
+    let topDamageVal = -1;
+    for (const [pId, dmgVal] of monster.damageContributors.entries()) {
+      if (dmgVal > topDamageVal && eligiblePlayersMap.has(pId)) {
+        topDamageVal = dmgVal;
+        topDamagePlayer = eligiblePlayersMap.get(pId);
+      }
+    }
+
+    // Atualiza progresso de character_quests (5.10) para todos os elegíveis
+    const monCodeForQuest = monster.template?.code || monster.code || "endriuga";
+    for (const p of allEligible) {
+      db.execute({
+        sql: `UPDATE character_quests
+              SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP
+              WHERE character_id = ? AND status = 'active'
+                AND quest_id IN (SELECT id FROM game_quests WHERE target_monster_code = ? OR target_id = ?)`,
+        args: [p.id, monCodeForQuest, monster.template?.id || monCodeForQuest]
+      }).catch(() => {});
+    }
+
+    // EXP dividida proporcionalmente entre os participantes do grupo / combate (com bônus de grupo +10% por aliado)
+    const partyBonus = allEligible.length > 1 ? 1 + Math.min(0.4, (allEligible.length - 1) * 0.1) : 1.0;
+    const splitExp = Math.max(1, Math.floor((scaledExp * partyBonus) / allEligible.length));
+    this._lastLootOwner = topDamagePlayer;
 
     for (const p of allEligible) {
       const expRes = p.addExp(splitExp);
@@ -532,27 +621,128 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Fase 5 (5.2): world_update por raio de interesse (AOI), apenas delta e campos compactos, mantendo 10 Hz sem compressão.
+   */
   broadcastWorldState() {
-    const mapPlayers = new Map();
-    const mapMonsters = new Map();
+    if (!this.io) return;
+    const now = Date.now();
 
-    for (const player of this.players.values()) {
-      if (!mapPlayers.has(player.mapId)) mapPlayers.set(player.mapId, []);
-      mapPlayers.get(player.mapId).push(player.toSnapshot());
+    // Limpa estado AOI de sockets desconectados
+    for (const sid of this.socketAoiState.keys()) {
+      if (!this.players.has(sid)) this.socketAoiState.delete(sid);
     }
 
-    for (const monster of this.monsters.values()) {
-      if (!mapMonsters.has(monster.mapId)) mapMonsters.set(monster.mapId, []);
-      mapMonsters.get(monster.mapId).push(monster.toSnapshot());
-    }
+    for (const [socketId, viewer] of this.players.entries()) {
+      let prev = this.socketAoiState.get(socketId);
+      if (!prev || prev.mapId !== viewer.mapId) {
+        prev = { mapId: viewer.mapId, players: new Map(), monsters: new Map() };
+        this.socketAoiState.set(socketId, prev);
+      }
 
-    for (const [mapId, pList] of mapPlayers.entries()) {
-      const mList = mapMonsters.get(mapId) || [];
-      this.io.to(mapId).emit("world_update", {
-        t: Date.now(),
-        players: pList,
-        monsters: mList
-      });
+      const pHash = this.playerHashByMap.get(viewer.mapId);
+      const mHash = this.monsterHashByMap.get(viewer.mapId);
+      const visiblePlayers = pHash ? pHash.queryRadius(viewer.x, viewer.y, this.aoiRadius) : [viewer];
+      const visibleMonsters = mHash ? mHash.queryRadius(viewer.x, viewer.y, this.aoiRadius) : [];
+
+      const pDeltas = [];
+      const seenP = new Set();
+      for (let i = 0; i < visiblePlayers.length; i++) {
+        const p = visiblePlayers[i];
+        seenP.add(p.id);
+        const rx = Math.round(p.x);
+        const ry = Math.round(p.y);
+        const rhp = Math.round(p.hp);
+        const sp = p.transformedSprite || p.hero?.sprite_key || p.hero?.sprite || "geralt";
+        const mov = p.isMoving ? 1 : 0;
+        const dead = p.isDead ? 1 : 0;
+        const old = prev.players.get(p.id);
+
+        if (!old) {
+          pDeltas.push({
+            i: p.id, n: p.name, s: sp, x: rx, y: ry,
+            f: p.facing || "down", m: mov, h: rhp, mh: p.maxHp, l: p.level, d: dead
+          });
+          prev.players.set(p.id, { x: rx, y: ry, f: p.facing || "down", m: mov, h: rhp, mh: p.maxHp, l: p.level, d: dead, s: sp });
+        } else {
+          const diff = {};
+          let changed = false;
+          if (old.x !== rx) { diff.x = rx; old.x = rx; changed = true; }
+          if (old.y !== ry) { diff.y = ry; old.y = ry; changed = true; }
+          if (old.f !== (p.facing || "down")) { diff.f = p.facing || "down"; old.f = diff.f; changed = true; }
+          if (old.m !== mov) { diff.m = mov; old.m = mov; changed = true; }
+          if (old.h !== rhp) { diff.h = rhp; old.h = rhp; changed = true; }
+          if (old.mh !== p.maxHp) { diff.mh = p.maxHp; old.mh = p.maxHp; changed = true; }
+          if (old.l !== p.level) { diff.l = p.level; old.l = p.level; changed = true; }
+          if (old.d !== dead) { diff.d = dead; old.d = dead; changed = true; }
+          if (old.s !== sp) { diff.s = sp; old.s = sp; changed = true; }
+          if (changed) {
+            diff.i = p.id;
+            pDeltas.push(diff);
+          }
+        }
+      }
+
+      const rp = [];
+      for (const oldId of prev.players.keys()) {
+        if (!seenP.has(oldId)) {
+          prev.players.delete(oldId);
+          rp.push(oldId);
+        }
+      }
+
+      const mDeltas = [];
+      const seenM = new Set();
+      for (let i = 0; i < visibleMonsters.length; i++) {
+        const mon = visibleMonsters[i];
+        const mid = mon.instanceId;
+        seenM.add(mid);
+        const rx = Math.round(mon.x);
+        const ry = Math.round(mon.y);
+        const rhp = Math.round(mon.hp);
+        const mov = mon.isMoving ? 1 : 0;
+        const old = prev.monsters.get(mid);
+
+        if (!old) {
+          mDeltas.push({
+            i: mid, c: mon.code || mon.template?.code, n: mon.template?.name || mon.name || mon.code || "Monstro", s: mon.spriteKey || mon.template?.sprite_key || mon.code,
+            sc: mon.scale || mon.template?.scale || 0.28, x: rx, y: ry, f: mon.facing || "down",
+            mv: mov, h: rhp, mh: mon.maxHp, l: mon.level || mon.template?.level || 1, st: mon.state, ib: mon.isBoss ? 1 : 0
+          });
+          prev.monsters.set(mid, { x: rx, y: ry, f: mon.facing || "down", mv: mov, h: rhp, mh: mon.maxHp, st: mon.state });
+        } else {
+          const diff = {};
+          let changed = false;
+          if (old.x !== rx) { diff.x = rx; old.x = rx; changed = true; }
+          if (old.y !== ry) { diff.y = ry; old.y = ry; changed = true; }
+          if (old.f !== (mon.facing || "down")) { diff.f = mon.facing || "down"; old.f = diff.f; changed = true; }
+          if (old.mv !== mov) { diff.mv = mov; old.mv = mov; changed = true; }
+          if (old.h !== rhp) { diff.h = rhp; old.h = rhp; changed = true; }
+          if (old.mh !== mon.maxHp) { diff.mh = mon.maxHp; old.mh = mon.maxHp; changed = true; }
+          if (old.st !== mon.state) { diff.st = mon.state; old.st = mon.state; changed = true; }
+          if (changed) {
+            diff.i = mid;
+            mDeltas.push(diff);
+          }
+        }
+      }
+
+      const rm = [];
+      for (const oldId of prev.monsters.keys()) {
+        if (!seenM.has(oldId)) {
+          prev.monsters.delete(oldId);
+          rm.push(oldId);
+        }
+      }
+
+      if (pDeltas.length > 0 || mDeltas.length > 0 || rp.length > 0 || rm.length > 0) {
+        const pkt = { t: now, d: 1 };
+        if (pDeltas.length > 0) pkt.p = pDeltas;
+        if (mDeltas.length > 0) pkt.m = mDeltas;
+        if (rp.length > 0) pkt.rp = rp;
+        if (rm.length > 0) pkt.rm = rm;
+        this.io.to(socketId).emit("world_update", pkt);
+      }
     }
   }
 

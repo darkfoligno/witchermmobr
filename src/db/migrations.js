@@ -456,6 +456,37 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "013_phase5_character_quests_and_settings",
+    description: "Fase 5 (5.8, 5.10, 5.11): Cria tabela character_quests e semeia game_settings de taxa do leilão e escala de HP de grupo.",
+    async up(client) {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS character_quests (
+          id TEXT PRIMARY KEY,
+          character_id TEXT NOT NULL,
+          quest_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          progress INTEGER NOT NULL DEFAULT 0,
+          target_count INTEGER NOT NULL DEFAULT 1,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(character_id, quest_id)
+        )
+      `);
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_char_quests_char ON character_quests(character_id, status)");
+
+      const defaultSettings = [
+        ["market_listing_fee_pct", "5"],
+        ["party_hp_scaling_enabled", "false"],
+        ["party_hp_scaling_per_player", "0.25"]
+      ];
+      for (const [k, v] of defaultSettings) {
+        await client.execute({
+          sql: "INSERT OR IGNORE INTO game_settings (key, value) VALUES (?, ?)",
+          args: [k, v]
+        });
+      }
+    }
   }
 ];
 

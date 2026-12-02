@@ -534,6 +534,85 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "016_migrate_ilhatarrafa_collision_to_rects",
+    description: "Limpeza HD (Etapa 2): Migra as 9 células de layers.collision de ilhatarrafa para retângulo de colisão HD idêntico.",
+    async up(client) {
+      const rs = await client.execute({ sql: "SELECT id, width, height, map_scale, draft_data, published_data FROM maps WHERE id = 'ilhatarrafa' LIMIT 1" });
+      if (rs.rows.length === 0) return;
+      const row = rs.rows[0];
+      const mapScale = Number(row.map_scale) || 1.0;
+      const baseW = Number(row.width) > 200 ? Number(row.width) : (Number(row.width) * 32 || 1376);
+      const baseH = Number(row.height) > 200 ? Number(row.height) : (Number(row.height) * 32 || 768);
+      const srcTileW = Math.ceil(baseW / 32);
+      const srcTileH = Math.ceil(baseH / 32);
+      const scaledTileW = Math.ceil(Math.round(baseW * mapScale) / 32);
+      const scaledTileH = Math.ceil(Math.round(baseH * mapScale) / 32);
+
+      const migrateJson = (raw) => {
+        if (!raw) return raw;
+        let obj;
+        try { obj = JSON.parse(raw); } catch { return raw; }
+        const collArr = obj?.layers?.collision;
+        if (!Array.isArray(collArr) || !collArr.some(v => v === 1)) return raw;
+
+        // Reconstrói grade escalada exata que MapManager produzia a partir de layers.collision
+        const scaledGrid = new Uint8Array(scaledTileW * scaledTileH);
+        for (let ty = 0; ty < scaledTileH; ty++) {
+          for (let tx = 0; tx < scaledTileW; tx++) {
+            const sx = Math.min(srcTileW - 1, Math.floor(tx / mapScale));
+            const sy = Math.min(srcTileH - 1, Math.floor(ty / mapScale));
+            if (collArr[sy * srcTileW + sx] === 1) scaledGrid[ty * scaledTileW + tx] = 1;
+          }
+        }
+
+        // Agrupa retângulos na grade escalada e converte de volta para coordenadas base (1/mapScale)
+        const visited = new Uint8Array(scaledGrid.length);
+        const rects = Array.isArray(obj.collisions) ? [...obj.collisions] : [];
+        for (let ty = 0; ty < scaledTileH; ty++) {
+          for (let tx = 0; tx < scaledTileW; tx++) {
+            const idx = ty * scaledTileW + tx;
+            if (scaledGrid[idx] !== 1 || visited[idx]) continue;
+            let spanW = 1;
+            while (tx + spanW < scaledTileW && scaledGrid[ty * scaledTileW + (tx + spanW)] === 1 && !visited[ty * scaledTileW + (tx + spanW)]) {
+              spanW++;
+            }
+            let spanH = 1;
+            let canGrow = true;
+            while (ty + spanH < scaledTileH && canGrow) {
+              for (let k = 0; k < spanW; k++) {
+                const nIdx = (ty + spanH) * scaledTileW + (tx + k);
+                if (scaledGrid[nIdx] !== 1 || visited[nIdx]) { canGrow = false; break; }
+              }
+              if (canGrow) spanH++;
+            }
+            for (let dy = 0; dy < spanH; dy++) {
+              for (let dx = 0; dx < spanW; dx++) {
+                visited[(ty + dy) * scaledTileW + (tx + dx)] = 1;
+              }
+            }
+            const x = Math.ceil((tx * 32) / mapScale);
+            const y = Math.ceil((ty * 32) / mapScale);
+            const w = Math.max(1, Math.floor(((tx + spanW) * 32 - 1) / mapScale) - x);
+            const h = Math.max(1, Math.floor(((ty + spanH) * 32 - 1) / mapScale) - y);
+            rects.push({ x, y, w, h, type: "migrated_hd_rect" });
+          }
+        }
+        obj.collisions = rects;
+        if (obj.layers && Array.isArray(obj.layers.collision)) {
+          obj.layers.collision = obj.layers.collision.map(() => 0);
+        }
+        return JSON.stringify(obj);
+      };
+
+      const newDraft = migrateJson(row.draft_data);
+      const newPub = migrateJson(row.published_data);
+      await client.execute({
+        sql: "UPDATE maps SET draft_data = ?, published_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'ilhatarrafa'",
+        args: [newDraft, newPub]
+      });
+    }
   }
 ];
 

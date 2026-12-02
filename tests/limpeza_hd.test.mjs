@@ -113,6 +113,38 @@ test("Etapa 0: process_map.py só gera arquivos; POST /maps/upload-hd grava draf
   }
 });
 
+test("Etapa 2: colisão de ilhatarrafa migrada para retângulo HD é 100% idêntica antes/depois (0 diffs na grade escalada 59x33)", async () => {
+  const { MapManager } = await import("../src/game/MapManager.js");
+  const mm = new MapManager({ players: new Map(), monsters: new Map() });
+  await mm.loadAllMaps();
+  const ilha = mm.getMap("ilhatarrafa");
+  assert.ok(ilha, "Mapa ilhatarrafa deve existir");
+
+  // Verifica que layers.collision não tem mais células 1 e collisions tem o retângulo migrado
+  const rawLayersColl = ilha.data?.layers?.collision || [];
+  assert.equal(rawLayersColl.filter(v => v === 1).length, 0, "layers.collision de ilhatarrafa deve estar zerado/removido");
+  assert.ok(Array.isArray(ilha.data?.collisions) && ilha.data.collisions.length >= 1, "ilhatarrafa deve ter retângulo em collisions");
+
+  // Compara toda a grade escalada (59x33 em mapScale=1.35) com a grade original produzida pelas 9 células (3..5 x 4..6)
+  const w = ilha.collisionGridWidth;
+  const h = ilha.collisionGridHeight;
+  const sc = ilha.mapScale || 1.0;
+  let blockedCount = 0;
+  let diffs = 0;
+  for (let ty = 0; ty < h; ty++) {
+    for (let tx = 0; tx < w; tx++) {
+      const sx = Math.min(42, Math.floor(tx / sc));
+      const sy = Math.min(23, Math.floor(ty / sc));
+      const expected = (sx >= 3 && sx <= 5 && sy >= 4 && sy <= 6) ? 1 : 0;
+      const actual = ilha.collisionGrid[ty * w + tx];
+      if (actual !== expected) diffs++;
+      if (actual === 1) blockedCount++;
+    }
+  }
+  assert.equal(diffs, 0, "Grade de colisão antes vs depois deve ter 0 diferenças");
+  assert.equal(blockedCount, 16, "16 células escaladas bloqueadas em mapScale=1.35, idênticas ao pré-migração");
+});
+
 test("Gate comum: 3 mapas ativos abrem, salvam rascunho, publicam e passam na alcançabilidade BFS", async () => {
   const headers = await getAdminHeaders();
   for (const mapId of ["pomarbranco", "ilhatarrafa", "encruzilhadadopomar"]) {

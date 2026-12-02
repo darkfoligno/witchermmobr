@@ -362,7 +362,6 @@ function initAdminApp() {
 
   // Estado de Evento Ativo
   let activeEvent = null;
-  let activeEventPageIndex = 0;
 
   // Estado de Entidades, Spawns e Clipboard no Mapa
   let selectedMapEntity = null; // { type: 'event'|'monster'|'npc', data: obj }
@@ -401,7 +400,7 @@ function initAdminApp() {
     setupMapTree();
     setupSpriteImporter();
     setupEventModal();
-    setupAiMapGenerator();
+    setupWorldMapsToolbar();
 
     await loadInitialData();
     switchTab("tab-map-editor");
@@ -717,8 +716,7 @@ function initAdminApp() {
       renderMapGrid();
     });
 
-    // Ferramentas de Agilidade & IA (Corrigir IA, Fundo Completo, Auto-Colisão, Preencher, Importar)
-    document.getElementById("btn-ai-repair-map")?.addEventListener("click", repairActiveMapWithAI);
+    // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Preencher, Importar)
     document.getElementById("btn-auto-detect-collision")?.addEventListener("click", autoDetectCollisions);
 
     document.getElementById("btn-fill-entire-layer")?.addEventListener("click", async () => {
@@ -2507,68 +2505,7 @@ function initAdminApp() {
     });
   }
 
-  function setupAiMapGenerator() {
-    const modal = document.getElementById("modal-ai-map-generator");
-    const openBtn1 = document.getElementById("btn-ai-generate-map");
-    const openBtn2 = document.getElementById("btn-world-map-ai");
-    const closeBtn = document.getElementById("btn-close-ai-map-modal");
-    const cancelBtn = document.getElementById("btn-cancel-ai-map");
-    const submitBtn = document.getElementById("btn-submit-ai-map");
-
-    const showModal = () => {
-      if (modal) {
-        modal.classList.remove("hidden");
-        modal.style.display = "flex";
-      }
-    };
-    const hideModal = () => {
-      if (modal) {
-        modal.classList.add("hidden");
-        modal.style.display = "none";
-      }
-    };
-
-    openBtn1?.addEventListener("click", showModal);
-    openBtn2?.addEventListener("click", showModal);
-    closeBtn?.addEventListener("click", hideModal);
-    cancelBtn?.addEventListener("click", hideModal);
-
-    submitBtn?.addEventListener("click", async () => {
-      const promptText = document.getElementById("ai-map-prompt")?.value || "";
-      const theme = document.getElementById("ai-map-theme")?.value || "forest";
-      const name = document.getElementById("ai-map-name")?.value || "";
-      const width = parseInt(document.getElementById("ai-map-width")?.value || "50", 10);
-      const height = parseInt(document.getElementById("ai-map-height")?.value || "40", 10);
-      const buildings = parseInt(document.getElementById("ai-map-buildings")?.value || "2", 10);
-
-      submitBtn.disabled = true;
-      submitBtn.innerText = "⏳ Gerando com IA Gemini...";
-
-      try {
-        const res = await fetch("/api/admin/maps/ai-generate", {
-          method: "POST",
-          headers: getHeaders(),
-          body: JSON.stringify({ prompt: promptText, theme, name, width, height, buildings })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          hideModal();
-          customAlert(data.message || "Mapa gerado com sucesso!");
-          await loadMapsList();
-          await loadWorldMapsManager();
-          await loadMapData(data.id);
-          switchTab("tab-map-editor");
-        } else {
-          customAlert("Erro ao gerar mapa com IA: " + data.error);
-        }
-      } catch (e) {
-        customAlert("Erro na requisição: " + e.message);
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.innerText = "✨ Gerar Mapa com IA";
-      }
-    });
-
+  function setupWorldMapsToolbar() {
     document.getElementById("filter-world-maps")?.addEventListener("input", () => {
       renderWorldMapsCards(mapsCache);
     });
@@ -3213,12 +3150,6 @@ function initAdminApp() {
     });
   }
 
-  function resizeCanvases(w, h) {
-    const wPx = w > 200 ? w : w * 32;
-    const hPx = h > 200 ? h : h * 32;
-    resizeMapCanvases(wPx, hPx);
-  }
-
   async function setMapPlayerSpawn(tileX, tileY) {
     if (!currentMap) return;
     const pxX = tileX * 32 + 16;
@@ -3275,7 +3206,6 @@ function initAdminApp() {
     });
 
     const canvas = document.getElementById("map-editor-canvas");
-    const eventsOverlay = document.getElementById("map-events-overlay-canvas");
     const reticle = document.getElementById("editor-mouse-reticle");
 
     // Rastreamento do mouse no canvas
@@ -3787,63 +3717,6 @@ function initAdminApp() {
     setLayer("collision");
     renderFullMapCanvas();
     customAlert(`✨ Auto-Colisão concluída com sucesso!\n${detectedCount} blocos de obstáculos (paredes, telhados, água e penhascos) detectados e marcados automaticamente.`);
-  }
-
-  async function repairActiveMapWithAI() {
-    if (!currentMap || !currentMap.data) {
-      customAlert("Nenhum mapa selecionado!");
-      return;
-    }
-
-    const btn = document.getElementById("btn-ai-repair-map");
-    const oldText = btn ? btn.innerText : "";
-    if (btn) {
-      btn.disabled = true;
-      btn.innerText = "⏳ Reparando com IA...";
-    }
-
-    pushUndoState();
-
-    try {
-      const res = await fetch("/api/admin/maps/repair-ai", {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify({
-          id: currentMap.id,
-          mapData: currentMap.data
-        })
-      });
-      const data = await res.json();
-      if (data.ok && data.repairedMap) {
-        currentMap.data = data.repairedMap;
-        if (data.repairedMap.width && data.repairedMap.height) {
-          currentMap.width = data.repairedMap.width;
-          currentMap.height = data.repairedMap.height;
-          resizeMapCanvases(currentMap.width * 32, currentMap.height * 32);
-        }
-        updateMapStatusBar();
-        renderFullMapCanvas();
-        renderMapGrid();
-        renderMapEventsOverlay();
-
-        // Publica imediatamente para sincronizar com o jogo
-        await fetch(`/api/admin/maps/${currentMap.id}/publish`, {
-          method: "POST",
-          headers: getHeaders()
-        });
-
-        customAlert(data.message || "🩺 Mapa corrigido com sucesso pela IA!");
-      } else {
-        customAlert("Erro ao corrigir mapa: " + (data.error || "Falha desconhecida"));
-      }
-    } catch (err) {
-      customAlert("Erro na requisição de reparo: " + err.message);
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerText = oldText;
-      }
-    }
   }
 
   async function importRpgMakerMap(jsonData) {
@@ -4372,7 +4245,6 @@ function initAdminApp() {
 
       if (sp.monsterId) {
         const monTemplate = (monstersCache || []).find(m => m.id === sp.monsterId || m.code === sp.monsterId);
-        const monName = monTemplate?.name || sp.monsterId;
         const monLvl = monTemplate?.level || 1;
 
         // Se tiver raio > 0, desenha círculo tracejado do raio de perambulação
@@ -5379,33 +5251,6 @@ function initAdminApp() {
       }
       showToast("Editor de diálogos aberto para o NPC selecionado!", "info");
     });
-    document.getElementById("btn-npc-ai-generate")?.addEventListener("click", async () => {
-      const prompt = document.getElementById("input-npc-ai-prompt")?.value?.trim();
-      if (!prompt) return showToast("Digite uma instrução para a IA gerar o NPC.", "warning");
-      const btn = document.getElementById("btn-npc-ai-generate");
-      btn.innerText = "Gerando...";
-      btn.disabled = true;
-      try {
-        const res = await fetch("/api/admin/npcs/ai-generate", {
-          method: "POST",
-          headers: getHeaders(),
-          body: JSON.stringify({ prompt })
-        });
-        const json = await res.json();
-        if (json.ok && json.data) {
-          showToast(`✨ NPC e diálogos gerados com sucesso pela IA (${json.source})!`, "success");
-          await loadNpcs();
-          openSpawnNpcModal(pendingSpawnTile.x, pendingSpawnTile.y);
-        } else {
-          showToast("Erro ao gerar com IA: " + (json.error || "Desconhecido"), "error");
-        }
-      } catch (err) {
-        showToast("Falha na chamada da IA: " + err.message, "error");
-      } finally {
-        btn.innerText = "✨ Gerar com IA";
-        btn.disabled = false;
-      }
-    });
 
     document.getElementById("btn-confirm-spawn-npc")?.addEventListener("click", () => {
       if (!currentMap) return;
@@ -5501,47 +5346,6 @@ function initAdminApp() {
       activeEvent.elseActions.push({ type: "show_dialog", speaker: "Aviso", text: "Você não cumpre os requisitos necessários." });
       renderActionsList("else");
     });
-
-    // Assistente IA No-Code (Gemini)
-    document.getElementById("btn-ev-ai-generate")?.addEventListener("click", async () => {
-      const prompt = document.getElementById("ev-ai-prompt")?.value?.trim();
-      if (!prompt) return showToast("Digite uma instrução para a IA gerar o evento.", "warning");
-      const btn = document.getElementById("btn-ev-ai-generate");
-      btn.innerText = "Gerando...";
-      btn.disabled = true;
-      try {
-        const res = await fetch("/api/admin/events/ai-generate", {
-          method: "POST",
-          headers: getHeaders(),
-          body: JSON.stringify({ prompt })
-        });
-        const json = await res.json();
-        if (json.ok && json.data) {
-          const d = json.data;
-          if (d.name) document.getElementById("ev-name").value = d.name;
-          if (d.graphic) document.getElementById("ev-graphic").value = d.graphic;
-          if (d.trigger) document.getElementById("ev-trigger-select").value = d.trigger;
-          if (d.triggerConfig?.scheduleTime) document.getElementById("ev-trigger-param").value = d.triggerConfig.scheduleTime;
-          else if (d.triggerConfig?.targetMonster) document.getElementById("ev-trigger-param").value = d.triggerConfig.targetMonster;
-
-          activeEvent.conditions = d.conditions || [];
-          activeEvent.thenActions = d.thenActions || [];
-          activeEvent.elseActions = d.elseActions || [];
-
-          renderConditionsList();
-          renderActionsList("then");
-          renderActionsList("else");
-          showToast(`✨ Evento No-Code gerado com sucesso pela IA (${json.source})!`, "success");
-        } else {
-          showToast("Erro ao gerar evento com IA: " + (json.error || "Desconhecido"), "error");
-        }
-      } catch (err) {
-        showToast("Falha na chamada da IA: " + err.message, "error");
-      } finally {
-        btn.innerText = "✨ Gerar com IA";
-        btn.disabled = false;
-      }
-    });
   }
 
   // =========================================================================
@@ -5549,7 +5353,6 @@ function initAdminApp() {
   // =========================================================================
   function openEventEditorModal(ev) {
     activeEvent = ev;
-    activeEventPageIndex = 0;
 
     document.getElementById("ev-modal-title").innerText = `⚡ Construtor No-Code: ${ev.name}`;
     document.getElementById("ev-id").value = ev.id;
@@ -6000,30 +5803,6 @@ function initAdminApp() {
     }
   }
 
-  function populateSwitchesDropdown() {
-    const sel = document.getElementById("sel-cond-switch1");
-    if (!sel) return;
-    sel.innerHTML = "";
-    switchesCache.forEach((s) => {
-      const opt = document.createElement("option");
-      opt.value = s.id;
-      opt.innerText = s.name;
-      sel.appendChild(opt);
-    });
-  }
-
-  function populateVariablesDropdown() {
-    const sel = document.getElementById("sel-cond-variable");
-    if (!sel) return;
-    sel.innerHTML = "";
-    variablesCache.forEach((v) => {
-      const opt = document.createElement("option");
-      opt.value = v.id;
-      opt.innerText = v.name;
-      sel.appendChild(opt);
-    });
-  }
-
   // =========================================================================
   // 7. ABA SWITCHES GLOBAIS (0001..0100)
   // =========================================================================
@@ -6306,12 +6085,8 @@ function initAdminApp() {
       const val = document.getElementById("chroma-tol-val");
       if (val) val.innerText = `${e.target.value}%`;
     });
-    document.getElementById("recolor-tolerance")?.addEventListener("input", (e) => {
-      const val = document.getElementById("recolor-tol-val");
-      if (val) val.innerText = `${e.target.value}%`;
-    });
 
-    // Zoom da Bancada de Pixel Art
+    // Zoom da Bancada de Recorte
     document.querySelectorAll(".btn-sheet-zoom").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".btn-sheet-zoom").forEach((b) => b.classList.remove("active"));
@@ -6324,25 +6099,6 @@ function initAdminApp() {
       });
     });
 
-    // =======================================================================
-    // 1. ENGINE DE DESENHO PIXEL ART RPG MAKER (Lápis, Borracha, Balde, Picker)
-    // =======================================================================
-    let currentPixelTool = "pencil"; // "pencil", "eraser", "fill", "picker"
-    let isDrawing = false;
-
-    document.getElementById("btn-tool-pencil")?.addEventListener("click", () => setPixelTool("pencil"));
-    document.getElementById("btn-tool-eraser")?.addEventListener("click", () => setPixelTool("eraser"));
-    document.getElementById("btn-tool-fill")?.addEventListener("click", () => setPixelTool("fill"));
-    document.getElementById("btn-tool-picker")?.addEventListener("click", () => setPixelTool("picker"));
-
-    function setPixelTool(tool) {
-      currentPixelTool = tool;
-      ["pencil", "eraser", "fill", "picker"].forEach((t) => {
-        const btn = document.getElementById(`btn-tool-${t}`);
-        if (btn) btn.classList.toggle("active", t === tool);
-      });
-    }
-
     document.getElementById("btn-undo-pixel")?.addEventListener("click", () => {
       if (undoHistory.length === 0 || !sheetCanvas) return;
       const ctx = sheetCanvas.getContext("2d");
@@ -6351,209 +6107,12 @@ function initAdminApp() {
       syncEditedSheetToPreview();
     });
 
-    function getCanvasCoords(e) {
-      const rect = sheetCanvas.getBoundingClientRect();
-      const scaleX = sheetCanvas.width / rect.width;
-      const scaleY = sheetCanvas.height / rect.height;
-      const x = Math.floor((e.clientX - rect.left) * scaleX);
-      const y = Math.floor((e.clientY - rect.top) * scaleY);
-      return { x: Math.max(0, Math.min(sheetCanvas.width - 1, x)), y: Math.max(0, Math.min(sheetCanvas.height - 1, y)) };
-    }
-
-    sheetCanvas?.addEventListener("mousemove", (e) => {
-      const { x, y } = getCanvasCoords(e);
-      const coordLabel = document.getElementById("sheet-cursor-coord");
-      if (coordLabel) coordLabel.innerText = `X: ${x} | Y: ${y}`;
-
-      if (isDrawing) {
-        applyPixelDraw(x, y);
-      }
-    });
-
-    sheetCanvas?.addEventListener("mousedown", (e) => {
-      saveUndoState();
-      isDrawing = true;
-      const { x, y } = getCanvasCoords(e);
-      applyPixelDraw(x, y);
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (isDrawing) {
-        isDrawing = false;
-        syncEditedSheetToPreview();
-      }
-    });
-
-    function applyPixelDraw(x, y) {
-      if (!sheetCanvas) return;
-      const ctx = sheetCanvas.getContext("2d");
-      const brushColor = document.getElementById("pixel-brush-color")?.value || "#d4af37";
-
-      if (currentPixelTool === "picker") {
-        const p = ctx.getImageData(x, y, 1, 1).data;
-        const hex = "#" + ((1 << 24) + (p[0] << 16) + (p[1] << 8) + p[2]).toString(16).slice(1);
-        const picker = document.getElementById("pixel-brush-color");
-        if (picker) picker.value = hex;
-        const chromaPicker = document.getElementById("chroma-target-color");
-        if (chromaPicker) chromaPicker.value = hex;
-        const recolorSrc = document.getElementById("recolor-source");
-        if (recolorSrc) recolorSrc.value = hex;
-        return;
-      }
-
-      if (currentPixelTool === "pencil") {
-        ctx.fillStyle = brushColor;
-        ctx.fillRect(x, y, 1, 1);
-      } else if (currentPixelTool === "eraser") {
-        ctx.clearRect(x, y, 1, 1);
-      } else if (currentPixelTool === "fill") {
-        floodFill(ctx, x, y, brushColor);
-        syncEditedSheetToPreview();
-      }
-    }
-
-    function floodFill(ctx, startX, startY, fillHex) {
-      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
-      const data = imgData.data;
-      const w = sheetCanvas.width;
-      const h = sheetCanvas.height;
-
-      const fillR = parseInt(fillHex.slice(1, 3), 16);
-      const fillG = parseInt(fillHex.slice(3, 5), 16);
-      const fillB = parseInt(fillHex.slice(5, 7), 16);
-
-      const startIdx = (startY * w + startX) * 4;
-      const sR = data[startIdx];
-      const sG = data[startIdx + 1];
-      const sB = data[startIdx + 2];
-      const sA = data[startIdx + 3];
-
-      if (sR === fillR && sG === fillG && sB === fillB && sA === 255) return;
-
-      const queue = [[startX, startY]];
-      const visited = new Uint8Array(w * h);
-
-      while (queue.length > 0) {
-        const [cx, cy] = queue.pop();
-        const idx = (cy * w + cx) * 4;
-        const vIdx = cy * w + cx;
-
-        if (visited[vIdx]) continue;
-        visited[vIdx] = 1;
-
-        if (data[idx] === sR && data[idx + 1] === sG && data[idx + 2] === sB && data[idx + 3] === sA) {
-          data[idx] = fillR;
-          data[idx + 1] = fillG;
-          data[idx + 2] = fillB;
-          data[idx + 3] = 255;
-
-          if (cx > 0) queue.push([cx - 1, cy]);
-          if (cx < w - 1) queue.push([cx + 1, cy]);
-          if (cy > 0) queue.push([cx, cy - 1]);
-          if (cy < h - 1) queue.push([cx, cy + 1]);
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-    }
-
     function syncEditedSheetToPreview() {
       if (!sheetCanvas) return;
       spriteBase64 = sheetCanvas.toDataURL("image/png");
       loadedSpriteImage.src = spriteBase64;
       renderSpriteAnimFrame();
     }
-
-    // =======================================================================
-    // 2. MUDAR COR (RECOLOR) & AJUSTES DE MATIZ / SATURAÇÃO
-    // =======================================================================
-    document.getElementById("btn-apply-recolor")?.addEventListener("click", () => {
-      if (!sheetCanvas) return;
-      saveUndoState();
-      const ctx = sheetCanvas.getContext("2d");
-      const imgData = ctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
-      const data = imgData.data;
-
-      const srcHex = document.getElementById("recolor-source")?.value || "#9b2226";
-      const sR = parseInt(srcHex.slice(1, 3), 16);
-      const sG = parseInt(srcHex.slice(3, 5), 16);
-      const sB = parseInt(srcHex.slice(5, 7), 16);
-
-      const tgtHex = document.getElementById("recolor-target")?.value || "#2b9348";
-      const tR = parseInt(tgtHex.slice(1, 3), 16);
-      const tG = parseInt(tgtHex.slice(3, 5), 16);
-      const tB = parseInt(tgtHex.slice(5, 7), 16);
-
-      const tolPercent = parseInt(document.getElementById("recolor-tolerance")?.value || "20", 10);
-      const tol = (tolPercent / 100) * 441.67;
-
-      let count = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] === 0) continue;
-        const dist = Math.sqrt((data[i] - sR) ** 2 + (data[i + 1] - sG) ** 2 + (data[i + 2] - sB) ** 2);
-        if (dist <= tol) {
-          data[i] = tR;
-          data[i + 1] = tG;
-          data[i + 2] = tB;
-          count++;
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-      syncEditedSheetToPreview();
-      customAlert(`🔄 Substituição de cor concluída em ${count} pixels!`);
-    });
-
-    // Sliders de Matiz (Hue Rotate) e Saturação Globais
-    let lastHue = 0;
-    document.getElementById("slider-hue-rotate")?.addEventListener("input", (e) => {
-      const deg = parseInt(e.target.value, 10);
-      const valLbl = document.getElementById("val-hue-rotate");
-      if (valLbl) valLbl.innerText = `${deg}°`;
-      applyHueSaturation();
-    });
-
-    document.getElementById("slider-saturation")?.addEventListener("input", (e) => {
-      const sat = parseInt(e.target.value, 10);
-      const valLbl = document.getElementById("val-saturation");
-      if (valLbl) valLbl.innerText = `${sat}%`;
-      applyHueSaturation();
-    });
-
-    function applyHueSaturation() {
-      if (!sheetCanvas || !loadedSpriteImage.complete) return;
-      const ctx = sheetCanvas.getContext("2d");
-      const hue = parseInt(document.getElementById("slider-hue-rotate")?.value || "0", 10);
-      const sat = parseInt(document.getElementById("slider-saturation")?.value || "100", 10);
-
-      // Redesenha a base antes do filtro
-      ctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
-      ctx.filter = `hue-rotate(${hue}deg) saturate(${sat}%)`;
-      ctx.drawImage(loadedSpriteImage, 0, 0);
-      ctx.filter = "none";
-      syncEditedSheetToPreview();
-    }
-
-    // =======================================================================
-    // 3. MOVER POSIÇÃO (SHIFT X / Y) & RECORTAR (CROP)
-    // =======================================================================
-    function shiftPixels(dx, dy) {
-      if (!sheetCanvas) return;
-      saveUndoState();
-      const ctx = sheetCanvas.getContext("2d");
-      const temp = document.createElement("canvas");
-      temp.width = sheetCanvas.width;
-      temp.height = sheetCanvas.height;
-      const tCtx = temp.getContext("2d");
-      tCtx.drawImage(sheetCanvas, 0, 0);
-
-      ctx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
-      ctx.drawImage(temp, dx, dy);
-      syncEditedSheetToPreview();
-    }
-
-    document.getElementById("btn-shift-up")?.addEventListener("click", () => shiftPixels(0, -2));
-    document.getElementById("btn-shift-down")?.addEventListener("click", () => shiftPixels(0, 2));
-    document.getElementById("btn-shift-left")?.addEventListener("click", () => shiftPixels(-2, 0));
-    document.getElementById("btn-shift-right")?.addEventListener("click", () => shiftPixels(2, 0));
 
     // Recortar Seleção / Auto Enquadramento
     document.getElementById("btn-crop-selection")?.addEventListener("click", () => {
@@ -6613,72 +6172,6 @@ function initAdminApp() {
 
       syncEditedSheetToPreview();
       customAlert(`✂️ Recorte e centralização aplicados com sucesso! Dimensão: 128x192 px.`);
-    });
-
-    // =======================================================================
-    // 4. GERADOR & CONVERSOR IA GEMINI PIXEL ART
-    // =======================================================================
-    document.getElementById("btn-run-gemini-ai")?.addEventListener("click", async () => {
-      const apiKey = document.getElementById("gemini-api-key-input")?.value.trim() || "AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg";
-      const prompt = document.getElementById("gemini-prompt-input")?.value.trim();
-      const refFileInput = document.getElementById("gemini-ref-image-input");
-      const statusMsg = document.getElementById("gemini-ai-status-msg");
-      const category = document.getElementById("new-sprite-category")?.value || "monster";
-
-      if (statusMsg) {
-        statusMsg.style.display = "block";
-        statusMsg.innerText = "⏳ Consultando Gemini IA e processando grade pixel art 4x4...";
-      }
-
-      let refBase64 = null;
-      if (refFileInput && refFileInput.files.length > 0) {
-        const file = refFileInput.files[0];
-        refBase64 = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (e) => resolve(e.target.result);
-          reader.readAsDataURL(file);
-        });
-      }
-
-      try {
-        const res = await fetch("/api/admin/sprites/generate-ai", {
-          method: "POST",
-          headers: getHeaders(),
-          body: JSON.stringify({
-            prompt: prompt || "Monstro Endriúga The Witcher 2D",
-            category,
-            targetKey: document.getElementById("new-sprite-key")?.value.trim() || `gemini_${category}_${Date.now()}`,
-            refImage: refBase64,
-            apiKey
-          })
-        });
-
-        const data = await res.json();
-        if (data.ok) {
-          spriteBase64 = data.base64Data;
-          loadedSpriteImage.src = spriteBase64;
-          loadedSpriteImage.onload = () => {
-            validateLoadedSprite();
-            renderSheetOnEditorCanvas();
-            startSpriteAnimLoop();
-          };
-
-          const keyInput = document.getElementById("new-sprite-key");
-          if (keyInput) keyInput.value = data.key;
-
-          if (statusMsg) {
-            statusMsg.innerText = `✨ Sucesso: ${data.message} ${data.aiDescription ? "• " + data.aiDescription : ""}`;
-          }
-          customAlert(`🤖 Sprite gerado com sucesso pelo Gemini!\n${data.aiDescription || ""}`);
-          await loadSpritesLibrary();
-        } else {
-          if (statusMsg) statusMsg.innerText = `❌ Erro: ${data.error}`;
-          customAlert("Erro na IA: " + data.error);
-        }
-      } catch (err) {
-        if (statusMsg) statusMsg.innerText = `❌ Falha na conexão: ${err.message}`;
-        customAlert("Falha: " + err.message);
-      }
     });
 
     // =======================================================================
@@ -7755,11 +7248,6 @@ function initAdminApp() {
     if (document.getElementById("monster-special-behaviors-json")) {
       document.getElementById("monster-special-behaviors-json").value = "";
     }
-    if (document.getElementById("monster-ai-behavior-prompt")) {
-      document.getElementById("monster-ai-behavior-prompt").value = "";
-    }
-    const sbStatus = document.getElementById("monster-ai-behavior-status");
-    if (sbStatus) sbStatus.textContent = "Pronto";
 
     const pane = document.querySelector("#tab-monsters .editor-pane");
     if (pane) {
@@ -7886,8 +7374,6 @@ function initAdminApp() {
         elSpecial.value = "";
       }
     }
-    const sbStatus = document.getElementById("monster-ai-behavior-status");
-    if (sbStatus) sbStatus.textContent = "Pronto";
 
     loadDropsForMonster(m.id);
     updateMonsterWalkPreview();
@@ -8157,43 +7643,6 @@ function initAdminApp() {
     const sec = parseFloat(e.target.value) || 30;
     const el = document.getElementById("m-respawn");
     if (el) el.value = Math.round(sec * 1000);
-  });
-
-  // Botão: Gerar Comportamento com IA (Gemini)
-  document.getElementById("btn-generate-monster-behavior-ai")?.addEventListener("click", async () => {
-    const promptInput = document.getElementById("monster-ai-behavior-prompt");
-    const statusEl = document.getElementById("monster-ai-behavior-status");
-    const jsonArea = document.getElementById("monster-special-behaviors-json");
-    const monsterName = document.getElementById("m-name")?.value || "Monstro";
-
-    const promptText = promptInput?.value?.trim();
-    if (!promptText) {
-      showToast("Escreva o comportamento desejado no campo de texto!", "warning");
-      promptInput?.focus();
-      return;
-    }
-
-    if (statusEl) statusEl.textContent = "⏳ Consultando IA Gemini...";
-
-    try {
-      const res = await fetch("/api/admin/monsters/ai-behavior", {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify({ prompt: promptText, monsterName })
-      });
-      const data = await res.json();
-      if (data.ok && data.data) {
-        if (jsonArea) jsonArea.value = JSON.stringify(data.data, null, 2);
-        if (statusEl) statusEl.textContent = data.source === "gemini" ? "✨ Gerado com sucesso pela IA Gemini!" : "⚡ Gerado com sucesso (Procedural)!";
-        showToast("Comportamento especial do monstro gerado com sucesso!", "success");
-      } else {
-        if (statusEl) statusEl.textContent = "❌ Erro ao gerar com IA";
-        showToast(data.error || "Erro ao gerar comportamento com IA", "error");
-      }
-    } catch (err) {
-      if (statusEl) statusEl.textContent = "❌ Falha na conexão";
-      showToast("Falha na requisição da IA: " + err.message, "error");
-    }
   });
 
   // Exclusão de Monstro (Botões Topo e Base)
@@ -8729,52 +8178,6 @@ function initAdminApp() {
   });
 
   document.getElementById("it-custom-script")?.addEventListener("input", validateItemCustomScript);
-
-  // Assistente de IA Gemini para Geração de Scripts de Itens
-  document.getElementById("btn-ai-generate-script")?.addEventListener("click", async () => {
-    const promptText = document.getElementById("it-ai-prompt")?.value || "";
-    if (!promptText.trim()) {
-      customAlert("Por favor, digite o que deseja que o item faça no campo de texto ao lado.");
-      return;
-    }
-    const btn = document.getElementById("btn-ai-generate-script");
-    const originalText = btn.textContent;
-    btn.textContent = "⏳ Gerando...";
-    btn.disabled = true;
-
-    try {
-      const res = await fetch("/api/admin/items/generate-script-ai", {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify({
-          prompt: promptText,
-          itemName: document.getElementById("it-name")?.value || "Item",
-          itemType: document.getElementById("it-type")?.value || "equipment"
-        })
-      });
-      const data = await res.json();
-      if (data.ok && data.data) {
-        const d = data.data;
-        if (d.switch_id) document.getElementById("it-switch-id").value = d.switch_id;
-        if (d.switch_action) document.getElementById("it-switch-action").value = d.switch_action;
-        if (d.variable_id) document.getElementById("it-variable-id").value = d.variable_id;
-        if (d.variable_op) document.getElementById("it-variable-op").value = d.variable_op;
-        if (d.variable_val) document.getElementById("it-variable-val").value = d.variable_val;
-        if (d.condition_type) document.getElementById("it-condition-type").value = d.condition_type;
-        if (d.condition_param) document.getElementById("it-condition-param").value = d.condition_param;
-        if (d.custom_script) document.getElementById("it-custom-script").value = d.custom_script;
-        validateItemCustomScript();
-        showToast("Mecânica e script gerados com sucesso pela IA Gemini!", "success");
-      } else {
-        showToast("Erro ao gerar com IA: " + (data.error || "Resposta inválida"), "error");
-      }
-    } catch (err) {
-      showToast("Erro de conexão com o gerador IA: " + err.message, "error");
-    } finally {
-      btn.textContent = originalText;
-      btn.disabled = false;
-    }
-  });
 
   // Modal / Seletor de Galeria de Ícones do Item
   document.getElementById("btn-open-item-icons")?.addEventListener("click", () => {
@@ -9412,10 +8815,7 @@ function initAdminApp() {
   // =========================================================================
   // MODAL: PRÉ-VISUALIZAÇÃO DE ANIMAÇÃO DA HABILIDADE (MMO CLEAN)
   // =========================================================================
-  let activePreviewSkill = null;
-
   function openSkillPreviewModal(sk) {
-    activePreviewSkill = sk;
     const modal = document.getElementById("modal-skill-preview");
     if (!modal) return;
     
@@ -12697,57 +12097,7 @@ function initAdminApp() {
   });
 
   // Assistente Gemini IA para NPCs
-  document.getElementById("btn-generate-npc-ai")?.addEventListener("click", async () => {
-    const promptInput = document.getElementById("npc-ai-prompt");
-    const promptText = promptInput?.value?.trim();
-    if (!promptText) {
-      customAlert("Por favor, digite uma descrição para o NPC antes de gerar com Gemini.");
-      promptInput?.focus();
-      return;
-    }
 
-    const btn = document.getElementById("btn-generate-npc-ai");
-    const origHtml = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = "⏳ Consultando Gemini IA...";
-
-    try {
-      const res = await fetch("/api/admin/npcs/ai-generate", {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify({ prompt: promptText })
-      });
-      const data = await res.json();
-      if (data.ok && data.data) {
-        const d = data.data;
-        if (d.id && document.getElementById("npc-id")) document.getElementById("npc-id").value = d.id;
-        if (d.name && document.getElementById("npc-name")) document.getElementById("npc-name").value = d.name;
-        if (d.title && document.getElementById("npc-title")) document.getElementById("npc-title").value = d.title;
-        if (d.role_type && document.getElementById("npc-role-type")) document.getElementById("npc-role-type").value = d.role_type;
-        if (d.sprite && document.getElementById("npc-sprite-select")) document.getElementById("npc-sprite-select").value = d.sprite;
-        if (d.scale && document.getElementById("npc-scale")) document.getElementById("npc-scale").value = d.scale;
-        if (d.facing && document.getElementById("npc-facing")) document.getElementById("npc-facing").value = d.facing;
-        if (d.interaction_radius && document.getElementById("npc-radius")) document.getElementById("npc-radius").value = d.interaction_radius;
-
-        if (Array.isArray(d.dialogue) && d.dialogue.length > 0) {
-          currentNpcDialoguePages = d.dialogue;
-          activeNpcDialoguePageIndex = 0;
-          renderNpcDialoguePages();
-        }
-
-        updateNpcLivePreview();
-        renderNpcMinimap();
-        showToast(`✨ NPC "${d.name}" configurado com sucesso via ${data.source === 'gemini' ? 'Gemini IA' : 'Síntese Procedural'}!`, "success");
-      } else {
-        customAlert("Erro na IA: " + (data.error || "Resposta inválida"));
-      }
-    } catch (err) {
-      customAlert("Falha na requisição da IA: " + err.message);
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = origHtml;
-    }
-  });
 
   document.getElementById("btn-add-shop-item")?.addEventListener("click", () => {
     currentNpcShopItems.push({

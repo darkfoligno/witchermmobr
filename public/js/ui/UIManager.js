@@ -4043,7 +4043,6 @@ export class UIManager {
   renderInventory(items) {
     this.inventory = items;
     const grid = document.getElementById("backpack-grid");
-    const detailsBox = document.getElementById("item-details-box");
     const btnEquip = document.getElementById("btn-equip-selected-item");
     const btnSendParty = document.getElementById("btn-send-party-item");
     const btnDrop = document.getElementById("btn-drop-selected-item");
@@ -4610,9 +4609,8 @@ export class UIManager {
     const THROTTLE_MS = 60; // 60ms throttling para envio suave via Socket
     const DEADZONE = 8; // Zona morta de 8px contra toques acidentais
 
-    const handleStart = (e) => {
+    const handleStart = () => {
       isTouching = true;
-      const touch = e.touches ? e.touches[0] : e;
       const rect = joystickZone.getBoundingClientRect();
       startX = rect.left + rect.width / 2;
       startY = rect.top + rect.height / 2;

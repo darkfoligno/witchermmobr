@@ -135,7 +135,7 @@ async function uploadToR2(objectKey, buffer, contentType) {
 /**
  * Remove objeto do Cloudflare R2 via AWS Signature V4 (usado para retenção de backups).
  */
-async function deleteFromR2(objectKey) {
+export async function deleteFromR2(objectKey) {
   const cfg = getR2Config();
   if (!cfg.enabled) return false;
   const host = `${cfg.accountId}.r2.cloudflarestorage.com`;

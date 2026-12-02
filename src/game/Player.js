@@ -2,7 +2,7 @@ import { HEROES_DATA } from "./data/heroes.js";
 import { CONFIG } from "../config/config.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { gameData } from "./GameData.js";
-import { rpgMakerExpForLevel, rpgMakerNextLevelExp, calculateHeroBaseStats } from "./rpgMakerCurves.js";
+import { rpgMakerNextLevelExp, calculateHeroBaseStats } from "./rpgMakerCurves.js";
 
 export class Player {
   constructor({ id, socketId, userId, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, gameEngine }) {

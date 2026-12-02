@@ -137,11 +137,9 @@
       </select>
     </div>
 
-    <!-- Grupo 6: IA & Utilidades do Mapa -->
+    <!-- Grupo 6: Utilidades do Mapa -->
     <div class="tool-section fullmap-tools-section" style="display: flex; gap: 3px; align-items: center; border-left: 1px solid #3d2c1c; padding-left: 6px;">
-      <button id="btn-ai-repair-map" class="tb-btn highlight" style="background: #244b35; border-color: #48bb78; color: #a7f3d0;" title="IA Map Doctor: Corrige camadas, telhados, paredes, água e calibra colisões">🩺 Corrigir IA</button>
-      <button id="btn-ai-generate-map" class="tb-btn highlight" style="background: #3b284e; border-color: #b794f4; color: #e9d8fd;" title="Gerar Mapa Completo com IA Gemini">✨ Gerar IA</button>
-      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="IA: Auto-Colisão">Auto-Colisão</button>
+      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Auto-Colisão">Auto-Colisão</button>
       <button id="btn-import-rpgmaker-map" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Importar mapa do RPG Maker (.json como Map001.json)">📥 Importar</button>
       <input type="file" id="input-rpgmaker-json-file" accept=".json" style="display: none;">
       <button id="btn-load-full-map-bg" class="tb-btn" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;" title="Parallax Mapping: Carregar mapa inteiro pronto e camada superior de telhados">🖼️ Fundo / Parallax</button>
@@ -370,12 +368,11 @@
       <div class="rpg-data-view">
         <div class="data-view-header">
           <div>
-            <h2>🗺️ Gerenciador de Mapas & Organização do Mundo de Teméria</h2>
-            <p class="section-desc">Gerencie todos os mapas criados no servidor, defina o <b>Ponto Inicial (Spawn Principal)</b> onde novos jogadores nascem, renomeie, exclua ou crie mapas com <b>IA Gemini</b>.</p>
+            <h2>🗺️ Gerenciador de Mapas &amp; Organização do Mundo de Teméria</h2>
+            <p class="section-desc">Gerencie todos os mapas criados no servidor, defina o <b>Ponto Inicial (Spawn Principal)</b> onde novos jogadores nascem, renomeie, exclua ou importe mapas.</p>
           </div>
           <div class="header-actions" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
             <input type="text" id="filter-world-maps" class="filter-input" placeholder="🔍 Filtrar mapas por nome ou ID..." style="width: 200px;">
-            <button id="btn-world-map-ai" class="btn-action" style="background: #3b284e; border-color: #b794f4; color: #e9d8fd; font-weight: bold;">✨ Criar com IA (Gemini)</button>
             <button id="btn-world-map-import" class="btn-action" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;">📥 Importar RPG Maker</button>
             <button id="btn-world-map-new" class="btn-action" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;">➕ Novo Mapa</button>
             <button id="btn-world-map-refresh" class="btn-action">🔄 Atualizar</button>
@@ -646,41 +643,10 @@
         <!-- Painel Inferior: Gerador Gemini IA & Ferramentas Avançadas de Pixel Art (Recortar, Mover, Mudar Cor, Desenhar) -->
         <div class="sprite-editor-workbench" style="margin-top: 15px; background: #16120e; border: 2px solid #5a452e; border-radius: 8px; padding: 14px;">
           
-          <!-- SEÇÃO A: GERADOR & CONVERSOR IA GEMINI PIXEL ART -->
-          <div style="background: linear-gradient(135deg, #241c14 0%, #17130f 100%); border: 1px solid #c89b3c; border-radius: 6px; padding: 12px; margin-bottom: 14px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <h3 style="color: #ecc94b; margin: 0; font-size: 0.95rem; display: flex; align-items: center; gap: 8px;">
-                <span>🤖</span> Gerador & Conversor de Sprites com Gemini IA (Pixel Art The Witcher)
-              </h3>
-              <span style="font-size: 0.72rem; color: #a89f91;">Converte imagens ou gera spritesheets 4x4 animados automaticamente</span>
-            </div>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 10px; align-items: end;">
-              <div class="field">
-                <label style="color: #f6e05e; font-size: 0.75rem;">Chave de API Gemini:</label>
-                <input type="password" id="gemini-api-key-input" value="AQ.Ab8RN6IZYE2vTp37lBnMKp5wIxUtEzaIvEiFqzMiMvfMicOUzg" style="width: 100%; font-size: 0.75rem; background: #110e0a; border: 1px solid #5a452e; color: #ecc94b; padding: 4px 6px; border-radius: 4px;">
-              </div>
-              <div class="field">
-                <label style="color: #f6e05e; font-size: 0.75rem;">Carregar Imagem para Converter (Opcional):</label>
-                <input type="file" id="gemini-ref-image-input" accept="image/png,image/jpeg,image/webp" style="font-size: 0.75rem; color: #d0c0a0;">
-              </div>
-              <div class="field">
-                <label style="color: #f6e05e; font-size: 0.75rem;">Prompt / Descrição do Monstro ou Herói:</label>
-                <div style="display: flex; gap: 6px;">
-                  <input type="text" id="gemini-prompt-input" placeholder="ex: Endriúga insetoide carapaça vermelha escura" style="flex: 1; font-size: 0.75rem; background: #110e0a; border: 1px solid #5a452e; color: #f6e05e; padding: 4px 6px; border-radius: 4px;">
-                  <button type="button" id="btn-run-gemini-ai" class="btn-micro" style="padding: 5px 12px; font-weight: bold; background: #4a3418; color: #f6e05e; border: 1px solid #c89b3c; white-space: nowrap;">
-                    ✨ Gerar com IA
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div id="gemini-ai-status-msg" style="display: none; margin-top: 6px; font-size: 0.74rem; color: #ecc94b; font-style: italic;"></div>
-          </div>
-
-          <!-- SEÇÃO B: FERRAMENTAS DO EDITOR (RECORTAR, MOVER, MUDAR COR & ENGINE DE DESENHO) -->
+          <!-- SEÇÃO B: FERRAMENTAS DE RECORTE, LIMPEZA & REDIMENSIONAMENTO -->
           <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #4a3828; padding-bottom: 8px; margin-bottom: 10px;">
             <h3 style="color: #ecc94b; margin: 0; font-size: 0.95rem; display: flex; align-items: center; gap: 8px;">
-              <span>🛠️</span> Engine de Pixel Art RPG Maker: Recorte, Mover, Paleta de Cores & Desenho
+              <span>🛠️</span> Recorte, Limpeza de Fundo &amp; Padronização de Spritesheet
             </h3>
             <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
               <span style="font-size: 0.75rem; color: #d0c0a0;">Grade:</span>
@@ -698,50 +664,11 @@
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
             <!-- Controles de Edição e Ferramentas -->
             <div style="display: flex; flex-direction: column; gap: 10px;">
-              
-              <!-- 1. Paleta & Substituição de Cores (Mudar Cor / Tint) -->
+
+              <!-- 1. Remoção de Fundo & Limpeza -->
               <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
                 <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
-                  🎨 1. Mudar Cores & Substituição de Paleta (Recolor / Tint):
-                </label>
-                <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <span style="font-size: 0.75rem; color: #d0c0a0;">Cor Origem:</span>
-                    <input type="color" id="recolor-source" value="#9b2226" style="cursor: pointer; width: 32px; height: 24px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <span style="font-size: 0.75rem; color: #d0c0a0;">Nova Cor:</span>
-                    <input type="color" id="recolor-target" value="#2b9348" style="cursor: pointer; width: 32px; height: 24px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 4px; flex: 1;">
-                    <span style="font-size: 0.75rem; color: #d0c0a0;">Tol.:</span>
-                    <input type="range" id="recolor-tolerance" min="0" max="100" value="20" style="flex: 1;">
-                    <span id="recolor-tol-val" style="font-size: 0.72rem; color: #ecc94b; min-width: 25px;">20%</span>
-                  </div>
-                  <button type="button" id="btn-apply-recolor" class="btn-micro" style="padding: 4px 8px; font-weight: bold; background: #3b2c18; color: #f6e05e; border: 1px solid #c89b3c;">
-                    🔄 Trocar Cor
-                  </button>
-                </div>
-
-                <!-- Sliders Globais de Matiz (Hue Shift) e Saturação -->
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-top: 1px dashed #3a2a1d; padding-top: 6px; margin-top: 6px;">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <span style="font-size: 0.72rem; color: #d0c0a0;">🌈 Matiz (Hue):</span>
-                    <input type="range" id="slider-hue-rotate" min="-180" max="180" value="0" style="flex: 1;">
-                    <span id="val-hue-rotate" style="font-size: 0.72rem; color: #ecc94b; min-width: 28px;">0°</span>
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <span style="font-size: 0.72rem; color: #d0c0a0;">💡 Saturação:</span>
-                    <input type="range" id="slider-saturation" min="0" max="200" value="100" style="flex: 1;">
-                    <span id="val-saturation" style="font-size: 0.72rem; color: #ecc94b; min-width: 28px;">100%</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 2. Remoção de Fundo & Limpeza -->
-              <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
-                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
-                  ✨ 2. Remoção de Fundo (Chroma Key & Falso Xadrez):
+                  ✨ 1. Remoção de Fundo (Chroma Key &amp; Falso Xadrez):
                 </label>
                 <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 6px;">
                   <span style="font-size: 0.76rem; color: #d0c0a0;">Cor de Fundo:</span>
@@ -760,31 +687,16 @@
                 </div>
               </div>
 
-              <!-- 3. Mover, Recortar & Ajuste Fino de Posição -->
+              <!-- 2. Recortar & Espelhamento -->
               <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
                 <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
-                  📐 3. Mover Posição, Recortar (Crop) & Espelhamento:
+                  📐 2. Recorte Simples (Crop) &amp; Espelhamento:
                 </label>
-                <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap;">
-                  <span style="font-size: 0.75rem; color: #d0c0a0;">Mover:</span>
-                  <button type="button" id="btn-shift-up" class="btn-micro" title="Mover 2px para cima">⬆️ Cima</button>
-                  <button type="button" id="btn-shift-down" class="btn-micro" title="Mover 2px para baixo">⬇️ Baixo</button>
-                  <button type="button" id="btn-shift-left" class="btn-micro" title="Mover 2px para esquerda">⬅️ Esq.</button>
-                  <button type="button" id="btn-shift-right" class="btn-micro" title="Mover 2px para direita">➡️ Dir.</button>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                   <button type="button" id="btn-flip-sprite-h" class="btn-micro" style="padding: 4px 8px;">↔️ Espelhar H</button>
                   <button type="button" id="btn-crop-selection" class="btn-micro" style="background: #422d17; color: #f6e05e; border: 1px solid #c89b3c;" title="Recortar seleção ou ajustar na célula">✂️ Recortar Área</button>
+                  <button type="button" id="btn-undo-pixel" class="btn-micro" style="padding: 4px 8px;">↩️ Desfazer</button>
                   <button type="button" id="btn-reset-sprite-edits" class="btn-micro" style="padding: 4px 8px;">🔄 Resetar</button>
-                </div>
-
-                <!-- Ferramentas de Desenho Pixel Art RPG Maker -->
-                <div style="display: flex; gap: 8px; align-items: center; border-top: 1px dashed #3a2a1d; padding-top: 6px;">
-                  <span style="font-size: 0.75rem; color: #ecc94b; font-weight: bold;">Pincel:</span>
-                  <button type="button" id="btn-tool-pencil" class="btn-micro active" style="padding: 3px 6px;">✏️ Lápis</button>
-                  <button type="button" id="btn-tool-eraser" class="btn-micro" style="padding: 3px 6px;">🧼 Borracha</button>
-                  <button type="button" id="btn-tool-fill" class="btn-micro" style="padding: 3px 6px;">🪣 Balde</button>
-                  <button type="button" id="btn-tool-picker" class="btn-micro" style="padding: 3px 6px;">🧪 Conta-gotas</button>
-                  <input type="color" id="pixel-brush-color" value="#d4af37" style="cursor: pointer; width: 28px; height: 22px; border: 1px solid #6b5336; border-radius: 4px; background: transparent;">
-                  <button type="button" id="btn-undo-pixel" class="btn-micro" style="padding: 3px 6px;">↩️ Desfazer</button>
                 </div>
               </div>
 
@@ -1080,22 +992,6 @@
           </div>
 
           <form id="npc-form" class="editor-form">
-            <!-- 0. ASSISTENTE DE IA GEMINI -->
-            <div class="npc-ai-generator-box" style="margin-bottom: 14px; background: linear-gradient(135deg, #1c132b 0%, #110b1a 100%); border: 1px solid #7c3aed; border-radius: 6px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.15);">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span style="color: #c084fc; font-weight: bold; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
-                  ✨ Configurar NPC com IA (Gemini)
-                </span>
-                <span style="font-size: 0.72rem; color: #a855f7;">Gera falas temáticas, escolhas, condições IF/ELSE e itens automaticamente</span>
-              </div>
-              <div style="display: flex; gap: 8px;">
-                <input type="text" id="npc-ai-prompt" placeholder="Ex: Crie um ferreiro ranzinza que vende poções e só libera uma missão secreta se o jogador for nível 5 e tiver 50 de ouro" style="flex: 1; background: #0a0612; border: 1px solid #6b21a8; color: #f3e8ff; padding: 7px 10px; border-radius: 4px; font-size: 0.85rem;">
-                <button type="button" id="btn-generate-npc-ai" class="btn-primary" style="background: #7c3aed; border: 1px solid #9333ea; color: #fff; padding: 7px 16px; font-weight: bold; border-radius: 4px; cursor: pointer; white-space: nowrap; font-size: 0.85rem;">
-                  ✨ Gerar com Gemini
-                </button>
-              </div>
-            </div>
-
             <!-- 1. IDENTIDADE & VISUAL DO NPC (MODO ESSENCIAL) -->
             <fieldset style="border: 1px solid #5a4228; border-radius: 6px; padding: 12px; margin-bottom: 14px; background: #14100c;">
               <legend style="color: #ecc94b; font-weight: bold; font-family: 'Cinzel', serif; padding: 0 6px;">1. Identidade & Visual do NPC</legend>
@@ -1598,25 +1494,16 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; border-bottom:1px solid #4a3469; padding-bottom:8px; flex-wrap:wrap; gap:8px;">
                   <div>
                     <h3 style="color:#d6bcfa; font-size:0.95rem; margin:0; display:flex; align-items:center; gap:8px; font-family:'Cinzel', serif;">
-                      <span>✨</span> Comportamento Especial & Passivas (IA Gemini)
+                      <span>⚙️</span> Comportamento Especial &amp; Passivas (JSON)
                     </h3>
-                    <span style="font-size:0.75rem; color:#e9d8fd;">Descreva em português o comportamento desejado para a IA gerar passivas autoritativas.</span>
+                    <span style="font-size:0.75rem; color:#e9d8fd;">Configuração estruturada de passivas autoritativas do monstro.</span>
                   </div>
-                  <button type="button" id="btn-generate-monster-behavior-ai" class="btn-primary" style="background:#44236e; border:2px solid #b794f4; color:#f3e8ff; padding:6px 14px; font-weight:bold; font-size:0.82rem; cursor:pointer; border-radius:4px; box-shadow:0 2px 10px rgba(183, 148, 244, 0.3); display:inline-flex; align-items:center; gap:6px;">
-                    <span>🤖</span> Gerar Comportamento com IA
-                  </button>
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:8px;">
                   <div>
-                    <label style="font-size:0.78rem; color:#e9d8fd; font-weight:600; display:block; margin-bottom:3px;">Descreva o Comportamento Desejado em Português:</label>
-                    <textarea id="monster-ai-behavior-prompt" rows="2" placeholder="Ex: Esse inimigo não recebe dano mágico, foge quando fica com menos de 30% de HP, se teletransporta a cada 10 segundos e fica invisível por 3 segundos..." style="width:100%; background:#1a1424; color:#f3e8ff; border:1px solid #70539c; border-radius:4px; padding:8px; font-size:0.82rem; resize:vertical;"></textarea>
-                  </div>
-
-                  <div>
                     <label style="font-size:0.78rem; color:#ecc94b; font-weight:600; display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
                       <span>Configuração Estruturada (JSON de special_behaviors):</span>
-                      <span id="monster-ai-behavior-status" style="font-size:0.72rem; color:#a0aec0;">Pronto</span>
                     </label>
                     <textarea id="monster-special-behaviors-json" rows="4" placeholder="{&#10;  &quot;immunities&quot;: [&quot;magic&quot;],&#10;  &quot;fleeBelowHpPercent&quot;: 30&#10;}" style="width:100%; background:#0e0a13; color:#a3e635; font-family:Consolas, monospace; border:1px solid #5a3c82; border-radius:4px; padding:8px; font-size:0.78rem; resize:vertical;"></textarea>
                   </div>
@@ -2750,23 +2637,7 @@
                 </div>
               </div>
 
-              <!-- 4. Assistente de IA Gemini para Geração de Scripts -->
-              <div style="background:#16101f; border:1px solid #805ad5; border-radius:4px; padding:10px; margin-bottom:12px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                  <label style="color:#d6bcfa; font-weight:bold; font-size:0.8rem; margin:0; display:flex; align-items:center; gap:6px;">
-                    <span>✨</span> Assistente de IA Gemini (Criação de Mecânicas por Texto):
-                  </label>
-                  <span style="font-size:0.7rem; color:#b794f4;">Google Gemini 2.5 Flash</span>
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <input type="text" id="it-ai-prompt" placeholder="Escreva o que deseja que o item faça (ex: 'Teleportar o jogador para Kaer Morhen se ele tiver nível 15 e ligar o switch 7')..." style="flex:1; background:#0c0814; border:1px solid #6b46c1; color:#f7fafc; padding:6px 10px; font-size:0.8rem; border-radius:4px;">
-                  <button type="button" id="btn-ai-generate-script" class="btn-micro" style="background:#6b46c1; border-color:#9f7aea; color:#fff; font-weight:bold; padding:6px 12px; white-space:nowrap;">
-                    ✨ Gerar com IA
-                  </button>
-                </div>
-              </div>
-
-              <!-- 5. Editor de Script Personalizado (JavaScript com Validação) -->
+              <!-- 4. Editor de Script Personalizado (JavaScript com Validação) -->
               <div class="form-field full-width">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                   <label style="color:#cbd5e0; font-weight:bold; font-size:0.8rem; margin:0;">
@@ -3291,13 +3162,6 @@
                 </select>
               </div>
             </div>
-
-            <!-- Caixa de Criação Rápida com IA -->
-            <div style="background: #140f1a; border: 1px solid #6b21a8; border-radius: 4px; padding: 8px 12px; display: flex; gap: 8px; align-items: center;">
-              <span style="color: #d8b4fe; font-size: 0.8rem; font-weight: bold; white-space: nowrap;">✨ Prompt IA (Gemini):</span>
-              <input type="text" id="ev-ai-prompt" placeholder="ex: Criar um portal antigo que só abre à meia-noite se o jogador tiver a Chave de Prata e teletransporta para a Ilha Tarrafa" style="flex: 1; padding: 6px 10px; background: #09050d; border: 1px solid #7c3aed; color: #f3e8ff; border-radius: 3px; font-size: 0.8rem;">
-              <button type="button" id="btn-ev-ai-generate" class="btn-micro" style="background: #7c3aed; border-color: #a78bfa; color: #fff; padding: 6px 14px; font-weight: bold; white-space: nowrap;">✨ Gerar com IA</button>
-            </div>
           </div>
 
           <!-- BLOCO 1: QUANDO (GATILHO / TRIGGER) -->
@@ -3525,7 +3389,7 @@
           </div>
         </div>
 
-        <!-- Atalhos No-Code Rápidos (Loja, Diálogos, Prompt IA) -->
+        <!-- Atalhos No-Code Rápidos (Loja, Diálogos) -->
         <div style="background: #16120e; padding: 12px; border-radius: 4px; border: 1px solid #554029; display: flex; flex-direction: column; gap: 10px;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <span style="color: #f6e05e; font-weight: bold; font-size: 0.82rem; display: flex; align-items: center; gap: 6px;">⚡ Configuração Rápida No-Code:</span>
@@ -3533,11 +3397,6 @@
               <button type="button" id="btn-npc-quick-shop" class="btn-micro" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4; padding: 4px 10px;">🛒 Configurar Loja</button>
               <button type="button" id="btn-npc-quick-dialog" class="btn-micro" style="background: #2b3a4a; border-color: #4299e1; color: #bee3f8; padding: 4px 10px;">💬 Editor de Diálogo & Regras</button>
             </div>
-          </div>
-          
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <input type="text" id="input-npc-ai-prompt" placeholder="✨ Prompt IA: ex: Criar mercador misterioso com fala sarcástica e venda de ervas raras..." style="flex: 1; padding: 6px 10px; background: #0c0906; border: 1px solid #744210; color: #ecc94b; border-radius: 3px; font-size: 0.8rem;">
-            <button type="button" id="btn-npc-ai-generate" class="btn-micro" style="background: #5b21b6; border-color: #8b5cf6; color: #ede9fe; padding: 6px 12px; font-weight: bold; white-space: nowrap;">✨ Gerar com IA</button>
           </div>
         </div>
 
@@ -3609,34 +3468,6 @@
       <div class="rpg-dialog-footer" style="display:flex; justify-content:space-between; align-items:center; padding: 12px 16px; border-top: 1px solid #4a3828; background: #1a1410;">
         <button type="button" id="btn-cancel-quick-shop" class="btn-action">Cancelar</button>
         <button type="button" id="btn-save-quick-shop" class="btn-action save" style="background: #276749; border-color: #68d391; color: #fff; font-weight: bold; padding: 6px 18px;">💾 Salvar Loja do NPC</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- =========================================================================
-       MODAL 2: PALETA DE COMANDOS DO RPG MAKER (+ Inserir Comando)
-       ========================================================================= -->
-  <div id="modal-command-palette" class="rpg-modal hidden">
-    <div class="rpg-modal-backdrop"></div>
-    <div class="rpg-modal-window">
-      <div class="rpg-modal-header">
-        <h3>Inserir Comando de Evento (RPG Maker MV)</h3>
-        <button id="btn-close-cmd-palette" class="modal-close-btn">&times;</button>
-      </div>
-      <div class="rpg-modal-body">
-        
-        <div class="cmd-category-tabs">
-          <button class="cmd-tab active" data-cmdcat="msg">Mensagens</button>
-          <button class="cmd-tab" data-cmdcat="prog">Switches & Variáveis</button>
-          <button class="cmd-tab" data-cmdcat="flow">Condicionais</button>
-          <button class="cmd-tab" data-cmdcat="move">Teleporte & Mundo</button>
-          <button class="cmd-tab" data-cmdcat="mmo">Mecânicas MMO</button>
-        </div>
-
-        <div class="cmd-options-grid" id="cmd-options-list">
-          <!-- Renderizado dinamicamente -->
-        </div>
-
       </div>
     </div>
   </div>
@@ -4170,98 +4001,6 @@
       </div>
       <div class="rpg-modal-footer" style="padding: 10px 16px; border-top: 1px solid #4a3828; display: flex; justify-content: flex-end; background: #140e09;">
         <button type="button" id="btn-cancel-char-modal" class="btn-action" style="background: #2b2017; border-color: #5a422d; color: #cbd5e0;">Cancelar</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL GERADOR DE MAPAS COM IA (GEMINI) -->
-  <div id="modal-ai-map-generator" class="rpg-modal hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 10000;">
-    <div class="rpg-modal-content" style="background: #18120d; border: 2px solid #705335; border-radius: 8px; width: 560px; max-width: 95vw; box-shadow: 0 10px 40px rgba(0,0,0,0.9); overflow: hidden; display: flex; flex-direction: column;">
-      <div class="rpg-modal-header" style="background: linear-gradient(90deg, #2a1a0e, #1a120b); padding: 12px 18px; border-bottom: 1px solid #705335; display: flex; justify-content: space-between; align-items: center;">
-        <h3 style="color: #ecc94b; margin: 0; font-family: 'Cinzel', serif; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
-          <span>✨</span> Gerador de Mapas com IA (Gemini Studio)
-        </h3>
-        <button type="button" id="btn-close-ai-map-modal" class="btn-micro" style="color: #fc8181; font-weight: bold; font-size: 1.1rem; cursor: pointer;">✕</button>
-      </div>
-      <div class="rpg-modal-body" style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-height: 80vh; overflow-y: auto;">
-        <div>
-          <label style="font-size: 0.8rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Instrução / Prompt para o Level Designer IA:</label>
-          <textarea id="ai-map-prompt" rows="3" placeholder="Ex: Floresta densa de Teméria com acampamento de bandidos, rio ao sul e ponte de madeira, com afogadores nas margens..." style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 8px; border-radius: 4px; font-size: 0.84rem; resize: vertical;"></textarea>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-          <div>
-            <label style="font-size: 0.78rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Tema de Ambientação:</label>
-            <select id="ai-map-theme" style="width: 100%; background: #100b07; border: 1px solid #5a422d; color: #ecc94b; padding: 6px; border-radius: 4px; font-size: 0.82rem;">
-              <optgroup label="❄️ Skellige e Clima Frio">
-                <option value="skellige_snow_peak">🏔️ Montanha Nevada / Pico Gelado</option>
-                <option value="skellige_viking_village">🛡️ Vila Viking / Porto de Skellige</option>
-                <option value="skellige_fjord">🌊 Fiorde / Costa Rochosa</option>
-                <option value="skellige_shipwreck">⚓ Cemitério de Navios (Undvik)</option>
-              </optgroup>
-              <optgroup label="🍷 Toussaint (Blood and Wine)">
-                <option value="toussaint_vineyard">🍇 Vinhedo / Fazenda de Uvas</option>
-                <option value="toussaint_beauclair">🏰 Cidade de Conto de Fadas (Beauclair)</option>
-                <option value="toussaint_royal_garden">🌿 Jardim Real / Labirinto de Sebes</option>
-                <option value="toussaint_fables">✨ Terra das Mil Fábulas</option>
-              </optgroup>
-              <optgroup label="🏙️ Urbanos Específicos (Novigrad & Oxenfurt)">
-                <option value="novigrad_port">🚢 Porto / Docas Medievais</option>
-                <option value="novigrad_slums">🏚️ Favela / Becos Pobres (Os Pedaços)</option>
-                <option value="novigrad_sewer">🐀 Esgoto Urbano</option>
-                <option value="novigrad_market">🎪 Praça do Mercado / Feira</option>
-              </optgroup>
-              <optgroup label="🌲 Rurais, Sombrios & Ruínas (Velen & Pomar Branco)">
-                <option value="velen_crookback_bog" selected>🌫️ Pântano de Bruxas / Floresta Amaldiçoada</option>
-                <option value="velen_cemetery">⚰️ Cemitério / Cripta</option>
-                <option value="velen_elven_ruins">🏛️ Ruínas Élficas</option>
-                <option value="velen_military_camp">⚔️ Acampamento Militar Nilfgaard / Redânia</option>
-                <option value="velen_mine">⛏️ Mina Abandonada</option>
-                <option value="pomar_lake">🛶 Lago / Margem de Rio</option>
-              </optgroup>
-              <optgroup label="🕯️ Interiores Específicos">
-                <option value="interior_alchemy_tower">🧪 Laboratório de Alquimia / Torre de Mago</option>
-                <option value="interior_forge">🔨 Forja / Ferraria</option>
-                <option value="interior_temple">⛪ Templo / Igreja</option>
-                <option value="interior_oxenfurt_library">📚 Biblioteca / Universidade de Oxenfurt</option>
-                <option value="interior_bathhouse">🛁 Casa de Banhos / Bordel (Passiflora)</option>
-                <option value="interior_ship_deck">⛵ Interior / Convés de Navio</option>
-              </optgroup>
-              <optgroup label="🌀 Sobrenaturais & Dimensões">
-                <option value="dimension_desert">🏜️ Deserto Alienígena (Ddiddiwedht)</option>
-                <option value="dimension_white_frost">❄️ Mundo da Geada Branca</option>
-                <option value="dimension_haunted_mansion">👻 Mansão Assombrada (Von Everec)</option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label style="font-size: 0.78rem; color: #ecc94b; font-weight: bold; display: block; margin-bottom: 4px;">Nome da Nova Região:</label>
-            <input type="text" id="ai-map-name" placeholder="Ex: Acampamento de Velen" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 6px; border-radius: 4px; font-size: 0.82rem;">
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
-          <div>
-            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Largura (Tiles 32px):</label>
-            <input type="number" id="ai-map-width" value="50" min="20" max="100" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
-          </div>
-          <div>
-            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Altura (Tiles 32px):</label>
-            <input type="number" id="ai-map-height" value="40" min="20" max="100" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
-          </div>
-          <div>
-            <label style="font-size: 0.75rem; color: #cbd5e0; display: block; margin-bottom: 3px;">Casas / Ruínas:</label>
-            <input type="number" id="ai-map-buildings" value="2" min="0" max="4" style="width: 100%; box-sizing: border-box; background: #100b07; border: 1px solid #5a422d; color: #fff; padding: 5px; border-radius: 4px; font-size: 0.8rem;">
-          </div>
-        </div>
-
-        <div style="background: #140d08; border: 1px solid #3d2b1d; padding: 8px 12px; border-radius: 4px; font-size: 0.76rem; color: #a0aec0;">
-          💡 <b>Geração Inteligente:</b> A IA constrói estradas, rios, construções medievais, copas elevadas de árvores, colisões 100% calibradas e posiciona pontos de monstros temáticos de forma automática.
-        </div>
-      </div>
-      <div class="rpg-modal-footer" style="padding: 12px 18px; border-top: 1px solid #705335; display: flex; justify-content: flex-end; gap: 8px; background: #140e09;">
-        <button type="button" id="btn-cancel-ai-map" class="btn-action" style="background: #2b2017; border-color: #5a422d; color: #cbd5e0;">Cancelar</button>
-        <button type="button" id="btn-submit-ai-map" class="btn-action highlight" style="background: #4c1d95; border-color: #a78bfa; color: #f5f3ff; font-weight: bold;">✨ Gerar Mapa com IA</button>
       </div>
     </div>
   </div>

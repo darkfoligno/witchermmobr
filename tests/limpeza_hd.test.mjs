@@ -192,6 +192,18 @@ test("Etapa 5: tabela tilesets removida (migração 018 com down), rotas /tilese
   assert.ok(!bootSrc.includes("witcher_base_img"), "BootScene não deve precarregar witcher_base_img");
 });
 
+test("Etapa 6: campos mortos removidos do formulário de itens, zoom único, menubar sem duplicatas, presets renomeados e ajuda atualizada", () => {
+  const html = fs.readFileSync(path.resolve("public/admin.html"), "utf8");
+  for (const deadId of ["it-req-level", "it-auction-min", "it-auction-max", "btn-zoom-25", "sel-zoom", "menu-save-draft", "menu-mode-tiles", "tab-world-maps", "tab-map-events", "modal-tileset-library", "modal-map-templates", "modal-resize-active-map"]) {
+    assert.ok(!html.includes(`id="${deadId}"`), `admin.html não deve mais conter #${deadId}`);
+  }
+  assert.ok(html.includes("Presets de Atributos"), "tab-ai-presets deve estar renomeada para Presets de Atributos");
+  assert.ok(html.includes("139 habilidades"), "Manual do admin deve citar 139 habilidades");
+  assert.ok(!html.includes("O mapa de Vizima usa 32x32"), "Manual não deve mais citar mapa de Vizima 32x32");
+  assert.ok(!html.includes("Lápis/Borracha/Balde/Conta-gotas"), "Manual não deve mais citar pixel editor removido");
+  assert.ok(html.includes('id="canvas-floating-zoom"'), "Deve restar o conjunto único de zoom flutuante");
+});
+
 test("Gate comum: 3 mapas ativos abrem, salvam rascunho, publicam e passam na alcançabilidade BFS", async () => {
   const headers = await getAdminHeaders();
   for (const mapId of ["pomarbranco", "ilhatarrafa", "encruzilhadadopomar"]) {

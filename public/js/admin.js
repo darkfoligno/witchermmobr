@@ -5606,13 +5606,6 @@ function initAdminApp() {
       sb = typeof it.stat_bonus === "string" ? JSON.parse(it.stat_bonus || "{}") : (it.stat_bonus || {});
     } catch (_) {}
 
-    const reqLvl = document.getElementById("it-req-level");
-    if (reqLvl) reqLvl.value = it.req_level || 1;
-    const aucMin = document.getElementById("it-auction-min");
-    if (aucMin) aucMin.value = it.auction_min || 10;
-    const aucMax = document.getElementById("it-auction-max");
-    if (aucMax) aucMax.value = it.auction_max || 50000;
-
     const bAtk = document.getElementById("it-bonus-atk");
     const atkVal = sb.atk ?? sb.attack ?? sb.attack_bonus ?? it.bonus_atk ?? 0;
     if (bAtk) bAtk.value = atkVal;
@@ -5695,9 +5688,6 @@ function initAdminApp() {
     document.getElementById("it-allowed-heroes").value = "all";
     document.getElementById("it-rarity").value = "comum";
     document.getElementById("it-value").value = 100;
-    document.getElementById("it-req-level").value = 1;
-    document.getElementById("it-auction-min").value = 10;
-    document.getElementById("it-auction-max").value = 50000;
     document.getElementById("it-bonus-atk").value = 0;
     document.getElementById("it-bonus-magic-atk").value = 0;
     document.getElementById("it-bonus-def").value = 0;
@@ -5753,9 +5743,6 @@ function initAdminApp() {
       allowed_heroes: document.getElementById("it-allowed-heroes")?.value || "all",
       rarity: document.getElementById("it-rarity")?.value || "comum",
       value: parseInt(document.getElementById("it-value").value, 10),
-      req_level: parseInt(document.getElementById("it-req-level")?.value || "1", 10),
-      auction_min: parseInt(document.getElementById("it-auction-min")?.value || "10", 10),
-      auction_max: parseInt(document.getElementById("it-auction-max")?.value || "50000", 10),
       stat_bonus: statBonus,
       passive: document.getElementById("it-passive")?.value || "none",
       icon_url: document.getElementById("it-icon").value,

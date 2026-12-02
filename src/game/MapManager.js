@@ -358,10 +358,28 @@ export class MapManager {
   checkMapReachability(mapId) {
     const map = this.maps.get(mapId);
     if (!map) return { ok: false, error: `Mapa '${mapId}' não encontrado.` };
-    const cols = map.data?.layers?.collision || [];
     const w = Math.max(1, Number(map.data?.width || Math.round((map.width || 1024) / 32)));
     const h = Math.max(1, Number(map.data?.height || Math.round((map.height || 1024) / 32)));
     const tileW = 32;
+    const rawCols = map.data?.layers?.collision || [];
+    const cols = new Uint8Array(w * h);
+    for (let i = 0; i < Math.min(rawCols.length, cols.length); i++) {
+      if (rawCols[i] === 1) cols[i] = 1;
+    }
+    const hdBoxes = map.data?.collisions || [];
+    for (const box of hdBoxes) {
+      const bw = box.w !== undefined ? box.w : (box.width !== undefined ? box.width : 32);
+      const bh = box.h !== undefined ? box.h : (box.height !== undefined ? box.height : 32);
+      const minTx = Math.max(0, Math.floor((Number(box.x) || 0) / tileW));
+      const maxTx = Math.min(w - 1, Math.floor(((Number(box.x) || 0) + bw) / tileW));
+      const minTy = Math.max(0, Math.floor((Number(box.y) || 0) / tileW));
+      const maxTy = Math.min(h - 1, Math.floor(((Number(box.y) || 0) + bh) / tileW));
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
+          cols[ty * w + tx] = 1;
+        }
+      }
+    }
 
     const rawSpawnX = Number(map.data?.playerSpawn?.x ?? map.spawnX ?? (w * tileW) / 2);
     const rawSpawnY = Number(map.data?.playerSpawn?.y ?? map.spawnY ?? (h * tileW) / 2);

@@ -163,16 +163,15 @@ test("Fechamento (3): Alcançabilidade BFS acusa NPC colocado dentro de parede e
   }
   console.log("[Fechamento 3] Tamanhos das grades BFS:", gridSizes);
 
-  // Cria bloco sólido 5x5 no canto superior esquerdo de pomarbranco e coloca um NPC no centro (2,2)
+  // Cria bloco sólido 5x5 HD no canto superior esquerdo de pomarbranco e coloca um NPC no centro (2,2)
   const map = engine.mapManager.getMap("pomarbranco");
-  const cols = map.data.layers.collision;
-  const w = map.data.width;
-  const savedCells = [];
+  const prevCollisions = Array.isArray(map.data.collisions) ? [...map.data.collisions] : [];
+  map.data.collisions = [...prevCollisions, { x: 0, y: 0, w: 5 * 32, h: 5 * 32, type: "test_wall" }];
+  const w = map.collisionGridWidth || 43;
+  const savedGrid = [...map.collisionGrid];
   for (let ty = 0; ty <= 4; ty++) {
     for (let tx = 0; tx <= 4; tx++) {
-      const idx = ty * w + tx;
-      savedCells.push([idx, cols[idx]]);
-      cols[idx] = 1;
+      map.collisionGrid[ty * w + tx] = 1;
     }
   }
   engine.mapManager.npcs.set("npc_wall_test", { id: "npc_wall_test", name: "NPC Preso na Parede", mapId: "pomarbranco", x: 2 * 32 + 16, y: 2 * 32 + 16 });
@@ -181,7 +180,8 @@ test("Fechamento (3): Alcançabilidade BFS acusa NPC colocado dentro de parede e
     assert.equal(rep.unreachableNpcs.some(n => n.id === "npc_wall_test"), true, "BFS deve acusar NPC dentro de parede!");
   } finally {
     engine.mapManager.npcs.delete("npc_wall_test");
-    for (const [idx, val] of savedCells) cols[idx] = val;
+    map.data.collisions = prevCollisions;
+    map.collisionGrid = savedGrid;
   }
 });
 

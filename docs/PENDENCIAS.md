@@ -17,3 +17,9 @@ Itens observados durante a execução da Fase 4 que **não quebram o jogo nem o 
 
 4. **4D (Overlay F9 em movimento contínuo):**
    - A tecla `F9` (exclusiva `isAdmin`) desenha a grade de colisão HD e o círculo do jogador sob demanda; opcionalmente pode atualizar o texto de coordenadas a cada frame dentro de `GameScene.update()`.
+
+5. **Limpeza HD (Etapa 6 — Campos ainda não lidos pelo motor):**
+   - `hero_classes.initial_equipment`: salvo no banco e editável no `/admin`, mas ainda não equipado automaticamente na criação de personagem.
+   - `items.stat_bonus` (`magic_atk`, `magic_def`, `res_debuff`, `res_crit`): gravados no JSON `stat_bonus`, mas `Player.js` atualmente soma apenas `attack`, `defense`, `hp` e `energy`.
+   - Handler de `#modal-upload-hd-map`: ainda reside em `public/js/admin/npcsTab.js:775-846` (funcional; mover para módulo de mapas quando fatiar `admin.js`).
+   - `#modal-full-map-bg` / `POST /maps/upload-parallax`: mantido opcionalmente para eventual uso futuro de `overlayImage` (0 dos 3 mapas atuais usam `overlayImage`).

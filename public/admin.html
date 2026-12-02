@@ -21,40 +21,10 @@
 
       <nav class="top-dropdown-menus">
         <div class="menu-item">
-          <span class="menu-label">Arquivo</span>
+          <span class="menu-label">Sistema</span>
           <div class="dropdown-content">
-            <button id="menu-save-draft">💾 Salvar Rascunho (Ctrl+S)</button>
-            <button id="menu-publish-map">🚀 Publicar Mapa Oficial</button>
-            <div class="dropdown-divider"></div>
             <button id="menu-sync-server">⚡ Sincronizar Cache com Servidor</button>
-          </div>
-        </div>
-
-        <div class="menu-item">
-          <span class="menu-label">Modo</span>
-          <div class="dropdown-content">
-            <button id="menu-mode-tiles" class="active-mode">🎨 Modo de Camadas / Tiles (F5)</button>
-            <button id="menu-mode-events">⚡ Modo de Eventos & Gatilhos (F6)</button>
-          </div>
-        </div>
-
-        <div class="menu-item">
-          <span class="menu-label">Ferramentas</span>
-          <div class="dropdown-content">
-            <button data-open-tab="tab-switches">🎛️ Switches Globais (0001..0100)</button>
-            <button data-open-tab="tab-variables">🔢 Variáveis de Jogo (0001..0100)</button>
-            <button data-open-tab="tab-ai-presets">🧠 IAs de Monstros MMO (Presets Prontos)</button>
-            <button data-open-tab="tab-sprite-manager">📦 Importador de Sprites & Tilesets</button>
             <a href="/diagnostico.html" target="_blank" style="text-decoration: none;"><button type="button">🔬 Diagnóstico de Pixels (Auditoria 32x48)</button></a>
-            <div class="dropdown-divider"></div>
-            <button data-open-tab="tab-npcs">🧙‍♂️ Gerenciador de NPCs & Diálogos (F8)</button>
-            <button data-open-tab="tab-monsters">👹 Banco de Dados: Monstros (F9)</button>
-            <button data-open-tab="tab-witcher-bestiary">📖 Bestiário & Lore do Continente</button>
-            <button data-open-tab="tab-notice-board-quests">📜 Quadro de Avisos (Missões)</button>
-            <button data-open-tab="tab-skills">⚔️ Habilidades [1..8]</button>
-            <button data-open-tab="tab-items">🗡️ Itens & Alquimia</button>
-            <button data-open-tab="tab-users">👥 Usuários & Jogadores</button>
-            <button data-open-tab="tab-security">🛡️ Auditoria Anti-Cheat</button>
           </div>
         </div>
 
@@ -62,7 +32,7 @@
           <span class="menu-label">Ajuda</span>
           <div class="dropdown-content">
             <button id="btn-show-shortcuts">⌨️ Atalhos de Teclado</button>
-            <button id="btn-show-mmo-docs">📖 Padrão do MMO (Grade 4x4, 32x48)</button>
+            <button id="btn-show-mmo-docs">📖 Manual do Painel HD</button>
           </div>
         </div>
       </nav>
@@ -98,24 +68,6 @@
     <!-- Grupo 3: Seleção de Área HD -->
     <div class="tool-section draw-tools-section" id="draw-tools-group">
       <button class="draw-tool-btn" data-tool="area-select" id="btn-tool-area-select" title="Seleção por Área / Retângulo (Arraste no mapa para colisão em bloco ou eventos)" style="background: #2b394e; border-color: #63b3ed; color: #bee3f8; font-weight: bold;">📐 Área</button>
-    </div>
-
-    <!-- Grupo 5: Controles de Zoom RPG Maker (1:4, 1:2, 1:1, 2:1 + Barra Deslizante) -->
-    <div class="tool-section zoom-controls-section" style="display: flex; gap: 3px; align-items: center; border-left: 1px solid #3d2c1c; padding-left: 6px;">
-      <button id="btn-zoom-25" class="tb-btn" title="Zoom 25% (1:4)">1:4</button>
-      <button id="btn-zoom-50" class="tb-btn" title="Zoom 50% (1:2)">1:2</button>
-      <button id="btn-zoom-100" class="tb-btn active" title="Zoom 100% (1:1)">1:1</button>
-      <button id="btn-zoom-200" class="tb-btn" title="Zoom 200% (2:1)">2:1</button>
-      <input type="range" id="slider-zoom" min="25" max="200" step="5" value="100" style="width: 75px; accent-color: #ecc94b; cursor: pointer;" title="Barra de Zoom Deslizante (25% a 200%)">
-      <span id="zoom-val-badge" style="font-size: 11px; font-weight: bold; color: #ecc94b; min-width: 36px; text-align: center;">100%</span>
-      <select id="sel-zoom" class="zoom-select" title="Seletor de Zoom" style="width: 70px;">
-        <option value="0.25">25%</option>
-        <option value="0.5">50%</option>
-        <option value="0.75">75%</option>
-        <option value="1.0" selected>100%</option>
-        <option value="1.5">150%</option>
-        <option value="2.0">200%</option>
-      </select>
     </div>
 
     <!-- Grupo 6: Utilidades do Mapa -->
@@ -358,8 +310,8 @@
       <div class="rpg-data-view">
         <div class="data-view-header">
           <div>
-            <h2>🧠 Presets de IA de Monstros MMO (18 Comportamentos) <button type="button" class="btn-help-topic" data-topic="ai" title="Ajuda sobre Presets de IA">?</button></h2>
-            <p class="section-desc">Selecione comportamentos táticos consagrados de MMORPG e aplique com 1 clique a qualquer monstro do seu mundo.</p>
+            <h2>📊 Presets de Atributos de Monstros <button type="button" class="btn-help-topic" data-topic="ai" title="Ajuda sobre Presets de Atributos">?</button></h2>
+            <p class="section-desc">Aplica pacotes pré-definidos de atributos numéricos (behavior, aggro_radius, attack_range, attack_cooldown_ms, move_speed, scale e is_boss) a qualquer monstro.</p>
           </div>
         </div>
 
@@ -2307,18 +2259,6 @@
                 <input type="number" id="it-value" required min="1" value="50">
               </div>
               <div class="form-field">
-                <label>Nível Mínimo Exigido:</label>
-                <input type="number" id="it-req-level" min="1" max="100" value="1">
-              </div>
-              <div class="form-field">
-                <label>Preço Mínimo no Mercado:</label>
-                <input type="number" id="it-auction-min" min="1" value="10">
-              </div>
-              <div class="form-field">
-                <label>Preço Máximo no Mercado:</label>
-                <input type="number" id="it-auction-max" min="1" value="50000">
-              </div>
-              <div class="form-field">
                 <label>Bônus de Ataque Físico (+ATK):</label>
                 <input type="number" id="it-bonus-atk" min="0" value="0">
               </div>
@@ -3065,7 +3005,7 @@
         <div class="dropdown-group-title">Sistemas & Lógica No-Code</div>
         <button type="button" class="dropdown-item" data-tab="tab-switches">🎛️ Switches Globais (0001..0100)</button>
         <button type="button" class="dropdown-item" data-tab="tab-variables">🔢 Variáveis de Jogo (0001..0100)</button>
-        <button type="button" class="dropdown-item" data-tab="tab-ai-presets">🧠 IAs de MMO (Presets Prontos)</button>
+        <button type="button" class="dropdown-item" data-tab="tab-ai-presets">📊 Presets de Atributos</button>
         <button type="button" class="dropdown-item" data-tab="tab-sprite-manager">📦 Editor de Sprites & Tilesets</button>
         <button type="button" class="dropdown-item" data-tab="tab-animations">🎬 Animações RPG Maker (VFX)</button>
         <div class="dropdown-divider"></div>
@@ -3798,21 +3738,16 @@
         
         <!-- 1. MAPAS -->
         <div id="help-maps" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
-          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🎨 1. Editor de Mapas & Tilesets (Padrões RPG Maker)</h3>
-          <p>• <b>Tamanho do Tile Padrão:</b> 32x32 pixels (padrão RPG Maker VX / XP) e 48x48 pixels (MV / MZ). O mapa de Vizima usa 32x32 com perfeição harmônica sem faixas pretas.</p>
-          <p>• <b>Tamanho Típico dos Mapas:</b></p>
-          <ul style="margin: 4px 0 8px 20px;">
-            <li><b>Interiores / Tavernas:</b> 20x15 tiles (640x480 px).</li>
-            <li><b>Cidades / Praças Medievais (Vizima):</b> 32x24 tiles (1024x768 px) — compacto, vivo e sem vazios.</li>
-            <li><b>Mundo Aberto / Florestas:</b> 50x50 tiles com transições por portal.</li>
-          </ul>
-          <p>• <b>Camadas:</b> <i>1: Chão</i> para solo e calçamento; <i>2: Decor</i> para casas e postes; <i>3: Cobertura (Overhead)</i> para telhados e copas de árvores acima do herói; <i>🚫 Colisão</i> para bloquear passagens.</p>
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🗺️ 1. Editor de Mapas HD (Imagem Única)</h3>
+          <p>• <b>Fluxo Oficial HD:</b> Use <i>🗺️ Enviar Mapa HD</i> para processar a imagem (.png/.webp/.jpg), registrar rascunho + publicado no banco e criar versão inicial em <code>map_versions</code>.</p>
+          <p>• <b>Mapas Ativos:</b> Pomar Branco, Ilha Tarrafa e Encruzilhada do Pomar (1376×768 px escalados por <code>map_scale</code>).</p>
+          <p>• <b>Colisão &amp; Eventos:</b> Desenhe retângulos de colisão com <i>🧱 Retângulo Colisão</i>, teste caminhos com <i>🧭 Alcançabilidade (BFS)</i>, posicione NPCs/Monstros/Eventos no modo <i>⚡ Eventos (F6)</i> e valide in-game com a tecla <b>F9</b>.</p>
         </div>
 
         <!-- 2. HABILIDADES & FÓRMULAS -->
         <div id="help-skills" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
-          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">⚔️ 2. Fórmulas de Habilidades & Alcance (RPG Maker Syntax)</h3>
-          <p>Você pode customizar a fórmula matemática de qualquer uma das 72 habilidades [1..8]:</p>
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">⚔️ 2. Fórmulas de Habilidades &amp; Alcance</h3>
+          <p>Você pode customizar a fórmula matemática de qualquer uma das 139 habilidades [1..8]:</p>
           <ul style="margin: 4px 0 8px 20px;">
             <li><code>a.atk * 4 - b.def * 2</code>: Físico clássico (4x o ataque do bruxo menos 2x a defesa do alvo).</li>
             <li><code>a.atk * 2.5 + 40</code>: Golpe perfurante (ignora armadura do alvo).</li>
@@ -3822,47 +3757,26 @@
           <p>• <b>Presets de Alcance:</b> <i>Melee</i> (40px), <i>Estocada</i> (80px), <i>Médio/Sinais</i> (150px), <i>Longo/Arco</i> (250px), <i>Tela Cheia</i> (400px), <i>AoE Radial</i> (120px).</p>
         </div>
 
-        <!-- 3. IA DE MONSTROS -->
+        <!-- 3. PRESETS DE ATRIBUTOS -->
         <div id="help-ai" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
-          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">🧠 3. Presets de Inteligência Artificial de Monstros (18 Comportamentos)</h3>
-          <p>Cada monstro possui uma Máquina de Estados Finitos (FSM) autoritativa do servidor:</p>
-          <ul style="margin: 4px 0 8px 20px;">
-            <li><b>1. passive:</b> Só revida se for atacado.</li>
-            <li><b>2. aggressive:</b> Ataca qualquer jogador que entrar no raio de visão (aggro radius).</li>
-            <li><b>3. pack_hunter (Endriúga / Nekkers):</b> Ao ser atingido, emite um chamado de socorro em 300px unindo o bando.</li>
-            <li><b>4. territorial_tank:</b> Defende uma área sagrada com +50% de mitigação de dano.</li>
-            <li><b>5. ranged_kiter:</b> Mantém distância e desfere projéteis.</li>
-            <li><b>6. support_healer:</b> Foca em curar e dar escudos a aliados feridos.</li>
-            <li><b>7. lurker_ambush:</b> Fica imóvel e camuflado até a presa se aproximar.</li>
-            <li><b>8. coward_flee:</b> Foge em pânico quando o HP cai abaixo de 30%.</li>
-            <li><b>9. berserker_rage:</b> Duplica poder de ataque ao sangrar.</li>
-            <li><b>10. patrol_sentry:</b> Percorre waypoints pré-definidos de guarda.</li>
-            <li><b>11. summoner_necromancer:</b> Invoca hordas de lacaios e afogados.</li>
-            <li><b>12. caster_elemental:</b> Conjurador de tempestades e bolas de fogo.</li>
-            <li><b>13. life_drain_vampire:</b> Converte 30% do dano causado em cura própria.</li>
-            <li><b>14. teleporter_phantom:</b> Teleporta-se instantaneamente atrás do jogador.</li>
-            <li><b>15. swarm_disruptor:</b> Drena o vigor/energia do jogador ao golpear.</li>
-            <li><b>16. shield_guardian:</b> Bloqueia golpes frontais, forçando o jogador a atacar pelos flancos.</li>
-            <li><b>17. suicide_bomber:</b> Corre em direção ao bruxo e explode causando dano massivo em área.</li>
-            <li><b>18. world_boss_phases:</b> Chefão com rotação de fases aos 75%, 50% e 25% de vida.</li>
-          </ul>
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">📊 3. Presets de Atributos de Monstros</h3>
+          <p>Os presets aplicam combinações rápidas das 7 colunas numéricas suportadas pelo motor (<code>behavior</code>, <code>aggro_radius</code>, <code>attack_range</code>, <code>attack_cooldown_ms</code>, <code>move_speed</code>, <code>scale</code>, <code>is_boss</code>). Comportamentos especiais adicionais (regeneração, fuga, reflexão, imunidades) são configurados via <code>special_behaviors</code>.</p>
         </div>
 
         <!-- 4. MONSTROS & SIMULADOR DPS -->
         <div id="help-monsters" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
-          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">👹 4. Monstros, Bestiário & Simulador de Combate DPS</h3>
-          <p>• <b>Status Debuffs:</b> Ao atacar, os monstros podem infligir <i>Sangramento</i>, <i>Veneno</i>, <i>Incineração</i>, <i>Atordoamento</i>, <i>Congelamento</i> ou <i>Lentidão</i> com chance (%) e duração configuráveis.</p>
-          <p>• <b>Simulador DPS em Tempo Real:</b> Clique em "Calcular Equilíbrio" para simular o combate de um jogador médio contra o monstro e verificar Time-to-Kill (TTK) e letalidade antes de salvar.</p>
-          <p>• <b>Tabela de Drops:</b> Gerencie os itens dropados e a chance percentual (%) diretamente na ficha da criatura.</p>
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">👹 4. Monstros, Bestiário &amp; Simulador de Combate DPS</h3>
+          <p>• <b>Status Debuffs:</b> Gerencie buffs/debuffs na aba <i>✨ Estados</i> (tabela <code>status_effects</code>).</p>
+          <p>• <b>Simulador DPS em Tempo Real:</b> Clique em "Calcular Equilíbrio" para verificar Time-to-Kill (TTK) antes de salvar.</p>
+          <p>• <b>Tabela de Drops:</b> Gerencie os itens dropados e a chance percentual (%) diretamente na ficha da criatura (tabela <code>loot_tables</code>).</p>
         </div>
 
         <!-- 5. SPRITES -->
         <div id="help-sprites" class="help-section" style="margin-bottom: 16px; background: #1a1410; padding: 12px; border-radius: 6px; border-left: 3px solid #c89b3c;">
-          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">📦 5. Editor de Sprites & Tilesets (Padrão MMO 4x4)</h3>
-          <p>• <b>Dimensão Padrão:</b> 128x192 pixels organizado em grade de 4 colunas e 4 linhas (células de 32x48 px).</p>
+          <h3 style="color: #f6e05e; margin: 0 0 6px 0; font-size: 0.95rem;">📦 5. Importador &amp; Recorte de Sprites (Padrão MMO 4x4)</h3>
+          <p>• <b>Dimensão Padrão:</b> Folhas 4x4 ou 3x4 (ex.: 128x192 px, células 32x48 px) com auto-grade e recorte simples.</p>
           <p>• <b>Direções:</b> Linha 0 (Baixo), Linha 1 (Esquerda), Linha 2 (Direita), Linha 3 (Cima).</p>
-          <p>• <b>Ferramentas:</b> Chroma Key (clique para capturar cor de fundo e torná-la transparente), Remoção de Falso Xadrez, Lápis/Borracha/Balde/Conta-gotas, Substituição de Cores e Deslocamento.</p>
-          <p>• <b>IA Gemini:</b> Permite gerar ou converter spritesheets automaticamente a partir de descrições ou imagens de referência.</p>
+          <p>• <b>Assistente de IA:</b> A geração por IA é centralizada exclusivamente na aba <i>🤖 Assistente IA</i> (com rascunho, validação, Aplicar e Desfazer).</p>
         </div>
 
         <!-- 6. VFX -->

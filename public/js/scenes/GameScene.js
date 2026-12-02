@@ -285,11 +285,12 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    // 3. Fase 5 (5.5): Remove TODOS os ouvintes anteriores para evitar duplicação ao trocar de mapa ou reconectar
+    // 3. Fase 5 (5.5 + Correção Final Item 3): Remove TODOS os ouvintes anteriores para evitar duplicação
     [
       "world_update", "skill_executed", "combat_event", "event_actions", "correct_position",
       "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
-      "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left"
+      "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left",
+      "fast_travel_success", "map_collision_updated", "player_hero_switched"
     ].forEach((evName) => this.socket.off(evName));
 
     // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE

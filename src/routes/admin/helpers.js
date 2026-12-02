@@ -24,7 +24,16 @@ import {
   ResetPasswordAdminSchema,
   TilesetFlagsPayloadSchema,
   AiPresetApplySchema,
-  AnimationCloneSchema
+  AnimationCloneSchema,
+  GmActionPayloadSchema,
+  AiDraftPayloadSchema,
+  AiApplyPayloadSchema,
+  AiUndoPayloadSchema,
+  StatusEffectPayloadSchema,
+  GameEventPayloadSchema,
+  HeroSkillsBatchSchema,
+  MapUpdatePayloadSchema,
+  GameSettingPayloadSchema
 } from "../../security/schemas.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,7 +95,17 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/animations$/, schema: AnimationPayloadSchema },
     { method: "POST", re: /^\/animations\/clone$/, schema: AnimationCloneSchema },
     { method: "POST", re: /^\/bestiary$/, schema: BestiaryPayloadSchema },
-    { method: "POST", re: /^\/quests$/, schema: QuestPayloadSchema }
+    { method: "POST", re: /^\/quests$/, schema: QuestPayloadSchema },
+    { method: "POST", re: /^\/gm\/action$/, schema: GmActionPayloadSchema },
+    { method: "POST", re: /^\/ai\/draft$/, schema: AiDraftPayloadSchema },
+    { method: "POST", re: /^\/ai\/apply$/, schema: AiApplyPayloadSchema },
+    { method: "POST", re: /^\/ai\/undo$/, schema: AiUndoPayloadSchema },
+    { method: "POST", re: /^\/status-effects$/, schema: StatusEffectPayloadSchema },
+    { method: "POST", re: /^\/game-events$/, schema: GameEventPayloadSchema },
+    { method: "POST", re: /^\/heroes\/[^/]+\/skills$/, schema: HeroSkillsBatchSchema },
+    { method: "PUT",  re: /^\/maps\/[^/]+$/, schema: MapUpdatePayloadSchema },
+    { method: "PUT",  re: /^\/maps\/[^/]+\/draft$/, schema: MapUpdatePayloadSchema },
+    { method: "PUT",  re: /^\/settings$/, schema: GameSettingPayloadSchema }
   ];
 
   return (req, res, next) => {

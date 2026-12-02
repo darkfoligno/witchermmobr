@@ -1681,10 +1681,10 @@ function initAdminApp() {
         card.style.cssText = "background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; transition: border-color 0.2s;";
         card.innerHTML = `
           <div style="width: 100%; height: 96px; background: #0c0907; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center;">
-            <img src="${t.url}" style="max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: pixelated;" loading="lazy">
+            <img src="${escapeHtml(t.url)}" style="max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: pixelated;" loading="lazy">
           </div>
-          <span style="font-size: 0.74rem; font-weight: bold; color: #f0e6d2; text-align: center; word-break: break-all;">${t.name}</span>
-          <span style="font-size: 0.65rem; color: #c89b3c;">${t.category}</span>
+          <span style="font-size: 0.74rem; font-weight: bold; color: #f0e6d2; text-align: center; word-break: break-all;">${escapeHtml(t.name)}</span>
+          <span style="font-size: 0.65rem; color: #c89b3c;">${escapeHtml(t.category)}</span>
         `;
         card.onmouseenter = () => { card.style.borderColor = "#c89b3c"; };
         card.onmouseleave = () => { card.style.borderColor = "#4a3828"; };
@@ -2135,7 +2135,7 @@ function initAdminApp() {
 
       renderWorldMapsCards(maps);
     } catch (e) {
-      container.innerHTML = `<p style="color: #fc8181; padding: 20px;">Erro ao carregar mapas: ${e.message}</p>`;
+      container.innerHTML = `<p style="color: #fc8181; padding: 20px;">Erro ao carregar mapas: ${escapeHtml(e.message)}</p>`;
     }
   }
 
@@ -2170,7 +2170,7 @@ function initAdminApp() {
         <div class="world-map-card" style="background: #18120d; border: ${isDefault ? '2px solid #ecc94b' : '1px solid #4a3828'}; border-radius: 6px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
           <div>
             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
-              <h3 style="color: #ecc94b; margin: 0; font-size: 1.05rem; font-family: 'Cinzel', serif;">${m.name}</h3>
+              <h3 style="color: #ecc94b; margin: 0; font-size: 1.05rem; font-family: 'Cinzel', serif;">${escapeHtml(m.name)}</h3>
               ${isDefault ? `<span style="background: #744210; color: #fefcbf; border: 1px solid #ecc94b; font-size: 0.68rem; font-weight: bold; padding: 2px 6px; border-radius: 3px;">🚩 PONTO INICIAL</span>` : ''}
             </div>
             <div style="font-size: 0.74rem; color: #a0aec0; margin-bottom: 8px;">ID: <code style="color: #cbd5e0;">${m.id}</code></div>
@@ -2694,10 +2694,10 @@ function initAdminApp() {
             <span style="font-size: 14px; flex-shrink:0;">${iconTheme}</span>
             <div style="display:flex; flex-direction:column; line-height:1.2; min-width:0;">
               <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-                <span class="map-label-txt" style="font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${m.name}</span>
+                <span class="map-label-txt" style="font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</span>
                 ${isDefaultSpawn ? '<span class="badge-spawn-start" style="background:#b7791f; color:#fff; font-size:9px; font-weight:bold; padding:1px 5px; border-radius:3px; border:1px solid #ecc94b;" title="Ponto de Partida Inicial do MMO">🚩 PARTIDA</span>' : ''}
               </div>
-              <span style="font-size:10px; color:#a89f91;">${m.id} • ${wTiles}x${hTiles} tiles (${wPx}x${hPx}px)</span>
+              <span style="font-size:10px; color:#a89f91;">${escapeHtml(m.id)} • ${wTiles}x${hTiles} tiles (${wPx}x${hPx}px)</span>
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:3px; flex-shrink:0;">
@@ -4297,10 +4297,10 @@ function initAdminApp() {
         const itemEl = document.createElement("div");
         itemEl.className = "xray-item";
         itemEl.innerHTML = `
-          <div class="xray-item-info" title="Centralizar no mapa: ${displayName} (${s.x}, ${s.y})">
+          <div class="xray-item-info" title="Centralizar no mapa: ${escapeHtml(displayName)} (${Number(s.x) || 0}, ${Number(s.y) || 0})">
             <span>👤</span>
-            <span class="xray-item-name">${displayName}</span>
-            <span class="xray-item-coords">${s.x}, ${s.y}</span>
+            <span class="xray-item-name">${escapeHtml(displayName)}</span>
+            <span class="xray-item-coords">${Number(s.x) || 0}, ${Number(s.y) || 0}</span>
           </div>
           <div class="xray-item-actions">
             <button type="button" class="btn-xray-action btn-xray-edit" title="Editar NPC">✏️</button>
@@ -4355,10 +4355,10 @@ function initAdminApp() {
         const itemEl = document.createElement("div");
         itemEl.className = "xray-item";
         itemEl.innerHTML = `
-          <div class="xray-item-info" title="Centralizar no mapa: ${displayName} (${s.x}, ${s.y})">
+          <div class="xray-item-info" title="Centralizar no mapa: ${escapeHtml(displayName)} (${Number(s.x) || 0}, ${Number(s.y) || 0})">
             <span>${icon}</span>
-            <span class="xray-item-name">${displayName}</span>
-            <span class="xray-item-coords">${s.x}, ${s.y}</span>
+            <span class="xray-item-name">${escapeHtml(displayName)}</span>
+            <span class="xray-item-coords">${Number(s.x) || 0}, ${Number(s.y) || 0}</span>
           </div>
           <div class="xray-item-actions">
             <button type="button" class="btn-xray-action btn-xray-edit" title="Editar Monstro">✏️</button>
@@ -4407,10 +4407,10 @@ function initAdminApp() {
         const itemEl = document.createElement("div");
         itemEl.className = "xray-item";
         itemEl.innerHTML = `
-          <div class="xray-item-info" title="Centralizar no mapa: ${displayName} (${ev.x}, ${ev.y})">
+          <div class="xray-item-info" title="Centralizar no mapa: ${escapeHtml(displayName)} (${Number(ev.x) || 0}, ${Number(ev.y) || 0})">
             <span>⚡</span>
-            <span class="xray-item-name">${displayName}</span>
-            <span class="xray-item-coords">${ev.x}, ${ev.y}</span>
+            <span class="xray-item-name">${escapeHtml(displayName)}</span>
+            <span class="xray-item-coords">${Number(ev.x) || 0}, ${Number(ev.y) || 0}</span>
           </div>
           <div class="xray-item-actions">
             <button type="button" class="btn-xray-action btn-xray-edit" title="Editar Evento">✏️</button>
@@ -4513,15 +4513,15 @@ function initAdminApp() {
       row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:#16120e; border:1px solid #3d2c1c; border-radius:4px; padding:6px 10px;";
       row.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px;">
-          <img src="${itemIcon}" style="width:24px; height:24px; object-fit:contain; image-rendering:pixelated;" onerror="this.src='/assets/icons/it_brain.png'">
+          <img src="${escapeHtml(itemIcon)}" style="width:24px; height:24px; object-fit:contain; image-rendering:pixelated;" onerror="this.src='/assets/icons/it_brain.png'">
           <div>
-            <div style="color:#e2e8f0; font-size:0.8rem; font-weight:600;">${itemName}</div>
-            <div style="color:#a0aec0; font-size:0.7rem;">ID: ${shopItem.item_id}</div>
+            <div style="color:#e2e8f0; font-size:0.8rem; font-weight:600;">${escapeHtml(itemName)}</div>
+            <div style="color:#a0aec0; font-size:0.7rem;">ID: ${escapeHtml(shopItem.item_id)}</div>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
           <div style="color:#ecc94b; font-weight:bold; font-size:0.82rem; display:flex; align-items:center; gap:4px;">
-            <span>🪙</span> ${price} ouro
+            <span>🪙</span> ${Number(price) || 0} ouro
           </div>
           <button type="button" class="btn-micro" style="background:#5c2020; border:1px solid #fc8181; color:#fed7d7; padding:2px 6px; cursor:pointer;" title="Remover item da loja">🗑️</button>
         </div>
@@ -5411,8 +5411,8 @@ function initAdminApp() {
 
         if (curType === "show_dialog") {
           paramsContainer.innerHTML = `
-            <input type="text" class="act-speaker" placeholder="Personagem" value="${act.speaker || 'Narrador'}" style="width: 100px; background:#090c10; color:#ecc94b; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
-            <input type="text" class="act-text" placeholder="Texto da fala..." value="${act.text || ''}" style="flex:1; min-width: 160px; background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
+            <input type="text" class="act-speaker" placeholder="Personagem" value="${escapeHtml(act.speaker || 'Narrador')}" style="width: 100px; background:#090c10; color:#ecc94b; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
+            <input type="text" class="act-text" placeholder="Texto da fala..." value="${escapeHtml(act.text || '')}" style="flex:1; min-width: 160px; background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
           `;
           paramsContainer.querySelector(".act-speaker").oninput = (e) => act.speaker = e.target.value;
           paramsContainer.querySelector(".act-text").oninput = (e) => act.text = e.target.value;
@@ -5457,7 +5457,7 @@ function initAdminApp() {
           paramsContainer.querySelector(".act-exp").oninput = (e) => act.exp = parseInt(e.target.value, 10) || 0;
         } else if (curType === "open_shop") {
           paramsContainer.innerHTML = `
-            <input type="text" class="act-shop" placeholder="ID da Loja (ex: shop_geral)" value="${act.shopId || 'shop_geral'}" style="background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem; flex:1;">
+            <input type="text" class="act-shop" placeholder="ID da Loja (ex: shop_geral)" value="${escapeHtml(act.shopId || 'shop_geral')}" style="background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem; flex:1;">
           `;
           paramsContainer.querySelector(".act-shop").oninput = (e) => act.shopId = e.target.value;
         } else if (curType === "spawn_monster") {
@@ -5525,7 +5525,7 @@ function initAdminApp() {
           paramsContainer.querySelector(".act-fx-anim").onchange = (e) => act.animKey = e.target.value;
         } else if (curType === "quest_progress") {
           paramsContainer.innerHTML = `
-            <input type="text" class="act-q-id" placeholder="ID Quest" value="${act.questId || 'q_pomar'}" style="width: 90px; background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
+            <input type="text" class="act-q-id" placeholder="ID Quest" value="${escapeHtml(act.questId || 'q_pomar')}" style="width: 90px; background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
             <select class="act-q-act" style="background:#090c10; color:#fff; border:1px solid #4a5568; padding:3px; font-size:0.75rem;">
               <option value="start" ${act.action === "start" ? "selected" : ""}>Iniciar Missão</option>
               <option value="advance" ${act.action === "advance" ? "selected" : ""}>Avançar Etapa</option>
@@ -5640,7 +5640,7 @@ function initAdminApp() {
       div.className = `entity-item ${activeId === m.id ? "active" : ""}`;
       div.dataset.id = m.id;
       div.style.cursor = "pointer";
-      div.innerHTML = `<span>${isBoss ? "👑" : "👹"}</span> <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${m.name}</span> <span style="font-size:0.68rem; background:#241910; color:#ecc94b; border:1px solid #705335; border-radius:3px; padding:1px 5px; font-weight:bold;">LV ${m.level || 1}</span>`;
+      div.innerHTML = `<span>${isBoss ? "👑" : "👹"}</span> <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}</span> <span style="font-size:0.68rem; background:#241910; color:#ecc94b; border:1px solid #705335; border-radius:3px; padding:1px 5px; font-weight:bold;">LV ${Number(m.level) || 1}</span>`;
 
       // 1. Clique simples: Seleciona e carrega dados
       div.addEventListener("click", () => {
@@ -5785,7 +5785,7 @@ function initAdminApp() {
       const row = document.createElement("div");
       row.style = "display: flex; gap: 6px; align-items: center; background: #1a1410; padding: 4px 8px; border-radius: 4px; border: 1px solid #4a3828;";
 
-      let itemOptions = `<option value="none" ${(!d.item_id || d.item_id === "none") ? "selected" : ""}>-- Nenhum (Slot Vazio / Desativado) --</option>` + itemsCache.map((it) => `<option value="${it.id}" ${it.id === d.item_id ? "selected" : ""}>${it.name}</option>`).join("");
+      let itemOptions = `<option value="none" ${(!d.item_id || d.item_id === "none") ? "selected" : ""}>-- Nenhum (Slot Vazio / Desativado) --</option>` + itemsCache.map((it) => `<option value="${escapeHtml(it.id)}" ${it.id === d.item_id ? "selected" : ""}>${escapeHtml(it.name)}</option>`).join("");
       row.innerHTML = `
         <select class="drop-item-sel" style="flex: 2; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
           ${itemOptions}
@@ -6908,13 +6908,13 @@ function initAdminApp() {
       const color = getItemRarityColor(it.rarity);
 
       div.innerHTML = `
-        <img src="${iconSrc}" style="width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; border-radius: 3px; background: rgba(0,0,0,0.5); border: 1px solid #4a3822; flex-shrink: 0;" onerror="this.src='/assets/icons/slot_mochila.png'">
+        <img src="${escapeHtml(iconSrc)}" style="width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; border-radius: 3px; background: rgba(0,0,0,0.5); border: 1px solid #4a3822; flex-shrink: 0;" onerror="this.src='/assets/icons/slot_mochila.png'">
         <div style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          <div style="font-weight: 600; font-size: 0.82rem; color: ${color}; overflow: hidden; text-overflow: ellipsis;">${it.name}</div>
+          <div style="font-weight: 600; font-size: 0.82rem; color: ${color}; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(it.name)}</div>
           <div style="font-size: 0.7rem; color: #718096; display: flex; gap: 6px;">
-            <span>${it.type || "equip"}</span>
-            <span>• Nv ${it.req_level || 1}</span>
-            <span>• ${it.value || 0} 💰</span>
+            <span>${escapeHtml(it.type || "equip")}</span>
+            <span>• Nv ${Number(it.req_level) || 1}</span>
+            <span>• ${Number(it.value) || 0} 💰</span>
           </div>
         </div>
       `;
@@ -7519,17 +7519,17 @@ function initAdminApp() {
 
     if (wSel) {
       wSel.innerHTML = `<option value="wp_iron_sword">Espada de Aço Básica (wp_iron_sword)</option>` +
-        itemsCache.filter(it => it.type === "weapon" || it.id.startsWith("wp_")).map(it => `<option value="${it.id}" ${it.id === initialEquip.weapon ? "selected" : ""}>${it.name} (${it.id})</option>`).join("");
+        itemsCache.filter(it => it.type === "weapon" || it.id.startsWith("wp_")).map(it => `<option value="${escapeHtml(it.id)}" ${it.id === initialEquip.weapon ? "selected" : ""}>${escapeHtml(it.name)} (${escapeHtml(it.id)})</option>`).join("");
       if (initialEquip.weapon) wSel.value = initialEquip.weapon;
     }
     if (aSel) {
       aSel.innerHTML = `<option value="arm_kaer_morhen">Armadura de Kaer Morhen (arm_kaer_morhen)</option>` +
-        itemsCache.filter(it => it.type === "armor" || it.id.startsWith("arm_")).map(it => `<option value="${it.id}" ${it.id === initialEquip.armor ? "selected" : ""}>${it.name} (${it.id})</option>`).join("");
+        itemsCache.filter(it => it.type === "armor" || it.id.startsWith("arm_")).map(it => `<option value="${escapeHtml(it.id)}" ${it.id === initialEquip.armor ? "selected" : ""}>${escapeHtml(it.name)} (${escapeHtml(it.id)})</option>`).join("");
       if (initialEquip.armor) aSel.value = initialEquip.armor;
     }
     if (amSel) {
       amSel.innerHTML = `<option value="am_wolf">Medalhão do Lobo (am_wolf)</option>` +
-        itemsCache.filter(it => it.type === "amulet" || it.type === "accessory" || it.id.startsWith("am_")).map(it => `<option value="${it.id}" ${it.id === initialEquip.amulet ? "selected" : ""}>${it.name} (${it.id})</option>`).join("");
+        itemsCache.filter(it => it.type === "amulet" || it.type === "accessory" || it.id.startsWith("am_")).map(it => `<option value="${escapeHtml(it.id)}" ${it.id === initialEquip.amulet ? "selected" : ""}>${escapeHtml(it.name)} (${escapeHtml(it.id)})</option>`).join("");
       if (initialEquip.amulet) amSel.value = initialEquip.amulet;
     }
   }
@@ -7589,7 +7589,7 @@ function initAdminApp() {
 
       renderHeroSkillsTable();
     } catch(err) {
-      container.innerHTML = `<span style='font-size:0.75rem; color:#e53e3e;'>Erro ao carregar habilidades: ${err.message}</span>`;
+      container.innerHTML = `<span style='font-size:0.75rem; color:#e53e3e;'>Erro ao carregar habilidades: ${escapeHtml(err.message)}</span>`;
     }
   }
 
@@ -7613,17 +7613,17 @@ function initAdminApp() {
       if (Array.isArray(ctx.state.animationsCache)) {
         ctx.state.animationsCache.forEach(a => {
           const isSel = (sk.animation_id === a.id || sk.animation_id === a.name || sk.animation_id === `anim_${a.name}`) ? "selected" : "";
-          animOptions += `<option value="${a.id}" ${isSel}>🎬 ${a.name}</option>`;
+          animOptions += `<option value="${escapeHtml(a.id)}" ${isSel}>🎬 ${escapeHtml(a.name)}</option>`;
         });
       }
 
       row.innerHTML = `
         <span style="font-weight:bold; font-size:0.76rem; color:${slotNum <= 8 ? '#ecc94b' : '#a0aec0'}; width:50px;">Slot ${slotNum}:</span>
         <div style="position:relative; width:26px; height:26px; cursor:pointer;" class="btn-change-sk-icon" title="Clique para escolher ícone da habilidade">
-          <img src="${sk.icon_url || '/assets/icons/sk_sword.png'}" class="hero-sk-icon-img" style="width:24px; height:24px; border:1px solid #705335; border-radius:3px; image-rendering:pixelated;" alt="Icon">
+          <img src="${escapeHtml(sk.icon_url || '/assets/icons/sk_sword.png')}" class="hero-sk-icon-img" style="width:24px; height:24px; border:1px solid #705335; border-radius:3px; image-rendering:pixelated;" alt="Icon">
           <span style="position:absolute; bottom:-2px; right:-2px; font-size:8px; background:rgba(0,0,0,0.8); border-radius:2px; line-height:1;">✏️</span>
         </div>
-        <input type="text" class="hero-sk-name" value="${sk.name || ''}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:2; min-width:130px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
+        <input type="text" class="hero-sk-name" value="${escapeHtml(sk.name || '')}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:2; min-width:130px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
         <span style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">VFX:</span>
         <select class="hero-sk-anim" style="max-width:135px; font-size:0.72rem; background:#120e0a; color:#ecc94b; border:1px solid #705335; padding:2px 4px; border-radius:3px;" title="Animação VFX executada por esta habilidade">
           ${animOptions}
@@ -8597,8 +8597,8 @@ function initAdminApp() {
       tile.onmouseenter = () => { tile.style.borderColor = "#ecc94b"; tile.style.background = "#2a2118"; };
       tile.onmouseleave = () => { tile.style.borderColor = "#4a3828"; tile.style.background = "#1c1712"; };
       tile.innerHTML = `
-        <img src="${item.path}" loading="lazy" style="width:36px; height:36px; object-fit:contain; image-rendering:pixelated;" alt="${item.name}" onerror="this.src='/assets/icons/slot_mochila.png'">
-        <span style="font-size:0.68rem; color:#cbd5e0; word-break:break-all; max-width:68px; line-height:1.2;">${item.name}</span>
+        <img src="${escapeHtml(item.path)}" loading="lazy" style="width:36px; height:36px; object-fit:contain; image-rendering:pixelated;" alt="${escapeHtml(item.name)}" onerror="this.src='/assets/icons/slot_mochila.png'">
+        <span style="font-size:0.68rem; color:#cbd5e0; word-break:break-all; max-width:68px; line-height:1.2;">${escapeHtml(item.name)}</span>
       `;
       tile.onclick = () => {
         if (activeIconInputId) {
@@ -8723,10 +8723,10 @@ function initAdminApp() {
       const imgUrl = s.url || `/sprites_padronizados/${s.key}.png`;
       card.innerHTML = `
         <div style="width:72px; height:72px; background:#0d0a07; border:1px solid #3d2c1c; border-radius:4px; display:flex; align-items:center; justify-content:center; overflow:hidden;">
-          <img src="${imgUrl}" style="max-width:100%; max-height:100%; image-rendering:pixelated;" alt="${s.key}">
+          <img src="${escapeHtml(imgUrl)}" style="max-width:100%; max-height:100%; image-rendering:pixelated;" alt="${escapeHtml(s.key)}">
         </div>
-        <span style="font-size:0.75rem; color:#ecc94b; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:120px;">${s.name || s.key}</span>
-        <span style="font-size:0.68rem; color:#a0aec0;">${s.cols || 3}x${s.rows || 4} (${s.frame_width || 32}x${s.frame_height || 48}px)</span>
+        <span style="font-size:0.75rem; color:#ecc94b; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:120px;">${escapeHtml(s.name || s.key)}</span>
+        <span style="font-size:0.68rem; color:#a0aec0;">${Number(s.cols) || 3}x${Number(s.rows) || 4} (${Number(s.frame_width) || 32}x${Number(s.frame_height) || 48}px)</span>
       `;
 
       card.onclick = () => {
@@ -8899,17 +8899,17 @@ function initAdminApp() {
         });
         const data = await res.json();
         if (data.ok) {
-          if (statusEl) statusEl.innerHTML = `<span style="color:#48bb78;">✅ ${data.message}</span>`;
+          if (statusEl) statusEl.innerHTML = `<span style="color:#48bb78;">✅ ${escapeHtml(data.message)}</span>`;
           showToast(data.message, "success");
           await loadBgmDropdown();
           const sel = document.getElementById("select-active-map-bgm");
           if (sel) sel.value = data.url;
         } else {
-          if (statusEl) statusEl.innerHTML = `<span style="color:#f56565;">❌ ${data.error}</span>`;
+          if (statusEl) statusEl.innerHTML = `<span style="color:#f56565;">❌ ${escapeHtml(data.error)}</span>`;
           showToast(data.error, "error");
         }
       } catch (err) {
-        if (statusEl) statusEl.innerHTML = `<span style="color:#f56565;">❌ Falha na conexão: ${err.message}</span>`;
+        if (statusEl) statusEl.innerHTML = `<span style="color:#f56565;">❌ Falha na conexão: ${escapeHtml(err.message)}</span>`;
         showToast(err.message, "error");
       }
     };

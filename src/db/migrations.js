@@ -510,6 +510,30 @@ const MIGRATIONS = [
         await client.execute("ALTER TABLE skills ADD COLUMN state_id TEXT");
       }
     }
+  },
+  {
+    version: "015_final_remaining_status_effects",
+    description: "Correção Final (Item 5): Migra os 8 buffs restantes (dwarf_frenzy, shield, speed_boost, crit_boost, tavern_luck, heal_over_time, quen_reflect, death_prevention) para status_effects.",
+    async up(client) {
+      const remaining = [
+        ["dwarf_frenzy", "Frenesi Anão", "buff", "🔥", 8000, 1000, 0, 0, 0, 1.0, 1.85, 1.0, 0, 0, 0, "Aumenta o dano conforme a vida perdida (até +85%)."],
+        ["shield", "Barreira Protetora", "buff", "🛡️", 4500, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Escudo que absorve dano recebido."],
+        ["speed_boost", "Impulso de Velocidade", "buff", "💨", 4000, 1000, 0, 0, 0, 1.0, 1.0, 1.35, 0, 0, 0, "Aumenta velocidade de movimento em +35%."],
+        ["crit_boost", "Golpe Certeiro", "buff", "🎯", 4000, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Garante acerto crítico no próximo golpe."],
+        ["tavern_luck", "Sorte de Taberna", "buff", "🍀", 6000, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Dobra a chance de crítico e aumenta chance de drop em +80%."],
+        ["heal_over_time", "Regeneração Contínua", "buff", "💚", 10000, 1000, 0, 10, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Restaura vida continuamente ao longo do tempo."],
+        ["quen_reflect", "Reflexão de Quen", "buff", "⚡", 8000, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0.35, 0, 0, "Reflete 35% do dano recebido de volta ao atacante."],
+        ["death_prevention", "Último Suspiro", "buff", "🪽", 5000, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Impede golpe fatal mantendo 1 HP."]
+      ];
+      for (const s of remaining) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO status_effects
+                (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: s
+        });
+      }
+    }
   }
 ];
 

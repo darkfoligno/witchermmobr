@@ -224,6 +224,123 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
     }
   });
 
+  // Correção Final (Item 6): Configurações do Servidor (game_settings) com validação de tipo/faixa
+  const SETTING_RULES = {
+    combat_log_seconds: { type: "int", min: 0, max: 60, defaultValue: "10", label: "Tempo de trava em combate (s)" },
+    start_map: { type: "map", defaultValue: "pomarbranco", label: "Mapa inicial padrão" },
+    market_listing_fee_pct: { type: "number", min: 0, max: 50, defaultValue: "5", label: "Taxa de anúncio no leilão (%)" },
+    party_hp_scaling_enabled: { type: "boolean", defaultValue: "true", label: "Escalonamento de HP em grupo" },
+    party_hp_scaling_per_player: { type: "number", min: 0, max: 2, defaultValue: "0.35", label: "Bônus de HP por jogador extra no grupo" }
+  };
+
+  router.get("/settings", checkAdminAuth, async (_req, res) => {
+    try {
+      const rs = await db.execute("SELECT key, value FROM game_settings ORDER BY key ASC");
+      const map = new Map(rs.rows.map(r => [String(r.key), r]));
+      const settings = Object.entries(SETTING_RULES).map(([key, rule]) => ({
+        key,
+        value: map.has(key) ? String(map.get(key).value) : rule.defaultValue,
+        type: rule.type,
+        min: rule.min ?? null,
+        max: rule.max ?? null,
+        label: rule.label
+      }));
+      // Inclui quaisquer outras chaves existentes no banco
+      for (const row of rs.rows) {
+        if (!SETTING_RULES[row.key]) {
+          settings.push({ key: row.key, value: String(row.value), type: "string", label: row.key });
+        }
+      }
+      res.json({ ok: true, settings });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.put("/settings", checkAdminAuth, async (req, res) => {
+    try {
+      const { key, value } = req.body || {};
+      const rule = SETTING_RULES[key];
+      if (!rule) {
+        return res.status(400).json({ ok: false, error: `Configuração não permitida ou desconhecida: '${key}'.` });
+      }
+      let normalizedValue;
+      if (rule.type === "int") {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < rule.min || n > rule.max) {
+          return res.status(400).json({ ok: false, error: `'${key}' deve ser inteiro entre ${rule.min} e ${rule.max}.` });
+        }
+        normalizedValue = String(n);
+      } else if (rule.type === "number") {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < rule.min || n > rule.max) {
+          return res.status(400).json({ ok: false, error: `'${key}' deve ser número entre ${rule.min} e ${rule.max}.` });
+        }
+        normalizedValue = String(n);
+      } else if (rule.type === "boolean") {
+        const s = String(value).toLowerCase();
+        if (s !== "true" && s !== "false" && s !== "1" && s !== "0") {
+          return res.status(400).json({ ok: false, error: `'${key}' deve ser booleano (true/false).` });
+        }
+        normalizedValue = (s === "true" || s === "1") ? "true" : "false";
+      } else if (rule.type === "map") {
+        const mId = String(value || "").trim();
+        const mRes = await db.execute({ sql: "SELECT id FROM maps WHERE id = ? LIMIT 1", args: [mId] });
+        if (mRes.rows.length === 0) {
+          return res.status(400).json({ ok: false, error: `Mapa '${mId}' não encontrado.` });
+        }
+        normalizedValue = mId;
+      }
+
+      await db.execute({
+        sql: `INSERT INTO game_settings (key, value) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        args: [key, normalizedValue]
+      });
+      await gameData.loadAll();
+      res.json({ ok: true, key, value: normalizedValue });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Correção Final (Item 6): Leitura de inventário e correio de um personagem (somente leitura)
+  router.get("/characters/:id/assets", checkAdminAuth, async (req, res) => {
+    try {
+      const charId = String(req.params.id || "").trim();
+      const charRes = await db.execute({
+        sql: "SELECT id, user_id, hero_id, name, level, gold, map_id, pos_x, pos_y FROM characters WHERE id = ? LIMIT 1",
+        args: [charId]
+      });
+      if (charRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: "Personagem não encontrado." });
+      }
+      const invRes = await db.execute({
+        sql: `SELECT inv.id, inv.item_id, inv.quantity, inv.equipped, inv.slot_index, it.name AS item_name, it.type AS item_type, it.rarity
+              FROM inventory inv
+              LEFT JOIN items it ON it.id = inv.item_id
+              WHERE inv.character_id = ?
+              ORDER BY inv.equipped DESC, inv.slot_index ASC`,
+        args: [charId]
+      });
+      const mailRes = await db.execute({
+        sql: `SELECT id, from_name, subject, body, gold, items, claimed, created_at
+              FROM mail
+              WHERE to_character_id = ?
+              ORDER BY created_at DESC LIMIT 50`,
+        args: [charId]
+      });
+      res.json({
+        ok: true,
+        character: charRes.rows[0],
+        inventory: invRes.rows || [],
+        mail: mailRes.rows || []
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
 
   router.get("/backup/export", checkAdminAuth, async (_req, res) => {
     try {

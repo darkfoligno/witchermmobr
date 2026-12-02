@@ -1,4 +1,4 @@
-import { showToast, customAlert, customPrompt, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customPrompt, getHeaders } from "./ui.js";
 
 export function createSwitchesVarsModule(ctx) {
   // =========================================================================
@@ -19,22 +19,26 @@ export function createSwitchesVarsModule(ctx) {
     if (!tbody) return;
     tbody.innerHTML = "";
 
-    const filter = (document.getElementById("filter-switches")?.value || "").toLowerCase();
+    const filter = (document.getElementById("filter-switches")?.value || "").toLowerCase().trim();
 
     ctx.state.switchesCache
-      .filter((s) => s.name.toLowerCase().includes(filter) || String(s.id).includes(filter))
+      .filter((s) => {
+        if (!filter) return true;
+        const padded = String(s.id).padStart(4, "0");
+        return (s.name || "").toLowerCase().includes(filter) || String(s.id).includes(filter) || padded.includes(filter);
+      })
       .forEach((s) => {
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td><strong>${String(s.id).padStart(4, "0")}</strong></td>
           <td>
-            <input type="text" value="${s.name}" class="table-inline-input" data-id="${s.id}">
+            <input type="text" value="${escapeHtml(s.name)}" class="table-inline-input" data-id="${Number(s.id)}">
           </td>
           <td>
             <span class="switch-status-pill ${s.value ? "on" : "off"}">${s.value ? "ON (Ligado)" : "OFF (Desligado)"}</span>
           </td>
           <td>
-            <button class="btn-toggle-switch" data-id="${s.id}" data-val="${s.value ? 0 : 1}">
+            <button class="btn-toggle-switch" data-id="${Number(s.id)}" data-val="${s.value ? 0 : 1}">
               ${s.value ? "Desligar (OFF)" : "Ligar (ON)"}
             </button>
           </td>
@@ -92,24 +96,28 @@ export function createSwitchesVarsModule(ctx) {
     if (!tbody) return;
     tbody.innerHTML = "";
 
-    const filter = (document.getElementById("filter-variables")?.value || "").toLowerCase();
+    const filter = (document.getElementById("filter-variables")?.value || "").toLowerCase().trim();
 
     ctx.state.variablesCache
-      .filter((v) => v.name.toLowerCase().includes(filter) || String(v.id).includes(filter))
+      .filter((v) => {
+        if (!filter) return true;
+        const padded = String(v.id).padStart(4, "0");
+        return (v.name || "").toLowerCase().includes(filter) || String(v.id).includes(filter) || padded.includes(filter);
+      })
       .forEach((v) => {
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td><strong>${String(v.id).padStart(4, "0")}</strong></td>
           <td>
-            <input type="text" value="${v.name}" class="table-inline-input" data-id="${v.id}">
+            <input type="text" value="${escapeHtml(v.name)}" class="table-inline-input" data-id="${Number(v.id)}">
           </td>
-          <td><strong style="color: #61afef;">${v.value}</strong></td>
+          <td><strong style="color: #61afef;">${Number(v.value) || 0}</strong></td>
           <td>
             <div style="display: flex; gap: 4px; align-items: center;">
-              <button class="btn-micro" data-action="sub" data-id="${v.id}" data-cur="${v.value}">-1</button>
-              <button class="btn-micro" data-action="add" data-id="${v.id}" data-cur="${v.value}">+1</button>
-              <button class="btn-micro" data-action="zero" data-id="${v.id}">Zerar</button>
-              <button class="btn-micro highlight" data-action="set" data-id="${v.id}">Definir...</button>
+              <button class="btn-micro" data-action="sub" data-id="${Number(v.id)}" data-cur="${Number(v.value) || 0}">-1</button>
+              <button class="btn-micro" data-action="add" data-id="${Number(v.id)}" data-cur="${Number(v.value) || 0}">+1</button>
+              <button class="btn-micro" data-action="zero" data-id="${Number(v.id)}">Zerar</button>
+              <button class="btn-micro highlight" data-action="set" data-id="${Number(v.id)}">Definir...</button>
             </div>
           </td>
         `;

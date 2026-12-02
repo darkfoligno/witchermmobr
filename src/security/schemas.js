@@ -559,3 +559,97 @@ export const AnimationCloneSchema = z.object({
   id: z.string().min(1).max(100).optional(),
   newName: z.string().max(120).optional()
 });
+
+// Correção Final (Item 1): Schemas estritos (0 passthrough, 0 z.any) para as 7+ rotas POST/PUT novas do /api/admin
+export const GmActionPayloadSchema = z.object({
+  command: z.enum(["teleport", "heal", "give_gold", "give_item", "spawn_monster", "god", "invis", "kick", "announce"]),
+  params: z.object({
+    target: z.string().max(120).optional(),
+    mapId: z.string().max(100).optional(),
+    x: z.coerce.number().finite().min(0).max(20000).optional(),
+    y: z.coerce.number().finite().min(0).max(20000).optional(),
+    amount: z.coerce.number().finite().min(-1000000).max(1000000).optional(),
+    itemId: z.string().max(100).optional(),
+    qty: intRange(1, 999).optional(),
+    monsterId: z.string().max(100).optional(),
+    enabled: z.boolean().optional(),
+    reason: z.string().max(200).optional(),
+    message: z.string().max(300).optional()
+  }).strict().optional()
+}).strict();
+
+export const AiDraftPayloadSchema = z.object({
+  targetType: z.enum(["monster", "npc", "item", "status_effect", "event"]),
+  prompt: z.string().trim().min(3).max(2000)
+}).strict();
+
+export const AiApplyPayloadSchema = z.object({
+  draftId: z.string().trim().min(1).max(120)
+}).strict();
+
+export const AiUndoPayloadSchema = z.object({
+  undoId: z.string().trim().min(1).max(120)
+}).strict();
+
+export const StatusEffectPayloadSchema = z.object({
+  id: z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/i, "ID deve conter apenas letras, números e _"),
+  name: z.string().trim().min(1).max(80),
+  type: z.enum(["buff", "debuff", "dot", "cc"]).optional(),
+  icon: z.string().max(16).optional(),
+  duration_ms: intRange(500, 600000).optional(),
+  tick_ms: intRange(250, 60000).optional(),
+  dot_damage: numNonNeg(10000).optional(),
+  hot_heal: numNonNeg(10000).optional(),
+  defense_flat: z.coerce.number().finite().min(-500).max(500).optional(),
+  defense_mult: z.coerce.number().finite().min(0).max(5).optional(),
+  attack_mult: z.coerce.number().finite().min(0).max(5).optional(),
+  speed_mult: z.coerce.number().finite().min(0).max(3).optional(),
+  shield_reflect: z.coerce.number().finite().min(0).max(2).optional(),
+  blocks_action: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  stackable: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  description: z.string().max(400).optional()
+}).strict();
+
+export const GameEventPayloadSchema = z.object({
+  id: z.string().trim().max(100).optional(),
+  name: z.string().trim().min(1).max(120),
+  type: z.enum(["exp_boost", "drop_boost", "gold_boost", "invasion", "custom"]).optional(),
+  multiplier: z.coerce.number().finite().min(0.1).max(20).optional(),
+  starts_at: z.string().max(60).nullable().optional(),
+  ends_at: z.string().max(60).nullable().optional(),
+  message: z.string().max(300).optional(),
+  enabled: z.union([z.boolean(), intRange(0, 1)]).optional()
+}).strict();
+
+export const HeroSkillsBatchSchema = z.object({
+  skills: z.array(SkillPayloadSchema.extend({
+    id: z.string().max(120).optional(),
+    slot: intRange(1, 12).optional()
+  })).min(1).max(20)
+}).strict();
+
+export const MapUpdatePayloadSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  width: numPos(20000).optional(),
+  height: numPos(20000).optional(),
+  spawn_x: numNonNeg(20000).optional(),
+  spawn_y: numNonNeg(20000).optional(),
+  ambient_theme: z.string().max(80).optional(),
+  map_scale: z.coerce.number().finite().gt(0).max(4).optional(),
+  tileset: z.string().max(120).optional(),
+  bgm_url: z.string().max(300).nullable().optional(),
+  is_test_only: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  draft_data: z.union([z.string().max(4 * 1024 * 1024), MapDataSchema]).optional(),
+  data: z.union([z.string().max(4 * 1024 * 1024), MapDataSchema]).optional()
+}).strict();
+
+export const GameSettingPayloadSchema = z.object({
+  key: z.enum([
+    "combat_log_seconds",
+    "start_map",
+    "market_listing_fee_pct",
+    "party_hp_scaling_enabled",
+    "party_hp_scaling_per_player"
+  ]),
+  value: z.union([z.string().max(120), z.number().finite(), z.boolean()])
+}).strict();

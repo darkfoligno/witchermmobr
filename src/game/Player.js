@@ -258,7 +258,9 @@ export class Player {
     const dtSec = dt / 1000;
     const hotBuff = this.buffs.get("heal_over_time");
     if (hotBuff && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
-      this.hp = Math.min(this.maxHp, this.hp + (Number(hotBuff.hpPerSec) || 10) * dtSec);
+      const hotSt = gameData.getStatusEffect?.("heal_over_time");
+      const hpPerSec = Number(hotBuff.hpPerSec) || Number(hotSt?.hot_heal) || 10;
+      this.hp = Math.min(this.maxHp, this.hp + hpPerSec * dtSec);
     }
     if (this.energy < this.maxEnergy) {
       this.energy = Math.min(this.maxEnergy, this.energy + 8 * dtSec);
@@ -287,8 +289,14 @@ export class Player {
     }
 
     let speedMult = 1.0;
-    if (this.buffs.has("speed_boost")) speedMult += 0.35;
-    if (this.buffs.has("slow")) speedMult -= 0.45;
+    if (this.buffs.has("speed_boost")) {
+      const spdSt = gameData.getStatusEffect?.("speed_boost");
+      speedMult += spdSt?.speed_mult ? (Number(spdSt.speed_mult) - 1.0) : 0.35;
+    }
+    if (this.buffs.has("slow")) {
+      const slowSt = gameData.getStatusEffect?.("slow");
+      speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
+    }
     const effectiveSpeed = this.baseSpeed * speedMult;
 
     // Fase 2 (Item 2.5): Token Bucket de distância acumulada por segundo (tolera rajadas após lag)
@@ -438,9 +446,11 @@ export class Player {
     const reduction = effectiveDefense / (effectiveDefense + 100);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
-    // Quen Geralt: Reflete 35% do dano de volta
+    // Quen Geralt: Reflete 35% do dano de volta (lido de status_effects)
     if (this.buffs.has("quen_reflect")) {
-      netDamage = Math.round(netDamage * 0.65);
+      const quenSt = gameData.getStatusEffect?.("quen_reflect");
+      const reflectRatio = Number(quenSt?.shield_reflect ?? 0.35);
+      netDamage = Math.round(netDamage * (1 - reflectRatio));
     }
 
     if (this.buffs.has("shield")) {

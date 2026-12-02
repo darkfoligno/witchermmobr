@@ -184,6 +184,7 @@ export function createWorldBossesUsersModule(ctx) {
                 <span style="color:#cbd5e0;">${escapeHtml(c.name)}</span>
                 <span style="color:#68d391; font-weight:bold;">Nv.${Number(c.level) || 1}</span>
                 <span style="color:#a0aec0;">(${escapeHtml(c.map_id || 'spawn')})</span>
+                <button type="button" class="btn-micro btn-char-assets" data-char-id="${escapeHtml(c.id)}" data-char-name="${escapeHtml(c.name)}" style="padding:1px 4px; font-size:0.65rem;" title="Ver Inventário & Correio (Somente Leitura)">🎒</button>
               </span>
             `).join("")
           : `<span style="color:#718096; font-size:0.75rem;">Nenhum herói criado</span>`;
@@ -231,6 +232,12 @@ export function createWorldBossesUsersModule(ctx) {
       }).join("");
 
       // Bind Action Buttons
+      tbody.querySelectorAll(".btn-char-assets").forEach(btn => {
+        btn.addEventListener("click", () => {
+          openCharacterAssetsModal(btn.dataset.charId, btn.dataset.charName);
+        });
+      });
+
       tbody.querySelectorAll(".btn-user-ban").forEach(btn => {
         btn.addEventListener("click", async () => {
           const id = btn.dataset.id;
@@ -359,9 +366,173 @@ export function createWorldBossesUsersModule(ctx) {
   });
 
   // =========================================================================
-  // 14.2 AUDITORIA & SEGURANÇA ANTI-CHEAT (SECURITY LOGS)
+  // 14.2 AUDITORIA, CONFIGURAÇÕES (game_settings), EVENTOS (game_events) & INVENTÁRIO/CORREIO
   // =========================================================================
+  async function openCharacterAssetsModal(charId, charName) {
+    const modal = document.getElementById("modal-char-assets");
+    const titleEl = document.getElementById("char-assets-title");
+    const bodyEl = document.getElementById("char-assets-body");
+    if (!modal || !bodyEl) return;
+    if (titleEl) titleEl.textContent = `🎒 Inventário & Correio — ${charName || charId} (Somente Leitura)`;
+    bodyEl.innerHTML = `<p style="color:#a0aec0; text-align:center; padding:16px;">Carregando inventário e correio...</p>`;
+    modal.classList.remove("hidden");
+
+    try {
+      const res = await fetch(`/api/admin/characters/${encodeURIComponent(charId)}/assets`, { headers: getHeaders() });
+      const data = await res.json();
+      if (!data.ok) {
+        bodyEl.innerHTML = `<p style="color:#fc8181;">Erro: ${escapeHtml(data.error || "Falha ao carregar")}</p>`;
+        return;
+      }
+      const ch = data.character || {};
+      const invRows = (data.inventory || []).map(it => `
+        <tr>
+          <td>${escapeHtml(it.item_name || it.item_id)}</td>
+          <td>${escapeHtml(it.item_type || "-")}</td>
+          <td>${Number(it.quantity) || 1}</td>
+          <td>${it.equipped ? "✅ Sim" : "Não"}</td>
+        </tr>
+      `).join("") || `<tr><td colspan="4" style="text-align:center; color:#718096;">Inventário vazio</td></tr>`;
+
+      const mailRows = (data.mail || []).map(m => `
+        <tr>
+          <td>${escapeHtml(m.from_name || "Sistema")}</td>
+          <td><b>${escapeHtml(m.subject || "(Sem assunto)")}</b><br><small style="color:#a0aec0;">${escapeHtml(m.body || "")}</small></td>
+          <td>🪙 ${Number(m.gold) || 0}</td>
+          <td>${m.claimed ? "✅ Resgatado" : "⏳ Pendente"}</td>
+        </tr>
+      `).join("") || `<tr><td colspan="4" style="text-align:center; color:#718096;">Caixa de correio vazia</td></tr>`;
+
+      bodyEl.innerHTML = `
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px; font-size:0.8rem; color:#cbd5e0;">
+          <span><b>ID:</b> ${escapeHtml(ch.id)}</span>
+          <span><b>Herói:</b> ${escapeHtml(ch.hero_id)}</span>
+          <span><b>Nível:</b> ${Number(ch.level) || 1}</span>
+          <span><b>Ouro:</b> 🪙 ${Number(ch.gold) || 0}</span>
+          <span><b>Mapa:</b> ${escapeHtml(ch.map_id || "")}</span>
+        </div>
+        <h4 style="color:#ecc94b; margin:8px 0 4px;">🎒 Inventário (${(data.inventory || []).length})</h4>
+        <table class="rpg-table"><thead><tr><th>Item</th><th>Tipo</th><th>Qtd</th><th>Equipado</th></tr></thead><tbody>${invRows}</tbody></table>
+        <h4 style="color:#ecc94b; margin:14px 0 4px;">📬 Correio (${(data.mail || []).length})</h4>
+        <table class="rpg-table"><thead><tr><th>De</th><th>Assunto / Mensagem</th><th>Ouro</th><th>Status</th></tr></thead><tbody>${mailRows}</tbody></table>
+      `;
+    } catch (err) {
+      bodyEl.innerHTML = `<p style="color:#fc8181;">Erro de rede: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  document.getElementById("btn-close-char-assets")?.addEventListener("click", () => {
+    document.getElementById("modal-char-assets")?.classList.add("hidden");
+  });
+
+  async function loadGameSettings() {
+    const tbody = document.querySelector("#game-settings-table tbody");
+    if (!tbody) return;
+    try {
+      const res = await fetch("/api/admin/settings", { headers: getHeaders() });
+      const data = await res.json();
+      const list = data.settings || [];
+      tbody.innerHTML = list.map(s => `
+        <tr>
+          <td><code>${escapeHtml(s.key)}</code></td>
+          <td>${escapeHtml(s.label || s.key)}</td>
+          <td><input type="text" class="setting-val-input" data-key="${escapeHtml(s.key)}" value="${escapeHtml(s.value)}" style="width:140px; background:#0c0906; color:#ecc94b; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;"></td>
+          <td style="font-size:0.75rem; color:#a0aec0;">${escapeHtml(s.type)}${s.min !== null && s.min !== undefined ? ` (${s.min}..${s.max})` : ""}</td>
+          <td><button type="button" class="btn-micro btn-save-setting" data-key="${escapeHtml(s.key)}">💾 Salvar</button></td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll(".btn-save-setting").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const key = btn.dataset.key;
+          const inp = tbody.querySelector(`.setting-val-input[data-key="${key}"]`);
+          const value = inp ? inp.value.trim() : "";
+          const r = await fetch("/api/admin/settings", {
+            method: "PUT",
+            headers: getHeaders(),
+            body: JSON.stringify({ key, value })
+          });
+          const resp = await r.json();
+          if (resp.ok) {
+            showToast(`Configuração '${key}' salva (${resp.value}).`, "success");
+          } else {
+            showToast("Erro: " + (resp.error || "Valor inválido"), "error");
+          }
+        });
+      });
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" style="color:#fc8181;">Erro: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  async function loadGameEvents() {
+    const tbody = document.querySelector("#game-events-table tbody");
+    if (!tbody) return;
+    try {
+      const res = await fetch("/api/admin/game-events", { headers: getHeaders() });
+      const data = await res.json();
+      const events = Array.isArray(data) ? data : (data.events || []);
+      if (events.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#718096; padding:12px;">Nenhum evento global cadastrado.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = events.map(ev => `
+        <tr>
+          <td><code>${escapeHtml(ev.id)}</code></td>
+          <td><b>${escapeHtml(ev.name)}</b></td>
+          <td>${escapeHtml(ev.type || "event")}</td>
+          <td>EXP x${Number(ev.exp_multiplier || 1)} • Drop x${Number(ev.drop_multiplier || 1)} • Ouro x${Number(ev.gold_multiplier || 1)}</td>
+          <td>${ev.active ? "🟢 Ativo" : "⚪ Inativo"}</td>
+          <td><button type="button" class="btn-micro danger btn-del-ge" data-id="${escapeHtml(ev.id)}">🗑️</button></td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll(".btn-del-ge").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.id;
+          if (!await customConfirm(`Remover evento global '${id}'?`)) return;
+          const r = await fetch(`/api/admin/game-events/${encodeURIComponent(id)}`, { method: "DELETE", headers: getHeaders() });
+          const resp = await r.json();
+          if (resp.ok) {
+            showToast("Evento removido.", "info");
+            loadGameEvents();
+          } else {
+            showToast("Erro: " + (resp.error || "Falha"), "error");
+          }
+        });
+      });
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="6" style="color:#fc8181;">Erro: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  document.getElementById("btn-refresh-settings")?.addEventListener("click", loadGameSettings);
+  document.getElementById("btn-refresh-game-events")?.addEventListener("click", loadGameEvents);
+  document.getElementById("btn-save-game-event")?.addEventListener("click", async () => {
+    const id = (document.getElementById("ge-id")?.value || "").trim() || `ev_${Date.now()}`;
+    const name = (document.getElementById("ge-name")?.value || "").trim();
+    const type = (document.getElementById("ge-type")?.value || "xp_boost").trim();
+    const exp_multiplier = Number(document.getElementById("ge-exp")?.value || 1);
+    const drop_multiplier = Number(document.getElementById("ge-drop")?.value || 1);
+    const gold_multiplier = Number(document.getElementById("ge-gold")?.value || 1);
+    if (!name) return showToast("Informe o nome do evento.", "warning");
+    const res = await fetch("/api/admin/game-events", {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify({ id, name, type, exp_multiplier, drop_multiplier, gold_multiplier, active: 1 })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      showToast(`Evento '${name}' salvo!`, "success");
+      loadGameEvents();
+    } else {
+      showToast("Erro: " + (data.error || "Falha"), "error");
+    }
+  });
+
   async function loadSecurityLogs() {
+    loadGameSettings();
+    loadGameEvents();
     const tbody = document.querySelector("#security-table tbody");
     if (!tbody) return;
     tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; padding:12px; color:#a0aec0;'>Carregando logs de auditoria...</td></tr>";

@@ -1139,16 +1139,16 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // AMIGOS ONLINE
+    // AMIGOS ONLINE (usa coluna real character_id da tabela friends para armazenar userId)
     socket.on("friends_list", async () => {
       if (!currentPlayer) return;
       try {
         const res = await db.execute({
-          sql: "SELECT f.*, u.username as friend_name FROM friends f JOIN users u ON f.friend_id = u.id WHERE f.user_id = ? AND f.status = 'accepted'",
+          sql: "SELECT f.*, u.username as friend_name FROM friends f JOIN users u ON f.friend_id = u.id WHERE f.character_id = ? AND f.status = 'accepted'",
           args: [currentPlayer.userId]
         });
         const pendingRes = await db.execute({
-          sql: "SELECT f.*, u.username as sender_name FROM friends f JOIN users u ON f.user_id = u.id WHERE f.friend_id = ? AND f.status = 'pending'",
+          sql: "SELECT f.*, u.username as sender_name FROM friends f JOIN users u ON f.character_id = u.id WHERE f.friend_id = ? AND f.status = 'pending'",
           args: [currentPlayer.userId]
         });
 
@@ -1178,7 +1178,7 @@ export function registerSocketHandlers(io, gameEngine) {
         for (const pr of pendingRes.rows) {
           list.unshift({
             id: pr.id,
-            friendId: pr.user_id,
+            friendId: pr.character_id,
             name: pr.sender_name || "Bruxo",
             status: "pending",
             incoming: true,
@@ -1191,6 +1191,7 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("friends_data", list);
       } catch (err) {
         console.error("[Friends] Erro ao carregar amigos:", err.message);
+        socket.emit("friends_data", []);
       }
     });
 
@@ -1215,12 +1216,11 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const friendRowId = `fr_${currentPlayer.userId}_${friendUser.id}`;
         await db.execute({
-          sql: "INSERT INTO friends (id, user_id, friend_id, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(id) DO NOTHING",
+          sql: "INSERT INTO friends (id, character_id, friend_id, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(id) DO NOTHING",
           args: [friendRowId, currentPlayer.userId, friendUser.id]
         });
 
         socket.emit("system_event", { category: "system", text: `Solicitação de amizade enviada para "${friendUser.username}".` });
-        socket.emit("friends_list");
       } catch (err) {
         console.error("[Friends] Erro ao adicionar amigo:", err.message);
       }
@@ -1231,12 +1231,12 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer || !friendUserId) return;
       try {
         await db.execute({
-          sql: "UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?",
+          sql: "UPDATE friends SET status = 'accepted' WHERE character_id = ? AND friend_id = ?",
           args: [friendUserId, currentPlayer.userId]
         });
         const reciprocalId = `fr_${currentPlayer.userId}_${friendUserId}`;
         await db.execute({
-          sql: "INSERT INTO friends (id, user_id, friend_id, status) VALUES (?, ?, ?, 'accepted') ON CONFLICT(id) DO UPDATE SET status = 'accepted'",
+          sql: "INSERT INTO friends (id, character_id, friend_id, status) VALUES (?, ?, ?, 'accepted') ON CONFLICT(id) DO UPDATE SET status = 'accepted'",
           args: [reciprocalId, currentPlayer.userId, friendUserId]
         });
         socket.emit("system_event", { category: "system", text: "Solicitação de amizade aceita!" });
@@ -1249,7 +1249,7 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer || !friendUserId) return;
       try {
         await db.execute({
-          sql: "DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
+          sql: "DELETE FROM friends WHERE (character_id = ? AND friend_id = ?) OR (character_id = ? AND friend_id = ?)",
           args: [friendUserId, currentPlayer.userId, currentPlayer.userId, friendUserId]
         });
         socket.emit("system_event", { category: "system", text: "Solicitação de amizade recusada/removida." });
@@ -2063,7 +2063,21 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // Fase 5 (5.10): Missões por personagem (quest_accept, quest_progress, quest_turn_in)
+    // Fase 5 (5.10): Missões por personagem (quest_sync, quest_accept, quest_progress, quest_turn_in)
+    socket.on("quest_sync", async () => {
+      if (!currentPlayer) return;
+      try {
+        const res = await db.execute({
+          sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ?",
+          args: [currentPlayer.id]
+        });
+        socket.emit("quest_sync_data", { quests: res.rows || [] });
+      } catch (err) {
+        console.error("[Quest] Erro em quest_sync:", err.message);
+        socket.emit("quest_sync_data", { quests: [] });
+      }
+    });
+
     socket.on("quest_accept", async ({ questId } = {}) => {
       if (!currentPlayer || !questId) return;
       try {

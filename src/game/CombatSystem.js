@@ -198,8 +198,10 @@ export class CombatSystem {
               rawDmg = Math.round(rawDmg * mult);
             }
             if (player.buffs.has("dwarf_frenzy")) {
+              const dfzSt = gameData.getStatusEffect?.("dwarf_frenzy");
+              const maxBonus = dfzSt && Number(dfzSt.attack_mult) > 1 ? (Number(dfzSt.attack_mult) - 1) : 0.85;
               const missingHpPct = Math.max(0, 1 - (player.hp / player.maxHp));
-              rawDmg = Math.round(rawDmg * (1 + missingHpPct * 0.85)); // Zoltan mais dano conforme perde HP
+              rawDmg = Math.round(rawDmg * (1 + missingHpPct * maxBonus)); // Zoltan mais dano conforme perde HP
             }
             if (player.transformedSprite || player.buffs.has("transformation")) {
               const st = gameData.getStatusEffect?.("transformation");
@@ -306,9 +308,11 @@ export class CombatSystem {
       }
 
       case "shield": {
+        const shieldSt = gameData.getStatusEffect?.("shield");
+        const shieldDuration = skill.duration_ms || Number(shieldSt?.duration_ms) || 4500;
         const shieldAmount = Math.round(player.maxHp * 0.40);
         player.buffs.set("shield", {
-          expiresAt: Date.now() + (skill.duration_ms || 4500),
+          expiresAt: Date.now() + shieldDuration,
           amount: shieldAmount
         });
         impactX = player.x;
@@ -380,12 +384,17 @@ export class CombatSystem {
         impactX = player.x;
         impactY = player.y;
         if (skill.buff_key) {
-          player.buffs.set(skill.buff_key, { expiresAt: Date.now() + (skill.duration_ms || 5000) });
+          const stDef = gameData.getStatusEffect?.(skill.buff_key);
+          const dur = skill.duration_ms || Number(stDef?.duration_ms) || 5000;
+          player.buffs.set(skill.buff_key, { expiresAt: Date.now() + dur });
         } else if (player.heroId === "ciri") {
-          player.buffs.set("speed_boost", { expiresAt: Date.now() + 4000 });
-          player.buffs.set("crit_boost", { expiresAt: Date.now() + 4000 });
+          const spdDur = Number(gameData.getStatusEffect?.("speed_boost")?.duration_ms) || 4000;
+          const crtDur = Number(gameData.getStatusEffect?.("crit_boost")?.duration_ms) || 4000;
+          player.buffs.set("speed_boost", { expiresAt: Date.now() + spdDur });
+          player.buffs.set("crit_boost", { expiresAt: Date.now() + crtDur });
         } else if (player.heroId === "zoltan") {
-          player.buffs.set("tavern_luck", { expiresAt: Date.now() + 6000 });
+          const luckDur = Number(gameData.getStatusEffect?.("tavern_luck")?.duration_ms) || 6000;
+          player.buffs.set("tavern_luck", { expiresAt: Date.now() + luckDur });
         }
 
         events.push({

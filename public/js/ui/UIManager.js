@@ -269,9 +269,9 @@ export class UIManager {
         let lootHtml = "";
         if (r.loot && r.loot.length > 0) {
           lootHtml = r.loot.map(item => `
-            <span class="boss-loot-chip" title="${item.name || 'Drop'} (x${item.quantity || 1})">
-              <img src="${item.icon || '/assets/icons/it_brain.png'}" alt="${item.name || 'Loot'}">
-              <span>x${item.quantity || 1}</span>
+            <span class="boss-loot-chip" title="${escapeHtml(item.name || 'Drop')} (x${Number(item.quantity) || 1})">
+              <img src="${escapeHtml(item.icon || '/assets/icons/it_brain.png')}" alt="${escapeHtml(item.name || 'Loot')}">
+              <span>x${Number(item.quantity) || 1}</span>
             </span>
           `).join("");
         }
@@ -1103,7 +1103,7 @@ export class UIManager {
         const chip = document.createElement("span");
         chip.className = "showcase-skill-chip";
         chip.style.cssText = "display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; background: rgba(200, 155, 60, 0.15); border: 1px solid rgba(200, 155, 60, 0.4); border-radius: 4px; font-size: 0.72rem; color: #f0e6d2;";
-        chip.innerHTML = `✨ <span>${skName}</span>`;
+        chip.innerHTML = `✨ <span>${escapeHtml(skName)}</span>`;
         skillsList.appendChild(chip);
       });
     }
@@ -1135,18 +1135,18 @@ export class UIManager {
       card.className = "hero-card";
       card.dataset.heroId = h.id;
 
-      const spriteKey = h.sprite_key || h.sprite || h.id;
+      const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
       const portraitSrc = `/assets/portraits/${spriteKey}_bust.png`;
       const fallbackSrc = `/sprites_padronizados/${spriteKey}.png`;
 
       card.innerHTML = `
         <div class="hero-card-header">
           <div class="hero-avatar">
-            <img src="${portraitSrc}" onerror="this.src='${fallbackSrc}'" alt="${h.name}">
+            <img src="${portraitSrc}" onerror="this.src='${fallbackSrc}'" alt="${escapeHtml(h.name)}">
           </div>
           <div class="hero-info">
-            <h3 style="margin: 0; font-size: 0.95rem; color: #f0e6d2;">${h.name}</h3>
-            <span style="font-size: 0.75rem; color: #c89b3c;">${h.archetype || h.title}</span>
+            <h3 style="margin: 0; font-size: 0.95rem; color: #f0e6d2;">${escapeHtml(h.name)}</h3>
+            <span style="font-size: 0.75rem; color: #c89b3c;">${escapeHtml(h.archetype || h.title)}</span>
             <div style="font-size: 0.7rem; color: #48bb78; margin-top: 2px;">Nível 1 • Disponível</div>
           </div>
         </div>
@@ -1286,7 +1286,7 @@ export class UIManager {
         if (isLocked) {
           slotDiv.classList.add("skill-slot-locked");
           slotDiv.innerHTML = `
-            <div class="skill-icon-img locked-icon-filter"><img src="${iconSrc}" alt="${sk.name}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
+            <div class="skill-icon-img locked-icon-filter"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
             <div class="skill-lock-overlay">
               <span class="lock-icon" style="font-size: 11px;">🔒</span>
             </div>
@@ -1306,7 +1306,7 @@ export class UIManager {
           });
         } else {
           slotDiv.innerHTML = `
-            <div class="skill-icon-img"><img src="${iconSrc}" alt="${sk.name}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
+            <div class="skill-icon-img"><img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_${keyLabel}.png'"></div>
             <span class="skill-key-badge">${keyLabel}</span>
             <div class="skill-cooldown-overlay hidden" id="cd-${slot}"></div>
           `;
@@ -1502,8 +1502,8 @@ export class UIManager {
       document.body.appendChild(notice);
     }
     notice.innerHTML = `
-      <div style="font-family: 'Cinzel', serif; font-size: 13px; font-weight: bold; color: ${color}; letter-spacing: 1px; text-transform: uppercase;">${title}</div>
-      <div style="font-family: 'MedievalSharp', serif; font-size: 11px; color: #d0c8b8; margin-top: 3px;">${desc}</div>
+      <div style="font-family: 'Cinzel', serif; font-size: 13px; font-weight: bold; color: ${escapeHtml(color)}; letter-spacing: 1px; text-transform: uppercase;">${escapeHtml(title)}</div>
+      <div style="font-family: 'MedievalSharp', serif; font-size: 11px; color: #d0c8b8; margin-top: 3px;">${escapeHtml(desc)}</div>
     `;
     notice.style.opacity = "1";
     notice.style.transform = "translateX(-50%) translateY(0)";
@@ -1654,7 +1654,7 @@ export class UIManager {
     const updateCenter = (char) => {
       selectedChar = char;
       const isCurrent = char.heroId === currentHeroId;
-      const spKey = char.spriteKey || char.heroId;
+      const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
       if (avatarEl) {
         avatarEl.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" onerror="this.src='/sprites_padronizados/${spKey}.png'">`;
       }
@@ -1708,7 +1708,7 @@ export class UIManager {
       node.style.left = `${x}px`;
       node.style.top = `${y}px`;
 
-      const spKey = char.spriteKey || char.heroId;
+      const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
       node.innerHTML = `<img src="/assets/portraits/${spKey}_bust.png" onerror="this.src='/sprites_padronizados/${spKey}.png'">`;
 
       node.addEventListener("click", () => {
@@ -1801,11 +1801,11 @@ export class UIManager {
       const iconUrl = sk.icon_url || `/assets/icons/hud_slot_${idx + 1}.png`;
       card.innerHTML = `
         <div class="skill-card-icon-box">
-          <img src="${iconUrl}" alt="${sk.name}" onerror="this.src='/assets/icons/hud_slot_1.png'">
+          <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_1.png'">
         </div>
         <div class="skill-card-text">
-          <span class="skill-card-name">${sk.name}</span>
-          <span class="skill-card-req">Nv. ${sk.required_level || 1} • ${sk.energy_cost > 0 ? `${sk.energy_cost} Vigor` : "Livre"}</span>
+          <span class="skill-card-name">${escapeHtml(sk.name)}</span>
+          <span class="skill-card-req">Nv. ${Number(sk.required_level) || 1} • ${Number(sk.energy_cost) > 0 ? `${Number(sk.energy_cost)} Vigor` : "Livre"}</span>
         </div>
       `;
 
@@ -1836,23 +1836,23 @@ export class UIManager {
       <div>
         <div class="skill-detail-header">
           <div class="skill-detail-icon-large">
-            <img src="${iconUrl}" alt="${sk.name}" onerror="this.src='/assets/icons/hud_slot_1.png'">
+            <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(sk.name)}" onerror="this.src='/assets/icons/hud_slot_1.png'">
           </div>
           <div class="skill-detail-titles">
-            <h3 class="skill-detail-title">${sk.name}</h3>
-            <span class="skill-detail-req">Requer Nível ${sk.required_level || 1} • ${sk.energy_cost > 0 ? `${sk.energy_cost} Vigor / Caos` : "Livre de Custo"}</span>
+            <h3 class="skill-detail-title">${escapeHtml(sk.name)}</h3>
+            <span class="skill-detail-req">Requer Nível ${Number(sk.required_level) || 1} • ${Number(sk.energy_cost) > 0 ? `${Number(sk.energy_cost)} Vigor / Caos` : "Livre de Custo"}</span>
           </div>
         </div>
 
         <div class="skill-detail-stats-row">
           <div class="detail-stat-pill">⏳ Cooldown: <strong>${cooldownSec}s</strong></div>
-          <div class="detail-stat-pill">⚡ Custo: <strong>${sk.energy_cost || 0}</strong></div>
-          <div class="detail-stat-pill">🎯 Alcance: <strong>${sk.range_px || 60}px</strong></div>
+          <div class="detail-stat-pill">⚡ Custo: <strong>${Number(sk.energy_cost) || 0}</strong></div>
+          <div class="detail-stat-pill">🎯 Alcance: <strong>${Number(sk.range_px) || 60}px</strong></div>
         </div>
 
         <div class="skill-detail-lore">
           <h4 class="detail-subtitle">Descrição da Habilidade</h4>
-          <p class="skill-lore-desc">${sk.description || "Habilidade arcana ou golpe marcial característico dos bruxos e guerreiros do Continente."}</p>
+          <p class="skill-lore-desc">${escapeHtml(sk.description || "Habilidade arcana ou golpe marcial característico dos bruxos e guerreiros do Continente.")}</p>
         </div>
 
         <div class="skill-detail-hotkey-assign">
@@ -2347,7 +2347,7 @@ export class UIManager {
   updateCharacterSheet(player) {
     const sheetAvatar = document.getElementById("char-sheet-avatar");
     if (sheetAvatar) {
-      const spriteKey = player.sprite || player.heroId || "geralt";
+      const spriteKey = encodeURIComponent(player.sprite || player.heroId || "geralt");
       sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" onerror="this.src='/sprites_padronizados/${spriteKey}.png'" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
     }
     const nameEl = document.getElementById("char-sheet-name");
@@ -2914,18 +2914,83 @@ export class UIManager {
       return;
     }
 
+    if (!this._questSocketBound && this.socket) {
+      this._questSocketBound = true;
+      this.characterQuestProgress = this.characterQuestProgress || {};
+      this.socket.on("quest_sync_data", ({ quests } = {}) => {
+        this.characterQuestProgress = {};
+        for (const row of (quests || [])) {
+          this.characterQuestProgress[row.quest_id] = {
+            status: row.status || "active",
+            progress: Number(row.progress || 0),
+            target_count: Number(row.target_count || 1)
+          };
+        }
+        if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+          this.renderQuestsList();
+        }
+      });
+      this.socket.on("quest_accepted", ({ questId, targetCount, status, progress } = {}) => {
+        if (!questId) return;
+        this.characterQuestProgress = this.characterQuestProgress || {};
+        this.characterQuestProgress[questId] = {
+          status: status || "active",
+          progress: Number(progress || 0),
+          target_count: Number(targetCount || 1)
+        };
+        this.showGameToast("📜 Missão aceita!", "success");
+        this.renderQuestsList();
+      });
+      this.socket.on("quest_progress", ({ questId, progress, targetCount } = {}) => {
+        if (!questId) return;
+        this.characterQuestProgress = this.characterQuestProgress || {};
+        const prev = this.characterQuestProgress[questId] || { status: "active" };
+        this.characterQuestProgress[questId] = {
+          ...prev,
+          progress: Number(progress || 0),
+          target_count: Number(targetCount || prev.target_count || 1)
+        };
+        if (this.selectedNotice?.id === questId) {
+          this.selectNoticeContract(this.selectedNotice);
+          this.showQuestDetails(this.selectedNotice);
+        }
+      });
+      this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
+        if (!questId) return;
+        this.characterQuestProgress = this.characterQuestProgress || {};
+        const prev = this.characterQuestProgress[questId] || {};
+        this.characterQuestProgress[questId] = {
+          ...prev,
+          status: "completed",
+          progress: Number(prev.target_count || 1),
+          target_count: Number(prev.target_count || 1)
+        };
+        this.showGameToast(`🎉 Missão entregue! +${Number(rewardGold || 0)} Coroas, +${Number(rewardExp || 0)} EXP`, "success");
+        this.renderQuestsList();
+      });
+    }
+    if (this.socket && !this._questSyncRequested) {
+      this._questSyncRequested = true;
+      this.socket.emit("quest_sync");
+    }
+
+    const progMap = this.characterQuestProgress || {};
     filtered.forEach((q, idx) => {
-      const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
+      const cq = progMap[q.id];
+      const cleanLevel = escapeHtml(String(q.level || 1).replace(/^nv\.?\s*/i, ''));
       const sheet = document.createElement("div");
       sheet.className = `notice-parchment-sheet ${idx === 0 ? "active" : ""}`;
+      const statusSeal = cq
+        ? (cq.status === "completed" ? "✓ Concluída" : `⚔️ Progresso: ${Number(cq.progress || 0)}/${Number(cq.target_count || q.target_count || 1)}`)
+        : (q.tracked ? "★ Rastreando" : "◆ Disponível");
       sheet.innerHTML = `
         <div class="nail-head"></div>
         <div class="notice-sheet-header">
-          <span class="notice-sheet-title">${q.title}</span>
+          <span class="notice-sheet-title">${escapeHtml(q.title)}</span>
           <span class="notice-sheet-lvl">Nv. ${cleanLevel}</span>
         </div>
-        <p class="notice-sheet-snippet">${q.desc}</p>
-        <div class="notice-sheet-seal">${q.tracked ? '★ Rastreando' : '◆ Ler Proclamação'}</div>
+        <p class="notice-sheet-snippet">${escapeHtml(q.desc)}</p>
+        <div class="notice-sheet-seal">${statusSeal}</div>
       `;
 
       sheet.addEventListener("click", () => {
@@ -2962,26 +3027,56 @@ export class UIManager {
     const rewEl = document.getElementById("notice-view-rewards");
     const trackBtn = document.getElementById("btn-track-notice");
 
+    const cq = (this.characterQuestProgress || {})[q.id];
+    const progress = Number(cq?.progress || 0);
+    const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
+    const isAccepted = Boolean(cq && cq.status === "active");
+    const isCompleted = Boolean(cq && cq.status === "completed");
+    const canTurnIn = isAccepted && (progress >= targetCount || Boolean(q.target_item_id));
+
     const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
     if (lvlEl) lvlEl.textContent = `Nv. ${cleanLevel}`;
     if (catEl) catEl.textContent = q.category === "contratos" ? "🐺 CONTRATO DE BRUXO" : "📜 AVISO OFICIAL";
     if (titleEl) titleEl.textContent = q.title;
     if (loreEl) loreEl.textContent = `"${q.lore || q.desc}"`;
-    if (rewEl) rewEl.innerHTML = `💰 ${q.rewards}`;
+    if (rewEl) rewEl.innerHTML = `💰 ${escapeHtml(q.rewards)}`;
 
     if (objEl) {
+      const progLine = isCompleted
+        ? `<li style="color:#68d391;font-weight:bold;">✓ Missão concluída (${targetCount}/${targetCount})</li>`
+        : (isAccepted
+          ? `<li style="color:#ecc94b;font-weight:bold;">⚔️ Progresso atual: ${progress}/${targetCount}</li>`
+          : `<li style="color:#a0aec0;">○ Ainda não aceita (Meta: ${targetCount})</li>`);
       objEl.innerHTML = (q.objectives || [{ text: q.desc }]).map(o => `
-        <li>• ${o.text || o}</li>
-      `).join('');
+        <li>• ${escapeHtml(o.text || o)}</li>
+      `).join('') + progLine;
     }
 
     if (trackBtn) {
-      trackBtn.textContent = q.tracked ? "✓ CONTRATO ATIVO NO HUD" : "⚔️ ACEITAR & RASTREAR CONTRATO";
-      trackBtn.onclick = () => {
-        q.tracked = true;
-        trackBtn.textContent = "✓ CONTRATO ATIVO NO HUD";
-        this.showQuestDetails(q);
-      };
+      trackBtn.disabled = isCompleted;
+      if (isCompleted) {
+        trackBtn.textContent = "✓ MISSÃO CONCLUÍDA";
+        trackBtn.onclick = null;
+      } else if (canTurnIn) {
+        trackBtn.textContent = `🎁 ENTREGAR MISSÃO (${progress}/${targetCount})`;
+        trackBtn.onclick = () => {
+          this.socket?.emit("quest_turn_in", { questId: q.id });
+        };
+      } else if (isAccepted) {
+        trackBtn.textContent = `★ EM PROGRESSO (${progress}/${targetCount}) — RASTREAR`;
+        trackBtn.onclick = () => {
+          q.tracked = true;
+          this.showQuestDetails(q);
+          this.showGameToast(`Missão "${q.title}" fixada no HUD (${progress}/${targetCount}).`, "info");
+        };
+      } else {
+        trackBtn.textContent = "⚔️ ACEITAR MISSÃO";
+        trackBtn.onclick = () => {
+          q.tracked = true;
+          this.socket?.emit("quest_accept", { questId: q.id });
+          this.showQuestDetails(q);
+        };
+      }
     }
   }
 
@@ -2996,22 +3091,26 @@ export class UIManager {
       return;
     }
 
+    const cq = (this.characterQuestProgress || {})[q.id];
+    const progress = Number(cq?.progress || 0);
+    const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
     const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
     const titleText = `${q.title} (NV. ${cleanLevel})`.toUpperCase();
     const mainObj = (q.desc || "Completar os objetivos deste contrato.").toUpperCase();
     const subObjectives = (q.objectives && q.objectives.length > 0) ? q.objectives : [{ text: q.desc, done: false }];
+    const progBadge = cq ? ` (${progress}/${targetCount})` : "";
 
     tracker.innerHTML = `
       <div class="tw3-quest-active-item">
-        <div class="tw3-quest-title">${titleText}</div>
-        <div class="tw3-quest-main-objective">${mainObj}</div>
+        <div class="tw3-quest-title">${escapeHtml(titleText)}${escapeHtml(progBadge)}</div>
+        <div class="tw3-quest-main-objective">${escapeHtml(mainObj)}</div>
         <div class="tw3-quest-sub-objectives">
           ${subObjectives.map(obj => {
-            const isDone = typeof obj === 'object' ? obj.done : false;
+            const isDone = (typeof obj === 'object' ? obj.done : false) || (cq && cq.status === "completed");
             const text = typeof obj === 'object' ? obj.text : obj;
             return `
               <div class="tw3-quest-sub-step ${isDone ? 'done' : ''}">
-                <span class="step-bullet">${isDone ? '✓' : '○'}</span> ${text}
+                <span class="step-bullet">${isDone ? '✓' : '○'}</span> ${escapeHtml(text)}
               </div>
             `;
           }).join('')}
@@ -3177,8 +3276,8 @@ export class UIManager {
         itemEl.className = `bestiary-entry-item ${creature.id === (this.activeBestiaryCreature?.id || "afogador") ? "active" : ""}`;
         itemEl.dataset.creatureId = creature.id;
         itemEl.innerHTML = `
-          <img src="${creature.icon}" alt="${creature.name}" class="bestiary-entry-icon" />
-          <span>${creature.name}</span>
+          <img src="${escapeHtml(creature.icon)}" alt="${escapeHtml(creature.name)}" class="bestiary-entry-icon" />
+          <span>${escapeHtml(creature.name)}</span>
         `;
 
         itemEl.addEventListener("click", () => {
@@ -3225,11 +3324,11 @@ export class UIManager {
 
     if (weakListEl) {
       weakListEl.innerHTML = (creature.weaknesses || []).map(w => `
-        <div class="weakness-item-card" title="${w.name}">
+        <div class="weakness-item-card" title="${escapeHtml(w.name)}">
           <div class="weakness-icon-box">
-            <img src="${w.icon}" alt="${w.name}" />
+            <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" />
           </div>
-          <span class="weakness-label">${w.name}</span>
+          <span class="weakness-label">${escapeHtml(w.name)}</span>
         </div>
       `).join('');
     }
@@ -4190,8 +4289,8 @@ export class UIManager {
 
         const iconSrc = itemRow.icon_url || typeToDefaultIcon[itemRow.type] || "/assets/icons/it_potion_red.png";
         slotDiv.innerHTML = `
-          <img src="${iconSrc}" alt="${itemRow.name}" onerror="this.src='/assets/icons/it_potion_red.png'">
-          ${itemRow.quantity > 1 ? `<span class="inv-slot-qty">${itemRow.quantity}</span>` : ""}
+          <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(itemRow.name)}" onerror="this.src='/assets/icons/it_potion_red.png'">
+          ${Number(itemRow.quantity) > 1 ? `<span class="inv-slot-qty">${Number(itemRow.quantity)}</span>` : ""}
         `;
 
         slotDiv.addEventListener("click", () => {
@@ -4323,7 +4422,7 @@ export class UIManager {
     if (hasStats) {
       statsHtml += `<div class="compare-stats-grid" style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(200,155,60,0.3); font-size: 0.74rem;">`;
       if (currentEquipped) {
-        statsHtml += `<div style="color: #c89b3c; font-weight: bold; margin-bottom: 4px;">Comparação com Equipado (${currentEquipped.name}):</div>`;
+        statsHtml += `<div style="color: #c89b3c; font-weight: bold; margin-bottom: 4px;">Comparação com Equipado (${escapeHtml(currentEquipped.name)}):</div>`;
       }
       for (const k of statKeys) {
         const selVal = selBonus[k] || 0;
@@ -4348,14 +4447,14 @@ export class UIManager {
 
     detailsBox.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: space-between;">
-        <b style="color: #ffd700; font-size: 0.88rem;">${selectedItem.name}</b>
-        <span style="color: #c89b3c; font-size: 0.72rem; text-transform: uppercase;">[${selectedItem.equip_slot || selectedItem.type}]</span>
+        <b style="color: #ffd700; font-size: 0.88rem;">${escapeHtml(selectedItem.name)}</b>
+        <span style="color: #c89b3c; font-size: 0.72rem; text-transform: uppercase;">[${escapeHtml(selectedItem.equip_slot || selectedItem.type)}]</span>
       </div>
       <div style="color: #cbd5e1; font-size: 0.76rem; margin: 4px 0 6px 0; line-height: 1.35;">
-        ${selectedItem.description || "Item medieval de The Witcher."}
+        ${escapeHtml(selectedItem.description || "Item medieval de The Witcher.")}
       </div>
       <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #a89f91;">
-        <span>💰 Valor de Venda: <b style="color: #ffd700;">${selectedItem.value || 1} Coroas</b></span>
+        <span>💰 Valor de Venda: <b style="color: #ffd700;">${Number(selectedItem.value) || 1} Coroas</b></span>
         <span>${selectedItem.equipped ? "<b style='color: #48bb78;'>[EM USO]</b>" : "<span style='color: #a0aec0;'>[Na Mochila]</span>"}</span>
       </div>
       ${statsHtml}
@@ -4371,9 +4470,9 @@ export class UIManager {
       document.body.appendChild(tip);
     }
     tip.innerHTML = `
-      <div class="tw3-tip-title">${title}</div>
-      ${subtitle ? `<div class="tw3-tip-subtitle">${subtitle}</div>` : ""}
-      ${desc ? `<div class="tw3-tip-desc">${desc}</div>` : ""}
+      <div class="tw3-tip-title">${escapeHtml(title)}</div>
+      ${subtitle ? `<div class="tw3-tip-subtitle">${escapeHtml(subtitle)}</div>` : ""}
+      ${desc ? `<div class="tw3-tip-desc">${escapeHtml(desc)}</div>` : ""}
     `;
     tip.style.display = "block";
     this.positionFloatingTooltip(e);
@@ -4508,8 +4607,8 @@ export class UIManager {
       const pillsContainer = document.getElementById("map-region-pills");
       if (pillsContainer) {
         pillsContainer.innerHTML = readyMapsList.map((m) => `
-          <button type="button" class="region-pill ${m.id === selectedMapId ? 'active' : ''}" data-region="${m.id}">
-            ${m.name} ${m.is_default_spawn ? '🚩' : '✨'}
+          <button type="button" class="region-pill ${m.id === selectedMapId ? 'active' : ''}" data-region="${escapeHtml(m.id)}">
+            ${escapeHtml(m.name)} ${m.is_default_spawn ? '🚩' : '✨'}
           </button>
         `).join("");
 
@@ -4551,7 +4650,7 @@ export class UIManager {
           pin.title = `Clique para viajar até ${m.name}`;
           pin.innerHTML = `
             <div class="pin-red-pulse-dot"></div>
-            <span class="pin-fast-travel-label">${m.name}</span>
+            <span class="pin-fast-travel-label">${escapeHtml(m.name)}</span>
           `;
           pin.addEventListener("click", () => {
             selectedMapId = m.id;

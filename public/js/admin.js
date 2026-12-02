@@ -503,8 +503,20 @@ function initAdminApp() {
       renderMapGrid();
     });
 
-    // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Preencher, Importar)
+    // Ferramentas de Agilidade (Fundo Completo, Auto-Colisão, Alcançabilidade BFS, Preencher, Importar)
     document.getElementById("btn-auto-detect-collision")?.addEventListener("click", autoDetectCollisions);
+    document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
+      if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
+      try {
+        const res = await fetch(`/api/admin/maps/${encodeURIComponent(currentMap.id)}/reachability`, { headers: getHeaders() });
+        const r = await res.json();
+        if (!r.ok) return customAlert("Erro ao testar alcançabilidade: " + (r.error || "desconhecido"));
+        const msg = `Mapa: ${r.mapId} (${r.width}x${r.height})\nSpawn: (${r.spawnTile.tx}, ${r.spawnTile.ty})\nTiles alcançáveis: ${r.reachableTiles}/${r.totalWalkable}\nNPCs inalcançáveis: ${r.unreachableNpcs.length}\nEventos inalcançáveis: ${r.unreachableEvents.length}`;
+        customAlert(msg);
+      } catch (err) {
+        customAlert("Falha na verificação BFS: " + err.message);
+      }
+    });
 
     document.getElementById("btn-fill-entire-layer")?.addEventListener("click", async () => {
       if (!currentMap) return;

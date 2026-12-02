@@ -607,6 +607,19 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
   });
 
   // Fase 2 (Item 2.9): Listar versões publicadas e fazer rollback de mapa
+  // Fase 4D: Teste de alcançabilidade (BFS) do mapa
+  router.get("/maps/:id/reachability", checkAdminAuth, (req, res) => {
+    try {
+      const report = gameEngine?.mapManager?.checkMapReachability(req.params.id);
+      if (!report || !report.ok) {
+        return res.status(404).json(report || { ok: false, error: "Mapa não encontrado." });
+      }
+      return res.json(report);
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   router.get("/maps/:id/versions", checkAdminAuth, async (req, res) => {
     try {
       const rs = await db.execute({

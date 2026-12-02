@@ -345,4 +345,104 @@ export class MapManager {
       return { success: false, error: err.message };
     }
   }
+
+  /**
+   * Fase 4D: Teste de alcançabilidade (BFS 4-direções) a partir do spawn do mapa
+   * verificando se todos os NPCs e eventos do mapa são alcançáveis.
+   */
+  checkMapReachability(mapId) {
+    const map = this.maps.get(mapId);
+    if (!map) return { ok: false, error: `Mapa '${mapId}' não encontrado.` };
+    const cols = map.data?.layers?.collision || [];
+    const w = Math.max(1, Number(map.data?.width || Math.round((map.width || 1024) / 32)));
+    const h = Math.max(1, Number(map.data?.height || Math.round((map.height || 1024) / 32)));
+    const tileW = 32;
+
+    const rawSpawnX = Number(map.data?.playerSpawn?.x ?? map.spawnX ?? (w * tileW) / 2);
+    const rawSpawnY = Number(map.data?.playerSpawn?.y ?? map.spawnY ?? (h * tileW) / 2);
+    const safeSpawn = this.findNearestWalkable(mapId, rawSpawnX, rawSpawnY) || { x: rawSpawnX, y: rawSpawnY };
+    const startTx = Math.max(0, Math.min(w - 1, Math.floor(safeSpawn.x / tileW)));
+    const startTy = Math.max(0, Math.min(h - 1, Math.floor(safeSpawn.y / tileW)));
+
+    const isWalkable = (tx, ty) => {
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
+      return cols[ty * w + tx] !== 1;
+    };
+
+    let totalWalkable = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (cols[i] !== 1) totalWalkable++;
+    }
+
+    const visited = new Uint8Array(w * h);
+    const queue = [];
+    if (isWalkable(startTx, startTy)) {
+      visited[startTy * w + startTx] = 1;
+      queue.push(startTx, startTy);
+    }
+
+    let head = 0;
+    let reachableTiles = 0;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    while (head < queue.length) {
+      const cx = queue[head++];
+      const cy = queue[head++];
+      reachableTiles++;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const nIdx = ny * w + nx;
+        if (!visited[nIdx] && cols[nIdx] !== 1) {
+          visited[nIdx] = 1;
+          queue.push(nx, ny);
+        }
+      }
+    }
+
+    const isNearReachable = (tx, ty, radius = 2) => {
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          if (nx >= 0 && ny >= 0 && nx < w && ny < h && visited[ny * w + nx] === 1) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const unreachableNpcs = [];
+    for (const npc of this.npcs.values()) {
+      if (npc.mapId !== mapId) continue;
+      const ntx = Math.max(0, Math.min(w - 1, Math.floor(Number(npc.x || 0) / tileW)));
+      const nty = Math.max(0, Math.min(h - 1, Math.floor(Number(npc.y || 0) / tileW)));
+      if (!isNearReachable(ntx, nty, 2)) {
+        unreachableNpcs.push({ id: npc.id, name: npc.name, tx: ntx, ty: nty });
+      }
+    }
+
+    const unreachableEvents = [];
+    const events = Array.isArray(map.data?.events) ? map.data.events : [];
+    for (const ev of events) {
+      const etx = Math.max(0, Math.min(w - 1, Number(ev.x || 0)));
+      const ety = Math.max(0, Math.min(h - 1, Number(ev.y || 0)));
+      if (!isNearReachable(etx, ety, 2)) {
+        unreachableEvents.push({ id: ev.id, name: ev.name || ev.id, tx: etx, ty: ety });
+      }
+    }
+
+    return {
+      ok: true,
+      mapId,
+      width: w,
+      height: h,
+      spawnTile: { tx: startTx, ty: startTy },
+      reachableTiles,
+      totalWalkable,
+      unreachableNpcs,
+      unreachableEvents
+    };
+  }
 }

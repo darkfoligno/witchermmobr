@@ -154,3 +154,21 @@ test("Fase 4E: Assistente IA respeita AI_ENABLED=false por padrão e executa ras
     else process.env.AI_ENABLED = prevEnv;
   }
 });
+
+test("Fase 4D: Teste de alcançabilidade (BFS) valida todos os mapas (spawn -> NPCs -> eventos)", async () => {
+  await gameData.loadAll();
+  const engine = new GameEngine(null);
+  await engine.mapManager.loadAllMaps();
+  await engine.mapManager.loadNpcsFromDB();
+
+  const mapIds = Array.from(engine.mapManager.maps.keys());
+  assert.ok(mapIds.length >= 3, "Esperado >= 3 mapas carregados");
+
+  for (const mapId of mapIds) {
+    const rep = engine.mapManager.checkMapReachability(mapId);
+    assert.equal(rep.ok, true, `Reachability falhou em ${mapId}`);
+    assert.ok(rep.reachableTiles > 0, `Mapa ${mapId} sem tiles alcançáveis`);
+    assert.equal(rep.unreachableNpcs.length, 0, `NPCs inalcançáveis em ${mapId}: ${JSON.stringify(rep.unreachableNpcs)}`);
+    assert.equal(rep.unreachableEvents.length, 0, `Eventos inalcançáveis em ${mapId}: ${JSON.stringify(rep.unreachableEvents)}`);
+  }
+});

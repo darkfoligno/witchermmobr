@@ -102,6 +102,12 @@ export class GameScene extends Phaser.Scene {
         this.castSkill(9);
       } else if (e.key === "0") {
         this.castSkill(10);
+      } else if (e.key === "F9") {
+        // Fase 4D: Tecla de debug de colisão HD (exclusiva para isAdmin)
+        if (this.myPlayerData?.isAdmin) {
+          e.preventDefault();
+          this.toggleDebugCollisionOverlay();
+        }
       }
     });
 
@@ -3216,5 +3222,62 @@ export class GameScene extends Phaser.Scene {
         });
       }
     });
+  }
+
+  /**
+   * Fase 4D: Overlay de Debug de Colisão HD (tecla F9, exclusivo isAdmin).
+   */
+  toggleDebugCollisionOverlay() {
+    if (!this.myPlayerData?.isAdmin) return;
+    this.debugCollisionActive = !this.debugCollisionActive;
+    if (!this.debugCollisionActive) {
+      if (this.debugCollisionGfx) {
+        this.debugCollisionGfx.clear();
+        this.debugCollisionGfx.setVisible(false);
+      }
+      if (this.debugCollisionText) this.debugCollisionText.setVisible(false);
+      return;
+    }
+    this.renderDebugCollisionOverlay();
+  }
+
+  renderDebugCollisionOverlay() {
+    if (!this.debugCollisionActive || !this.currentMapData) return;
+    if (!this.debugCollisionGfx) {
+      this.debugCollisionGfx = this.add.graphics().setDepth(99990);
+    }
+    if (!this.debugCollisionText) {
+      this.debugCollisionText = this.add.text(12, 92, "", {
+        fontSize: "12px",
+        fontFamily: "Consolas, monospace",
+        color: "#f6e05e",
+        backgroundColor: "rgba(0,0,0,0.75)",
+        padding: { x: 8, y: 4 }
+      }).setScrollFactor(0).setDepth(99991);
+    }
+    const g = this.debugCollisionGfx;
+    g.clear().setVisible(true);
+    const cols = this.currentMapData.layers?.collision || [];
+    const w = this.currentMapData.width || 32;
+    const h = this.currentMapData.height || 32;
+    const tileSize = 32;
+    g.fillStyle(0xff3333, 0.28);
+    g.lineStyle(1, 0xff6666, 0.45);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (cols[y * w + x] === 1) {
+          g.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+          g.strokeRect(x * tileSize, y * tileSize, tileSize, tileSize);
+        }
+      }
+    }
+    const me = this.players?.get(this.myId);
+    if (me) {
+      g.lineStyle(2, 0x48bb78, 0.9);
+      g.strokeCircle(me.x, me.y, 14);
+      this.debugCollisionText.setVisible(true).setText(
+        `DEBUG COLISÃO HD (F9) | Mapa: ${this.currentMapData.id || "?"} (${w}x${h}) | Tile: (${Math.floor(me.x / 32)}, ${Math.floor(me.y / 32)}) | Px: (${Math.round(me.x)}, ${Math.round(me.y)})`
+      );
+    }
   }
 }

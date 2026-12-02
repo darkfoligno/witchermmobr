@@ -8,6 +8,7 @@ export class GameData {
     this.monsters = new Map();   // monsterId -> monster template
     this.items = new Map();      // itemId -> item template
     this.animations = new Map();
+    this.statusEffects = new Map();
     this.settings = new Map();
   }
 
@@ -65,7 +66,18 @@ export class GameData {
         this.animations.set(a.id, a);
       }
 
-      console.log(`[GameData] Cache carregado: ${this.heroes.size} heróis, ${skillsRes.rows.length} skills, ${this.monsters.size} monstros, ${this.items.size} itens.`);
+      // 7. Estados (Buffs/Debuffs - Fase 4C)
+      this.statusEffects.clear();
+      try {
+        const stRes = await db.execute("SELECT * FROM status_effects ORDER BY name ASC");
+        for (const st of stRes.rows) {
+          this.statusEffects.set(st.id, st);
+        }
+      } catch {
+        // Tabela pode ainda não existir antes da migração 012
+      }
+
+      console.log(`[GameData] Cache carregado: ${this.heroes.size} heróis, ${skillsRes.rows.length} skills, ${this.monsters.size} monstros, ${this.items.size} itens, ${this.statusEffects.size} estados.`);
     } catch (err) {
       console.error("[GameData] Erro ao carregar dados do banco Turso:", err.message);
     }
@@ -86,6 +98,10 @@ export class GameData {
 
   getSetting(key, defaultValue = null) {
     return this.settings.has(key) ? this.settings.get(key) : defaultValue;
+  }
+
+  getStatusEffect(id) {
+    return this.statusEffects.get(id) || null;
   }
 }
 

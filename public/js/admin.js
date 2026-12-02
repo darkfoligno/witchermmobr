@@ -19,6 +19,7 @@ import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js";
 import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js";
 import { createNpcsModule } from "./admin/npcsTab.js";
 import { createGmModule } from "./admin/gmTab.js";
+import { createStatesModule } from "./admin/statesTab.js";
 
 function initAdminApp() {
   const adminKeyInput = document.getElementById("admin-key-input");
@@ -260,7 +261,7 @@ function initAdminApp() {
     if (targetContent) targetContent.classList.add("active");
 
     // Destaca o botão ⚙️ Avançado caso uma aba avançada esteja ativa
-    const advancedTabs = ["tab-world-maps", "tab-bosses", "tab-map-events", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools"];
+    const advancedTabs = ["tab-world-maps", "tab-bosses", "tab-map-events", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools", "tab-states"];
     const btnAdv = document.getElementById("btn-dropdown-advanced");
     if (btnAdv) {
       if (advancedTabs.includes(tabId)) {
@@ -311,6 +312,9 @@ function initAdminApp() {
     }
     if (tabId === "tab-gm-tools") {
       gmMod.loadGmPanel();
+    }
+    if (tabId === "tab-states") {
+      statesMod.loadStates();
     }
     if (tabId === "tab-security") {
       loadSecurityLogs();
@@ -8775,6 +8779,7 @@ function initAdminApp() {
   const { loadNpcs, populateNpcSpriteDropdown, populateNpcMapDropdown, populateNpcForm } = npcsMod;
 
   const gmMod = createGmModule(ctx);
+  const statesMod = createStatesModule(ctx);
 
   // =========================================================================
   // 🎵 GERENCIADOR DE MÚSICA AMBIENTE (BGM)

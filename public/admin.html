@@ -3060,6 +3060,60 @@
     </section>
 
     <!-- =========================================================================
+         ABA 4C: ESTADOS (BUFFS / DEBUFFS / DOT / CC) — PADRÃO RPG MAKER
+         ========================================================================= -->
+    <section id="tab-states" class="engine-tab-content">
+      <div class="rpg-split-view">
+        <div class="list-pane">
+          <div class="pane-header">
+            <h3>✨ Estados</h3>
+            <button type="button" id="btn-new-state" class="btn-micro">➕ Novo</button>
+          </div>
+          <div id="states-list" class="entity-list"></div>
+        </div>
+        <div class="editor-pane">
+          <form id="state-form" class="editor-form">
+            <h2 style="color:#ecc94b; margin-top:0;">Editor de Estado (Buff / Debuff / DoT / CC)</h2>
+            <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+              <div class="field"><label>ID (slug):</label><input type="text" id="st-id" required placeholder="ex: iron_skin"></div>
+              <div class="field"><label>Nome:</label><input type="text" id="st-name" required placeholder="ex: Pele de Ferro"></div>
+              <div class="field"><label>Tipo:</label>
+                <select id="st-type">
+                  <option value="buff">Buff</option>
+                  <option value="debuff">Debuff</option>
+                  <option value="dot">DoT (Dano Contínuo)</option>
+                  <option value="cc">CC (Controle)</option>
+                </select>
+              </div>
+              <div class="field"><label>Ícone:</label><input type="text" id="st-icon" value="✨"></div>
+              <div class="field"><label>Duração (ms):</label><input type="number" id="st-duration" min="500" max="600000" value="5000"></div>
+              <div class="field"><label>Tick (ms):</label><input type="number" id="st-tick" min="250" max="60000" value="1000"></div>
+              <div class="field"><label>Dano/Tick (DoT):</label><input type="number" id="st-dot" step="1" min="0" value="0"></div>
+              <div class="field"><label>Cura/Tick (HoT):</label><input type="number" id="st-hot" step="1" min="0" value="0"></div>
+              <div class="field"><label>Defesa Flat (+/-):</label><input type="number" id="st-def-flat" step="1" value="0"></div>
+              <div class="field"><label>Mult. Defesa:</label><input type="number" id="st-def-mult" step="0.05" min="0" max="5" value="1"></div>
+              <div class="field"><label>Mult. Ataque:</label><input type="number" id="st-atk-mult" step="0.05" min="0" max="5" value="1"></div>
+              <div class="field"><label>Mult. Velocidade:</label><input type="number" id="st-spd-mult" step="0.05" min="0" max="3" value="1"></div>
+              <div class="field"><label>Reflexão Escudo (0..2):</label><input type="number" id="st-reflect" step="0.05" min="0" max="2" value="0"></div>
+            </div>
+            <div style="display:flex; gap:18px; margin:10px 0;">
+              <label><input type="checkbox" id="st-blocks-action"> Bloqueia Ações (Stun/CC)</label>
+              <label><input type="checkbox" id="st-stackable"> Empilhável (Stackable)</label>
+            </div>
+            <div class="field" style="margin-bottom:12px;">
+              <label>Descrição:</label>
+              <textarea id="st-desc" rows="2" style="width:100%;"></textarea>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="submit" id="btn-save-state" class="btn-action save">💾 Salvar Estado</button>
+              <button type="button" id="btn-delete-state" class="btn-action" style="color:#fc8181;">🗑️ Excluir</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
 
   </main>
 
@@ -3094,6 +3148,7 @@
         <button type="button" class="dropdown-item" data-tab="tab-users">👥 Usuários & Jogadores</button>
         <button type="button" class="dropdown-item" data-tab="tab-security">🛡️ Auditoria & Logs</button>
         <button type="button" class="dropdown-item" data-tab="tab-gm-tools">⚡ Ferramentas GM</button>
+        <button type="button" class="dropdown-item" data-tab="tab-states">✨ Estados (Buffs/Debuffs)</button>
       </div>
     </div>
 

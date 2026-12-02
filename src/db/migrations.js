@@ -408,6 +408,54 @@ const MIGRATIONS = [
       // idx_inventory_char é 100% redundante com o prefixo esquerdo de idx_inventory_char_item (character_id, item_id)
       await client.execute("DROP INDEX IF EXISTS idx_inventory_char");
     }
+  },
+  {
+    version: "012_phase4c_status_effects",
+    description: "Fase 4C: Cria tabela status_effects (Estados/Buffs/Debuffs estilo RPG Maker) e semeia os estados base do combate.",
+    async up(client) {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS status_effects (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'buff',
+          icon TEXT DEFAULT '✨',
+          duration_ms INTEGER NOT NULL DEFAULT 5000,
+          tick_ms INTEGER NOT NULL DEFAULT 1000,
+          dot_damage REAL NOT NULL DEFAULT 0,
+          hot_heal REAL NOT NULL DEFAULT 0,
+          defense_flat REAL NOT NULL DEFAULT 0,
+          defense_mult REAL NOT NULL DEFAULT 1.0,
+          attack_mult REAL NOT NULL DEFAULT 1.0,
+          speed_mult REAL NOT NULL DEFAULT 1.0,
+          shield_reflect REAL NOT NULL DEFAULT 0,
+          blocks_action INTEGER NOT NULL DEFAULT 0,
+          stackable INTEGER NOT NULL DEFAULT 0,
+          description TEXT DEFAULT '',
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+
+      const seeds = [
+        ["iron_skin", "Pele de Ferro", "buff", "🛡️", 8000, 1000, 0, 0, 25, 1.0, 1.0, 1.0, 0, 0, 0, "Aumenta a defesa em +25 por 8s."],
+        ["dwarf_fury", "Fúria Anã", "buff", "🪓", 6000, 1000, 0, 0, 0, 0.0, 1.35, 1.15, 0, 0, 0, "Zera a defesa mas amplia ataque em +35%."],
+        ["quen_shield", "Escudo Quen", "buff", "🔰", 10000, 1000, 0, 0, 0, 1.0, 1.0, 1.0, 0.35, 0, 0, "Absorve dano e reflete 35% ao atacante."],
+        ["igni_burn", "Queimadura de Igni", "dot", "🔥", 4000, 1000, 18, 0, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Causa dano de fogo contínuo a cada segundo."],
+        ["poison", "Veneno", "dot", "☠️", 6000, 1000, 12, 0, 0, 1.0, 1.0, 0.9, 0, 0, 1, "Envenena o alvo causando dano contínuo."],
+        ["bleed", "Sangramento", "dot", "🩸", 5000, 1000, 15, 0, 0, 1.0, 1.0, 1.0, 0, 0, 1, "Hemorragia causada por lâminas."],
+        ["slow", "Lentidão", "debuff", "❄️", 4000, 1000, 0, 0, 0, 1.0, 1.0, 0.6, 0, 0, 0, "Reduz a velocidade de movimento em 40%."],
+        ["stun", "Atordoamento", "cc", "💫", 2000, 1000, 0, 0, 0, 1.0, 1.0, 0.0, 0, 1, 0, "Impede movimento e ações temporariamente."],
+        ["haste", "Aceleração", "buff", "⚡", 6000, 1000, 0, 0, 0, 1.0, 1.0, 1.35, 0, 0, 0, "Aumenta velocidade de movimento em +35%."],
+        ["regen", "Regeneração", "buff", "💚", 6000, 1000, 0, 20, 0, 1.0, 1.0, 1.0, 0, 0, 0, "Restaura HP continuamente a cada segundo."]
+      ];
+      for (const s of seeds) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO status_effects
+                (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: s
+        });
+      }
+    }
   }
 ];
 

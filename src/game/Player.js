@@ -424,8 +424,16 @@ export class Player {
     }
 
     let effectiveDefense = isMagic ? (this.magicDef || this.defense) : (this.physDef || this.defense);
-    if (this.buffs.has("dwarf_fury")) effectiveDefense = 0; // Zoltan: Fúria zera a defesa/mitigação
-    if (this.buffs.has("iron_skin")) effectiveDefense += 25;
+    if (this.buffs.has("dwarf_fury")) {
+      const dfDef = gameData.getStatusEffect?.("dwarf_fury");
+      const mult = dfDef && Number.isFinite(Number(dfDef.defense_mult)) ? Number(dfDef.defense_mult) : 0;
+      effectiveDefense = Math.round(effectiveDefense * mult);
+    }
+    if (this.buffs.has("iron_skin")) {
+      const isDef = gameData.getStatusEffect?.("iron_skin");
+      const bonus = isDef && Number.isFinite(Number(isDef.defense_flat)) ? Number(isDef.defense_flat) : 25;
+      effectiveDefense += bonus;
+    }
 
     const reduction = effectiveDefense / (effectiveDefense + 100);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));

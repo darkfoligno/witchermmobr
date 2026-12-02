@@ -730,4 +730,74 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     }
   });
 
+  // 18. ESTADOS / BUFFS / DEBUFFS (Fase 4C)
+  router.get("/status-effects", checkAdminAuth, async (_req, res) => {
+    try {
+      const rs = await db.execute("SELECT * FROM status_effects ORDER BY type ASC, name ASC");
+      res.json(rs.rows);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/status-effects", checkAdminAuth, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const id = String(b.id || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+      const name = String(b.name || "").trim();
+      if (!id || !name) return res.status(400).json({ ok: false, error: "ID (slug) e Nome são obrigatórios." });
+      const type = ["buff", "debuff", "dot", "cc"].includes(b.type) ? b.type : "buff";
+      const clamp = (v, min, max, def) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+      };
+      await db.execute({
+        sql: `INSERT INTO status_effects
+              (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name, type=excluded.type, icon=excluded.icon,
+                duration_ms=excluded.duration_ms, tick_ms=excluded.tick_ms,
+                dot_damage=excluded.dot_damage, hot_heal=excluded.hot_heal,
+                defense_flat=excluded.defense_flat, defense_mult=excluded.defense_mult,
+                attack_mult=excluded.attack_mult, speed_mult=excluded.speed_mult,
+                shield_reflect=excluded.shield_reflect, blocks_action=excluded.blocks_action,
+                stackable=excluded.stackable, description=excluded.description,
+                updated_at=CURRENT_TIMESTAMP`,
+        args: [
+          id,
+          name.slice(0, 80),
+          type,
+          String(b.icon || "✨").slice(0, 16),
+          Math.trunc(clamp(b.duration_ms, 500, 600000, 5000)),
+          Math.trunc(clamp(b.tick_ms, 250, 60000, 1000)),
+          clamp(b.dot_damage, 0, 10000, 0),
+          clamp(b.hot_heal, 0, 10000, 0),
+          clamp(b.defense_flat, -500, 500, 0),
+          clamp(b.defense_mult, 0, 5, 1),
+          clamp(b.attack_mult, 0, 5, 1),
+          clamp(b.speed_mult, 0, 3, 1),
+          clamp(b.shield_reflect, 0, 2, 0),
+          b.blocks_action ? 1 : 0,
+          b.stackable ? 1 : 0,
+          String(b.description || "").slice(0, 400)
+        ]
+      });
+      await gameData.loadAll();
+      res.json({ ok: true, id, message: `Estado '${name}' salvo e recarregado no servidor!` });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/status-effects/:id", checkAdminAuth, async (req, res) => {
+    try {
+      await db.execute({ sql: "DELETE FROM status_effects WHERE id = ?", args: [req.params.id] });
+      await gameData.loadAll();
+      res.json({ ok: true, message: "Estado removido com sucesso." });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
 }

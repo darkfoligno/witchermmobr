@@ -13,6 +13,7 @@ import { registerEntitiesRoutes } from "./admin/entitiesRouter.js";
 import { registerCatalogRoutes } from "./admin/catalogRouter.js";
 import { registerMediaRoutes } from "./admin/mediaRouter.js";
 import { registerSystemRoutes } from "./admin/systemRouter.js";
+import { registerGmRoutes } from "./admin/gmRouter.js";
 
 export function createAdminRouter(gameEngine) {
   const router = express.Router();
@@ -32,6 +33,7 @@ export function createAdminRouter(gameEngine) {
   registerEntitiesRoutes(router, ctx);
   registerMapsRoutes(router, ctx);
   registerCatalogRoutes(router, ctx);
+  registerGmRoutes(router, ctx);
 
   return router;
 }

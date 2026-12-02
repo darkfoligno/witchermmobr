@@ -1917,6 +1917,27 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)
+    socket.on("gm_command", async (payload = {}) => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin && currentPlayer?.isAdmin);
+      const actor = {
+        isAdmin,
+        userId: authenticatedUser?.userId || null,
+        username: authenticatedUser?.username || currentPlayer?.name || "unknown",
+        characterId: currentPlayer?.id || null
+      };
+      const res = await gameEngine.executeGmAction({
+        actor,
+        command: payload.command,
+        params: payload.params || {},
+        ip: socket.handshake?.address || "127.0.0.1"
+      });
+      socket.emit("gm_command_result", res);
+      if (res.message || res.error) {
+        socket.emit("system_event", { category: "system", text: res.ok ? `⚡ [GM] ${res.message}` : `⛔ [GM] ${res.error}` });
+      }
+    });
+
     // 12. Desconexão com Combat-Log (Fase 2 - Item 2.4)
     socket.on("disconnect", () => {
       if (!currentPlayer) {

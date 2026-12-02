@@ -409,6 +409,9 @@ export class Player {
     if (this.isDead) {
       return { damageTaken: 0, absorbed: true, isDead: true };
     }
+    if (this.gmGodMode) {
+      return { damageTaken: 0, absorbed: true, isDead: false, protected: true };
+    }
 
     const now = Date.now();
     if (this.spawnProtectionUntil && now < this.spawnProtectionUntil) {
@@ -533,6 +536,9 @@ export class Player {
       id: this.id,
       userId: this.userId,
       socketId: this.socketId,
+      isAdmin: !!this.isAdmin,
+      gmGodMode: !!this.gmGodMode,
+      gmInvisible: !!this.gmInvisible,
       name: this.name,
       heroName: this.hero?.name || this.name,
       heroId: this.heroId,

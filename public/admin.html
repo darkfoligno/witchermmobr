@@ -2995,6 +2995,71 @@
     </section>
 
     <!-- =========================================================================
+         ABA 4B: FERRAMENTAS DE GM (AO VIVO + AUDITORIA)
+         ========================================================================= -->
+    <section id="tab-gm-tools" class="engine-tab-content">
+      <div class="rpg-data-view">
+        <div class="data-view-header">
+          <h2>⚡ Ferramentas de GM ao Vivo (Jogadores Online: <span id="gm-online-count">0</span>)</h2>
+          <button type="button" id="btn-refresh-gm" class="btn-action">🔄 Atualizar</button>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-bottom:14px;">
+          <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:10px;">
+            <b style="color:#ecc94b; display:block; margin-bottom:6px;">📢 Anúncio Global</b>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="gm-announce-msg" placeholder="Mensagem para todos online..." style="flex:1; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:5px 8px; border-radius:4px;">
+              <button type="button" id="btn-gm-announce" class="btn-micro">Enviar</button>
+            </div>
+          </div>
+
+          <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:10px;">
+            <b style="color:#ecc94b; display:block; margin-bottom:6px;">🧭 Teleporte / Invocar Monstro</b>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <input type="text" id="gm-tp-target" placeholder="Jogador (nome/ID)" style="flex:1; min-width:110px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:5px 8px; border-radius:4px;">
+              <select id="gm-tp-map" style="background:#0c0906; border:1px solid #5a4228; color:#ecc94b; padding:5px; border-radius:4px;"></select>
+              <button type="button" id="btn-gm-tp" class="btn-micro">Teleportar</button>
+            </div>
+            <div style="display:flex; gap:6px; margin-top:6px;">
+              <select id="gm-spawn-monster" style="flex:1; background:#0c0906; border:1px solid #5a4228; color:#fed7d7; padding:5px; border-radius:4px;"></select>
+              <button type="button" id="btn-gm-spawn" class="btn-micro">Invocar</button>
+            </div>
+          </div>
+
+          <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:10px;">
+            <b style="color:#ecc94b; display:block; margin-bottom:6px;">🎁 Entregar Item</b>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <input type="text" id="gm-item-target" placeholder="Jogador" style="flex:1; min-width:90px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:5px 8px; border-radius:4px;">
+              <input type="text" id="gm-item-id" placeholder="item_id ou code" style="flex:1; min-width:100px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:5px 8px; border-radius:4px;">
+              <input type="number" id="gm-item-qty" value="1" min="1" max="999" style="width:60px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:5px; border-radius:4px;">
+              <button type="button" id="btn-gm-give-item" class="btn-micro">Dar</button>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="color:#ecc94b; margin:8px 0;">Jogadores Conectados</h3>
+        <div class="table-container" style="margin-bottom:14px;">
+          <table class="rpg-table" id="table-gm-online">
+            <thead>
+              <tr><th>Jogador</th><th>Nível/Classe</th><th>Mapa (X, Y)</th><th>HP</th><th>Ouro</th><th>Flags</th><th>Ações Rápidas</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <h3 style="color:#ecc94b; margin:8px 0;">Auditoria Recente de GM (admin_audit_log)</h3>
+        <div class="table-container">
+          <table class="rpg-table" id="table-gm-audit">
+            <thead>
+              <tr><th>Data</th><th>GM</th><th>Ação</th><th>Alvo</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
 
   </main>
 
@@ -3028,6 +3093,7 @@
         <button type="button" class="dropdown-item" data-tab="tab-items">🗡️ Itens & Alquimia</button>
         <button type="button" class="dropdown-item" data-tab="tab-users">👥 Usuários & Jogadores</button>
         <button type="button" class="dropdown-item" data-tab="tab-security">🛡️ Auditoria & Logs</button>
+        <button type="button" class="dropdown-item" data-tab="tab-gm-tools">⚡ Ferramentas GM</button>
       </div>
     </div>
 

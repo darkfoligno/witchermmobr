@@ -1004,4 +1004,207 @@ export class GameEngine {
       return { ok: false, error: err.message, executed: [] };
     }
   }
+
+  /**
+   * Fase 4B: Resumo de jogadores online para o painel GM.
+   */
+  getOnlinePlayersSummary() {
+    const out = [];
+    for (const p of this.players.values()) {
+      out.push({
+        id: p.id,
+        userId: p.userId,
+        name: p.name,
+        heroId: p.heroId,
+        level: p.level,
+        mapId: p.mapId,
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        hp: Math.round(p.hp),
+        maxHp: p.maxHp,
+        gold: Number(p.gold || 0),
+        isAdmin: !!p.isAdmin,
+        gmGodMode: !!p.gmGodMode,
+        gmInvisible: !!p.gmInvisible
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Fase 4B: Executor autoritativo de comandos de GM com verificação de is_admin e auditoria obrigatória.
+   */
+  async executeGmAction({ actor, command, params = {}, ip = "127.0.0.1" }) {
+    const cmd = String(command || "").trim().toLowerCase();
+    if (!actor || actor.isAdmin !== true) {
+      const logId = `sec_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      await db.execute({
+        sql: `INSERT INTO security_logs (id, user_id, character_id, event_type, details, ip_address)
+              VALUES (?, ?, ?, 'GM_UNAUTHORIZED', ?, ?)`,
+        args: [logId, actor?.userId || null, actor?.characterId || null, `Tentativa não autorizada de comando GM: ${cmd}`, ip]
+      }).catch(() => {});
+      return { ok: false, status: 403, error: "Acesso negado: ferramenta exclusiva para GM (is_admin)." };
+    }
+
+    const findTargetPlayer = (targetKey) => {
+      if (!targetKey) return null;
+      const needle = String(targetKey).trim().toLowerCase();
+      for (const p of this.players.values()) {
+        if (String(p.id).toLowerCase() === needle || String(p.name || "").toLowerCase() === needle) {
+          return p;
+        }
+      }
+      return null;
+    };
+
+    let result = { ok: false, error: `Comando GM desconhecido: ${cmd}` };
+    let targetLabel = String(params.target || params.mapId || cmd).slice(0, 120);
+
+    try {
+      if (cmd === "announce") {
+        const message = String(params.message || "").trim().slice(0, 300);
+        if (!message) return { ok: false, status: 400, error: "Mensagem de anúncio obrigatória." };
+        this.io?.emit("chat_message", {
+          sender: "[GM ANÚNCIO]",
+          text: message,
+          channel: "system",
+          time: new Date().toLocaleTimeString()
+        });
+        targetLabel = "all_players";
+        result = { ok: true, message: `Anúncio enviado: "${message}"` };
+      } else if (cmd === "heal") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        target.isDead = false;
+        target.hp = target.maxHp;
+        target.energy = target.maxEnergy;
+        target.markDirty?.("stats");
+        this.io?.to(target.socketId).emit("system_event", { category: "system", text: "✨ Um GM restaurou completamente sua vida e vigor!" });
+        targetLabel = target.id;
+        result = { ok: true, message: `${target.name} curado para ${target.hp}/${target.maxHp} HP.` };
+      } else if (cmd === "god") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        target.gmGodMode = params.enabled !== undefined ? Boolean(params.enabled) : !target.gmGodMode;
+        targetLabel = target.id;
+        result = { ok: true, gmGodMode: target.gmGodMode, message: `Modo God de ${target.name}: ${target.gmGodMode ? "ATIVO" : "DESATIVADO"}.` };
+      } else if (cmd === "invis") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        target.gmInvisible = params.enabled !== undefined ? Boolean(params.enabled) : !target.gmInvisible;
+        targetLabel = target.id;
+        result = { ok: true, gmInvisible: target.gmInvisible, message: `Invisibilidade GM de ${target.name}: ${target.gmInvisible ? "ATIVA" : "DESATIVADA"}.` };
+      } else if (cmd === "give_gold") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        const amount = Math.trunc(Number(params.amount));
+        if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 1000000) {
+          return { ok: false, status: 400, error: "Quantidade de ouro inválida (-1.000.000 a +1.000.000)." };
+        }
+        await withPlayerLock(target.id, async () => {
+          const nextGold = Math.max(0, Math.min(999999999, Number(target.gold || 0) + amount));
+          target.gold = nextGold;
+          target.markDirty?.("gold");
+          await PersistenceManager.savePlayer(target, { force: true });
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, gold_delta, details)
+                  VALUES (?, ?, ?, 'gm_give_gold', ?, ?)`,
+            args: [`tx_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`, actor.characterId || actor.username || "gm", target.id, amount, JSON.stringify({ by: actor.username || "gm" })]
+          }).catch(() => {});
+          this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory || [], gold: target.gold });
+        });
+        targetLabel = target.id;
+        result = { ok: true, gold: target.gold, message: `${amount > 0 ? "+" : ""}${amount} ouro aplicado a ${target.name} (total: ${target.gold}).` };
+      } else if (cmd === "give_item") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        const itemId = String(params.itemId || "").trim();
+        const qty = Math.max(1, Math.min(999, Math.trunc(Number(params.qty || 1))));
+        const itemDef = gameData.itemsById?.get(itemId) || gameData.itemsByCode?.get(itemId);
+        if (!itemDef) return { ok: false, status: 404, error: `Item '${itemId}' não encontrado.` };
+        await withPlayerLock(target.id, async () => {
+          await PersistenceManager.addItemToInventory(target.id, itemDef.id, qty);
+          target.inventory = await PersistenceManager.getInventory(target.id);
+          await db.execute({
+            sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, item_id, qty, details)
+                  VALUES (?, ?, ?, 'gm_give_item', ?, ?, ?)`,
+            args: [`tx_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`, actor.characterId || actor.username || "gm", target.id, itemDef.id, qty, JSON.stringify({ by: actor.username || "gm" })]
+          }).catch(() => {});
+          this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory, gold: target.gold });
+        });
+        targetLabel = target.id;
+        result = { ok: true, message: `${qty}x [${itemDef.name}] entregue a ${target.name}.` };
+      } else if (cmd === "teleport") {
+        const target = findTargetPlayer(params.target || actor.characterId);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        const destMapId = String(params.mapId || target.mapId).trim();
+        const destMap = this.mapManager.getMap(destMapId);
+        if (!destMap) return { ok: false, status: 404, error: `Mapa '${destMapId}' não encontrado.` };
+        const rawX = Number.isFinite(Number(params.x)) ? Number(params.x) : (destMap.spawnX || 400);
+        const rawY = Number.isFinite(Number(params.y)) ? Number(params.y) : (destMap.spawnY || 400);
+        const safePos = this.mapManager.findNearestWalkable(destMapId, rawX, rawY) || { x: rawX, y: rawY };
+        await withPlayerLock(target.id, async () => {
+          const oldMap = target.mapId;
+          const sock = this.io?.sockets?.sockets?.get(target.socketId);
+          if (sock && oldMap !== destMapId) {
+            sock.leave(oldMap);
+            sock.to(oldMap).emit("player_left", target.id);
+            sock.join(destMapId);
+          }
+          target.mapId = destMapId;
+          target.x = safePos.x;
+          target.y = safePos.y;
+          target.spawnProtectionUntil = Date.now() + 3000;
+          target.markDirty?.("position");
+          if (sock) {
+            sock.emit("fast_travel_success", {
+              player: target.toSnapshot(),
+              map: { id: destMap.id, name: destMap.name, version: destMap.version, ...destMap.data }
+            });
+          }
+        });
+        targetLabel = target.id;
+        result = { ok: true, mapId: destMapId, x: safePos.x, y: safePos.y, message: `${target.name} teletransportado para ${destMap.name} (${safePos.x}, ${safePos.y}).` };
+      } else if (cmd === "spawn_monster") {
+        const monsterId = String(params.monsterId || "").trim();
+        const mapId = String(params.mapId || "pomarbranco").trim();
+        const tpl = gameData.monstersById?.get(monsterId) || gameData.monstersByCode?.get(monsterId);
+        const mapObj = this.mapManager.getMap(mapId);
+        if (!tpl) return { ok: false, status: 404, error: `Monstro '${monsterId}' não encontrado.` };
+        if (!mapObj) return { ok: false, status: 404, error: `Mapa '${mapId}' não encontrado.` };
+        const x = Number.isFinite(Number(params.x)) ? Number(params.x) : (mapObj.spawnX || 500);
+        const y = Number.isFinite(Number(params.y)) ? Number(params.y) : (mapObj.spawnY || 500);
+        const spawned = this.mapManager.spawnDynamicMonster
+          ? this.mapManager.spawnDynamicMonster(mapId, tpl, x, y)
+          : null;
+        targetLabel = `${mapId}:${tpl.id}`;
+        result = { ok: true, monsterId: tpl.id, mapId, x, y, spawnedId: spawned?.id || null, message: `Monstro [${tpl.name}] invocado em ${mapObj.name} (${x}, ${y}).` };
+      } else if (cmd === "kick") {
+        const target = findTargetPlayer(params.target);
+        if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
+        const reason = String(params.reason || "Desconectado por um Game Master.").slice(0, 200);
+        await PersistenceManager.savePlayer(target, { force: true });
+        const sock = this.io?.sockets?.sockets?.get(target.socketId);
+        if (sock) {
+          sock.emit("kicked", { reason });
+          sock.disconnect(true);
+        }
+        targetLabel = target.id;
+        result = { ok: true, message: `${target.name} desconectado (${reason}).` };
+      }
+    } catch (err) {
+      return { ok: false, status: 500, error: err.message };
+    }
+
+    if (result.ok) {
+      const audId = `aud_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      const detailsStr = JSON.stringify({ command: cmd, params, message: result.message }).slice(0, 2000);
+      await db.execute({
+        sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [audId, String(actor.username || actor.userId || "admin_key"), `GM:${cmd}`, targetLabel, detailsStr, ip]
+      }).catch(() => {});
+    }
+    return result;
+  }
 }

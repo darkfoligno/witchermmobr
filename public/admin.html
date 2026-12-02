@@ -142,12 +142,9 @@
       <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Auto-Colisão">Auto-Colisão</button>
       <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar Retângulos de Colisão manualmente (Camada Colisão + Ferramenta Retângulo R)">🧱 Retângulo Colisão</button>
       <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
-      <button id="btn-import-rpgmaker-map" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Importar mapa do RPG Maker (.json como Map001.json)">📥 Importar</button>
-      <input type="file" id="input-rpgmaker-json-file" accept=".json" style="display: none;">
       <button id="btn-load-full-map-bg" class="tb-btn" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;" title="Parallax Mapping: Carregar mapa inteiro pronto e camada superior de telhados">🖼️ Fundo / Parallax</button>
       <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
       <button id="btn-open-map-bgm" class="tb-btn" style="background: #4a2840; border-color: #d53f8c; color: #fed7e2; font-weight: bold;" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 BGM</button>
-      <button id="btn-open-resize-active-map" class="tb-btn" style="background: #4c1d95; border-color: #a78bfa; color: #ede9fe;" title="Redimensionar Grid 32x32 e Escala do Mapa Ativo para Padrão RPG Maker MV">📐 Redimensionar</button>
       <button id="btn-toggle-overlay-layer" class="tb-btn" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;" title="Alternar visibilidade dos Telhados/Copas (Overlay Parallax)">👁️ Telhados</button>
       <input type="file" id="input-full-bg-image-file" accept="image/*" style="display: none;">
       <button id="btn-fill-entire-layer" class="tb-btn" title="Preencher toda a camada com o tile atual">🌊 Preencher</button>
@@ -207,8 +204,6 @@
                 <option value="damage">Modo: ⚡ Piso de Dano</option>
                 <option value="terrain">Modo: 🏷️ Terreno</option>
               </select>
-              <button id="btn-open-tileset-library" class="btn-micro" style="font-size: 0.68rem; padding: 1px 5px;" title="Ver todos os tilesets disponíveis">📁 Biblio</button>
-              <button id="btn-open-map-templates" class="btn-micro" style="font-size: 0.68rem; padding: 1px 5px; background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;" title="Carregar modelo de mapa pronto">🗺️ Templates</button>
             </div>
 
             <!-- Grade com os Tiles Renderizados (Canvas com Scrollbar 8 colunas = 256px) -->
@@ -360,53 +355,6 @@
           </div>
         </aside>
 
-      </div>
-    </section>
-
-    <!-- =========================================================================
-         0.5 ABA GERENCIADOR DE MAPAS DO MUNDO & PONTO INICIAL (SPAWN)
-         ========================================================================= -->
-    <section id="tab-world-maps" class="engine-tab-content">
-      <div class="rpg-data-view">
-        <div class="data-view-header">
-          <div>
-            <h2>🗺️ Gerenciador de Mapas &amp; Organização do Mundo de Teméria</h2>
-            <p class="section-desc">Gerencie todos os mapas criados no servidor, defina o <b>Ponto Inicial (Spawn Principal)</b> onde novos jogadores nascem, renomeie, exclua ou importe mapas.</p>
-          </div>
-          <div class="header-actions" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            <input type="text" id="filter-world-maps" class="filter-input" placeholder="🔍 Filtrar mapas por nome ou ID..." style="width: 200px;">
-            <button id="btn-world-map-import" class="btn-action" style="background: #23384e; border-color: #63b3ed; color: #bee3f8;">📥 Importar RPG Maker</button>
-            <button id="btn-world-map-new" class="btn-action" style="background: #2b4c2f; border-color: #48bb78; color: #9ae6b4;">➕ Novo Mapa</button>
-            <button id="btn-world-map-refresh" class="btn-action">🔄 Atualizar</button>
-          </div>
-        </div>
-
-        <!-- Grade com Cards dos Mapas Criados -->
-        <div id="world-maps-cards-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; margin-bottom: 24px;">
-          <!-- Preenchido via JavaScript -->
-        </div>
-
-        <!-- Painel de Conexões de Viagem Rápida & Placas do Continente -->
-        <div class="fast-travel-network-panel" style="background: #18120d; border: 1px solid #4a3828; border-radius: 6px; padding: 16px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #4a3828; padding-bottom: 8px;">
-            <h3 style="color: #f6e05e; margin: 0; font-size: 0.98rem;">🧭 Rede de Placas de Viagem Rápida & Portais de Teméria</h3>
-            <span style="font-size: 0.76rem; color: #a0aec0;">Jogadores só podem viajar entre regiões interagindo com placas ou portais</span>
-          </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px;">
-            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
-              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">🏰 Portão Real de Vizima ➔ Pomar Branco</div>
-              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 1 • Custo: 0 Orens (Gratuito) • Status: Ativo</div>
-            </div>
-            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
-              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">🌲 Estrada do Vale do Rio ➔ Kaer Morhen</div>
-              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 5 • Custo: 15 Orens • Status: Ativo</div>
-            </div>
-            <div style="background: #221810; border: 1px solid #5a422d; padding: 10px; border-radius: 4px;">
-              <div style="font-weight: bold; color: #ecc94b; margin-bottom: 4px;">⚓ Porto Fluvial ➔ Skellige / Ilhas</div>
-              <div style="font-size: 0.75rem; color: #cbd5e0;">Nível Mínimo: 10 • Custo: 50 Orens • Status: Ativo</div>
-            </div>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -2236,32 +2184,6 @@
     <!-- =========================================================================
          8. ABA LISTA DE EVENTOS DO MAPA (DATABASE F9)
          ========================================================================= -->
-    <section id="tab-map-events" class="engine-tab-content">
-      <div class="rpg-data-view">
-        <div class="data-view-header">
-          <h2>Lista de Todos os Eventos do Mapa Ativo</h2>
-        </div>
-        <div class="table-container">
-          <table class="rpg-table" id="map-events-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Nome do Evento / NPC</th>
-                <th>Tile X</th>
-                <th>Tile Y</th>
-                <th>Gatilho (Trigger)</th>
-                <th>Comandos</th>
-                <th>Ações</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- =========================================================================
-
     <!-- =========================================================================
          9. ABA USUÁRIOS & CONTAS DE JOGADORES (USER MANAGEMENT)
          ========================================================================= -->
@@ -3225,9 +3147,7 @@
       <button type="button" class="engine-tab-btn dropdown-toggle" id="btn-dropdown-advanced" style="color: #cbd5e0;">⚙️ Avançado ▾</button>
       <div class="dropdown-menu-advanced hidden" id="menu-dropdown-advanced">
         <div class="dropdown-group-title">Mundo & Conteúdo</div>
-        <button type="button" class="dropdown-item" data-tab="tab-world-maps">🗺️ Lista Geral de Mapas</button>
         <button type="button" class="dropdown-item" data-tab="tab-bosses">👑 World Bosses</button>
-        <button type="button" class="dropdown-item" data-tab="tab-map-events">🗺️ Lista Global de Eventos</button>
         <button type="button" class="dropdown-item" data-tab="tab-classes">🧙‍♂️ Personagens & Heróis</button>
         <div class="dropdown-divider"></div>
         <div class="dropdown-group-title">Sistemas & Lógica No-Code</div>
@@ -3769,128 +3689,6 @@
             <button type="submit" class="btn-action save">Confirmar Mapa</button>
           </div>
         </form>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL DA BIBLIOTECA DE TILESETS (419 ARQUIVOS DA PASTA DO PROJETO) -->
-  <div id="modal-tileset-library" class="rpg-dialog-overlay hidden">
-    <div class="rpg-dialog-window medieval-panel" style="max-width: 900px; width: 94%; max-height: 85vh; display: flex; flex-direction: column;">
-      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
-        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">📁 Biblioteca de Tilesets do Projeto (public/assets/tilesets)</span>
-        <button type="button" id="btn-close-tileset-lib" class="modal-close-btn">&times;</button>
-      </div>
-      <div style="padding: 10px 16px; background: #16110c; border-bottom: 1px solid #3d2c1c; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-        <input type="text" id="tileset-search-input" placeholder="🔍 Filtrar por nome ou categoria (ex: town, grass, dungeon, rasak)..." style="flex: 1; min-width: 200px; background: #221a12; color: #f0e6d2; border: 1px solid #705335; border-radius: 4px; padding: 6px 10px; font-size: 0.8rem;">
-        <select id="tileset-category-filter" style="background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 6px 10px; font-size: 0.8rem;">
-          <option value="all">Todas as Categorias</option>
-          <option value="Cidade & Vilas">Cidade & Vilas</option>
-          <option value="Natureza & Floresta">Natureza & Floresta</option>
-          <option value="Masmorras & Ruínas">Masmorras & Ruínas</option>
-          <option value="Interiores & Casas">Interiores & Casas</option>
-          <option value="RPG Maker VX Ace">RPG Maker VX Ace</option>
-          <option value="Geral">Geral</option>
-        </select>
-      </div>
-      <div id="tileset-library-grid" style="flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; background: #0c0907;">
-        <!-- Injetado dinamicamente via admin.js -->
-      </div>
-      <div style="padding: 10px 16px; background: #16110c; border-top: 1px solid #3d2c1c; text-align: right;">
-        <button type="button" id="btn-close-tileset-lib-footer" class="btn-action">Fechar</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL DE MODELOS PRONTOS DE MAPAS (TEMPLATES) -->
-  <div id="modal-map-templates" class="rpg-dialog-overlay hidden">
-    <div class="rpg-dialog-window medieval-panel" style="max-width: 780px; width: 92%; max-height: 85vh; display: flex; flex-direction: column;">
-      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4a3828;">
-        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1rem;">🗺️ Modelos Prontos de Mapas (Carregar Sem Montar Bloco a Bloco)</span>
-        <button type="button" id="btn-close-map-templates" class="modal-close-btn">&times;</button>
-      </div>
-      <div style="padding: 12px 16px; background: #16110c; border-bottom: 1px solid #3d2c1c;">
-        <p style="margin: 0; font-size: 0.78rem; color: #cbd5e1;">Selecione um dos modelos abaixo para preencher instantaneamente as camadas de chão, decoração e colisões do mapa selecionado:</p>
-      </div>
-      <div style="flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #0c0907;">
-        <div class="map-template-card" data-template="vizima_plaza" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🏰 Vizima (Capital Real de Teméria)</h4>
-            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Grande praça de paralelepípedos central (32x24), muralhas perimetrais, mural de contratos, chafariz e taverna.</p>
-          </div>
-          <button type="button" class="btn-action save btn-apply-template" data-template="vizima_plaza">Aplicar Modelo</button>
-        </div>
-
-        <div class="map-template-card" data-template="kaer_morhen_courtyard" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🐺 Kaer Morhen (Pátio da Fortaleza dos Bruxos)</h4>
-            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Refúgio de pedra rústica montanhoso (32x24), bonecos de treino de esgrima, tochas crepitantes e pátio murado.</p>
-          </div>
-          <button type="button" class="btn-action save btn-apply-template" data-template="kaer_morhen_courtyard">Aplicar Modelo</button>
-        </div>
-
-        <div class="map-template-card" data-template="pomar_branco_village" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">🌾 Pomar Branco (Aldeia Rural Temeriana)</h4>
-            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Campos de centeio, casas rústicas de madeira, cerca viva e caminhos de terra batida.</p>
-          </div>
-          <button type="button" class="btn-action save btn-apply-template" data-template="pomar_branco_village">Aplicar Modelo</button>
-        </div>
-
-        <div class="map-template-card" data-template="velen_swamp" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">💀 Pântano de Velen (Ruínas Sombrias)</h4>
-            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Lamaçal escuro, poças de água pútrida, árvores retorcidas e covis de necrófagos.</p>
-          </div>
-          <button type="button" class="btn-action save btn-apply-template" data-template="velen_swamp">Aplicar Modelo</button>
-        </div>
-
-        <div class="map-template-card" data-template="dungeon_crypt" style="background: #18130e; border: 1px solid #4a3828; border-radius: 6px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="margin: 0 0 4px 0; color: #f6e05e; font-size: 0.92rem;">⛓️ Cripta Subterrânea (Masmorra de Masmorras)</h4>
-            <p style="margin: 0; font-size: 0.76rem; color: #a0aec0;">Piso de pedra fria, paredes de masmorra, celas com grades de ferro e câmaras secretas.</p>
-          </div>
-          <button type="button" class="btn-action save btn-apply-template" data-template="dungeon_crypt">Aplicar Modelo</button>
-        </div>
-      </div>
-      <div style="padding: 10px 16px; background: #16110c; border-top: 1px solid #3d2c1c; text-align: right;">
-        <button type="button" id="btn-close-map-templates-footer" class="btn-action">Fechar</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: REDIMENSIONAR MAPA ATIVO (PADRÃO RPG MAKER MV) -->
-  <div id="modal-resize-active-map" class="rpg-dialog-overlay hidden">
-    <div class="rpg-dialog-window medieval-panel" style="max-width: 560px; width: 95%;">
-      <div class="rpg-dialog-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid #705335; background: #1c150e;">
-        <span class="dialog-title" style="color: #ecc94b; font-weight: bold; font-size: 1.05rem; display: flex; align-items: center; gap: 8px;">
-          <span>📐</span> Redimensionar Mapa Ativo (Padrão RPG Maker MV)
-        </span>
-        <button type="button" id="btn-close-resize-active-map" class="modal-close-btn">&times;</button>
-      </div>
-      <div style="padding: 16px 20px; background: #0c0907; color: #d0c0a0; font-size: 0.85rem; display: flex; flex-direction: column; gap: 12px;">
-        <p style="margin: 0; color: #a0aec0; font-size: 0.8rem; line-height: 1.4;">
-          Redimensiona as dimensões do grid (32x32), reamostra as imagens de fundo/telhados em alta qualidade (lossless bicubic) e calibra as camadas de colisão e spawn automaticamente para o mapa ativo.
-        </p>
-        <div style="background: #18130e; border: 1px solid #705335; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
-          <label style="font-weight: bold; color: #ecc94b; font-size: 0.82rem;">Escolha o Padrão de Tamanho:</label>
-          <select id="sel-active-map-target-size" style="background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 8px 10px; font-size: 0.85rem;">
-            <option value="80x60" selected>🌐 Grande Região / Vale Aberto MMO (2560 x 1920 px — 80 x 60 Tiles) [RECOMENDADO MMO]</option>
-            <option value="100x75">⚔️ Continente / Campo de Batalha Épico (3200 x 2400 px — 100 x 75 Tiles)</option>
-            <option value="120x90">🌍 Mega Mundo Aberto MMO (3840 x 2880 px — 120 x 90 Tiles)</option>
-            <option value="64x48">🏰 Cidade / Povoado Central MMO (2048 x 1536 px — 64 x 48 Tiles)</option>
-            <option value="50x40">🌲 Floresta / Bosque Regional (1600 x 1280 px — 50 x 40 Tiles)</option>
-            <option value="40x30">🗡️ Fortaleza / Castelo / Masmorra (1280 x 960 px — 40 x 30 Tiles) [Kaer Morhen]</option>
-            <option value="32x24">🏠 Taverna / Interior / Vila Compacta (1024 x 768 px — 32 x 24 Tiles)</option>
-            <option value="28x16">🏝️ Padrão Ilha Parallax (896 x 512 px — 28 x 16 Tiles) [Ilha Tarrafa]</option>
-          </select>
-          <div style="font-size: 0.76rem; color: #68d391; margin-top: 4px;" id="active-map-resize-info"></div>
-        </div>
-      </div>
-      <div style="padding: 12px 18px; background: #16110c; border-top: 1px solid #705335; display: flex; justify-content: flex-end; gap: 8px;">
-        <button type="button" id="btn-cancel-resize-active-map" class="btn-micro" style="padding: 6px 14px;">Cancelar</button>
-        <button type="button" id="btn-confirm-resize-active-map" class="btn-micro" style="background: #4c1d95; border: 1px solid #a78bfa; color: #f5f3ff; font-weight: bold; padding: 6px 16px;">
-          ✨ Aplicar Redimensionamento ao Mapa
-        </button>
       </div>
     </div>
   </div>

@@ -18,9 +18,10 @@ export class MapManager {
       for (const row of res.rows) {
         let parsed = null;
         try {
-          parsed = JSON.parse(row.published_data || row.draft_data);
+          // REGRA DE OURO: O jogo vivo lê EXCLUSIVAMENTE published_data (nunca mistura draft_data nem inventa spawns)
+          parsed = row.published_data ? JSON.parse(row.published_data) : { spawns: [], events: [], collisions: [], safeZones: [] };
         } catch {
-          parsed = null;
+          parsed = { spawns: [], events: [], collisions: [], safeZones: [] };
         }
 
         const mapScale = Number(row.map_scale) || 1.0;
@@ -266,37 +267,49 @@ export class MapManager {
   populateMonstersFromMaps() {
     this.engine.monsters.clear();
     let count = 1;
-    const DOMESTIC_FAUNA = new Set(["ovelha", "vaca", "porco", "galinha", "gato", "rato", "cachorro"]);
 
     for (const [mapId, mapInfo] of this.maps.entries()) {
-      if (!mapInfo.data || !mapInfo.data.spawns) continue;
-      const isCombatMap = String(mapId).toLowerCase().includes("tarrafa");
+      if (!mapInfo.data || !Array.isArray(mapInfo.data.spawns) || mapInfo.data.spawns.length === 0) continue;
 
+      const mapScale = mapInfo.mapScale || 1.0;
       for (const sp of mapInfo.data.spawns) {
-        if (!sp.monsterId) continue; // Pula NPCs que estão nos spawns
-        if (isCombatMap && DOMESTIC_FAUNA.has(String(sp.monsterId).toLowerCase())) {
-          continue; // Nunca spawna fauna doméstica em mapas de combate (ex: Ilha Tarrafa)
-        }
-        const monCount = sp.count || 1;
+        if (!sp || !sp.monsterId) continue; // Pula NPCs que estão nos spawns
+        const monCount = Math.max(1, Number(sp.count) || 1);
         const template = gameData.monsters.get(sp.monsterId);
 
-        const mapScale = mapInfo.mapScale || 1.0;
+        const roamTiles = Math.max(0, Number(sp.roamRadius ?? sp.roam_radius ?? (sp.moveMode === "roam" ? (sp.radius ?? 0) : 0)) || 0);
+        const moveMode = sp.moveMode || (roamTiles > 0 ? "roam" : "stationary");
+        const roamRadiusPx = moveMode === "roam" ? Math.round(roamTiles * 32 * mapScale) : 0;
+        const spawnBehavior = sp.behavior || null;
+
+        const baseX = Math.round((sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x) * 32 + 16))) * mapScale);
+        const baseY = Math.round((sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y) * 32 + 16))) * mapScale);
+
         for (let i = 0; i < monCount; i++) {
           const monId = `mon_${mapId}_${count++}`;
-          const angle = Math.random() * Math.PI * 2;
-          const dist = Math.random() * (sp.radius ? (sp.radius > 10 ? sp.radius : sp.radius * 32) : 20) * mapScale;
-          const baseX = (sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (sp.x > 100 ? sp.x : (sp.x * 32 + 16))) * mapScale;
-          const baseY = (sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (sp.y > 100 ? sp.y : (sp.y * 32 + 16))) * mapScale;
-          const rawX = baseX + Math.cos(angle) * dist;
-          const rawY = baseY + Math.sin(angle) * dist;
+          let rawX = baseX;
+          let rawY = baseY;
+          if (monCount > 1 && i > 0) {
+            const angle = (i / monCount) * Math.PI * 2;
+            const spread = Math.max(24, Math.min(roamRadiusPx || 36, 48));
+            rawX = Math.round(baseX + Math.cos(angle) * spread);
+            rawY = Math.round(baseY + Math.sin(angle) * spread);
+          }
           const freePos = this.findNearestWalkable(mapId, rawX, rawY, 12, { avoidSafeZone: true });
 
-          const monster = new Monster(monId, sp.monsterId, freePos.x, freePos.y, mapId, template, this);
+          const monster = new Monster(monId, sp.monsterId, freePos.x, freePos.y, mapId, template, this, {
+            moveMode,
+            roamRadiusPx,
+            behavior: spawnBehavior
+          });
           this.engine.monsters.set(monId, monster);
         }
       }
     }
 
+    if (this.engine?.socketAoiState) {
+      this.engine.socketAoiState.clear();
+    }
     console.log(`[MapManager] ${this.engine.monsters.size} instâncias de monstros criadas nos mapas.`);
   }
 

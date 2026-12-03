@@ -2357,6 +2357,21 @@ function initAdminApp() {
         ctx.font = "bold 7px sans-serif";
         ctx.fillStyle = "#feb2b2";
         ctx.fillText(`Nv.${monLvl}`, px + 16, py + 23);
+
+        // Desenha área circular discreta se o monstro tiver Perambulação > 0 tiles
+        const roamTiles = Number(sp.roamRadius ?? (sp.moveMode === "roam" ? sp.radius : 0)) || 0;
+        if (sp.moveMode === "roam" && roamTiles > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(px + 16, py + 16, roamTiles * 32, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(246, 173, 85, 0.10)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(246, 173, 85, 0.55)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (sp.type === "npc" || sp.npcId) {
         // Caixa de NPC (verde esmeralda)
         const isSel = selectedMapEntity && selectedMapEntity.data === sp;
@@ -3108,10 +3123,19 @@ function initAdminApp() {
     selectedSpawnMonsterId = existingSpawn?.monsterId || monstersCache[0]?.id || "afogador";
     const initialMon = monstersCache.find(m => m.id === selectedSpawnMonsterId) || monstersCache[0];
 
+    const initRoam = existingSpawn
+      ? Number(existingSpawn.roamRadius ?? (existingSpawn.moveMode === "roam" ? (existingSpawn.radius ?? 0) : 0))
+      : 0;
+    const initMode = existingSpawn?.moveMode || (initRoam > 0 ? "roam" : "stationary");
+    const initBehavior = existingSpawn?.behavior || initialMon?.behavior || "passive";
+
     document.getElementById("spawn-mon-count").value = existingSpawn?.count || 1;
-    document.getElementById("spawn-mon-radius").value = existingSpawn?.radius !== undefined 
-      ? existingSpawn.radius 
-      : (initialMon?.aggro_radius ? Math.floor(initialMon.aggro_radius / 32) : 2);
+    const modeSel = document.getElementById("spawn-mon-move-mode");
+    const radInput = document.getElementById("spawn-mon-radius");
+    const behSel = document.getElementById("spawn-mon-behavior");
+    if (modeSel) modeSel.value = initMode;
+    if (radInput) radInput.value = initMode === "roam" ? Math.max(1, initRoam) : 0;
+    if (behSel) behSel.value = initBehavior === "aggressive" ? "aggressive" : "passive";
     document.getElementById("spawn-mon-respawn").value = existingSpawn?.respawnTime !== undefined 
       ? existingSpawn.respawnTime 
       : ((initialMon?.respawn_sec !== undefined && initialMon?.respawn_sec !== null) ? initialMon.respawn_sec : 20);
@@ -3170,9 +3194,10 @@ function initAdminApp() {
           card.style.borderColor = "#e53e3e";
           selectedSpawnMonsterId = m.id;
           
-          // Sincronização 100% direta com os atributos do banco
+          // Sincronização com os atributos do banco mantendo modo Parado (0 tiles) por padrão
           document.getElementById("spawn-mon-respawn").value = (m.respawn_sec !== undefined && m.respawn_sec !== null) ? m.respawn_sec : 20;
-          document.getElementById("spawn-mon-radius").value = m.aggro_radius ? Math.floor(m.aggro_radius / 32) : 2;
+          const behEl = document.getElementById("spawn-mon-behavior");
+          if (behEl) behEl.value = (m.behavior === "aggressive" || m.is_boss) ? "aggressive" : "passive";
           
           updateSelectedMonsterPreview(m);
         });
@@ -3354,19 +3379,39 @@ function initAdminApp() {
     });
 
     // Listeners do Modal de Monstro / Animal
+    document.getElementById("spawn-mon-move-mode")?.addEventListener("change", (e) => {
+      const radEl = document.getElementById("spawn-mon-radius");
+      if (!radEl) return;
+      if (e.target.value === "stationary") {
+        radEl.value = "0";
+      } else if (Number(radEl.value) <= 0) {
+        radEl.value = "3";
+      }
+    });
+    document.getElementById("spawn-mon-radius")?.addEventListener("input", (e) => {
+      const modeEl = document.getElementById("spawn-mon-move-mode");
+      if (!modeEl) return;
+      modeEl.value = Number(e.target.value) > 0 ? "roam" : "stationary";
+    });
     document.getElementById("btn-close-spawn-monster-modal")?.addEventListener("click", closeSpawnMonsterModal);
     document.getElementById("btn-cancel-spawn-monster")?.addEventListener("click", closeSpawnMonsterModal);
     document.getElementById("btn-confirm-spawn-monster")?.addEventListener("click", () => {
       if (!currentMap) return;
       if (!currentMap.data.spawns) currentMap.data.spawns = [];
       const count = parseInt(document.getElementById("spawn-mon-count").value, 10) || 1;
-      const radius = parseInt(document.getElementById("spawn-mon-radius").value, 10) || 2;
+      const rawRadius = Math.max(0, parseInt(document.getElementById("spawn-mon-radius").value, 10) || 0);
+      const moveMode = document.getElementById("spawn-mon-move-mode")?.value || (rawRadius > 0 ? "roam" : "stationary");
+      const roamRadius = moveMode === "roam" ? Math.max(1, rawRadius) : 0;
+      const behavior = document.getElementById("spawn-mon-behavior")?.value || "passive";
       const respawnTime = parseInt(document.getElementById("spawn-mon-respawn").value, 10) || 20;
 
       if (editingSpawnMonsterObj) {
         editingSpawnMonsterObj.monsterId = selectedSpawnMonsterId;
         editingSpawnMonsterObj.count = count;
-        editingSpawnMonsterObj.radius = radius;
+        editingSpawnMonsterObj.moveMode = moveMode;
+        editingSpawnMonsterObj.roamRadius = roamRadius;
+        editingSpawnMonsterObj.radius = roamRadius;
+        editingSpawnMonsterObj.behavior = behavior;
         editingSpawnMonsterObj.respawnTime = respawnTime;
         showToast("Configurações do monstro atualizadas!", "success");
       } else {
@@ -3378,7 +3423,10 @@ function initAdminApp() {
           x: pendingSpawnTile.x,
           y: pendingSpawnTile.y,
           count,
-          radius,
+          moveMode,
+          roamRadius,
+          radius: roamRadius,
+          behavior,
           respawnTime
         };
         currentMap.data.spawns.push(newSpawn);

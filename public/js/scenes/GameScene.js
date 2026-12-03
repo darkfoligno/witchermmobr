@@ -1157,7 +1157,18 @@ export class GameScene extends Phaser.Scene {
       this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
     }
 
-    // 3. Atualiza eventos e NPCs (remove imediatamente qualquer entidade excluída no /admin)
+    // 3. Atualiza eventos, NPCs e limpa sprites de monstros antigos (remove imediatamente entidades excluídas no /admin)
+    if (this.monsters && this.monsters.size > 0) {
+      for (const mon of this.monsters.values()) {
+        if (mon.sprite) mon.sprite.destroy();
+        if (mon.shadow) mon.shadow.destroy();
+        if (mon.nameText) mon.nameText.destroy();
+        if (mon.hpBarBg) mon.hpBarBg.destroy();
+        if (mon.hpBarFill) mon.hpBarFill.destroy();
+        if (mon.statusText) mon.statusText.destroy();
+      }
+      this.monsters.clear();
+    }
     this.mapEvents = liveMapObj.events;
     if (Array.isArray(this.eventMarks)) {
       for (const m of this.eventMarks) {

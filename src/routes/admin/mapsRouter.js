@@ -893,24 +893,8 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         return res.status(404).json({ ok: false, error: "Versão do mapa não encontrada para rollback." });
       }
       const snap = verRes.rows[0];
-      // Fase 3.5 (Item D): Preserva colocações atuais de NPCs ao fazer rollback para snapshots antigos (pré-005)
-      let restoredDataStr = snap.data || "{}";
-      try {
-        const curMapRes = await db.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
-        const curRaw = curMapRes.rows[0]?.published_data || curMapRes.rows[0]?.draft_data || "{}";
-        const curObj = JSON.parse(curRaw);
-        const snapObj = JSON.parse(restoredDataStr);
-        if (!Array.isArray(snapObj.spawns)) snapObj.spawns = [];
-        const curNpcPlacements = (Array.isArray(curObj.spawns) ? curObj.spawns : []).filter((s) => s && (s.type === "npc" || s.npcId));
-        const existingNpcIds = new Set(snapObj.spawns.filter((s) => s && (s.type === "npc" || s.npcId)).map((s) => s.npcId || s.id));
-        for (const npcSp of curNpcPlacements) {
-          const nid = npcSp.npcId || npcSp.id;
-          if (!existingNpcIds.has(nid)) {
-            snapObj.spawns.push(npcSp);
-          }
-        }
-        restoredDataStr = JSON.stringify(snapObj);
-      } catch (_) {}
+      // Restaura exatamente o snapshot salvo (sem ressuscitar entidades extras)
+      const restoredDataStr = snap.data || "{}";
 
       await db.execute({
         sql: `UPDATE maps SET draft_data = ?, published_data = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,

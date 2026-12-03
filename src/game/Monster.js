@@ -2,7 +2,7 @@ import { MONSTERS_DATA } from "./data/monsters.js";
 import { gameData } from "./GameData.js";
 
 export class Monster {
-  constructor(instanceId, templateId, spawnX, spawnY, mapId, dbTemplate = null, mapManager = null) {
+  constructor(instanceId, templateId, spawnX, spawnY, mapId, dbTemplate = null, mapManager = null, spawnOpts = {}) {
     this.instanceId = instanceId;
     this.template = dbTemplate || MONSTERS_DATA[templateId] || MONSTERS_DATA.m_drowner;
     this.templateId = templateId;
@@ -26,14 +26,21 @@ export class Monster {
     this.magicDef = Number(this.template.magic_defense ?? this.template.magicDef ?? Math.round(this.defense * 0.8)) || 8;
     this.critResistance = Number(this.template.crit_resistance ?? this.template.critResistance ?? 5) || 0;
     this.debuffResistance = Number(this.template.debuff_resistance ?? this.template.debuffResistance ?? 5) || 0;
-    this.speed = (this.template.move_speed || this.template.speed || 85) * 1.15; // Proporcional à movimentação fluida dos jogadores
+    // Velocidade controlada e proporcional ao jogador (sem corrida frenética)
+    const rawMoveSpeed = Number(this.template.move_speed || this.template.speed || 75);
+    this.speed = Math.min(115, Math.max(45, Math.round(rawMoveSpeed * 0.85)));
     this.aggroRadius = this.template.aggro_radius || this.template.aggroRadius || 160;
     this.attackRange = this.template.attack_range || this.template.attackRange || 35;
     this.attackCooldown = this.template.attack_cooldown_ms || this.template.attackCooldown || 1400;
     this.exp = this.template.exp_reward || this.template.exp || 30;
 
-    // MMO Padrão de Ouro: 'passive' por padrão (só ataca se atacado) ou 'aggressive' (chefes)
-    this.behavior = this.template.behavior || "passive";
+    // MMO Clássico: parado no spawn por padrão (roamRadius = 0); só perambula se configurado no /admin
+    const roamPx = Math.max(0, Number(spawnOpts?.roamRadiusPx ?? spawnOpts?.roamRadius ?? 0) || 0);
+    this.moveMode = spawnOpts?.moveMode || (roamPx > 0 ? "roam" : "stationary");
+    this.roamRadius = this.moveMode === "roam" ? roamPx : 0;
+
+    // MMO Padrão de Ouro: 'passive' por padrão (só ataca se atacado) ou 'aggressive' (detecta no raio)
+    this.behavior = spawnOpts?.behavior || this.template.behavior || "passive";
     this.isBoss = !!this.template.is_boss;
     this.scale = (this.template.scale !== undefined && this.template.scale !== null && Number(this.template.scale) > 0)
       ? Number(this.template.scale)
@@ -150,9 +157,15 @@ export class Monster {
   }
 
   pickNewWanderTarget() {
+    if (this.moveMode !== "roam" || this.roamRadius <= 0) {
+      this.targetWanderX = this.spawnX;
+      this.targetWanderY = this.spawnY;
+      return;
+    }
+    const maxR = Math.max(16, this.roamRadius);
     for (let attempt = 0; attempt < 8; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const wanderDist = 28 + Math.random() * 56;
+      const wanderDist = Math.min(maxR, 16 + Math.random() * Math.max(8, maxR - 16));
       const candX = this.spawnX + Math.cos(angle) * wanderDist;
       const candY = this.spawnY + Math.sin(angle) * wanderDist;
       if (!this.isPositionBlocked(candX, candY)) {
@@ -439,9 +452,11 @@ export class Monster {
         this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * 0.15) * dtSec);
       }
 
-      if (dist < 15) {
+      if (dist < 10) {
         this.x = this.spawnX;
         this.y = this.spawnY;
+        this.targetWanderX = this.spawnX;
+        this.targetWanderY = this.spawnY;
         if (now - this.lastDamageTime >= 3500) {
           this.hp = this.maxHp;
         }
@@ -450,45 +465,51 @@ export class Monster {
         this.targetPlayerId = null;
         this.damageContributors.clear();
       } else {
-        const step = this.speed * 0.95 * dtSec;
+        const step = this.speed * 0.9 * dtSec;
         this.moveWithSliding(dx, dy, step);
         this.isMoving = true;
         this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
       }
     } else if (this.state === "IDLE") {
-      // Patrulha orgânica suave ao redor do ninho com validação de colisão
-      this.idleTimer -= dt;
-      if (this.idleTimer <= 0) {
-        this.idleTimer = 2500 + Math.random() * 3500;
-        this.pickNewWanderTarget();
-      }
-
-      const dx = this.targetWanderX - this.x;
-      const dy = this.targetWanderY - this.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist > 4) {
-        const step = (this.speed * 0.35) * dtSec;
-        const moved = this.moveWithSliding(dx, dy, step);
-        if (moved < 0.05) {
-          // Bloqueado no caminho do wander: sorteia imediatamente outro destino livre
-          this.pickNewWanderTarget();
-          this.isMoving = false;
-        } else {
-          this.isMoving = true;
-          if (Math.abs(dx) > Math.abs(dy)) {
-            this.facing = dx > 0 ? "right" : "left";
-          } else {
-            this.facing = dy > 0 ? "down" : "up";
-          }
-        }
-      } else {
+      // MMO Clássico: parado no ponto exato de spawn por padrão (roamRadius === 0)
+      if (this.moveMode !== "roam" || this.roamRadius <= 0) {
         this.isMoving = false;
+        this.targetWanderX = this.spawnX;
+        this.targetWanderY = this.spawnY;
+      } else {
+        // Patrulha suave dentro da área configurada no /admin
+        this.idleTimer -= dt;
+        if (this.idleTimer <= 0) {
+          this.idleTimer = 3000 + Math.random() * 3500;
+          this.pickNewWanderTarget();
+        }
+
+        const dx = this.targetWanderX - this.x;
+        const dy = this.targetWanderY - this.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 4) {
+          const step = (this.speed * 0.35) * dtSec;
+          const moved = this.moveWithSliding(dx, dy, step);
+          if (moved < 0.05) {
+            this.pickNewWanderTarget();
+            this.isMoving = false;
+          } else {
+            this.isMoving = true;
+            if (Math.abs(dx) > Math.abs(dy)) {
+              this.facing = dx > 0 ? "right" : "left";
+            } else {
+              this.facing = dy > 0 ? "down" : "up";
+            }
+          }
+        } else {
+          this.isMoving = false;
+        }
       }
     }
 
-    // Fase 5 (5.1): Separação suave APENAS entre monstros, respeitando paredes (sem colisão rígida jogador-monstro)
-    if (spatialCtx?.monsterHash && this.state !== "DEAD") {
+    // Fase 5 (5.1): Separação suave entre monstros em perseguição/movimento (não desloca monstros parados no spawn)
+    if (spatialCtx?.monsterHash && this.state !== "DEAD" && (this.state === "CHASE" || this.isMoving)) {
       this.applySoftMonsterSeparation(dtSec, spatialCtx.monsterHash);
     }
 

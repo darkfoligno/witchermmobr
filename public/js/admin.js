@@ -315,9 +315,12 @@ function initAdminApp() {
         e.preventDefault();
         switchTab("tab-monsters");
       }
-      // Delete ou Backspace - Excluir entidade selecionada no mapa
+      // Delete ou Backspace - Excluir bloco de colisão ou entidade selecionada no mapa
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (selectedMapEntity) {
+        if (selectedCollisionIdx >= 0 && currentMap?.data?.collisions?.[selectedCollisionIdx]) {
+          e.preventDefault();
+          deleteCollisionAt(selectedCollisionIdx);
+        } else if (selectedMapEntity) {
           e.preventDefault();
           deleteSelectedMapEntity();
         }
@@ -443,7 +446,11 @@ function initAdminApp() {
     document.getElementById("btn-rect-collision-tool")?.addEventListener("click", () => {
       setEditorMode("collision");
       setDrawTool("rect");
-      showToast("🧱 Modo Retângulo de Colisão HD ativo: arraste para criar, clique para mover/redimensionar!", "info");
+      showToast("🧱 Modo Retângulo de Colisão HD ativo: arraste para criar, clique para mover/redimensionar, Delete para apagar!", "info");
+    });
+    document.getElementById("btn-erase-collision-tool")?.addEventListener("click", () => {
+      setEditorMode("collision-erase");
+      showToast("🧹 Borracha de Colisão ativa: clique em qualquer bloco vermelho no mapa para removê-lo!", "info");
     });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
@@ -477,16 +484,21 @@ function initAdminApp() {
     const eventsBtn = document.getElementById("btn-mode-events");
     const spawnBtn = document.getElementById("btn-mode-spawn");
     const rectCollBtn = document.getElementById("btn-rect-collision-tool");
+    const eraseCollBtn = document.getElementById("btn-erase-collision-tool");
     const menuEvents = document.getElementById("menu-mode-events");
     const statusMode = document.getElementById("status-editor-mode");
 
     eventsBtn?.classList.toggle("active", editorMode === "events");
     spawnBtn?.classList.toggle("active", editorMode === "spawn");
     rectCollBtn?.classList.toggle("active", editorMode === "collision");
+    eraseCollBtn?.classList.toggle("active", editorMode === "collision-erase");
 
     if (editorMode === "collision") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🧱 Colisão HD (Retângulo)";
+    } else if (editorMode === "collision-erase") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🧹 Apagar Colisão (Clique no bloco)";
     } else if (editorMode === "events") {
       menuEvents?.classList.add("active-mode");
       if (statusMode) statusMode.innerText = "Modo: ⚡ Eventos (F6)";
@@ -1244,6 +1256,21 @@ function initAdminApp() {
     return null;
   }
 
+  function deleteCollisionAt(idx) {
+    if (!currentMap || !Array.isArray(currentMap.data?.collisions)) return false;
+    if (idx < 0 || idx >= currentMap.data.collisions.length) return false;
+    pushUndoState();
+    currentMap.data.collisions.splice(idx, 1);
+    if (selectedCollisionIdx === idx) selectedCollisionIdx = -1;
+    else if (selectedCollisionIdx > idx) selectedCollisionIdx--;
+    renderFullMapCanvas();
+    renderMapEventsOverlay();
+    renderMapXRaySidebar();
+    saveMapDraft();
+    showToast(`🗑️ Bloco de colisão #${idx + 1} removido (Ctrl+Z para desfazer).`, "info");
+    return true;
+  }
+
   function findCollisionRectAt(px, py) {
     const list = currentMap?.data?.collisions || [];
     for (let i = list.length - 1; i >= 0; i--) {
@@ -1297,7 +1324,7 @@ function initAdminApp() {
       if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
         currentHoverTile = { x: tileX, y: tileY };
         if (reticle) {
-          if (editorMode === "collision") {
+          if (editorMode === "collision" || editorMode === "collision-erase") {
             reticle.style.display = "none";
           } else {
             reticle.style.display = "block";
@@ -1418,6 +1445,16 @@ function initAdminApp() {
         return;
       }
 
+      if (editorMode === "collision-erase") {
+        const hitIdx = findCollisionRectAt(px, py);
+        if (hitIdx >= 0) {
+          deleteCollisionAt(hitIdx);
+        } else {
+          showToast("Nenhum bloco de colisão nesse ponto.", "warning");
+        }
+        return;
+      }
+
       if (editorMode === "collision") {
         if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
         // 1. Verifica handles de redimensionamento do retângulo selecionado
@@ -1491,9 +1528,7 @@ function initAdminApp() {
     canvas?.parentElement?.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       if (!currentMap) return;
-      const rect = canvas.getBoundingClientRect();
-      const tileX = Math.floor((e.clientX - rect.left) / currentZoom / 32);
-      const tileY = Math.floor((e.clientY - rect.top) / currentZoom / 32);
+      const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
       const existingEvent = currentMap.data.events?.find((ev) => {
@@ -1502,10 +1537,19 @@ function initAdminApp() {
         return tileX >= ev.x && tileX < ev.x + ew && tileY >= ev.y && tileY < ev.y + eh;
       });
       const existingSpawn = currentMap.data.spawns?.find((sp) => sp.x === tileX && sp.y === tileY);
-      const colIdx = tileY * currentMap.width + tileX;
-      const hasCollision = currentMap.data.layers?.collision?.[colIdx] === 1;
+      const hitColIdx = findCollisionRectAt(px, py);
 
       const menuItems = [];
+      if (hitColIdx >= 0) {
+        menuItems.push(
+          {
+            icon: "🗑️",
+            label: `Remover Bloco de Colisão #${hitColIdx + 1}`,
+            action: () => deleteCollisionAt(hitColIdx)
+          },
+          { separator: true }
+        );
+      }
 
       if (existingEvent) {
         selectedMapEntity = { type: "event", data: existingEvent };

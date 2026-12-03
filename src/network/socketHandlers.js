@@ -220,15 +220,12 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const mapInfo = gameEngine.mapManager.getMap(targetMapId);
 
-        // Ponto de spawn inicial: prioriza playerSpawn do mapa ou spawnX/spawnY
-        let startPosX = (mapInfo.data?.playerSpawn?.x) || mapInfo.spawnX;
-        let startPosY = (mapInfo.data?.playerSpawn?.y) || mapInfo.spawnY;
+        // Ponto de spawn inicial: fonte única da verdade (mapInfo.spawnX/Y já calculados de playerSpawn/spawn_x * mapScale)
+        let startPosX = mapInfo.spawnX;
+        let startPosY = mapInfo.spawnY;
 
         if (allowTestMap && mapInfo) {
-          if (mapInfo.data?.playerSpawn?.x && mapInfo.data?.playerSpawn?.y) {
-            startPosX = mapInfo.data.playerSpawn.x;
-            startPosY = mapInfo.data.playerSpawn.y;
-          } else if (mapInfo.spawnX && mapInfo.spawnY) {
+          if (mapInfo.spawnX && mapInfo.spawnY) {
             startPosX = mapInfo.spawnX;
             startPosY = mapInfo.spawnY;
           } else {
@@ -396,6 +393,10 @@ export function registerSocketHandlers(io, gameEngine) {
               id: restoredMap.id,
               name: restoredMap.name,
               version: restoredMap.version,
+              nativeWidth: restoredMap.nativeWidth,
+              nativeHeight: restoredMap.nativeHeight,
+              mapScale: restoredMap.mapScale,
+              map_scale: restoredMap.mapScale,
               ...restoredMap.data
             }
           });
@@ -450,6 +451,10 @@ export function registerSocketHandlers(io, gameEngine) {
             id: mapInfo.id,
             name: mapInfo.name,
             version: mapInfo.version,
+            nativeWidth: mapInfo.nativeWidth,
+            nativeHeight: mapInfo.nativeHeight,
+            mapScale: mapInfo.mapScale,
+            map_scale: mapInfo.mapScale,
             ...mapInfo.data
           }
         });
@@ -459,15 +464,15 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 5. Movimentação Autoritativa (Token Bucket + Varredura de Trajeto + Sempre corrige posição)
+    // 5. Movimentação Autoritativa (Token Bucket + Sliding X/Y + Reconciliação imediata sem rubberband)
     socket.on("player_move_input", (targetPos) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
       const res = currentPlayer.validateAndMove(targetPos.x, targetPos.y);
-      if (!res.valid && res.speedViolation) {
-        // Item 2.5: Sempre responde com correct_position para evitar dessincronização acumulada
+      if (!res.valid && (res.speedViolation || res.collision)) {
+        // Reconcilia imediatamente para a última posição válida adjacente (evita drift e snap de volta ao spawn)
         socket.emit("correct_position", { x: currentPlayer.x, y: currentPlayer.y });
-        if (res.attemptedDist > (CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 180)) {
+        if (res.speedViolation && res.attemptedDist > (CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 180)) {
           PersistenceManager.logSecurityViolation(
             currentPlayer.userId,
             currentPlayer.id,
@@ -587,8 +592,8 @@ export function registerSocketHandlers(io, gameEngine) {
           id: targetMap.id,
           name: targetMap.name,
           version: targetMap.version,
-          width: targetMap.width,
-          height: targetMap.height,
+          nativeWidth: targetMap.nativeWidth,
+          nativeHeight: targetMap.nativeHeight,
           mapScale: targetMap.mapScale,
           map_scale: targetMap.mapScale,
           ...targetMap.data
@@ -1786,10 +1791,13 @@ export function registerSocketHandlers(io, gameEngine) {
             if (destMap !== currentPlayer.mapId) {
               await doFastTravel(destMap);
             } else {
-              const px = destTx * 32 + 16;
-              const py = destTy * 32 + 16;
+              const curMapInfo = gameEngine.mapManager.getMap(currentPlayer.mapId);
+              const mScale = Number(curMapInfo?.mapScale || 1.0);
+              const px = Math.round((destTx * 32 + 16) * mScale);
+              const py = Math.round((destTy * 32 + 16) * mScale);
               currentPlayer.x = px;
               currentPlayer.y = py;
+              currentPlayer.resetMovementBudget?.();
               clientActions.push({ type: "teleport", x: px, y: py });
             }
           } else if (act.type === "open_shop" || act.code === "MMO_OPEN_SHOP") {

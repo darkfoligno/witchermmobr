@@ -274,6 +274,14 @@ export const MapDataSchema = z.object({
   events: z.array(MapEventSchema).max(200).optional(),
   spawns: z.array(BoundedRecord).max(300).optional(),
   collisions: z.array(BoundedRecord).max(1000).optional(),
+  safeZones: z.array(z.object({
+    id: z.string().max(80).optional(),
+    name: z.string().max(80).optional(),
+    x: z.number().finite().min(0).max(20000),
+    y: z.number().finite().min(0).max(20000),
+    width: z.number().finite().gt(0).max(20000),
+    height: z.number().finite().gt(0).max(20000)
+  }).strict()).max(100).optional(),
   layers: z.object({
     ground: MapLayerArraySchema.optional(),
     decor: MapLayerArraySchema.optional(),

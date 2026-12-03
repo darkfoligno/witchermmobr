@@ -283,6 +283,9 @@ export class GameEngine {
     if (player.spawnProtectionUntil && Date.now() < player.spawnProtectionUntil) {
       return;
     }
+    if (this.mapManager?.isInSafeZone(player.mapId, player.x, player.y)) {
+      return;
+    }
 
     // Matemática de Diferença de Nível (MMO Level Disparity):
     // Monstros com nível superior causam dano amplificado (+5% por nível acima, máx 2.5x).
@@ -381,6 +384,7 @@ export class GameEngine {
       const dmg = exp.damage || 80;
       for (const p of this.players.values()) {
         if (p.mapId === monster.mapId && p.hp > 0 && !p.isDead) {
+          if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
           const d = Math.hypot(p.x - monster.x, p.y - monster.y);
           if (d <= radius) {
             const pRes = p.takeDamage(dmg);

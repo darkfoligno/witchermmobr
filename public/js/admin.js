@@ -453,6 +453,10 @@ function initAdminApp() {
       setEditorMode("collision-erase");
       showToast("🧹 Borracha de Colisão ativa: clique em qualquer bloco vermelho no mapa para removê-lo!", "info");
     });
+    document.getElementById("btn-safe-zone-tool")?.addEventListener("click", () => {
+      setEditorMode("safezone");
+      showToast("🛡️ Modo Safe Zone ativo: arraste no mapa para delimitar uma Zona Segura (monstros não entram nem atacam).", "info");
+    });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
       try {
@@ -486,6 +490,7 @@ function initAdminApp() {
     const spawnBtn = document.getElementById("btn-mode-spawn");
     const rectCollBtn = document.getElementById("btn-rect-collision-tool");
     const eraseCollBtn = document.getElementById("btn-erase-collision-tool");
+    const safeZoneBtn = document.getElementById("btn-safe-zone-tool");
     const menuEvents = document.getElementById("menu-mode-events");
     const statusMode = document.getElementById("status-editor-mode");
 
@@ -493,6 +498,7 @@ function initAdminApp() {
     spawnBtn?.classList.toggle("active", editorMode === "spawn");
     rectCollBtn?.classList.toggle("active", editorMode === "collision");
     eraseCollBtn?.classList.toggle("active", editorMode === "collision-erase");
+    safeZoneBtn?.classList.toggle("active", editorMode === "safezone");
 
     if (editorMode === "collision") {
       menuEvents?.classList.remove("active-mode");
@@ -500,6 +506,9 @@ function initAdminApp() {
     } else if (editorMode === "collision-erase") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🧹 Apagar Colisão (Clique no bloco)";
+    } else if (editorMode === "safezone") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🛡️ Safe Zone (Arrastar retângulo)";
     } else if (editorMode === "clone-patch") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🩹 Retocar Mapa (Carimbo)";
@@ -1230,6 +1239,8 @@ function initAdminApp() {
   // =========================================================================
   let selectedCollisionIdx = -1;
   let collisionDragState = null;
+  let selectedSafeZoneIdx = -1;
+  let safeZoneDragState = null;
   let pendingAutoCollisionRects = [];
   let clonePatchTool = null;
 
@@ -1354,7 +1365,7 @@ function initAdminApp() {
       if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
         currentHoverTile = { x: tileX, y: tileY };
         if (reticle) {
-          if (editorMode === "collision" || editorMode === "collision-erase") {
+          if (editorMode === "collision" || editorMode === "collision-erase" || editorMode === "safezone") {
             reticle.style.display = "none";
           } else {
             reticle.style.display = "block";
@@ -1367,6 +1378,33 @@ function initAdminApp() {
 
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
+
+        // Arraste ativo de Safe Zone (Zona Segura)
+        if (editorMode === "safezone" && safeZoneDragState) {
+          const st = safeZoneDragState;
+          renderMapEventsOverlay();
+          const ovCanvas = document.getElementById("map-events-overlay-canvas");
+          if (ovCanvas) {
+            const ovCtx = ovCanvas.getContext("2d");
+            const x = Math.min(st.startPx, px);
+            const y = Math.min(st.startPy, py);
+            const w = Math.max(8, Math.abs(px - st.startPx));
+            const h = Math.max(8, Math.abs(py - st.startPy));
+            ovCtx.save();
+            ovCtx.fillStyle = "rgba(56, 178, 172, 0.30)";
+            ovCtx.strokeStyle = "#48bb78";
+            ovCtx.lineWidth = 2;
+            ovCtx.setLineDash([6, 4]);
+            ovCtx.fillRect(x, y, w, h);
+            ovCtx.strokeRect(x, y, w, h);
+            ovCtx.setLineDash([]);
+            ovCtx.fillStyle = "#c6f6d5";
+            ovCtx.font = "bold 12px Inter, sans-serif";
+            ovCtx.fillText(`🛡️ ${w}×${h}px`, x + 4, Math.max(14, y - 4));
+            ovCtx.restore();
+          }
+          return;
+        }
 
         // Arraste ativo de colisão HD (criar, mover ou redimensionar)
         if (editorMode === "collision" && collisionDragState) {
@@ -1476,6 +1514,14 @@ function initAdminApp() {
         isPainting = true;
         paintStartTile = { x: tileX, y: tileY };
         document.getElementById("area-select-popup")?.classList.add("hidden");
+        return;
+      }
+
+      if (editorMode === "safezone") {
+        if (!Array.isArray(currentMap.data.safeZones)) currentMap.data.safeZones = [];
+        selectedSafeZoneIdx = -1;
+        safeZoneDragState = { startPx: px, startPy: py };
+        renderFullMapCanvas();
         return;
       }
 
@@ -1669,6 +1715,37 @@ function initAdminApp() {
     window.addEventListener("mouseup", (e) => {
       if (clonePatchTool?.isActive() && currentMap) {
         if (clonePatchTool.handleMouseUp(e, canvas)) return;
+      }
+      if (editorMode === "safezone" && safeZoneDragState && currentMap) {
+        const st = safeZoneDragState;
+        safeZoneDragState = null;
+        const { px, py } = getCanvasPointerCoords(canvas, e);
+        const x = Math.min(st.startPx, px);
+        const y = Math.min(st.startPy, py);
+        const width = Math.abs(px - st.startPx);
+        const height = Math.abs(py - st.startPy);
+        if (width >= 16 && height >= 16) {
+          pushUndoState();
+          if (!Array.isArray(currentMap.data.safeZones)) currentMap.data.safeZones = [];
+          const szIdx = currentMap.data.safeZones.length + 1;
+          currentMap.data.safeZones.push({
+            id: `sz_${Date.now()}_${szIdx}`,
+            name: `Zona Segura #${szIdx}`,
+            x: Math.round(x),
+            y: Math.round(y),
+            width: Math.round(width),
+            height: Math.round(height)
+          });
+          selectedSafeZoneIdx = currentMap.data.safeZones.length - 1;
+          renderFullMapCanvas();
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          saveMapDraft();
+          showToast(`🛡️ Safe Zone #${szIdx} criada (${Math.round(width)}×${Math.round(height)}px)!`, "success");
+        } else {
+          renderMapEventsOverlay();
+        }
+        return;
       }
       if (editorMode === "collision" && collisionDragState && currentMap) {
         const st = collisionDragState;
@@ -1964,6 +2041,7 @@ function initAdminApp() {
     if (!currentMap || !currentMap.data) return null;
     const snap = {
       collisions: Array.isArray(currentMap.data.collisions) ? currentMap.data.collisions : [],
+      safeZones: Array.isArray(currentMap.data.safeZones) ? currentMap.data.safeZones : [],
       spawns: Array.isArray(currentMap.data.spawns) ? currentMap.data.spawns : [],
       events: Array.isArray(currentMap.data.events) ? currentMap.data.events : []
     };
@@ -1973,9 +2051,11 @@ function initAdminApp() {
   function applyMapEditorSnapshot(snap) {
     if (!currentMap || !currentMap.data || !snap) return;
     currentMap.data.collisions = Array.isArray(snap.collisions) ? snap.collisions : [];
+    currentMap.data.safeZones = Array.isArray(snap.safeZones) ? snap.safeZones : [];
     currentMap.data.spawns = Array.isArray(snap.spawns) ? snap.spawns : [];
     currentMap.data.events = Array.isArray(snap.events) ? snap.events : [];
     selectedCollisionIdx = -1;
+    selectedSafeZoneIdx = -1;
     renderFullMapCanvas();
     renderMapEventsOverlay();
     renderMapXRaySidebar();
@@ -2097,6 +2177,28 @@ function initAdminApp() {
         ctx.fillRect(box.x, box.y, box.w, box.h);
         ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
       }
+      ctx.restore();
+    }
+    const safeZones = Array.isArray(currentMap.data?.safeZones) ? currentMap.data.safeZones : [];
+    if (safeZones.length > 0 && !clonePatchTool?.shouldHideOverlays()) {
+      ctx.save();
+      safeZones.forEach((sz, idx) => {
+        const isSel = idx === selectedSafeZoneIdx;
+        ctx.fillStyle = isSel ? "rgba(72, 187, 120, 0.34)" : "rgba(56, 178, 172, 0.24)";
+        ctx.strokeStyle = isSel ? "#f6e05e" : "#48bb78";
+        ctx.lineWidth = isSel ? 2.5 : 2;
+        ctx.setLineDash(isSel ? [] : [6, 3]);
+        ctx.fillRect(sz.x, sz.y, sz.width, sz.height);
+        ctx.strokeRect(sz.x + 0.5, sz.y + 0.5, sz.width - 1, sz.height - 1);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(12, 32, 28, 0.85)";
+        ctx.fillRect(sz.x + 4, sz.y + 4, Math.min(sz.width - 8, 118), 18);
+        ctx.fillStyle = "#c6f6d5";
+        ctx.font = "bold 10px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`🛡️ ${sz.name || "Safe Zone"}`, sz.x + 8, sz.y + 13);
+      });
       ctx.restore();
     }
     const legacyCol = currentMap.data?.layers?.collision || [];
@@ -2654,6 +2756,48 @@ function initAdminApp() {
             saveMapDraft();
           });
           colListEl.appendChild(itemEl);
+        });
+      }
+    }
+
+    // 5. Safe Zones (Zonas Seguras)
+    const szListEl = document.getElementById("xray-list-safezones");
+    const countSzEl = document.getElementById("xray-count-safezones");
+    const safeZones = Array.isArray(currentMap.data.safeZones) ? currentMap.data.safeZones : [];
+    if (countSzEl) countSzEl.textContent = String(safeZones.length);
+    if (szListEl) {
+      szListEl.innerHTML = "";
+      if (safeZones.length === 0) {
+        szListEl.innerHTML = `<div style="color:#718096; font-size:0.72rem; padding:4px;">Nenhuma Zona Segura</div>`;
+      } else {
+        safeZones.forEach((sz, idx) => {
+          const itemEl = document.createElement("div");
+          itemEl.className = "xray-item" + (idx === selectedSafeZoneIdx ? " active" : "");
+          itemEl.style.borderLeft = idx === selectedSafeZoneIdx ? "3px solid #f6e05e" : "3px solid #48bb78";
+          itemEl.innerHTML = `
+            <div style="flex:1; min-width:0;">
+              <div style="font-size:0.74rem; color:#c6f6d5; font-weight:bold;">🛡️ ${escapeHtml(sz.name || `Safe Zone #${idx + 1}`)}</div>
+              <div style="font-size:0.68rem; color:#a0aec0;">(${Math.round(sz.x)}, ${Math.round(sz.y)}) ${Math.round(sz.width)}×${Math.round(sz.height)}px</div>
+            </div>
+            <button type="button" class="btn-micro btn-xray-del-sz" title="Excluir Safe Zone" style="background:#5c1d1d; color:#fed7d7; padding:2px 6px;">🗑️</button>
+          `;
+          itemEl.addEventListener("click", () => {
+            selectedSafeZoneIdx = idx;
+            setEditorMode("safezone");
+            renderFullMapCanvas();
+            renderMapXRaySidebar();
+          });
+          itemEl.querySelector(".btn-xray-del-sz").addEventListener("click", (e) => {
+            e.stopPropagation();
+            pushUndoState();
+            currentMap.data.safeZones.splice(idx, 1);
+            if (selectedSafeZoneIdx === idx) selectedSafeZoneIdx = -1;
+            else if (selectedSafeZoneIdx > idx) selectedSafeZoneIdx--;
+            renderFullMapCanvas();
+            renderMapXRaySidebar();
+            saveMapDraft();
+          });
+          szListEl.appendChild(itemEl);
         });
       }
     }

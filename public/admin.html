@@ -75,6 +75,7 @@
       <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Detectar obstáculos na imagem HD como proposta de retângulos (requer aprovação)">Auto-Colisão</button>
       <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo Colisão</button>
       <button id="btn-erase-collision-tool" class="tb-btn" style="background: #3b2626; border-color: #f6ad55; color: #feebc8;" title="Apagar blocos de colisão clicando sobre eles no mapa (ou selecione um bloco e aperte Delete)">🧹 Apagar Colisão</button>
+      <button id="btn-safe-zone-tool" class="tb-btn" style="background: #1a4731; border-color: #48bb78; color: #c6f6d5; font-weight: bold;" title="Desenhar Zona Segura (Safe Zone): monstros não entram, perdem aggro e não causam dano">🛡️ Safe Zone</button>
       <button id="btn-clone-patch-tool" class="tb-btn" style="background: #1d4044; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Carimbo / Retoque de Mapa HD: copie grama ou terra limpa (Alt+Clique) e carimbe sobre cercas ou obstáculos">🩹 Retocar Mapa</button>
       <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
       <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
@@ -257,6 +258,15 @@
                 <span class="xray-count" id="xray-count-collisions">0</span>
               </summary>
               <div class="xray-list" id="xray-list-collisions"></div>
+            </details>
+
+            <!-- Acordeão 5: Safe Zones (Zonas Seguras) -->
+            <details class="xray-group" open id="xray-group-safezones">
+              <summary class="xray-group-title">
+                <span>🛡️ Safe Zones</span>
+                <span class="xray-count" id="xray-count-safezones">0</span>
+              </summary>
+              <div class="xray-list" id="xray-list-safezones"></div>
             </details>
           </div>
         </aside>

@@ -357,26 +357,72 @@ export class Player {
       this.facing = dy > 0 ? "down" : "up";
     }
 
-    // Fase 2 (Item 2.6): Varredura do trajeto em passos <= metade do raio de colisão (raio 16px -> passo <= 8px)
-    // Impede atravessar paredes finas mesmo com dt grande / rajada de lag.
+    // Fase 2 (Item 2.6) + Sliding X/Y sincronizado com cliente:
+    // Varre o trajeto em passos <= 8px tentando primeiro o deslocamento completo e, se bloqueado,
+    // deslizando independentemente nos eixos X e Y (evita travar em parede e causar rubberband).
+    let finalX = newX;
+    let finalY = newY;
+    let blockedCompletely = false;
+
     if (this.gameEngine && this.gameEngine.mapManager) {
-      const MAX_STEP = 8; // metade do raio de colisão (16px)
+      const mm = this.gameEngine.mapManager;
+      const curMap = mm.getMap(this.mapId);
+      const maxW = (curMap && curMap.width && curMap.width > 200) ? curMap.width : ((curMap?.data?.width || 32) * 32);
+      const maxH = (curMap && curMap.height && curMap.height > 200) ? curMap.height : ((curMap?.data?.height || 24) * 32);
+      const clampX = (v) => Math.max(16, Math.min(maxW - 16, v));
+      const clampY = (v) => Math.max(16, Math.min(maxH - 16, v));
+
+      const MAX_STEP = 8;
       const steps = Math.max(1, Math.ceil(dist / MAX_STEP));
-      for (let s = 1; s <= steps; s++) {
-        const t = s / steps;
-        const px = this.x + dx * t;
-        const py = this.y + dy * t;
-        if (this.gameEngine.mapManager.isBlocked(this.mapId, px, py)) {
-          this.isMoving = false;
-          return { valid: false, collision: true, reason: "Obstáculo bloqueando o trajeto." };
+      const stepX = dx / steps;
+      const stepY = dy / steps;
+      let curX = this.x;
+      let curY = this.y;
+      let movedAny = false;
+
+      for (let s = 0; s < steps; s++) {
+        const tryX = clampX(curX + stepX);
+        const tryY = clampY(curY + stepY);
+        if (!mm.isBlocked(this.mapId, tryX, tryY)) {
+          curX = tryX;
+          curY = tryY;
+          movedAny = true;
+          continue;
         }
+        // Tenta deslizar eixo X independente
+        let slidThisStep = false;
+        if (Math.abs(stepX) > 0.001 && !mm.isBlocked(this.mapId, tryX, curY)) {
+          curX = tryX;
+          movedAny = true;
+          slidThisStep = true;
+        }
+        // Tenta deslizar eixo Y independente
+        if (Math.abs(stepY) > 0.001 && !mm.isBlocked(this.mapId, curX, tryY)) {
+          curY = tryY;
+          movedAny = true;
+          slidThisStep = true;
+        }
+        if (!slidThisStep) break;
+      }
+
+      if (!movedAny) {
+        blockedCompletely = true;
+      } else {
+        finalX = curX;
+        finalY = curY;
       }
     }
 
-    // Consome a distância do token bucket apenas quando o movimento é válido
-    this.moveBudget = Math.max(0, this.moveBudget - dist);
+    if (blockedCompletely) {
+      this.isMoving = false;
+      return { valid: false, collision: true, reason: "Obstáculo bloqueando o trajeto." };
+    }
 
-    // Limites dinâmicos baseados no mapa ativo (substitui bounds estáticos globais)
+    const actualDist = Math.hypot(finalX - this.x, finalY - this.y);
+    // Consome apenas a distância efetivamente percorrida do token bucket
+    this.moveBudget = Math.max(0, this.moveBudget - actualDist);
+
+    // Limites dinâmicos baseados no mapa ativo
     let maxW = 2000;
     let maxH = 2000;
     if (this.gameEngine && this.gameEngine.mapManager) {
@@ -386,8 +432,8 @@ export class Player {
         maxH = (curMap.height && curMap.height > 200) ? curMap.height : ((curMap.data?.height || 24) * 32);
       }
     }
-    this.x = Math.max(16, Math.min(maxW - 16, newX));
-    this.y = Math.max(16, Math.min(maxH - 16, newY));
+    this.x = Math.max(16, Math.min(maxW - 16, finalX));
+    this.y = Math.max(16, Math.min(maxH - 16, finalY));
     this.isMoving = true;
 
     return { valid: true };

@@ -28,8 +28,31 @@ export class MapManager {
         let baseH = row.height > 200 ? row.height : (row.height * 32 || 768);
         let wPx = Math.round(baseW * mapScale);
         let hPx = Math.round(baseH * mapScale);
-        let sX = Math.round((row.spawn_x || Math.floor(baseW / 2)) * mapScale);
-        let sY = Math.round((row.spawn_y || Math.floor(baseH / 2)) * mapScale);
+
+        // Fonte única da verdade para spawn: playerSpawn do JSON (em pixels nativos) > row.spawn_x/y > centro
+        let nativeSpawnX = null;
+        let nativeSpawnY = null;
+        if (parsed?.playerSpawn) {
+          if (Number.isFinite(Number(parsed.playerSpawn.x))) {
+            nativeSpawnX = Number(parsed.playerSpawn.x);
+          } else if (Number.isFinite(Number(parsed.playerSpawn.tileX))) {
+            nativeSpawnX = Number(parsed.playerSpawn.tileX) * 32 + 16;
+          }
+          if (Number.isFinite(Number(parsed.playerSpawn.y))) {
+            nativeSpawnY = Number(parsed.playerSpawn.y);
+          } else if (Number.isFinite(Number(parsed.playerSpawn.tileY))) {
+            nativeSpawnY = Number(parsed.playerSpawn.tileY) * 32 + 16;
+          }
+        }
+        if (!Number.isFinite(nativeSpawnX) || nativeSpawnX < 16 || nativeSpawnX >= baseW) {
+          nativeSpawnX = (row.spawn_x && row.spawn_x >= 16 && row.spawn_x < baseW) ? Number(row.spawn_x) : Math.floor(baseW / 2);
+        }
+        if (!Number.isFinite(nativeSpawnY) || nativeSpawnY < 16 || nativeSpawnY >= baseH) {
+          nativeSpawnY = (row.spawn_y && row.spawn_y >= 16 && row.spawn_y < baseH) ? Number(row.spawn_y) : Math.floor(baseH / 2);
+        }
+
+        let sX = Math.round(nativeSpawnX * mapScale);
+        let sY = Math.round(nativeSpawnY * mapScale);
         if (!sX || !sY || sX >= wPx || sY >= hPx || sX < 16 || sY < 16) {
           sX = Math.floor(wPx / 2);
           sY = Math.floor(hPx / 2);
@@ -38,7 +61,22 @@ export class MapManager {
         if (parsed && typeof parsed === "object") {
           parsed.bgm = row.bgm_url || parsed.bgm || "";
           parsed.map_scale = mapScale;
+          parsed.nativeWidth = baseW;
+          parsed.nativeHeight = baseH;
         }
+
+        // Safe Zones escaladas uma única vez por mapScale (coordenadas de mundo)
+        const rawSafeZones = Array.isArray(parsed?.safeZones) ? parsed.safeZones : [];
+        const scaledSafeZones = rawSafeZones
+          .filter((z) => z && Number.isFinite(Number(z.x)) && Number.isFinite(Number(z.y)) && Number(z.width) > 0 && Number(z.height) > 0)
+          .map((z, idx) => ({
+            id: z.id || `sz_${idx}`,
+            name: z.name || "Zona Segura",
+            x: Number(z.x) * mapScale,
+            y: Number(z.y) * mapScale,
+            width: Number(z.width) * mapScale,
+            height: Number(z.height) * mapScale
+          }));
 
         // Constrói a malha de colisão unificada combinando caixas delineadas e camadas pintadas
         const mapBoxes = parsed?.collisions || [];
@@ -86,10 +124,14 @@ export class MapManager {
           name: row.name,
           width: wPx,
           height: hPx,
+          nativeWidth: baseW,
+          nativeHeight: baseH,
           mapScale: mapScale,
           map_scale: mapScale,
           spawnX: sX,
           spawnY: sY,
+          nativeSpawnX,
+          nativeSpawnY,
           ambientTheme: row.ambient_theme || "forest",
           bgmUrl: row.bgm_url || parsed?.bgm || null,
           version: row.version || 1,
@@ -98,6 +140,7 @@ export class MapManager {
           collisionGrid: grid,
           collisionGridWidth: tileW,
           collisionGridHeight: tileH,
+          safeZones: scaledSafeZones,
           data: parsed
         });
       }
@@ -197,7 +240,7 @@ export class MapManager {
           const baseY = (sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (sp.y > 100 ? sp.y : (sp.y * 32 + 16))) * mapScale;
           const rawX = baseX + Math.cos(angle) * dist;
           const rawY = baseY + Math.sin(angle) * dist;
-          const freePos = this.findNearestWalkable(mapId, rawX, rawY, 12);
+          const freePos = this.findNearestWalkable(mapId, rawX, rawY, 12, { avoidSafeZone: true });
 
           const monster = new Monster(monId, sp.monsterId, freePos.x, freePos.y, mapId, template, this);
           this.engine.monsters.set(monId, monster);
@@ -208,7 +251,38 @@ export class MapManager {
     console.log(`[MapManager] ${this.engine.monsters.size} instâncias de monstros criadas nos mapas.`);
   }
 
-  findNearestWalkable(mapId, worldX, worldY, maxRadiusTiles = 12) {
+  tileToWorld(mapId, tileX, tileY) {
+    const map = this.getMap(mapId);
+    const scale = Number(map?.mapScale || 1.0);
+    return {
+      x: Math.round((Number(tileX) * 32 + 16) * scale),
+      y: Math.round((Number(tileY) * 32 + 16) * scale)
+    };
+  }
+
+  worldToTile(mapId, worldX, worldY) {
+    const map = this.getMap(mapId);
+    const scale = Number(map?.mapScale || 1.0);
+    const tilePx = 32 * scale;
+    return {
+      tileX: Math.floor(Number(worldX) / tilePx),
+      tileY: Math.floor(Number(worldY) / tilePx)
+    };
+  }
+
+  isInSafeZone(mapId, worldX, worldY) {
+    const map = this.getMap(mapId);
+    if (!map || !Array.isArray(map.safeZones) || map.safeZones.length === 0) return false;
+    for (const z of map.safeZones) {
+      if (worldX >= z.x && worldX <= z.x + z.width && worldY >= z.y && worldY <= z.y + z.height) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  findNearestWalkable(mapId, worldX, worldY, maxRadiusTiles = 12, options = {}) {
+    const avoidSafeZone = Boolean(options?.avoidSafeZone);
     const map = this.getMap(mapId);
     if (!map || !map.collisionGrid) {
       return { x: Math.round(worldX), y: Math.round(worldY) };
@@ -218,7 +292,9 @@ export class MapManager {
     const clampedX = Math.max(24, Math.min(map.width - 24, worldX));
     const clampedY = Math.max(24, Math.min(map.height - 24, worldY));
 
-    if (!this.isBlocked(mapId, clampedX, clampedY)) {
+    const isValidPos = (px, py) => !this.isBlocked(mapId, px, py) && (!avoidSafeZone || !this.isInSafeZone(mapId, px, py));
+
+    if (isValidPos(clampedX, clampedY)) {
       return { x: Math.round(clampedX), y: Math.round(clampedY) };
     }
 
@@ -234,7 +310,11 @@ export class MapManager {
           const ty = startTy + dy;
           if (tx < 1 || tx >= stride - 1 || ty < 1 || ty >= maxRows - 1) continue;
           if (map.collisionGrid[ty * stride + tx] === 0) {
-            return { x: tx * 32 + 16, y: ty * 32 + 16 };
+            const cx = tx * 32 + 16;
+            const cy = ty * 32 + 16;
+            if (!avoidSafeZone || !this.isInSafeZone(mapId, cx, cy)) {
+              return { x: cx, y: cy };
+            }
           }
         }
       }
@@ -496,8 +576,8 @@ export class MapManager {
     if (this.engine?.monsters) {
       for (const m of this.engine.monsters.values()) {
         if (m.mapId !== mapId || m.state === "DEAD") continue;
-        if (this.isBlocked(mapId, m.x, m.y)) {
-          const safe = this.findNearestWalkable(mapId, m.x, m.y, 12);
+        if (this.isBlocked(mapId, m.x, m.y) || this.isInSafeZone(mapId, m.x, m.y)) {
+          const safe = this.findNearestWalkable(mapId, m.x, m.y, 12, { avoidSafeZone: true });
           m.x = safe.x;
           m.y = safe.y;
           relocatedMonsters++;

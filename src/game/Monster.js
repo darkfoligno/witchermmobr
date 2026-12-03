@@ -105,7 +105,10 @@ export class Monster {
     return (
       this.mapManager.isBlocked(this.mapId, wx, wy) ||
       this.mapManager.isBlocked(this.mapId, wx - 8, wy) ||
-      this.mapManager.isBlocked(this.mapId, wx + 8, wy)
+      this.mapManager.isBlocked(this.mapId, wx + 8, wy) ||
+      this.mapManager.isInSafeZone(this.mapId, wx, wy) ||
+      this.mapManager.isInSafeZone(this.mapId, wx - 8, wy) ||
+      this.mapManager.isInSafeZone(this.mapId, wx + 8, wy)
     );
   }
 
@@ -291,8 +294,9 @@ export class Monster {
     // 3. Validação do Alvo Atual (playersMap é indexado por socketId; targetPlayerId é characterId)
     let target = this.resolveTargetPlayer(playersMap);
 
-    // Se o alvo morreu ou saiu do mapa, limpa imediatamente aggro e dano
-    if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId) {
+    // Se o alvo morreu, saiu do mapa ou entrou em uma Zona Segura, limpa imediatamente aggro e retorna ao spawn
+    const targetInSafeZone = Boolean(target && this.mapManager?.isInSafeZone(this.mapId, target.x, target.y));
+    if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId || targetInSafeZone) {
       if (this.targetPlayerId) {
         this.targetPlayerId = null;
         this.damageContributors.clear();
@@ -310,6 +314,7 @@ export class Monster {
         for (const player of candidates) {
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
+          if (this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
           if (dist <= closestDist) {
             closestDist = dist;
@@ -364,7 +369,7 @@ export class Monster {
         const offset = 40 + Math.random() * 30;
         const rawTx = target.x + Math.cos(angle) * offset;
         const rawTy = target.y + Math.sin(angle) * offset;
-        const freeTp = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, rawTx, rawTy, 6) : { x: rawTx, y: rawTy };
+        const freeTp = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, rawTx, rawTy, 6, { avoidSafeZone: true }) : { x: rawTx, y: rawTy };
         this.x = freeTp.x;
         this.y = freeTp.y;
         this.teleported = true;

@@ -579,7 +579,10 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         gameEngine.io.emit("map_collision_updated", {
           mapId: req.params.id,
           map: updatedMap?.data,
-          mapScale: updatedMap?.mapScale || 1.0
+          mapScale: updatedMap?.mapScale || 1.0,
+          nativeWidth: updatedMap?.nativeWidth,
+          nativeHeight: updatedMap?.nativeHeight,
+          safeZones: updatedMap?.data?.safeZones || []
         });
       }
       res.json({ ok: true, message: `Mapa '${name || req.params.id}' salvo e sincronizado com sucesso!` });
@@ -602,12 +605,28 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       const widthPx = rawW ? (rawW > 200 ? rawW : rawW * 32) : null;
       const heightPx = rawH ? (rawH > 200 ? rawH : rawH * 32) : null;
 
-      let spawnX = dataObj.playerSpawn?.x || (dataObj.spawn_x ? parseInt(dataObj.spawn_x, 10) : null);
-      let spawnY = dataObj.playerSpawn?.y || (dataObj.spawn_y ? parseInt(dataObj.spawn_y, 10) : null);
+      let spawnX = null;
+      let spawnY = null;
+      if (dataObj.playerSpawn) {
+        if (Number.isFinite(Number(dataObj.playerSpawn.x))) {
+          spawnX = Math.round(Number(dataObj.playerSpawn.x));
+        } else if (Number.isFinite(Number(dataObj.playerSpawn.tileX))) {
+          spawnX = Math.round(Number(dataObj.playerSpawn.tileX) * 32 + 16);
+        }
+        if (Number.isFinite(Number(dataObj.playerSpawn.y))) {
+          spawnY = Math.round(Number(dataObj.playerSpawn.y));
+        } else if (Number.isFinite(Number(dataObj.playerSpawn.tileY))) {
+          spawnY = Math.round(Number(dataObj.playerSpawn.tileY) * 32 + 16);
+        }
+      }
+      if (!Number.isFinite(spawnX) && dataObj.spawn_x) spawnX = parseInt(dataObj.spawn_x, 10);
+      if (!Number.isFinite(spawnY) && dataObj.spawn_y) spawnY = parseInt(dataObj.spawn_y, 10);
       if (widthPx && heightPx) {
         if (!spawnX || !spawnY || spawnX >= widthPx || spawnY >= heightPx || spawnX < 16 || spawnY < 16) {
           spawnX = Math.floor(widthPx / 2);
           spawnY = Math.floor(heightPx / 2);
+          dataObj.playerSpawn = { x: spawnX, y: spawnY, tileX: Math.floor(spawnX / 32), tileY: Math.floor(spawnY / 32) };
+        } else {
           dataObj.playerSpawn = { x: spawnX, y: spawnY, tileX: Math.floor(spawnX / 32), tileY: Math.floor(spawnY / 32) };
         }
       }
@@ -653,8 +672,16 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
           heightPx = dObj.height > 200 ? dObj.height : dObj.height * 32;
         }
         if (dObj.playerSpawn) {
-          spawnX = dObj.playerSpawn.x;
-          spawnY = dObj.playerSpawn.y;
+          if (Number.isFinite(Number(dObj.playerSpawn.x))) {
+            spawnX = Math.round(Number(dObj.playerSpawn.x));
+          } else if (Number.isFinite(Number(dObj.playerSpawn.tileX))) {
+            spawnX = Math.round(Number(dObj.playerSpawn.tileX) * 32 + 16);
+          }
+          if (Number.isFinite(Number(dObj.playerSpawn.y))) {
+            spawnY = Math.round(Number(dObj.playerSpawn.y));
+          } else if (Number.isFinite(Number(dObj.playerSpawn.tileY))) {
+            spawnY = Math.round(Number(dObj.playerSpawn.tileY) * 32 + 16);
+          }
         }
         if (widthPx && heightPx) {
           if (!spawnX || !spawnY || spawnX >= widthPx || spawnY >= heightPx || spawnX < 16 || spawnY < 16) {
@@ -698,7 +725,10 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         gameEngine.io.emit("map_collision_updated", {
           mapId: req.params.id,
           map: updatedMap?.data,
-          mapScale: updatedMap?.mapScale || 1.0
+          mapScale: updatedMap?.mapScale || 1.0,
+          nativeWidth: updatedMap?.nativeWidth,
+          nativeHeight: updatedMap?.nativeHeight,
+          safeZones: updatedMap?.data?.safeZones || []
         });
       }
       res.json({ ok: true, version: newVersion, versionId, message: `Mapa publicado com sucesso na versão ${newVersion}!` });

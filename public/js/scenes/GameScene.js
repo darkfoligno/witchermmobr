@@ -311,10 +311,15 @@ export class GameScene extends Phaser.Scene {
     this.socket.on("combat_event", (evt) => this.handleCombatEvent(evt));
     this.socket.on("event_actions", (data) => this.handleEventActions(data));
     this.socket.on("correct_position", (pos) => {
-      if (this.localPlayerSprite) {
-        this.localPlayerSprite.x = pos.x;
-        this.localPlayerSprite.y = pos.y;
+      if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
+        this.localPlayerSprite.x = Number(pos.x);
+        this.localPlayerSprite.y = Number(pos.y);
         if (this.localPlayerShadow) this.localPlayerShadow.setPosition(pos.x, pos.y);
+        if (this.localPlayerNameText) {
+          this.localPlayerNameText.x = pos.x;
+          this.localPlayerNameText.y = pos.y - this.localPlayerSprite.displayHeight - 6;
+        }
+        this.updateSafeZoneHud(pos.x, pos.y);
       }
     });
     this.socket.on("player_died", (data) => {
@@ -456,10 +461,19 @@ export class GameScene extends Phaser.Scene {
             const mapObj = json.data.published_data ? JSON.parse(json.data.published_data) : (json.data.draft_data ? JSON.parse(json.data.draft_data) : null);
             if (mapObj) {
               mapObj.id = json.data.id;
-              mapObj.mapScale = json.data.map_scale || 1.0;
+              mapObj.mapScale = Number(json.data.map_scale) || 1.0;
+              mapObj.map_scale = mapObj.mapScale;
+              mapObj.nativeWidth = json.data.width > 200 ? json.data.width : (json.data.width * 32 || 1376);
+              mapObj.nativeHeight = json.data.height > 200 ? json.data.height : (json.data.height * 32 || 768);
+              this.mapEvents = Array.isArray(mapObj.events) ? mapObj.events : [];
+              this._syncSafeZonesFromMap(mapObj, mapObj.mapScale);
+              this.buildMapCollisionGrid(mapObj, mapObj.mapScale);
               this.setupNpcs(mapObj);
               if (typeof this.renderMapEvents === "function") {
                 this.renderMapEvents(mapObj);
+              }
+              if (this.localPlayerSprite) {
+                this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
               }
             }
           }
@@ -472,7 +486,17 @@ export class GameScene extends Phaser.Scene {
     this.socket.on("map_collision_updated", (data) => {
       if (data && (data.mapId === this.currentMapId || !this.currentMapId) && data.map) {
         console.log(`[MMO] Sincronização de colisão do mapa '${data.mapId}' recebida do servidor.`);
-        this.buildMapCollisionGrid(data.map, data.mapScale || this.currentMapScale || 1.0);
+        const mScale = Number(data.mapScale || this.currentMapScale || 1.0);
+        const mapPayload = {
+          ...data.map,
+          nativeWidth: data.nativeWidth || data.map.nativeWidth,
+          nativeHeight: data.nativeHeight || data.map.nativeHeight
+        };
+        this.buildMapCollisionGrid(mapPayload, mScale);
+        this._syncSafeZonesFromMap({ ...mapPayload, safeZones: data.safeZones ?? data.map.safeZones }, mScale);
+        if (this.localPlayerSprite) {
+          this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
+        }
       }
     });
 
@@ -1045,11 +1069,56 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  _resolveNativeMapDims(map) {
+    const rawW = Number(map?.nativeWidth || map?.data?.nativeWidth || 0);
+    const rawH = Number(map?.nativeHeight || map?.data?.nativeHeight || 0);
+    if (rawW > 200 && rawH > 200) return { baseW: rawW, baseH: rawH };
+    const dataW = Number(map?.data?.width || map?.width || 43);
+    const dataH = Number(map?.data?.height || map?.height || 24);
+    return {
+      baseW: dataW > 200 ? dataW : dataW * 32,
+      baseH: dataH > 200 ? dataH : dataH * 32
+    };
+  }
+
+  _syncSafeZonesFromMap(map, mapScale = 1.0) {
+    const raw = Array.isArray(map?.safeZones) ? map.safeZones : (Array.isArray(map?.data?.safeZones) ? map.data.safeZones : []);
+    this.safeZones = raw
+      .filter((z) => z && Number.isFinite(Number(z.x)) && Number.isFinite(Number(z.y)) && Number(z.width) > 0 && Number(z.height) > 0)
+      .map((z, idx) => ({
+        id: z.id || `sz_${idx}`,
+        name: z.name || "Zona Segura",
+        x: Number(z.x) * mapScale,
+        y: Number(z.y) * mapScale,
+        width: Number(z.width) * mapScale,
+        height: Number(z.height) * mapScale
+      }));
+  }
+
+  isPointInSafeZone(worldX, worldY) {
+    if (!Array.isArray(this.safeZones) || this.safeZones.length === 0) return false;
+    for (const z of this.safeZones) {
+      if (worldX >= z.x && worldX <= z.x + z.width && worldY >= z.y && worldY <= z.y + z.height) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  updateSafeZoneHud(worldX, worldY) {
+    const inSafe = this.isPointInSafeZone(worldX, worldY);
+    if (this._lastInSafeZone === inSafe) return;
+    this._lastInSafeZone = inSafe;
+    const badge = document.getElementById("hud-safezone-badge");
+    if (badge) {
+      badge.classList.toggle("hidden", !inSafe);
+    }
+  }
+
   buildMapCollisionGrid(map, mapScale = 1.0) {
     if (!map) return;
     const isVizima = map.id === "vizima";
-    let baseW = (map.width && map.width > 200) ? map.width : (map.width || 43) * 32;
-    let baseH = (map.height && map.height > 200) ? map.height : (map.height || 24) * 32;
+    const { baseW, baseH } = this._resolveNativeMapDims(map);
     let initWPx = Math.round(baseW * mapScale);
     let initHPx = Math.round(baseH * mapScale);
     let tileW = Math.ceil(initWPx / 32);
@@ -1136,8 +1205,7 @@ export class GameScene extends Phaser.Scene {
 
     const isVizima = map.id === "vizima";
     const mapScale = Number(map.map_scale || map.mapScale || map.data?.map_scale) || 1.0;
-    let baseW = (map.width && map.width > 200) ? map.width : (map.width || 43) * 32;
-    let baseH = (map.height && map.height > 200) ? map.height : (map.height || 24) * 32;
+    const { baseW, baseH } = this._resolveNativeMapDims(map);
     let initWPx = Math.round(baseW * mapScale);
     let initHPx = Math.round(baseH * mapScale);
     let tileW = Math.ceil(initWPx / 32);
@@ -1146,6 +1214,8 @@ export class GameScene extends Phaser.Scene {
     const h = tileH;
 
     this.mapEvents = map.events || [];
+    this._syncSafeZonesFromMap(map, mapScale);
+    this._lastInSafeZone = null;
     this.currentMapId = map.id;
     this.currentMapScale = mapScale;
     this.currentMapWidth = tileW;
@@ -1318,7 +1388,7 @@ export class GameScene extends Phaser.Scene {
     for (const ev of this.mapEvents) {
       if (!ev.isQuestGiver && !ev.showIndicator) continue;
       const rawX = ev.x > 100 ? ev.x : (ev.x * 32 + 16);
-      const rawY = ev.y > 100 ? ev.y : (ev.y * 32 - 10);
+      const rawY = ev.y > 100 ? ev.y : (ev.y * 32 + 16 - 14);
       const ex = Math.round(rawX * mapScale);
       const ey = Math.round(rawY * mapScale);
       const mark = this.add.text(ex, ey, "!", {
@@ -1363,22 +1433,6 @@ export class GameScene extends Phaser.Scene {
 
     const mapSpawns = map.spawns || map.data?.spawns || [];
     const npcSpawns = mapSpawns.filter(sp => sp.type === "npc" || sp.npcId);
-
-    // Se o mapa for pomarbranco e não tiver o spawn do Gaunter, garante o Gaunter
-    if (map.id === "pomarbranco" && !npcSpawns.some(n => (n.npcId === "gaunter" || n.sprite === "gaunter"))) {
-      npcSpawns.push({
-        id: "spawn_gaunter",
-        npcId: "gaunter",
-        name: "Gaunter O'Dimm",
-        title: "Mestre dos Espelhos",
-        type: "npc",
-        x: 600,
-        y: 360,
-        facing: "down",
-        sprite: "gaunter",
-        scale: 0.24
-      });
-    }
 
     const mapScale = Number(map.map_scale || map.mapScale || map.data?.map_scale) || 1.0;
     for (const n of npcSpawns) {
@@ -1779,6 +1833,9 @@ export class GameScene extends Phaser.Scene {
     // Não processa movimento se estiver digitando em chat ou formulários
     if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "TEXTAREA" || document.activeElement.tagName === "SELECT")) return;
 
+    // Atualiza indicador de Zona Segura mesmo quando parado (ex: logo ao entrar/nascer no mapa)
+    this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
+
     // Fail-safe anti-travamento: se o personagem estiver preso em um tile sólido, liberta para o espaço livre mais próximo
     if (this.isSolid(this.localPlayerSprite.x, this.localPlayerSprite.y)) {
       const curX = this.localPlayerSprite.x;
@@ -1925,15 +1982,19 @@ export class GameScene extends Phaser.Scene {
         this.localPlayerSprite._protectionFx.txt.setPosition(targetX, targetY - 55);
       }
 
-      // Gatilho de Passar por Cima (Player Touch / On Step)
-      const curTileX = Math.floor(targetX / 32);
-      const curTileY = Math.floor(targetY / 32);
+      // Atualiza badge discreta de Zona Segura na HUD
+      this.updateSafeZoneHud(targetX, targetY);
+
+      // Gatilho de Passar por Cima (Player Touch / On Step) — usa tile nativo do editor (dividido por mapScale)
+      const tileWorldPx = 32 * (this.currentMapScale || 1.0);
+      const curTileX = Math.floor(targetX / tileWorldPx);
+      const curTileY = Math.floor(targetY / tileWorldPx);
       if (this.lastTileX !== curTileX || this.lastTileY !== curTileY) {
         this.lastTileX = curTileX;
         this.lastTileY = curTileY;
         if (this.mapEvents) {
           const stepEvent = this.mapEvents.find(e => {
-            if (e.trigger !== 1) return false;
+            if (e.trigger !== 1 && e.trigger !== "PLAYER_STEP" && e.triggerTypeNum !== 1) return false;
             const ew = Math.max(1, e.width || e.w || 1);
             const eh = Math.max(1, e.height || e.h || 1);
             return curTileX >= e.x && curTileX < e.x + ew && curTileY >= e.y && curTileY < e.y + eh;
@@ -2494,8 +2555,9 @@ export class GameScene extends Phaser.Scene {
     this.showClickMarker(worldX, worldY);
 
     // 4. Verifica clique em eventos do mapa (Leiloeiro, Correio, Placas, Áreas de Teleporte)
-    const tileX = Math.floor(worldX / 32);
-    const tileY = Math.floor(worldY / 32);
+    const tileWorldPx = 32 * (this.currentMapScale || 1.0);
+    const tileX = Math.floor(worldX / tileWorldPx);
+    const tileY = Math.floor(worldY / tileWorldPx);
     const clickedEvent = this.mapEvents.find((e) => {
       const ew = Math.max(1, e.width || e.w || 1);
       const eh = Math.max(1, e.height || e.h || 1);
@@ -2509,8 +2571,9 @@ export class GameScene extends Phaser.Scene {
 
   handleInteractIntent() {
     if (!this.localPlayerSprite || !this.socket) return;
-    const px = Math.floor(this.localPlayerSprite.x / 32);
-    const py = Math.floor(this.localPlayerSprite.y / 32);
+    const tileWorldPx = 32 * (this.currentMapScale || 1.0);
+    const px = Math.floor(this.localPlayerSprite.x / tileWorldPx);
+    const py = Math.floor(this.localPlayerSprite.y / tileWorldPx);
     const ev = this.mapEvents.find((e) => {
       const ew = Math.max(1, e.width || e.w || 1);
       const eh = Math.max(1, e.height || e.h || 1);

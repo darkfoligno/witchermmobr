@@ -1331,6 +1331,7 @@ function initAdminApp() {
       customAlert,
       customConfirm,
       renderFullMapCanvas,
+      renderMapGrid,
       renderMapEventsOverlay,
       getCanvasPointerCoords,
       setEditorMode,
@@ -2054,7 +2055,8 @@ function initAdminApp() {
       }
     }
 
-    // 4. Colisões HD (retângulos + handles no selecionado + prévia de auto-colisão)
+    // 4. Colisões HD (ocultas temporariamente quando 'Ocultar Colisões/Grade' está ativo no modo Retocar Mapa)
+    if (clonePatchTool?.shouldHideOverlays()) return;
     const hdRects = currentMap.data?.collisions || [];
     if (hdRects.length > 0) {
       for (let i = 0; i < hdRects.length; i++) {
@@ -2119,7 +2121,7 @@ function initAdminApp() {
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    if (!showGrid) return;
+    if (!showGrid || clonePatchTool?.shouldHideOverlays()) return;
 
     ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
     ctx.lineWidth = 1;
@@ -2143,6 +2145,10 @@ function initAdminApp() {
   function renderMapEventsOverlay() {
     const canvas = document.getElementById("map-events-overlay-canvas");
     if (!canvas || !currentMap) return;
+    if (clonePatchTool?.shouldHideOverlays()) {
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 

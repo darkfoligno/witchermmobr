@@ -29,19 +29,20 @@ export class MapManager {
         let wPx = Math.round(baseW * mapScale);
         let hPx = Math.round(baseH * mapScale);
 
-        // Fonte única da verdade para spawn: playerSpawn do JSON (em pixels nativos) > row.spawn_x/y > centro
+        // Fonte única da verdade para spawn: playerSpawn/spawn do JSON (em pixels nativos) > row.spawn_x/y > centro
         let nativeSpawnX = null;
         let nativeSpawnY = null;
-        if (parsed?.playerSpawn) {
-          if (Number.isFinite(Number(parsed.playerSpawn.x))) {
-            nativeSpawnX = Number(parsed.playerSpawn.x);
-          } else if (Number.isFinite(Number(parsed.playerSpawn.tileX))) {
-            nativeSpawnX = Number(parsed.playerSpawn.tileX) * 32 + 16;
+        const jsonSpawn = parsed?.playerSpawn || parsed?.spawn || null;
+        if (jsonSpawn) {
+          if (Number.isFinite(Number(jsonSpawn.x))) {
+            nativeSpawnX = Number(jsonSpawn.x);
+          } else if (Number.isFinite(Number(jsonSpawn.tileX))) {
+            nativeSpawnX = Number(jsonSpawn.tileX) * 32 + 16;
           }
-          if (Number.isFinite(Number(parsed.playerSpawn.y))) {
-            nativeSpawnY = Number(parsed.playerSpawn.y);
-          } else if (Number.isFinite(Number(parsed.playerSpawn.tileY))) {
-            nativeSpawnY = Number(parsed.playerSpawn.tileY) * 32 + 16;
+          if (Number.isFinite(Number(jsonSpawn.y))) {
+            nativeSpawnY = Number(jsonSpawn.y);
+          } else if (Number.isFinite(Number(jsonSpawn.tileY))) {
+            nativeSpawnY = Number(jsonSpawn.tileY) * 32 + 16;
           }
         }
         if (!Number.isFinite(nativeSpawnX) || nativeSpawnX < 16 || nativeSpawnX >= baseW) {
@@ -58,11 +59,27 @@ export class MapManager {
           sY = Math.floor(hPx / 2);
         }
 
+        const rawBg = String(parsed?.bgImage || parsed?.backgroundImage || `/assets/maps/${row.id}.png`);
+        const baseImageUrl = rawBg.split("?")[0];
+        const imageVersion = Number(parsed?.image_version) || Number(rawBg.includes("?v=") ? rawBg.split("?v=")[1] : 0) || Number(row.version) || 1;
+        const versionedBg = `${baseImageUrl}?v=${imageVersion}`;
+
         if (parsed && typeof parsed === "object") {
           parsed.bgm = row.bgm_url || parsed.bgm || "";
           parsed.map_scale = mapScale;
           parsed.nativeWidth = baseW;
           parsed.nativeHeight = baseH;
+          parsed.bgImage = versionedBg;
+          parsed.backgroundImage = versionedBg;
+          parsed.image_version = imageVersion;
+          const canonicalSpawn = {
+            x: Math.round(nativeSpawnX),
+            y: Math.round(nativeSpawnY),
+            tileX: Math.floor(nativeSpawnX / 32),
+            tileY: Math.floor(nativeSpawnY / 32)
+          };
+          parsed.playerSpawn = canonicalSpawn;
+          parsed.spawn = canonicalSpawn;
         }
 
         // Safe Zones escaladas uma única vez por mapScale (coordenadas de mundo)
@@ -132,6 +149,8 @@ export class MapManager {
           spawnY: sY,
           nativeSpawnX,
           nativeSpawnY,
+          imageUrl: baseImageUrl,
+          imageVersion,
           ambientTheme: row.ambient_theme || "forest",
           bgmUrl: row.bgm_url || parsed?.bgm || null,
           version: row.version || 1,
@@ -151,6 +170,36 @@ export class MapManager {
     } catch (err) {
       console.error("[MapManager] Erro ao carregar mapas:", err.message);
     }
+  }
+
+  buildLiveMapPayload(mapId) {
+    const map = this.getMap(mapId);
+    if (!map) return null;
+    const npcs = [];
+    for (const npc of this.npcs.values()) {
+      if (npc.mapId === map.id) npcs.push(npc);
+    }
+    return {
+      mapId: map.id,
+      name: map.name,
+      version: map.version,
+      mapScale: map.mapScale || 1.0,
+      map_scale: map.mapScale || 1.0,
+      nativeWidth: map.nativeWidth,
+      nativeHeight: map.nativeHeight,
+      imageUrl: map.imageUrl || `/assets/maps/${map.id}.png`,
+      imageVersion: map.imageVersion || map.version || Date.now(),
+      bgImage: map.data?.bgImage || `${map.imageUrl || `/assets/maps/${map.id}.png`}?v=${map.imageVersion || 1}`,
+      collisions: Array.isArray(map.data?.collisions) ? map.data.collisions : [],
+      layers: map.data?.layers || {},
+      safeZones: Array.isArray(map.data?.safeZones) ? map.data.safeZones : [],
+      events: Array.isArray(map.data?.events) ? map.data.events : [],
+      spawns: Array.isArray(map.data?.spawns) ? map.data.spawns : [],
+      npcs,
+      spawnX: map.spawnX,
+      spawnY: map.spawnY,
+      playerSpawn: map.data?.playerSpawn || { x: map.nativeSpawnX, y: map.nativeSpawnY }
+    };
   }
 
   getDefaultMap() {

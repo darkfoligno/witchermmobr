@@ -455,6 +455,8 @@ export function registerSocketHandlers(io, gameEngine) {
             nativeHeight: mapInfo.nativeHeight,
             mapScale: mapInfo.mapScale,
             map_scale: mapInfo.mapScale,
+            imageUrl: mapInfo.imageUrl,
+            imageVersion: mapInfo.imageVersion,
             ...mapInfo.data
           }
         });
@@ -596,6 +598,8 @@ export function registerSocketHandlers(io, gameEngine) {
           nativeHeight: targetMap.nativeHeight,
           mapScale: targetMap.mapScale,
           map_scale: targetMap.mapScale,
+          imageUrl: targetMap.imageUrl,
+          imageVersion: targetMap.imageVersion,
           ...targetMap.data
         }
       });

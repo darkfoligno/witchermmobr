@@ -264,8 +264,15 @@ export const MapDataSchema = z.object({
   bgImage: z.string().max(300).nullable().optional(),
   backgroundImage: z.string().max(300).nullable().optional(),
   overlayImage: z.string().max(300).nullable().optional(),
+  image_version: z.union([z.number().finite(), z.string().max(40)]).optional(),
   bgm: z.string().max(300).nullable().optional(),
   playerSpawn: z.object({
+    x: z.number().finite().min(0).max(20000),
+    y: z.number().finite().min(0).max(20000),
+    tileX: z.number().finite().optional(),
+    tileY: z.number().finite().optional()
+  }).optional(),
+  spawn: z.object({
     x: z.number().finite().min(0).max(20000),
     y: z.number().finite().min(0).max(20000),
     tileX: z.number().finite().optional(),

@@ -122,7 +122,25 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
-app.use(express.static(path.join(rootDir, "public")));
+// Imagens de mapas e uploads nunca ficam em cache antigo para refletir retoques ao vivo
+app.use(express.static(path.join(rootDir, "public"), {
+  setHeaders: (res, filePath) => {
+    const norm = String(filePath || "").replace(/\\/g, "/");
+    if (norm.includes("/assets/maps/") || norm.includes("/assets/uploads/")) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+    }
+  }
+}));
+
+// Endpoints de mapas sempre sem cache HTTP
+app.use("/api/maps", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  next();
+});
 
 // Inicialização das Migrações, Engine Autoritativa e Rede
 await runMigrations();
@@ -370,6 +388,21 @@ app.get("/api/maps/ready", async (req, res) => {
       });
     }
     res.json(uniqueMaps);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Endpoint público sem cache para recarga ao vivo de um mapa publicado
+app.get("/api/maps/:id", async (req, res) => {
+  try {
+    const mapId = String(req.params.id || "").trim();
+    const rs = await db.execute({
+      sql: "SELECT id, name, width, height, spawn_x, spawn_y, map_scale, version, ambient_theme, bgm_url, published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
+      args: [mapId]
+    });
+    if (rs.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+    res.json({ ok: true, data: rs.rows[0] });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

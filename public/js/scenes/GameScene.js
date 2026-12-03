@@ -291,7 +291,7 @@ export class GameScene extends Phaser.Scene {
       "world_update", "skill_executed", "combat_event", "event_actions", "correct_position",
       "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
       "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left",
-      "fast_travel_success", "map_collision_updated", "player_hero_switched"
+      "fast_travel_success", "map_collision_updated", "map_live_updated", "player_hero_switched"
     ].forEach((evName) => this.socket.off(evName));
 
     // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE
@@ -494,10 +494,15 @@ export class GameScene extends Phaser.Scene {
         };
         this.buildMapCollisionGrid(mapPayload, mScale);
         this._syncSafeZonesFromMap({ ...mapPayload, safeZones: data.safeZones ?? data.map.safeZones }, mScale);
+        if (this.debugCollisionActive) this.renderDebugCollisionOverlay();
         if (this.localPlayerSprite) {
           this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
         }
       }
+    });
+
+    this.socket.on("map_live_updated", (data) => {
+      this.handleMapLiveUpdated(data);
     });
 
     // 0. Troca Rápida de Herói In-Game (Local e Remoto)
@@ -1041,15 +1046,18 @@ export class GameScene extends Phaser.Scene {
           loadUrl = "/assets/maps/" + loadUrl;
         }
 
-        // Tenta WebP preferencialmente com fallback para PNG/JPEG
+        // Tenta WebP preferencialmente apenas para imagens estáticas antigas (sem ?v= e fora de /assets/uploads/)
         let primaryUrl = loadUrl;
         let fallbackUrl = null;
-        if (loadUrl.endsWith(".png")) {
-          primaryUrl = loadUrl.replace(/\.png$/, ".webp");
-          fallbackUrl = loadUrl;
-        } else if (loadUrl.endsWith(".jpeg") || loadUrl.endsWith(".jpg")) {
-          primaryUrl = loadUrl.replace(/\.jpe?g$/, ".webp");
-          fallbackUrl = loadUrl;
+        const isVersionedOrUpload = loadUrl.includes("?v=") || loadUrl.includes("/assets/uploads/");
+        if (!isVersionedOrUpload) {
+          if (loadUrl.endsWith(".png")) {
+            primaryUrl = loadUrl.replace(/\.png$/, ".webp");
+            fallbackUrl = loadUrl;
+          } else if (loadUrl.endsWith(".jpeg") || loadUrl.endsWith(".jpg")) {
+            primaryUrl = loadUrl.replace(/\.jpe?g$/, ".webp");
+            fallbackUrl = loadUrl;
+          }
         }
 
         this.load.image(texKey, primaryUrl);
@@ -1112,6 +1120,104 @@ export class GameScene extends Phaser.Scene {
     const badge = document.getElementById("hud-safezone-badge");
     if (badge) {
       badge.classList.toggle("hidden", !inSafe);
+    }
+  }
+
+  handleMapLiveUpdated(data) {
+    if (!data || !data.mapId || (this.currentMapId && data.mapId !== this.currentMapId)) return;
+    console.log(`[MMO] map_live_updated recebido para '${data.mapId}' (v=${data.imageVersion || data.version || "?"})`);
+
+    const mapScale = Number(data.mapScale || data.map_scale || this.currentMapScale || 1.0);
+    this.currentMapScale = mapScale;
+
+    const liveMapObj = {
+      id: data.mapId,
+      name: data.name || this.currentMapId,
+      mapScale,
+      map_scale: mapScale,
+      nativeWidth: data.nativeWidth,
+      nativeHeight: data.nativeHeight,
+      collisions: Array.isArray(data.collisions) ? data.collisions : [],
+      layers: data.layers || {},
+      safeZones: Array.isArray(data.safeZones) ? data.safeZones : [],
+      events: Array.isArray(data.events) ? data.events : [],
+      spawns: Array.isArray(data.spawns) ? data.spawns : []
+    };
+
+    // 1. Reconstrói colisão e atualiza overlay F9 se estiver aberto
+    this.buildMapCollisionGrid(liveMapObj, mapScale);
+    if (this.debugCollisionActive) {
+      this.renderDebugCollisionOverlay();
+    }
+
+    // 2. Reconstrói Safe Zones e atualiza badge na HUD
+    this._syncSafeZonesFromMap(liveMapObj, mapScale);
+    this._lastInSafeZone = null;
+    if (this.localPlayerSprite) {
+      this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
+    }
+
+    // 3. Atualiza eventos e NPCs (remove imediatamente qualquer entidade excluída no /admin)
+    this.mapEvents = liveMapObj.events;
+    if (Array.isArray(this.eventMarks)) {
+      for (const m of this.eventMarks) {
+        if (m && m.destroy) m.destroy();
+      }
+    }
+    this.eventMarks = [];
+    for (const ev of this.mapEvents) {
+      if (!ev.isQuestGiver && !ev.showIndicator) continue;
+      const rawX = ev.x > 100 ? ev.x : (ev.x * 32 + 16);
+      const rawY = ev.y > 100 ? ev.y : (ev.y * 32 + 16 - 14);
+      const ex = Math.round(rawX * mapScale);
+      const ey = Math.round(rawY * mapScale);
+      const mark = this.add.text(ex, ey, "!", {
+        fontFamily: "Cinzel, serif",
+        fontSize: "14px",
+        fontStyle: "bold",
+        color: "#f6e05e",
+        stroke: "#000",
+        strokeThickness: 3
+      }).setOrigin(0.5).setDepth(22);
+      this.eventMarks.push(mark);
+    }
+    this.setupNpcs(liveMapObj);
+
+    // 4. Recarga real da textura HD no Phaser sem precisar de Ctrl+F5
+    const incomingBase = String(data.imageUrl || data.bgImage || "").split("?")[0];
+    const incomingVer = String(data.imageVersion || Date.now());
+    if (incomingBase && (incomingVer !== this.currentMapImageVersion || incomingBase !== this.currentMapBaseImageUrl)) {
+      const oldKey = this.currentMapBgKey;
+      const newKey = `map_bg_${data.mapId}_v${incomingVer}`;
+      const versionedUrl = `${incomingBase}?v=${incomingVer}`;
+
+      if (this.textures.exists(newKey)) {
+        this.textures.remove(newKey);
+      }
+
+      this.load.image(newKey, versionedUrl);
+      this.load.once("complete", () => {
+        if (!this.textures.exists(newKey)) return;
+        // Remove sprites de fundo antigos (depth === 0)
+        if (Array.isArray(this.mapTileLayers)) {
+          for (let i = this.mapTileLayers.length - 1; i >= 0; i--) {
+            const layer = this.mapTileLayers[i];
+            if (layer && layer.depth === 0) {
+              if (layer.destroy) layer.destroy();
+              this.mapTileLayers.splice(i, 1);
+            }
+          }
+        }
+        // Limpa textura anterior da memória
+        if (oldKey && oldKey !== newKey && this.textures.exists(oldKey)) {
+          this.textures.remove(oldKey);
+        }
+        this.currentMapImageVersion = incomingVer;
+        this.currentMapBaseImageUrl = incomingBase;
+        this.currentMapBgKey = newKey;
+        this._renderParallaxLayer(newKey, versionedUrl, 0, mapScale);
+      });
+      this.load.start();
     }
   }
 
@@ -1288,7 +1394,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     // MODO PARALLAX (HD Background + Overlay de Telhados + Chunks seguros se > 2048px)
-    let bgUrl = map.backgroundImage || map.bgImage || map.data?.backgroundImage || map.data?.bgImage || (isVizima && this.textures.exists("vizima_full_map") ? "vizima_full_map" : null);
+    // Prioriza sempre bgImage (que recebe o retoque/versão mais recente) sobre backgroundImage
+    let bgUrl = map.bgImage || map.data?.bgImage || map.backgroundImage || map.data?.backgroundImage || map.imageUrl || (isVizima && this.textures.exists("vizima_full_map") ? "vizima_full_map" : null);
     if (map.id === "kaer_morhen" && !bgUrl) bgUrl = "/assets/maps/kaerm.jpeg";
     if (map.id === "vizima" && !bgUrl) bgUrl = "/assets/maps/vizima_full.png";
     if (map.id === "ilhatarrafa" && !bgUrl) bgUrl = "/assets/maps/ilhatarrafa.png";
@@ -1299,9 +1406,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (bgUrl) {
-      const imgVer = map.image_version || map.data?.image_version || (bgUrl.includes("?v=") ? bgUrl.split("?v=")[1] : "");
+      const baseBgUrl = String(bgUrl).split("?")[0];
+      const imgVer = map.imageVersion || map.image_version || map.data?.image_version || (String(bgUrl).includes("?v=") ? String(bgUrl).split("?v=")[1] : "");
+      const finalBgUrl = (imgVer && bgUrl !== "vizima_full_map" && !String(bgUrl).startsWith("data:")) ? `${baseBgUrl}?v=${imgVer}` : bgUrl;
       const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}${imgVer ? `_v${imgVer}` : ""}`;
-      this._renderParallaxLayer(bgKey, bgUrl, 0, mapScale).then((dims) => {
+      this.currentMapImageVersion = String(imgVer || "");
+      this.currentMapBaseImageUrl = baseBgUrl;
+      this.currentMapBgKey = bgKey;
+      this._renderParallaxLayer(bgKey, finalBgUrl, 0, mapScale).then((dims) => {
         if (dims && dims.width > 0 && dims.height > 0) {
           this.updateMapBounds(Math.max(initWPx, dims.width), Math.max(initHPx, dims.height));
         }

@@ -1197,7 +1197,9 @@ function initAdminApp() {
     const pxY = tileY * 32 + 16;
 
     if (!currentMap.data) currentMap.data = {};
-    currentMap.data.playerSpawn = { x: pxX, y: pxY, tileX, tileY };
+    const canonicalSpawn = { x: pxX, y: pxY, tileX, tileY };
+    currentMap.data.playerSpawn = canonicalSpawn;
+    currentMap.data.spawn = { ...canonicalSpawn };
     currentMap.spawn_x = pxX;
     currentMap.spawn_y = pxY;
 

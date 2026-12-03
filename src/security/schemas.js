@@ -155,7 +155,12 @@ const DialogueOptionSchema = z.object({
   action: z.enum([
     "next", "goto_page", "page", "close", "shop", "open_shop", "open_npc_shop",
     "quest", "accept_quest", "turn_in_quest", "teleport", "portal_hub", "wild_hunt_boss",
-    "heal", "set_switch", "open_market", "open_mail", "loan_request"
+    "heal", "set_switch", "open_market", "open_mail", "loan_request",
+    "roche_daily", "ves_daily", "ves_coliseum",
+    "gaunter_meta", "gaunter_riddle", "gaunter_cards",
+    "barao_duel", "barao_world_boss",
+    "arminho_heal", "arminho_collect",
+    "crach_train", "crach_claim", "crach_drakkar"
   ]).optional(),
   target: z.string().max(80).optional(),
   targetPage: z.string().max(80).optional(),

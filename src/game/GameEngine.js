@@ -329,7 +329,21 @@ export class GameEngine {
     player.deathHandled = true;
 
     console.log(`[Combate] O jogador ${player.name} foi abatido por ${killerName}.`);
-    const lostExp = player.applyDeathPenalty();
+    const isDuelDeath = Boolean(player._inBaraoDuel);
+    const lostExp = isDuelDeath ? 0 : player.applyDeathPenalty();
+    if (isDuelDeath) {
+      player._inBaraoDuel = false;
+      player._baraoBet = 0;
+      player._baraoCheated = false;
+    }
+    player.flags = player.flags || {};
+    player.flags.deaths_total = Number(player.flags.deaths_total || 0) + 1;
+    player.flags.deaths_by_map = player.flags.deaths_by_map || {};
+    player.flags.deaths_by_map[player.mapId] = Number(player.flags.deaths_by_map[player.mapId] || 0) + 1;
+    if (killerName && killerName !== "Inimigo") {
+      player.flags.last_boss_loss = killerName;
+    }
+    player.markDirty?.("flags");
     PersistenceManager.savePlayer(player);
 
     this.io.to(player.socketId).emit("player_died", {
@@ -460,7 +474,7 @@ export class GameEngine {
       }
     }
 
-    // Atualiza progresso de character_quests (5.10) para todos os elegíveis
+    // Atualiza progresso de character_quests (5.10) — inclui metas por monstro E metas por mapa (ex: diária da Ves)
     const monCodeForQuest = monster.template?.code || monster.code || "endriuga";
     const monIdForQuest = monster.template?.id || monCodeForQuest;
     for (const p of allEligible) {
@@ -468,8 +482,12 @@ export class GameEngine {
         sql: `UPDATE character_quests
               SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP
               WHERE character_id = ? AND status = 'active'
-                AND quest_id IN (SELECT id FROM game_quests WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?))`,
-        args: [p.id, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest]
+                AND quest_id IN (
+                  SELECT id FROM game_quests
+                  WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?)
+                     OR (target_type = 'kill_any_in_map' AND map_id = ?)
+                )`,
+        args: [p.id, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monster.mapId]
       }).then(() => {
         // Sincroniza o cliente em tempo real se houver quest ativa atualizada
         return db.execute({
@@ -536,6 +554,35 @@ export class GameEngine {
       } else {
         this.io.to(killerPlayer.socketId).emit("loot_collected", { item: drop });
       }
+    }
+
+    // Duelo contra o Barão Sanguinário (recompensa de coroas apenas se lutou sem usar skills/magias)
+    if (String(monster.instanceId || "").startsWith("barao_duel_")) {
+      this.monsters.delete(monster.instanceId);
+      this.io.to(monster.mapId).emit("monster_despawned", { instanceId: monster.instanceId });
+      if (killerPlayer && killerPlayer._inBaraoDuel) {
+        const bet = Number(killerPlayer._baraoBet || 0);
+        const cheated = Boolean(killerPlayer._baraoCheated);
+        killerPlayer._inBaraoDuel = false;
+        killerPlayer._baraoBet = 0;
+        killerPlayer._baraoCheated = false;
+        if (cheated) {
+          this.io.to(killerPlayer.socketId).emit("system_event", {
+            category: "combat",
+            text: "🩸 Barão Sanguinário: 'Você usou truques e magias num duelo de punhos e aço! Não pagarei uma única coroa por essa trapaça!'"
+          });
+        } else if (bet > 0) {
+          killerPlayer.gold = Number(killerPlayer.gold || 0) + bet;
+          killerPlayer.markDirty?.("gold");
+          db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [bet, killerPlayer.id] }).catch(() => {});
+          this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: bet });
+          this.io.to(killerPlayer.socketId).emit("system_event", {
+            category: "reward",
+            text: `🩸 Barão Sanguinário: 'Maldição, você me venceu limpo! Aqui estão suas ${bet} Coroas.'`
+          });
+        }
+      }
+      return;
     }
 
     // 3. Se for Boss (ou monstro com isBoss), calcula e transmite o Ranking Visual de Dano + Loot

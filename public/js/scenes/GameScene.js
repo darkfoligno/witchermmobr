@@ -1875,6 +1875,267 @@ export class GameScene extends Phaser.Scene {
               }));
             } else if (act === "teleport" && opt.mapId) {
               this.socket?.emit("fast_travel_to_map", { targetMapId: opt.mapId });
+            } else if (act === "roche_daily") {
+              this.socket?.once("roche_daily_result", (res) => {
+                const opts = res.canTurnIn
+                  ? [
+                      { text: "🎁 Receber Recompensa", action: "turn_in_quest", questId: res.questId },
+                      { text: "Voltar", action: "goto_page", target: "page_intro" }
+                    ]
+                  : [{ text: "Entendido, Comandante.", action: "goto_page", target: "page_intro" }];
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => o.action === "turn_in_quest"
+                      ? this.socket?.emit("quest_turn_in", { questId: o.questId, npcId })
+                      : showPage("page_intro")
+                  }
+                }));
+              });
+              this.socket?.emit("roche_daily_interact");
+            } else if (act === "ves_daily") {
+              this.socket?.once("ves_daily_result", (res) => {
+                const opts = res.canTurnIn
+                  ? [
+                      { text: "🎁 Receber Recompensa", action: "turn_in_quest", questId: res.questId },
+                      { text: "Voltar", action: "goto_page", target: "page_intro" }
+                    ]
+                  : [{ text: "Certo, Ves.", action: "goto_page", target: "page_intro" }];
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => o.action === "turn_in_quest"
+                      ? this.socket?.emit("quest_turn_in", { questId: o.questId, npcId })
+                      : showPage("page_intro")
+                  }
+                }));
+              });
+              this.socket?.emit("ves_daily_interact");
+            } else if (act === "ves_coliseum") {
+              window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                detail: {
+                  speaker: npcData.name,
+                  title: npcData.title,
+                  text: "O Coliseu (PvP) ainda está sendo preparado pelos armeiros de Redânia. Em breve os duelos estarão liberados!",
+                  avatar: defaultAvatar,
+                  options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                  onSelectOption: () => showPage("page_intro")
+                }
+              }));
+            } else if (act === "gaunter_meta") {
+              this.socket?.once("gaunter_meta_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: [{ text: "Perturbador...", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
+              this.socket?.emit("gaunter_meta_inspect");
+            } else if (act === "gaunter_riddle") {
+              const askNextRiddle = () => {
+                this.socket?.once("gaunter_riddle_data", (rd) => {
+                  if (rd.blocked) {
+                    window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                      detail: {
+                        speaker: npcData.name,
+                        title: npcData.title,
+                        text: rd.message,
+                        avatar: defaultAvatar,
+                        options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                        onSelectOption: () => showPage("page_intro")
+                      }
+                    }));
+                    return;
+                  }
+                  const rOpts = (rd.options || []).map((oText, idx) => ({
+                    text: oText,
+                    optionIndex: idx
+                  }));
+                  rOpts.push({ text: "Desistir por agora", optionIndex: -1 });
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: `Enigma ${Number(rd.index || 0) + 1}/${rd.total || 30}`,
+                      text: rd.question,
+                      avatar: defaultAvatar,
+                      options: rOpts,
+                      onSelectOption: (picked) => {
+                        if (picked.optionIndex < 0) return showPage("page_intro");
+                        this.socket?.once("gaunter_riddle_answer_result", (ansRes) => {
+                          window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                            detail: {
+                              speaker: npcData.name,
+                              title: npcData.title,
+                              text: ansRes.message,
+                              avatar: defaultAvatar,
+                              options: ansRes.ok
+                                ? [
+                                    { text: "Próximo enigma!", goNext: true },
+                                    { text: "Voltar", goNext: false }
+                                  ]
+                                : [{ text: "Entendido...", goNext: false }],
+                              onSelectOption: (nOpt) => nOpt.goNext ? askNextRiddle() : showPage("page_intro")
+                            }
+                          }));
+                        });
+                        this.socket?.emit("gaunter_riddle_answer", { optionIndex: picked.optionIndex });
+                      }
+                    }
+                  }));
+                });
+                this.socket?.emit("gaunter_riddle_get");
+              };
+              askNextRiddle();
+            } else if (act === "gaunter_cards") {
+              this.socket?.once("gaunter_cards_data", ({ cards = [] } = {}) => {
+                const cOpts = cards.map((c) => ({
+                  text: `🃏 Trocar 50x ${c.name} (possui ${c.quantity})`,
+                  inventoryId: c.id
+                }));
+                cOpts.push({ text: "Voltar", inventoryId: null });
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: "Troca de Cartas de Gwent",
+                    text: cards.length > 0
+                      ? "Vejo que reuniu pelo menos 100 cópias. Entregue-me 50 delas e eu liberarei o herói correspondente:"
+                      : "Você precisa ter pelo menos 100 cópias de uma mesma Carta de Gwent no inventário para trocar 50 pelo herói.",
+                    avatar: defaultAvatar,
+                    options: cOpts,
+                    onSelectOption: (cOpt) => {
+                      if (cOpt.inventoryId) this.socket?.emit("gaunter_cards_trade", { inventoryId: cOpt.inventoryId });
+                      else showPage("page_intro");
+                    }
+                  }
+                }));
+              });
+              this.socket?.emit("gaunter_cards_list");
+            } else if (act === "barao_duel") {
+              this.socket?.once("barao_duel_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: [{ text: res.ok ? "À luta!" : "Entendido.", action: "close" }],
+                    onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
+                  }
+                }));
+              });
+              this.socket?.emit("barao_duel_start");
+            } else if (act === "barao_world_boss") {
+              this.socket?.once("barao_world_boss_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
+              this.socket?.emit("barao_world_boss_check");
+            } else if (act === "arminho_heal") {
+              this.socket?.emit("arminho_heal");
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+            } else if (act === "arminho_collect") {
+              this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
+                const aOpts = quests.map((q) => ({
+                  text: `🌿 ${q.title} (${q.map_id})`,
+                  questId: q.id
+                }));
+                aOpts.push({ text: "Voltar", questId: null });
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: "Coleta de Recursos",
+                    text: "Escolha em qual das 10 regiões você deseja buscar recursos para meus rituais:",
+                    avatar: defaultAvatar,
+                    options: aOpts,
+                    onSelectOption: (aOpt) => {
+                      if (aOpt.questId) {
+                        const cq = progMap[aOpt.questId];
+                        if (cq?.status === "active") this.socket?.emit("quest_turn_in", { questId: aOpt.questId, npcId });
+                        else this.socket?.emit("quest_accept", { questId: aOpt.questId });
+                      } else {
+                        showPage("page_intro");
+                      }
+                    }
+                  }
+                }));
+              });
+              this.socket?.emit("arminho_collect_list");
+            } else if (act === "crach_train") {
+              this.socket?.once("crach_train_data", ({ rates = {}, heroes = [], activeTraining } = {}) => {
+                if (activeTraining) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: `O herói "${activeTraining.heroId}" já está treinando (${activeTraining.hours}h). Use 'Resgatar herói' quando o tempo terminar.`,
+                      avatar: defaultAvatar,
+                      options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                  return;
+                }
+                const hOpts = heroes.map((h) => ({ text: `⚔️ Treinar ${h.hero_id} (Nv.${h.level})`, heroId: h.hero_id }));
+                hOpts.push({ text: "Voltar", heroId: null });
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: "Treino de Skellige",
+                    text: heroes.length > 0 ? "Qual dos seus outros heróis deseja deixar treinando?" : "Crie ou tenha outro herói disponível antes de iniciar o treino offline.",
+                    avatar: defaultAvatar,
+                    options: hOpts,
+                    onSelectOption: (hOpt) => {
+                      if (!hOpt.heroId) return showPage("page_intro");
+                      const durOpts = ["2", "4", "8", "12"].map((hr) => ({
+                        text: `⏳ ${hr} horas — ${rates[hr]?.gold || 100} Coroas (+${rates[hr]?.exp || 300} EXP)`,
+                        hours: hr
+                      }));
+                      durOpts.push({ text: "Voltar", hours: null });
+                      window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                        detail: {
+                          speaker: npcData.name,
+                          title: `Treinar ${hOpt.heroId}`,
+                          text: "Escolha a duração do treinamento:",
+                          avatar: defaultAvatar,
+                          options: durOpts,
+                          onSelectOption: (dOpt) => {
+                            if (dOpt.hours) this.socket?.emit("crach_train_start", { heroId: hOpt.heroId, hours: dOpt.hours });
+                            else showPage("page_intro");
+                          }
+                        }
+                      }));
+                    }
+                  }
+                }));
+              });
+              this.socket?.emit("crach_train_info");
+            } else if (act === "crach_claim") {
+              this.socket?.emit("crach_train_claim");
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+            } else if (act === "crach_drakkar") {
+              this.socket?.emit("crach_drakkar_enter");
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }

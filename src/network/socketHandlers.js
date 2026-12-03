@@ -53,7 +53,7 @@ export function registerSocketHandlers(io, gameEngine) {
     const rawOn = socket.on.bind(socket);
     socket.on = (eventName, handler) => {
       return rawOn(eventName, async (...args) => {
-        try {
+      try {
           if (args.length > 0 && args[0] !== undefined && args[0] !== null) {
             const payloadStr = typeof args[0] === "string" ? args[0] : JSON.stringify(args[0]);
             if (payloadStr && payloadStr.length > 16384) {
@@ -336,7 +336,7 @@ export function registerSocketHandlers(io, gameEngine) {
               oldSock.emit("force_disconnect", { reason: dupMsg });
               oldSock.emit("system_event", { category: "system", text: dupMsg });
               setTimeout(() => {
-                try { oldSock.disconnect(true); } catch {}
+      try { oldSock.disconnect(true); } catch {}
               }, 150);
             }
             gameEngine.removePlayer(existingSid);
@@ -667,6 +667,12 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 5.3 Trocar de Herói In-Game com Cooldown de 10 Segundos
     socket.on("switch_hero_in_game", async ({ heroId }) => {
+      // Bloqueia troca para herói em treinamento offline com Crach an Craite
+      const tr = currentPlayer.flags?.crach_training;
+      if (tr && tr.heroId === heroId && Date.now() < Number(tr.endsAt || 0)) {
+        return socket.emit("switch_hero_error", `Este herói está em treinamento com Crach an Craite! Resgate-o ao término.`);
+      }
+
       try {
         if (!currentPlayer || currentPlayer.hp <= 0) {
           return socket.emit("switch_hero_error", "Você precisa estar vivo e conectado para trocar de herói.");
@@ -792,6 +798,10 @@ export function registerSocketHandlers(io, gameEngine) {
       }
 
       const result = gameEngine.combat.handlePlayerSkillCast(currentPlayer, slot, targetData);
+
+      if (result.success && currentPlayer._inBaraoDuel && Number(slot) > 1) {
+        currentPlayer._baraoCheated = true;
+      }
 
       if (!result.success) {
         socket.emit("skill_cast_failed", { slot, reason: result.reason });
@@ -1063,7 +1073,7 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("system_event", { category: "system", text: "O aliado do grupo está offline no momento." });
         }
 
-        try {
+      try {
           const itemRow = (currentPlayer.inventory || []).find(i => i.id === inventoryId);
           if (!itemRow) {
             return socket.emit("system_event", { category: "system", text: "Item não encontrado no seu inventário." });
@@ -1488,7 +1498,7 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("mail_claim", async ({ mailId }) => {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           // Bloqueio atômico inicial: marca claimed = 1 garantindo que só resgata 1 vez
           const claimRes = await db.execute({
             sql: "UPDATE mail SET claimed = 1, read = 1 WHERE id = ? AND to_character_id = ? AND claimed = 0",
@@ -1620,7 +1630,7 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("market_buyout", async ({ listingId }) => {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const listRes = await db.execute({
             sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1",
             args: [listingId]
@@ -1924,7 +1934,7 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!enforceLimit("shop_buy", 10, 30, 10000)) return;
 
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const safeQty = Math.floor(Number(qty ?? 1));
           if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 99) {
             return socket.emit("system_event", { category: "system", text: "Quantidade de compra inválida (1 a 99)." });
@@ -2011,7 +2021,7 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!enforceLimit("shop_sell", 10, 30, 10000)) return;
 
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const safeQty = Math.floor(Number(qty ?? 1));
           if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 999) {
             return socket.emit("system_event", { category: "system", text: "Quantidade de venda inválida." });
@@ -2080,7 +2090,7 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("system_event", { category: "system", text: "Valor de lance inválido." });
       }
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
           if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado ou encerrado." });
           const listing = listRes.rows[0];
@@ -2127,7 +2137,7 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("market_cancel", async ({ listingId } = {}) => {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
           if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado." });
           const listing = listRes.rows[0];
@@ -2203,7 +2213,7 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("quest_turn_in", async ({ questId, npcId } = {}) => {
       if (!currentPlayer || !questId) return;
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const cqRes = await db.execute({
             sql: "SELECT * FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'active' LIMIT 1",
             args: [currentPlayer.id, questId]
@@ -2320,7 +2330,7 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("avallach_wild_hunt_boss", async () => {
       if (!currentPlayer || currentPlayer.isDead) return;
       return withPlayerLock(currentPlayer.id, async () => {
-        try {
+      try {
           const killsFetulho = Number(currentPlayer.flags?.kills_fetulho || 0);
           const fragItem = (currentPlayer.inventory || []).find((i) => i.item_id === "item_fragmento_elfico");
           const fragQty = Number(fragItem?.quantity || 0);
@@ -2353,6 +2363,486 @@ export function registerSocketHandlers(io, gameEngine) {
           console.error("[Avallach] Erro ao abrir portal da Caçada Selvagem:", err.message);
         }
       });
+    });
+
+    // Helper: Data de referência BRT com reset às 00:01 America/Sao_Paulo
+    const getBrtResetKey = () => {
+      const now = new Date();
+      const brStr = now.toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" }); // "YYYY-MM-DD HH:MM:SS"
+      const [datePart, timePart] = brStr.split(" ");
+      const [hh, mm] = (timePart || "00:00").split(":").map(Number);
+      if (hh === 0 && mm < 1) {
+        const yest = new Date(now.getTime() - 24 * 3600 * 1000);
+        return yest.toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" }).split(" ")[0];
+      }
+      return datePart;
+    };
+
+    // 1. VERNON ROCHE: Missão Diária (reset 00:01 BRT) conforme bosses já derrotados
+    socket.on("roche_daily_interact", async () => {
+      if (!currentPlayer) return;
+      try {
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.roche_daily_date === today && f.roche_daily_done) {
+          return socket.emit("roche_daily_result", {
+            ok: false,
+            text: "Você já cumpriu sua patrulha diária para os Listras Azuis hoje. Volte após 00:01 BRT."
+          });
+        }
+        // Se já tem missão diária do Roche ativa
+        const activeRes = await db.execute({
+          sql: `SELECT cq.*, gq.title, gq.description, gq.map_id FROM character_quests cq
+                JOIN game_quests gq ON gq.id = cq.quest_id
+                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id LIKE 'q_roche_%' LIMIT 1`,
+          args: [currentPlayer.id]
+        });
+        if (activeRes.rows.length > 0) {
+          const aq = activeRes.rows[0];
+          if (Number(aq.progress || 0) >= Number(aq.target_count || 1)) {
+            return socket.emit("roche_daily_result", {
+              ok: true,
+              canTurnIn: true,
+              questId: aq.quest_id,
+              text: `Bom trabalho, soldado! Concluiu "${aq.title}" (${aq.progress}/${aq.target_count}). Deseja receber sua recompensa agora?`
+            });
+          }
+          return socket.emit("roche_daily_result", {
+            ok: false,
+            text: `Sua diária "${aq.title}" ainda está em andamento: ${aq.progress}/${aq.target_count}.`
+          });
+        }
+
+        // Seleciona tier mais alto conforme bosses já derrotados (flags.kills_<boss>)
+        const tiersRaw = gameData.getSetting("roche_daily_tiers_json", null);
+        const tiers = Array.isArray(tiersRaw) ? tiersRaw : [
+          { boss: "fetulho", questId: "q_roche_10" },
+          { boss: "fiend", questId: "q_roche_09" },
+          { boss: "liche", questId: "q_roche_08" },
+          { boss: "harrisi", questId: "q_roche_07" },
+          { boss: "sarasti", questId: "q_roche_06" },
+          { boss: "mourntart", questId: "q_roche_05" },
+          { boss: "cocatriz", questId: "q_roche_04" },
+          { boss: "jenny_dos_bosques", questId: "q_roche_03" },
+          { boss: "damadapeste", questId: "q_roche_02" },
+          { boss: "grifo", questId: "q_roche_01" }
+        ];
+        let chosenQuestId = "q_roche_00";
+        for (const t of tiers) {
+          if (Number(f[`kills_${t.boss}`] || 0) > 0) {
+            chosenQuestId = t.questId;
+            break;
+          }
+        }
+        const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [chosenQuestId] });
+        const q = qRes.rows[0];
+        if (!q) {
+          return socket.emit("roche_daily_result", { ok: false, text: "Nenhuma missão diária configurada no momento." });
+        }
+        const targetCount = Math.max(1, Number(q.target_count || 1));
+        await db.execute({
+          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, ?, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${q.id}`, currentPlayer.id, q.id, targetCount]
+        });
+        currentPlayer.flags.roche_daily_date = today;
+        currentPlayer.flags.roche_daily_done = false;
+        currentPlayer.markDirty?.("flags");
+        socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0 });
+        socket.emit("roche_daily_result", {
+          ok: true,
+          accepted: true,
+          questId: q.id,
+          text: `Missão diária atribuída: "${q.title}" — ${q.description} (Volte até mim ao concluir!)`
+        });
+      } catch (err) {
+        console.error("[Roche] Erro:", err.message);
+      }
+    });
+
+    // 2. VES: Diária 1x/dia por herói diferente (reset 00:01 BRT) sorteando 1 mapa desbloqueado
+    socket.on("ves_daily_interact", async () => {
+      if (!currentPlayer) return;
+      try {
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.ves_daily_date === today && f.ves_daily_done) {
+          return socket.emit("ves_daily_result", {
+            ok: false,
+            text: `Este herói (${currentPlayer.heroId}) já completou o treino diário com a Ves hoje. Troque de herói ou volte após 00:01 BRT!`
+          });
+        }
+        const activeRes = await db.execute({
+          sql: `SELECT cq.*, gq.title, gq.map_id FROM character_quests cq
+                JOIN game_quests gq ON gq.id = cq.quest_id
+                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id LIKE 'q_ves_daily_%' LIMIT 1`,
+          args: [currentPlayer.id]
+        });
+        if (activeRes.rows.length > 0) {
+          const aq = activeRes.rows[0];
+          if (Number(aq.progress || 0) >= Number(aq.target_count || 30)) {
+            return socket.emit("ves_daily_result", {
+              ok: true,
+              canTurnIn: true,
+              questId: aq.quest_id,
+              text: `Mandou bem! Você derrotou ${aq.progress}/${aq.target_count} monstros em ${aq.map_id}. Quer receber sua recompensa?`
+            });
+          }
+          return socket.emit("ves_daily_result", {
+            ok: false,
+            text: `Continue o treino! Falta concluir "${aq.title}" (${aq.progress}/${aq.target_count}).`
+          });
+        }
+
+        // Mapas desbloqueados (pelas missões do jogador ou Encruzilhada do Pomar por padrão)
+        const unlRes = await db.execute({
+          sql: `SELECT DISTINCT gq.map_id FROM character_quests cq
+                JOIN game_quests gq ON gq.id = cq.quest_id
+                WHERE cq.character_id = ? AND gq.map_id IS NOT NULL AND gq.map_id != 'pomarbranco'`,
+          args: [currentPlayer.id]
+        });
+        const unlocked = (unlRes.rows || []).map((r) => r.map_id).filter(Boolean);
+        if (unlocked.length === 0) unlocked.push("encruzilhadadopomar");
+        const pickedMapId = unlocked[Math.floor(Math.random() * unlocked.length)];
+        const mInfo = gameEngine.mapManager.getMap(pickedMapId);
+        const mapName = mInfo?.name || pickedMapId;
+        const qId = `q_ves_daily_${pickedMapId}`;
+
+        // Garante que a quest existe em game_quests (editável no /admin)
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                VALUES (?, 'cacadas', ?, 'Nv. 1+', 1, 99, ?, 'Treino intensivo dos Listras Azuis.', 'kill_any_in_map', '', '', 30, 350, 600, '', 1, ?, 'ves', 'active')`,
+          args: [qId, `Treino em ${mapName}`, `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.`, pickedMapId]
+        });
+        await db.execute({
+          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 30, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${qId}`, currentPlayer.id, qId]
+        });
+        currentPlayer.flags.ves_daily_date = today;
+        currentPlayer.flags.ves_daily_done = false;
+        currentPlayer.markDirty?.("flags");
+        socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0 });
+        socket.emit("ves_daily_result", {
+          ok: true,
+          accepted: true,
+          questId: qId,
+          text: `Desafio diário sorteado para este herói: Derrote 30 monstros no mapa ${mapName} e volte aqui para receber sua recompensa!`
+        });
+      } catch (err) {
+        console.error("[Ves] Erro:", err.message);
+      }
+    });
+
+    // 3. GAUNTER O'DIMM: Metagame (4ª parede), 30 Enigmas Canônicos e Troca de Cartas Gwent
+    socket.on("gaunter_meta_inspect", async () => {
+      if (!currentPlayer) return;
+      try {
+        const charsRes = await db.execute({
+          sql: "SELECT hero_id, level, experience, flags FROM characters WHERE user_id = ? ORDER BY level DESC, experience DESC",
+          args: [currentPlayer.userId]
+        });
+        const rows = charsRes.rows || [];
+        const mostUsed = rows[0] ? `${rows[0].hero_id} (Nv.${rows[0].level})` : currentPlayer.heroId;
+        const leastUsed = rows.length > 1 ? `${rows[rows.length - 1].hero_id} (Nv.${rows[rows.length - 1].level})` : mostUsed;
+        const f = currentPlayer.flags || {};
+        const deathsMap = f.deaths_by_map ? Object.entries(f.deaths_by_map).map(([m, c]) => `${m}: ${c}`).join(", ") : "nenhuma morte ainda";
+        const bossLoss = f.last_boss_loss || "nenhum chefe... por enquanto";
+        const partyLine = currentPlayer.partyId
+          ? "Ah, e vejo que trouxe companhia em grupo! Dividir a glória com amigos torna tão mais fácil quebrar um pacto depois, não acha?"
+          : "Sozinho, sem grupo algum? Os solitários fazem os pactos mais desesperados...";
+
+        const text = `Eu sei mais sobre você do que imagina, "${currentPlayer.name}"... Sei que seu herói favorito é ${mostUsed}, enquanto ${leastUsed} junta poeira no canto. Vejo suas mortes registradas (${deathsMap}) e me lembro perfeitamente do seu revés contra ${bossLoss}. ${partyLine}`;
+        socket.emit("gaunter_meta_result", { text });
+      } catch (err) {
+        console.error("[Gaunter Meta] Erro:", err.message);
+      }
+    });
+
+    socket.on("gaunter_riddle_get", () => {
+      if (!currentPlayer) return;
+      const today = getBrtResetKey();
+      const f = currentPlayer.flags || {};
+      if (f.gaunter_riddle_blocked_date === today) {
+        return socket.emit("gaunter_riddle_data", {
+          blocked: true,
+          message: "Você errou meu enigma hoje. Volte apenas após a meia-noite e um minuto (00:01 BRT)... se ainda tiver coragem."
+        });
+      }
+      const riddles = gameData.getSetting("gaunter_riddles_json", []);
+      if (!Array.isArray(riddles) || riddles.length === 0) {
+        return socket.emit("gaunter_riddle_data", { blocked: true, message: "Nenhum enigma configurado no momento." });
+      }
+      const idx = Math.min(riddles.length - 1, Math.max(0, Number(f.gaunter_riddle_idx || 0)));
+      const r = riddles[idx];
+      socket.emit("gaunter_riddle_data", {
+        blocked: false,
+        index: idx,
+        total: riddles.length,
+        question: r.q,
+        options: r.opts
+      });
+    });
+
+    socket.on("gaunter_riddle_answer", async ({ optionIndex } = {}) => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.gaunter_riddle_blocked_date === today) {
+          return socket.emit("gaunter_riddle_answer_result", { ok: false, blocked: true, message: "Bloqueado até 00:01 BRT." });
+        }
+        const riddles = gameData.getSetting("gaunter_riddles_json", []);
+        const idx = Math.min(riddles.length - 1, Math.max(0, Number(f.gaunter_riddle_idx || 0)));
+        const r = riddles[idx];
+        if (!r) return;
+
+        if (Number(optionIndex) === Number(r.ans)) {
+          // Acertou: ganha 1 item aleatório item_do_gaunter e avança
+          const gaunterItems = Array.from(gameData.items.values()).filter((it) => String(it.id).startsWith("item_do_gaunter_"));
+          const prize = gaunterItems.length > 0 ? gaunterItems[Math.floor(Math.random() * gaunterItems.length)] : null;
+          if (prize) {
+            await PersistenceManager.addItemToInventory(currentPlayer.id, prize.id, 1);
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
+          currentPlayer.flags.gaunter_riddle_idx = (idx + 1) % riddles.length;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          socket.emit("gaunter_riddle_answer_result", {
+            ok: true,
+            prizeName: prize?.name || "Relíquia do Espelho",
+            message: `Resposta exata! Receba "${prize?.name || "Relíquia"}" — um presente com um pequeno... preço ao usar. Pronto para o próximo enigma?`
+          });
+        } else {
+          currentPlayer.flags.gaunter_riddle_blocked_date = today;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          socket.emit("gaunter_riddle_answer_result", {
+            ok: false,
+            blocked: true,
+            message: "Errado! O tempo acabou para você hoje. Volte apenas após 00:01 BRT."
+          });
+        }
+      });
+    });
+
+    socket.on("gaunter_cards_list", () => {
+      if (!currentPlayer) return;
+      const cards = (currentPlayer.inventory || []).filter((it) => {
+        const nm = String(it.name || "");
+        return (nm.startsWith("Carta de Gwent_") || nm.startsWith("Carta de Gwent")) && Number(it.quantity || 0) >= 100;
+      });
+      socket.emit("gaunter_cards_data", { cards });
+    });
+
+    socket.on("gaunter_cards_trade", async ({ inventoryId } = {}) => {
+      if (!currentPlayer || !inventoryId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const row = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
+        if (!row || Number(row.quantity || 0) < 100) {
+          return socket.emit("system_event", { category: "system", text: "São necessárias pelo menos 100 cartas para realizar a troca." });
+        }
+        await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 50 WHERE id = ?", args: [row.id] });
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+
+        // Desbloqueia herói correspondente nas flags do usuário/personagem
+        const heroHint = String(row.item_id || row.name).replace(/^gwent_/, "").replace(/^Carta de Gwent[_ ]*(da|de|do)?\s*/i, "").trim().toLowerCase();
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.unlocked_gwent_heroes = currentPlayer.flags.unlocked_gwent_heroes || [];
+        if (!currentPlayer.flags.unlocked_gwent_heroes.includes(heroHint)) {
+          currentPlayer.flags.unlocked_gwent_heroes.push(heroHint);
+        }
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("system_event", { category: "reward", text: `🃏 Pacto selado! 50 cartas consumidas e herói "${heroHint}" desbloqueado!` });
+      });
+    });
+
+    // 4. BARÃO SANGUINÁRIO: Duelo valendo Coroas + World Boss Kaer Morhen
+    socket.on("barao_duel_start", async () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      const FEMALE_HEROES = new Set(["ciri", "yennefer", "triss", "keira", "filippa", "fringilla", "cerys", "syanna", "shani", "priscilla"]);
+      if (FEMALE_HEROES.has(String(currentPlayer.heroId || "").toLowerCase())) {
+        return socket.emit("barao_duel_result", {
+          ok: false,
+          text: "Escute aqui, moça: eu posso ser um bêbado e um bruto, mas tenho uma regra que nunca quebro — não bato em mulher!"
+        });
+      }
+      const today = getBrtResetKey();
+      const f = currentPlayer.flags || {};
+      if (f.barao_duel_date === today) {
+        return socket.emit("barao_duel_result", {
+          ok: false,
+          text: "Já nos enfrentamos hoje com este herói! Volte amanhã após 00:01 BRT para outra aposta."
+        });
+      }
+      const bet = 10 + Math.floor(Math.random() * 991); // 10 a 1000 coroas
+      const lvl = Math.max(1, Number(currentPlayer.level || 1));
+      const { Monster } = await import("../game/Monster.js");
+      const duelMonId = `barao_duel_${currentPlayer.id}`;
+      const tpl = {
+        id: "barao_duel",
+        code: "barao_duel",
+        name: `Barão Sanguinário (Nv.${lvl})`,
+        level: lvl,
+        max_hp: Math.round(currentPlayer.maxHp * 1.15),
+        attack_power: Math.max(18, Math.round((currentPlayer.atk || 25) * 0.95)),
+        defense: Math.max(8, Math.round((currentPlayer.def || 10) * 0.85)),
+        move_speed: 80,
+        aggro_radius: 260,
+        attack_range: 55,
+        attack_cooldown_ms: 1400,
+        exp_reward: 0,
+        sprite_key: "baraosangrento",
+        behavior: "aggressive",
+        scale: 0.28
+      };
+      const mon = new Monster(duelMonId, "barao_duel", currentPlayer.x + 64, currentPlayer.y, currentPlayer.mapId, tpl, gameEngine.mapManager);
+      mon.targetPlayerId = currentPlayer.id;
+      mon.state = "CHASE";
+      gameEngine.monsters.set(duelMonId, mon);
+
+      currentPlayer._inBaraoDuel = true;
+      currentPlayer._baraoBet = bet;
+      currentPlayer._baraoCheated = false;
+      currentPlayer.flags.barao_duel_date = today;
+      currentPlayer.markDirty?.("flags");
+
+      socket.emit("barao_duel_result", {
+        ok: true,
+        bet,
+        text: `Ha! Aceito seu desafio valendo ${bet} Coroas! Só ataque básico e aço limpo — se usar magia ou skills de bruxo, não pago um centavo!`
+      });
+    });
+
+    socket.on("barao_world_boss_check", async () => {
+      if (!currentPlayer) return;
+      try {
+        const wbRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1 LIMIT 1");
+        if (wbRes.rows.length === 0) {
+          return socket.emit("barao_world_boss_result", {
+            ok: false,
+            text: "Meus batedores não avistaram nenhum World Boss ativo neste horário em Kaer Morhen. Volte quando a corneta soar!"
+          });
+        }
+        const wb = wbRes.rows[0];
+        const qId = "q_barao_world_boss";
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                VALUES (?, 'cacadas', 'Cerco ao World Boss', 'Nv. 1+', 1, 99, 'Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário.', 'Um terror ancestral surgiu em Kaer Morhen.', 'kill_monster', ?, ?, 1, 5000, 10000, '', 1, 'kaermorhen', 'baraosangrento', 'active')`,
+          args: [qId, wb.monster_id, wb.monster_id]
+        });
+        await db.execute({
+          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 1, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${qId}`, currentPlayer.id, qId]
+        });
+        socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0 });
+        socket.emit("barao_world_boss_result", {
+          ok: true,
+          text: "O World Boss está ativo em Kaer Morhen! Registrei a missão para você — fale agora com Avallac'h para atravessar o portal!"
+        });
+      } catch (err) {
+        console.error("[Barao WB] Erro:", err.message);
+      }
+    });
+
+    // 5. ARMINHO: Cura 100% PV + Coleta nos 10 Mapas Desbloqueados
+    socket.on("arminho_heal", () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      currentPlayer.hp = currentPlayer.maxHp;
+      currentPlayer.energy = currentPlayer.maxEnergy;
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("system_event", { category: "reward", text: "💚 Arminho canalizou as forças da natureza e restaurou 100% da sua Vida!" });
+    });
+
+    socket.on("arminho_collect_list", async () => {
+      if (!currentPlayer) return;
+      const rs = await db.execute("SELECT id, title, description, map_id FROM game_quests WHERE id LIKE 'q_arminho_%' ORDER BY min_level ASC");
+      socket.emit("arminho_collect_data", { quests: rs.rows || [] });
+    });
+
+    // 6. CRACH AN CRAITE: Treino Offline (2, 4, 8, 12h) + Resgatar + Drakkar 3v3
+    socket.on("crach_train_info", async () => {
+      if (!currentPlayer) return;
+      const rates = gameData.getSetting("crach_training_rates_json", {
+        "2": { gold: 100, exp: 350 },
+        "4": { gold: 200, exp: 800 },
+        "8": { gold: 400, exp: 1800 },
+        "12": { gold: 600, exp: 3000 }
+      });
+      const charsRes = await db.execute({
+        sql: "SELECT hero_id, level FROM characters WHERE user_id = ? AND hero_id != ?",
+        args: [currentPlayer.userId, currentPlayer.heroId]
+      });
+      socket.emit("crach_train_data", {
+        rates,
+        heroes: charsRes.rows || [],
+        activeTraining: currentPlayer.flags?.crach_training || null
+      });
+    });
+
+    socket.on("crach_train_start", async ({ heroId, hours } = {}) => {
+      if (!currentPlayer || !heroId) return;
+      const hKey = String(hours || "2");
+      const rates = gameData.getSetting("crach_training_rates_json", {
+        "2": { gold: 100, exp: 350 },
+        "4": { gold: 200, exp: 800 },
+        "8": { gold: 400, exp: 1800 },
+        "12": { gold: 600, exp: 3000 }
+      });
+      const cfg = rates[hKey];
+      if (!cfg) return socket.emit("system_event", { category: "system", text: "Duração de treino inválida (2, 4, 8 ou 12h)." });
+      if (currentPlayer.flags?.crach_training) {
+        return socket.emit("system_event", { category: "system", text: "Já há um herói em treinamento. Resgate-o primeiro." });
+      }
+      if (heroId === currentPlayer.heroId) {
+        return socket.emit("system_event", { category: "system", text: "Troque para outro herói antes de colocar este em treino." });
+      }
+      const cost = Number(cfg.gold || 100);
+      if (Number(currentPlayer.gold || 0) < cost) {
+        return socket.emit("system_event", { category: "system", text: `Coroas insuficientes (${cost} necessárias).` });
+      }
+      currentPlayer.gold -= cost;
+      const endsAt = Date.now() + Number(hKey) * 3600 * 1000;
+      currentPlayer.flags = currentPlayer.flags || {};
+      currentPlayer.flags.crach_training = { heroId, hours: Number(hKey), exp: Number(cfg.exp || 300), endsAt };
+      await db.execute({
+        sql: "UPDATE characters SET gold = ?, flags = ? WHERE id = ?",
+        args: [currentPlayer.gold, JSON.stringify(currentPlayer.flags), currentPlayer.id]
+      });
+      socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+      socket.emit("system_event", { category: "reward", text: `⏳ ${heroId} iniciou treino de ${hKey}h com Crach an Craite!` });
+    });
+
+    socket.on("crach_train_claim", async () => {
+      if (!currentPlayer) return;
+      const tr = currentPlayer.flags?.crach_training;
+      if (!tr) {
+        return socket.emit("system_event", { category: "system", text: "Nenhum herói em treinamento no momento." });
+      }
+      const remMs = Number(tr.endsAt || 0) - Date.now();
+      if (remMs > 0) {
+        const mins = Math.ceil(remMs / 60000);
+        return socket.emit("system_event", { category: "system", text: `⏳ Treinamento ainda em curso! Faltam aproximadamente ${mins} minuto(s).` });
+      }
+      const expGain = Math.max(50, Number(tr.exp || 300));
+      await db.execute({
+        sql: "UPDATE characters SET experience = experience + ? WHERE user_id = ? AND hero_id = ?",
+        args: [expGain, currentPlayer.userId, tr.heroId]
+      });
+      delete currentPlayer.flags.crach_training;
+      await db.execute({
+        sql: "UPDATE characters SET flags = ? WHERE id = ?",
+        args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+      });
+      socket.emit("system_event", { category: "reward", text: `🎓 ${tr.heroId} concluiu o treino e recebeu +${expGain} EXP!` });
+    });
+
+    socket.on("crach_drakkar_enter", async () => {
+      if (!currentPlayer) return;
+      if (currentPlayer.partyId) {
+        return socket.emit("system_event", { category: "system", text: "⛵ Saia do grupo (party) antes de entrar no Drakkar de Skellige (3vs3)!" });
+      }
+      await doFastTravel("drakkar");
     });
 
     // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)

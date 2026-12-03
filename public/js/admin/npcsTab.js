@@ -378,6 +378,19 @@ export function createNpcsModule(ctx) {
             <option value="portal_hub" ${optAction === 'portal_hub' ? 'selected' : ''}>🌀 Hub de Portais (Avallac'h)</option>
             <option value="wild_hunt_boss" ${optAction === 'wild_hunt_boss' ? 'selected' : ''}>⚔️ Portal Chefe Caçada Selvagem</option>
             <option value="loan_request" ${optAction === 'loan_request' ? 'selected' : ''}>💰 Solicitar Empréstimo (Vivaldi)</option>
+            <option value="roche_daily" ${optAction === 'roche_daily' ? 'selected' : ''}>🛡️ Missão Diária (Roche)</option>
+            <option value="ves_daily" ${optAction === 'ves_daily' ? 'selected' : ''}>⚔️ Diária por Herói (Ves)</option>
+            <option value="ves_coliseum" ${optAction === 'ves_coliseum' ? 'selected' : ''}>🏟️ Coliseu PvP (Ves)</option>
+            <option value="gaunter_meta" ${optAction === 'gaunter_meta' ? 'selected' : ''}>👁️ Visão Metagame (Gaunter)</option>
+            <option value="gaunter_riddle" ${optAction === 'gaunter_riddle' ? 'selected' : ''}>❓ Enigmas Canônicos (Gaunter)</option>
+            <option value="gaunter_cards" ${optAction === 'gaunter_cards' ? 'selected' : ''}>🃏 Trocar Cartas Gwent (Gaunter)</option>
+            <option value="barao_duel" ${optAction === 'barao_duel' ? 'selected' : ''}>🥊 Duelo valendo Coroas (Barão)</option>
+            <option value="barao_world_boss" ${optAction === 'barao_world_boss' ? 'selected' : ''}>👹 World Boss Kaer Morhen (Barão)</option>
+            <option value="arminho_heal" ${optAction === 'arminho_heal' ? 'selected' : ''}>💚 Curar 100% PV (Arminho)</option>
+            <option value="arminho_collect" ${optAction === 'arminho_collect' ? 'selected' : ''}>🌿 Coleta por Mapa (Arminho)</option>
+            <option value="crach_train" ${optAction === 'crach_train' ? 'selected' : ''}>⏳ Treinar Herói Offline (Crach)</option>
+            <option value="crach_claim" ${optAction === 'crach_claim' ? 'selected' : ''}>🎓 Resgatar Herói (Crach)</option>
+            <option value="crach_drakkar" ${optAction === 'crach_drakkar' ? 'selected' : ''}>⛵ Duelar no Drakkar 3v3 (Crach)</option>
             <option value="heal" ${optAction === 'heal' ? 'selected' : ''}>❤️ Curar / Descansar</option>
           </select>
           <div class="opt-page-target-wrap" style="display:${(optAction === 'page' || optAction === 'goto_page') ? 'inline-flex' : 'none'}; align-items:center; gap:4px;">

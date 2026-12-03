@@ -21,6 +21,7 @@ import { createNpcsModule } from "./admin/npcsTab.js";
 import { createGmModule } from "./admin/gmTab.js";
 import { createStatesModule } from "./admin/statesTab.js";
 import { createAiAssistantModule } from "./admin/aiAssistantTab.js";
+import { initMapClonePatchTool } from "./admin/mapClonePatchTool.js";
 
 function initAdminApp() {
   const adminKeyInput = document.getElementById("admin-key-input");
@@ -499,6 +500,9 @@ function initAdminApp() {
     } else if (editorMode === "collision-erase") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🧹 Apagar Colisão (Clique no bloco)";
+    } else if (editorMode === "clone-patch") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🩹 Retocar Mapa (Carimbo)";
     } else if (editorMode === "events") {
       menuEvents?.classList.add("active-mode");
       if (statusMode) statusMode.innerText = "Modo: ⚡ Eventos (F6)";
@@ -506,6 +510,7 @@ function initAdminApp() {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🚩 Início / Respawn (F7)";
     }
+    clonePatchTool?.setActive(editorMode === "clone-patch");
     renderMapEventsOverlay();
   }
 
@@ -1097,6 +1102,7 @@ function initAdminApp() {
   }
 
   async function loadMapData(mapId) {
+    clonePatchTool?.onMapChanged();
     try {
       const res = await fetch(`/api/admin/maps/${mapId}`, { headers: getHeaders() });
       const mapRow = await res.json();
@@ -1225,6 +1231,7 @@ function initAdminApp() {
   let selectedCollisionIdx = -1;
   let collisionDragState = null;
   let pendingAutoCollisionRects = [];
+  let clonePatchTool = null;
 
   function getCanvasPointerCoords(canvas, e) {
     const rect = canvas.getBoundingClientRect();
@@ -1316,9 +1323,31 @@ function initAdminApp() {
     const canvas = document.getElementById("map-editor-canvas");
     const reticle = document.getElementById("editor-mouse-reticle");
 
+    // Módulo modular de Carimbo / Retoque de Mapa HD (Clone Patch)
+    clonePatchTool = initMapClonePatchTool({
+      getCurrentMap: () => currentMap,
+      getHeaders,
+      showToast,
+      customAlert,
+      customConfirm,
+      renderFullMapCanvas,
+      renderMapEventsOverlay,
+      getCanvasPointerCoords,
+      setEditorMode,
+      getEditorMode: () => editorMode
+    });
+
     // Rastreamento do mouse no canvas (coordenadas precisas independente de zoom/scroll)
     canvas?.parentElement?.addEventListener("mousemove", (e) => {
       if (!currentMap) return;
+      if (clonePatchTool?.isActive()) {
+        if (reticle) reticle.style.display = "none";
+        const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
+        const coordsEl = document.getElementById("status-cursor-coords");
+        if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
+        clonePatchTool.handleMouseMove(e, canvas);
+        return;
+      }
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
 
       if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
@@ -1434,6 +1463,10 @@ function initAdminApp() {
     // Pressionar botão do mouse (somente botão esquerdo)
     canvas?.parentElement?.addEventListener("mousedown", (e) => {
       if (!currentMap || e.button !== 0) return;
+      if (clonePatchTool?.isActive()) {
+        clonePatchTool.handleMouseDown(e, canvas);
+        return;
+      }
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
 
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
@@ -1633,6 +1666,9 @@ function initAdminApp() {
     let selectedMapArea = null;
 
     window.addEventListener("mouseup", (e) => {
+      if (clonePatchTool?.isActive() && currentMap) {
+        if (clonePatchTool.handleMouseUp(e, canvas)) return;
+      }
       if (editorMode === "collision" && collisionDragState && currentMap) {
         const st = collisionDragState;
         collisionDragState = null;
@@ -1954,6 +1990,10 @@ function initAdminApp() {
   }
 
   function triggerUndo() {
+    if (clonePatchTool?.isActive()) {
+      clonePatchTool.undo();
+      return;
+    }
     if (undoStack.length === 0 || !currentMap) return;
     const cur = snapshotMapEditorState();
     if (cur) redoStack.push(cur);
@@ -1961,6 +2001,10 @@ function initAdminApp() {
   }
 
   function triggerRedo() {
+    if (clonePatchTool?.isActive()) {
+      clonePatchTool.redo();
+      return;
+    }
     if (redoStack.length === 0 || !currentMap) return;
     const cur = snapshotMapEditorState();
     if (cur) undoStack.push(cur);
@@ -2002,7 +2046,10 @@ function initAdminApp() {
         };
         currentMap._bgImgObj.src = bgUrl;
       }
-      if (currentMap._bgImgObj.complete && currentMap._bgImgObj.naturalWidth > 0) {
+      const patchedCanvas = clonePatchTool?.getWorkingCanvas(currentMap.id);
+      if (patchedCanvas) {
+        ctx.drawImage(patchedCanvas, 0, 0, w * 32, h * 32);
+      } else if (currentMap._bgImgObj.complete && currentMap._bgImgObj.naturalWidth > 0) {
         ctx.drawImage(currentMap._bgImgObj, 0, 0, w * 32, h * 32);
       }
     }

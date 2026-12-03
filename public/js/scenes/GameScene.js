@@ -436,6 +436,20 @@ export class GameScene extends Phaser.Scene {
       console.log(`[MMO] Sincronização Hot-Reload recebida: type=${data.type}, mapId=${data.mapId}`);
       if (!data.mapId || data.mapId === this.currentMapId || (this.currentMapId && this.currentMapId.includes(data.mapId))) {
         try {
+          if (data.type === "map_image" && data.bgImage) {
+            const newKey = `map_bg_${this.currentMapId}_v${data.imageVersion || Date.now()}`;
+            if (Array.isArray(this.mapTileLayers)) {
+              for (let i = this.mapTileLayers.length - 1; i >= 0; i--) {
+                const layer = this.mapTileLayers[i];
+                if (layer && layer.depth === 0) {
+                  if (layer.destroy) layer.destroy();
+                  this.mapTileLayers.splice(i, 1);
+                }
+              }
+            }
+            this._renderParallaxLayer(newKey, data.bgImage, 0, this.currentMapScale || 1.0);
+            return;
+          }
           const res = await fetch(`/api/maps/${this.currentMapId}`);
           const json = await res.json();
           if (json.ok && json.data) {
@@ -1215,7 +1229,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (bgUrl) {
-      const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}`;
+      const imgVer = map.image_version || map.data?.image_version || (bgUrl.includes("?v=") ? bgUrl.split("?v=")[1] : "");
+      const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}${imgVer ? `_v${imgVer}` : ""}`;
       this._renderParallaxLayer(bgKey, bgUrl, 0, mapScale).then((dims) => {
         if (dims && dims.width > 0 && dims.height > 0) {
           this.updateMapBounds(Math.max(initWPx, dims.width), Math.max(initHPx, dims.height));

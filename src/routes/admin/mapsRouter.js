@@ -102,6 +102,122 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
     }
   });
 
+  // 0.3 RETOQUE CIRÚRGICO DE IMAGEM HD DO MAPA (CLONE PATCH) COM BACKUP AUTOMÁTICO E CACHE-BUSTING
+  router.post("/maps/:id/patch-image", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = String(req.params.id || "").trim();
+      const { base64Data } = req.body || {};
+      if (!base64Data) {
+        return res.status(400).json({ ok: false, error: "Imagem base64 é obrigatória." });
+      }
+
+      const mapRes = await db.execute({
+        sql: "SELECT id, name, draft_data, published_data FROM maps WHERE id = ? LIMIT 1",
+        args: [mapId]
+      });
+      if (mapRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: `Mapa '${mapId}' não encontrado.` });
+      }
+      const mapRow = mapRes.rows[0];
+
+      const upCheck = validateBase64Upload(base64Data, { kind: "image", maxBytes: 20 * 1024 * 1024 });
+      if (!upCheck.ok) {
+        return res.status(400).json({ ok: false, error: upCheck.error });
+      }
+
+      const mapsDir = path.join(rootDir, "public", "assets", "maps");
+      const backupsDir = path.join(mapsDir, "backups");
+      if (!fs.existsSync(mapsDir)) fs.mkdirSync(mapsDir, { recursive: true });
+      if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
+
+      const cleanId = sanitizeSafeKey(mapId, "map");
+      let draftObj = {};
+      let pubObj = {};
+      try { draftObj = JSON.parse(mapRow.draft_data || "{}"); } catch {}
+      try { pubObj = JSON.parse(mapRow.published_data || "{}"); } catch {}
+
+      // Descobre o arquivo atual do mapa para gerar cópia de segurança antes de sobrescrever
+      const rawCurrBg = String(pubObj.bgImage || draftObj.bgImage || `/assets/maps/${cleanId}.png`).split("?")[0];
+      const currBase = path.basename(rawCurrBg) || `${cleanId}.png`;
+      const existingPath = safeResolveInside(mapsDir, currBase);
+      const ts = Date.now();
+      let backupFilename = null;
+      if (existingPath && fs.existsSync(existingPath)) {
+        const origExt = path.extname(currBase) || ".png";
+        backupFilename = `${cleanId}_${ts}${origExt}`;
+        const backupPath = safeResolveInside(backupsDir, backupFilename);
+        if (backupPath) fs.copyFileSync(existingPath, backupPath);
+      }
+
+      const targetFilename = `${cleanId}${upCheck.ext}`;
+      const stored = await saveUploadedMedia({
+        category: "maps",
+        filename: targetFilename,
+        buffer: upCheck.buffer,
+        contentType: upCheck.mime || "image/png"
+      });
+      await upsertMediaManifest({
+        key: `map_${cleanId}`,
+        category: "maps",
+        filename: targetFilename,
+        url: stored.url,
+        sizeBytes: upCheck.buffer.length
+      }).catch(() => {});
+
+      const targetDiskPath = safeResolveInside(mapsDir, targetFilename);
+      const dims = (targetDiskPath && fs.existsSync(targetDiskPath)) ? getImageDimensions(targetDiskPath) : { width: 0, height: 0 };
+      const versionedUrl = `${stored.url}?v=${ts}`;
+
+      // Preserva 100% de collisions, spawns, events e playerSpawn; atualiza apenas bgImage + image_version
+      draftObj.bgImage = versionedUrl;
+      draftObj.image_version = ts;
+      pubObj.bgImage = versionedUrl;
+      pubObj.image_version = ts;
+
+      await db.execute({
+        sql: "UPDATE maps SET draft_data = ?, published_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [JSON.stringify(draftObj), JSON.stringify(pubObj), mapId]
+      });
+
+      await db.execute({
+        sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
+              VALUES (?, ?, 'PATCH_MAP_IMAGE', ?, ?, ?)`,
+        args: [
+          `aud_patch_${ts}_${Math.floor(Math.random() * 10000)}`,
+          String(req.adminActor?.username || "admin_key"),
+          mapId,
+          JSON.stringify({ bgImage: versionedUrl, backup: backupFilename, width: dims.width, height: dims.height }),
+          String(req.ip || "127.0.0.1")
+        ]
+      }).catch(() => {});
+
+      if (gameEngine?.mapManager?.reloadFromDatabase) {
+        await gameEngine.mapManager.reloadFromDatabase("map_image", mapId);
+      }
+      if (gameEngine?.io) {
+        gameEngine.io.emit("world_data_updated", {
+          type: "map_image",
+          mapId,
+          bgImage: versionedUrl,
+          imageVersion: ts
+        });
+      }
+
+      res.json({
+        ok: true,
+        mapId,
+        bgImage: versionedUrl,
+        imageVersion: ts,
+        backupFilename,
+        width: dims.width,
+        height: dims.height,
+        message: `Retoque salvo em '${mapRow.name}' (${dims.width}×${dims.height}px)! Backup anterior: ${backupFilename || "n/a"}.`
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // 0.2 UPLOAD DIRETO DE MAPA HD (.png / .jpg / .jfif / .webp) VIA ADMIN
   router.post("/maps/upload-hd", checkAdminAuth, async (req, res) => {
     try {

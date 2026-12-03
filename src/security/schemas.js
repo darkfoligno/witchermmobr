@@ -682,3 +682,7 @@ export const MapUploadHdSchema = z.object({
   mapId: z.string().trim().min(1).max(64).optional(),
   mapName: z.string().trim().min(1).max(80).optional()
 }).strict();
+
+export const MapPatchImageSchema = z.object({
+  base64Data: z.string().min(32).max(28_000_000)
+}).strict();

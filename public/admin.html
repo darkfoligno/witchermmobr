@@ -75,6 +75,7 @@
       <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Detectar obstáculos na imagem HD como proposta de retângulos (requer aprovação)">Auto-Colisão</button>
       <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo Colisão</button>
       <button id="btn-erase-collision-tool" class="tb-btn" style="background: #3b2626; border-color: #f6ad55; color: #feebc8;" title="Apagar blocos de colisão clicando sobre eles no mapa (ou selecione um bloco e aperte Delete)">🧹 Apagar Colisão</button>
+      <button id="btn-clone-patch-tool" class="tb-btn" style="background: #1d4044; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Carimbo / Retoque de Mapa HD: copie grama ou terra limpa (Alt+Clique) e carimbe sobre cercas ou obstáculos">🩹 Retocar Mapa</button>
       <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
       <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
       <button id="btn-open-map-bgm" class="tb-btn" style="background: #4a2840; border-color: #d53f8c; color: #fed7e2; font-weight: bold;" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 BGM</button>
@@ -156,6 +157,29 @@
             <span id="auto-collision-proposal-text" style="font-size: 0.8rem; color: #f6e05e; font-weight: bold;">0 retângulos propostos</span>
             <button type="button" id="btn-approve-auto-collision" class="tb-btn highlight" style="background: #22543d; border-color: #48bb78; color: #c6f6d5; padding: 4px 10px;">✅ Aprovar (Adicionar)</button>
             <button type="button" id="btn-discard-auto-collision" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 10px;">✖ Descartar</button>
+          </div>
+
+          <!-- Mini-Barra Flutuante de Retoque / Carimbo de Mapa HD (Clone Patch) -->
+          <div id="clone-patch-toolbar" class="hidden" style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1002; background: rgba(18, 22, 26, 0.96); border: 1px solid #4fd1c5; border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; box-shadow: 0 6px 22px rgba(0,0,0,0.85); max-width: 96%;">
+            <span style="color: #81e6d9; font-weight: bold; font-size: 0.78rem;">🩹 Retocar Mapa</span>
+            <button type="button" id="btn-cp-capture" class="tb-btn" style="background: #234e52; border-color: #4fd1c5; color: #e6fffa; padding: 3px 8px; font-size: 0.74rem;" title="Clique aqui ou use Alt + Clique no mapa para copiar amostra">📌 Copiar Bloco</button>
+            <select id="sel-cp-size" style="background: #14181d; color: #e6fffa; border: 1px solid #38b2ac; border-radius: 3px; padding: 3px 6px; font-size: 0.74rem;" title="Tamanho do carimbo">
+              <option value="32">1×1 tile (32×32)</option>
+              <option value="64" selected>2×2 tiles (64×64)</option>
+              <option value="96">3×3 tiles (96×96)</option>
+              <option value="free">✂️ Seleção Livre (arrastar)</option>
+            </select>
+            <label style="display: flex; align-items: center; gap: 4px; font-size: 0.74rem; color: #cbd5e0; cursor: pointer;" title="Suaviza as bordas para fundir grama/terra naturalmente">
+              <input type="checkbox" id="chk-cp-feather" checked style="accent-color: #4fd1c5;"> Borda Suave
+            </label>
+            <label style="display: flex; align-items: center; gap: 4px; font-size: 0.74rem; color: #cbd5e0; cursor: pointer;" title="Alinhar captura e carimbo na grade de 32px">
+              <input type="checkbox" id="chk-cp-snap" checked style="accent-color: #4fd1c5;"> Grade 32px
+            </label>
+            <button type="button" id="btn-cp-undo" class="tb-btn" style="padding: 3px 7px; font-size: 0.74rem;" title="Desfazer retoque (Ctrl+Z)" disabled>↩️</button>
+            <button type="button" id="btn-cp-redo" class="tb-btn" style="padding: 3px 7px; font-size: 0.74rem;" title="Refazer retoque (Ctrl+Y)" disabled>↪️</button>
+            <span id="cp-status-badge" style="font-size: 0.71rem; color: #9ae6b4;">Alt+Clique ou 'Copiar Bloco'</span>
+            <button type="button" id="btn-cp-save" class="tb-btn highlight" style="background: #22543d; border-color: #48bb78; color: #c6f6d5; padding: 3px 10px; font-size: 0.74rem; font-weight: bold;" disabled>💾 Salvar Retoque</button>
+            <button type="button" id="btn-cp-discard" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 3px 8px; font-size: 0.74rem;" disabled>✖ Descartar</button>
           </div>
 
           <!-- Quick Floating Zoom Bar Docked over Canvas Viewport -->

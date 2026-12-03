@@ -309,6 +309,7 @@ export class Monster {
           : playersMap.values();
         for (const player of candidates) {
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
+          if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
           if (dist <= closestDist) {
             closestDist = dist;

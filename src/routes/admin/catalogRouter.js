@@ -172,45 +172,95 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     try {
       const {
         name, energy_cost, cooldown_ms, damage_multiplier, description,
-        animation_id, icon_url, required_level, range, formula, effect_type, duration_ms, state_id
-      } = req.body;
+        animation_id, icon_url, required_level, range, range_px,
+        formula, damage_formula, effect_type, duration_ms, state_id,
+        hero_id, key_slot, type
+      } = req.body || {};
 
-      // 1.1 Rejeita fórmulas fora da whitelist no salvar
-      if (formula !== undefined && formula !== null && String(formula).trim() !== "") {
-        const fCheck = validateSkillFormula(formula);
+      // #37: Valida tanto `formula` quanto `damage_formula` contra a whitelist segura (rejeita process.exit, eval, require, etc.)
+      const rawFormula = (formula !== undefined && formula !== null && String(formula).trim() !== "")
+        ? formula
+        : ((damage_formula !== undefined && damage_formula !== null && String(damage_formula).trim() !== "") ? damage_formula : null);
+      if (rawFormula !== null) {
+        const fCheck = validateSkillFormula(rawFormula);
         if (!fCheck.valid) {
           return res.status(400).json({ ok: false, error: `Fórmula inválida: ${fCheck.error}` });
         }
       }
-      await db.execute({
-        sql: `UPDATE skills SET
-                name = COALESCE(?, name),
-                energy_cost = COALESCE(?, energy_cost),
-                cooldown_ms = COALESCE(?, cooldown_ms),
-                damage_multiplier = COALESCE(?, damage_multiplier),
-                description = COALESCE(?, description),
-                animation_id = COALESCE(?, animation_id),
-                icon_url = COALESCE(?, icon_url),
-                required_level = COALESCE(?, required_level),
-                range = COALESCE(?, range),
-                formula = COALESCE(?, formula),
-                effect_type = COALESCE(?, effect_type),
-                duration_ms = COALESCE(?, duration_ms),
-                state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END
-              WHERE id = ?`,
-        args: [
-          name, energy_cost, cooldown_ms, damage_multiplier, description,
-          animation_id, icon_url,
-          required_level !== undefined && required_level !== null ? parseInt(required_level, 10) : null,
-          range !== undefined && range !== null ? parseInt(range, 10) : null,
-          formula !== undefined ? formula : null,
-          effect_type !== undefined ? effect_type : null,
-          duration_ms !== undefined && duration_ms !== null ? parseInt(duration_ms, 10) : null,
-          state_id !== undefined ? state_id : null,
-          state_id !== undefined ? state_id : null,
-          req.params.id
-        ]
-      });
+      // Se ambos vierem preenchidos, valida ambos para nunca aceitar expressão maliciosa em nenhum campo
+      if (damage_formula !== undefined && damage_formula !== null && String(damage_formula).trim() !== "" && damage_formula !== rawFormula) {
+        const fCheck2 = validateSkillFormula(damage_formula);
+        if (!fCheck2.valid) {
+          return res.status(400).json({ ok: false, error: `Fórmula inválida: ${fCheck2.error}` });
+        }
+      }
+
+      const toNumOrNull = (v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+      const toIntOrNull = (v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? parseInt(v, 10) : null);
+      const effRange = toIntOrNull(range ?? range_px);
+
+      const existsRes = await db.execute({ sql: "SELECT id FROM skills WHERE id = ? LIMIT 1", args: [req.params.id] });
+      if (existsRes.rows.length > 0) {
+        await db.execute({
+          sql: `UPDATE skills SET
+                  name = COALESCE(?, name),
+                  energy_cost = COALESCE(?, energy_cost),
+                  cooldown_ms = COALESCE(?, cooldown_ms),
+                  damage_multiplier = COALESCE(?, damage_multiplier),
+                  description = COALESCE(?, description),
+                  animation_id = COALESCE(?, animation_id),
+                  icon_url = COALESCE(?, icon_url),
+                  required_level = COALESCE(?, required_level),
+                  range = COALESCE(?, range),
+                  formula = COALESCE(?, formula),
+                  effect_type = COALESCE(?, effect_type),
+                  duration_ms = COALESCE(?, duration_ms),
+                  state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END
+                WHERE id = ?`,
+          args: [
+            name ?? null,
+            toNumOrNull(energy_cost),
+            toIntOrNull(cooldown_ms),
+            toNumOrNull(damage_multiplier),
+            description ?? null,
+            animation_id ?? null,
+            icon_url ?? null,
+            toIntOrNull(required_level),
+            effRange,
+            rawFormula ?? null,
+            effect_type ?? null,
+            toIntOrNull(duration_ms),
+            state_id !== undefined ? state_id : null,
+            state_id !== undefined ? state_id : null,
+            req.params.id
+          ]
+        });
+      } else {
+        await db.execute({
+          sql: `INSERT INTO skills (
+                  id, hero_id, slot, name, energy_cost, cooldown_ms, damage_multiplier,
+                  description, animation_id, icon_url, required_level, range, formula, effect_type, duration_ms, state_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            req.params.id,
+            hero_id ?? "geralt",
+            toIntOrNull(key_slot) ?? 1,
+            name ?? req.params.id,
+            toNumOrNull(energy_cost) ?? 10,
+            toIntOrNull(cooldown_ms) ?? 1500,
+            toNumOrNull(damage_multiplier) ?? 1.0,
+            description ?? "",
+            animation_id ?? null,
+            icon_url ?? null,
+            toIntOrNull(required_level) ?? 1,
+            effRange ?? 80,
+            rawFormula ?? null,
+            effect_type ?? null,
+            toIntOrNull(duration_ms) ?? 0,
+            state_id ?? null
+          ]
+        });
+      }
 
       await gameData.loadAll();
       res.json({ ok: true, id: req.params.id, message: "Habilidade salva com sucesso!" });
@@ -754,6 +804,12 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         const n = Number(v);
         return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
       };
+      const dotDmg = clamp(b.dot_damage, 0, 10000, 0);
+      const hotHeal = clamp(b.hot_heal, 0, 10000, 0);
+      const isPeriodic = type === "dot" || dotDmg > 0 || hotHeal > 0;
+      const tickMs = isPeriodic
+        ? Math.trunc(clamp(b.tick_ms, 250, 60000, 1000))
+        : Math.trunc(clamp(b.tick_ms, 0, 60000, 0));
       await db.execute({
         sql: `INSERT INTO status_effects
               (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description, updated_at)
@@ -773,9 +829,9 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
           type,
           String(b.icon || "✨").slice(0, 16),
           Math.trunc(clamp(b.duration_ms, 500, 600000, 5000)),
-          Math.trunc(clamp(b.tick_ms, 250, 60000, 1000)),
-          clamp(b.dot_damage, 0, 10000, 0),
-          clamp(b.hot_heal, 0, 10000, 0),
+          tickMs,
+          dotDmg,
+          hotHeal,
           clamp(b.defense_flat, -500, 500, 0),
           clamp(b.defense_mult, 0, 5, 1),
           clamp(b.attack_mult, 0, 5, 1),

@@ -372,15 +372,26 @@ export const ItemPayloadSchema = z.object({
 export const SkillPayloadSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   description: z.string().max(1500).nullable().optional(),
+  hero_id: z.string().max(60).nullable().optional(),
+  key_slot: intRange(1, 12).optional(),
+  type: z.string().max(40).nullable().optional(),
   energy_cost: numNonNeg(10000).optional(),
   cooldown_ms: numNonNeg(300000).optional(),
+  damage_base: numNonNeg(100000).optional(),
   damage_multiplier: numNonNeg(100).optional(),
   animation_id: z.string().max(100).nullable().optional(),
+  animation_key: z.string().max(100).nullable().optional(),
   icon_url: z.string().max(300).nullable().optional(),
   required_level: intRange(1, 99).optional(),
   range: numNonNeg(2000).optional(),
+  range_px: numNonNeg(2000).optional(),
+  aoe_radius: numNonNeg(2000).optional(),
   formula: z.string().max(200).nullable().optional(),
+  damage_formula: z.string().max(200).nullable().optional(),
+  scaling_stat: z.string().max(40).nullable().optional(),
   effect_type: z.string().max(60).nullable().optional(),
+  effect_chance: numNonNeg(100).optional(),
+  effect_duration_ms: numNonNeg(600000).optional(),
   duration_ms: numNonNeg(600000).optional(),
   state_id: z.string().max(80).nullable().optional()
 });
@@ -597,7 +608,7 @@ export const StatusEffectPayloadSchema = z.object({
   type: z.enum(["buff", "debuff", "dot", "cc"]).optional(),
   icon: z.string().max(16).optional(),
   duration_ms: intRange(500, 600000).optional(),
-  tick_ms: intRange(250, 60000).optional(),
+  tick_ms: intRange(0, 60000).nullable().optional(),
   dot_damage: numNonNeg(10000).optional(),
   hot_heal: numNonNeg(10000).optional(),
   defense_flat: z.coerce.number().finite().min(-500).max(500).optional(),
@@ -608,7 +619,16 @@ export const StatusEffectPayloadSchema = z.object({
   blocks_action: z.union([z.boolean(), intRange(0, 1)]).optional(),
   stackable: z.union([z.boolean(), intRange(0, 1)]).optional(),
   description: z.string().max(400).optional()
-}).strict();
+}).strict().superRefine((val, ctx) => {
+  const isPeriodic = val.type === "dot" || Number(val.dot_damage || 0) > 0 || Number(val.hot_heal || 0) > 0;
+  if (isPeriodic && val.tick_ms !== undefined && val.tick_ms !== null && Number(val.tick_ms) < 250) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["tick_ms"],
+      message: "Estados periódicos (DoT/HoT) exigem tick_ms >= 250."
+    });
+  }
+});
 
 export const GameEventPayloadSchema = z.object({
   id: z.string().trim().max(100).optional(),

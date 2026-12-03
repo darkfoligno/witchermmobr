@@ -688,6 +688,22 @@ const MIGRATIONS = [
         args: []
       });
     }
+  },
+  {
+    version: "020_qa_fixes_ilhatarrafa_spawn",
+    description: "QA #6: Move spawn padrão de ilhatarrafa para (688, 620) fora do aggro_radius imediato dos monstros.",
+    up: async (client) => {
+      await client.execute({
+        sql: "UPDATE maps SET spawn_x = 688, spawn_y = 620 WHERE id = 'ilhatarrafa'",
+        args: []
+      });
+    },
+    down: async (client) => {
+      await client.execute({
+        sql: "UPDATE maps SET spawn_x = 688, spawn_y = 384 WHERE id = 'ilhatarrafa'",
+        args: []
+      });
+    }
   }
 ];
 

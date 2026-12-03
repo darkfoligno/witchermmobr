@@ -279,7 +279,7 @@ export function registerSocketHandlers(io, gameEngine) {
 
         if (!charRow) {
           if (charName !== undefined && charName !== null && String(charName).trim() !== "" && !isValidDisplayName(charName)) {
-            return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 20 caracteres (apenas letras, números, acentos e espaços).");
+            return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 30 caracteres (apenas letras, números, acentos e espaços).");
           }
           const initialCharName = (charName && isValidDisplayName(charName)) ? String(charName).trim() : (authPayload.username || hero.name);
           await db.execute({
@@ -334,8 +334,13 @@ export function registerSocketHandlers(io, gameEngine) {
             await PersistenceManager.savePlayer(existingPlayer, { force: true });
             const oldSock = io.sockets.sockets.get(existingSid);
             if (oldSock) {
-              oldSock.emit("force_disconnect", { reason: "⚠️ Sua conta foi conectada em outro dispositivo." });
-              oldSock.disconnect(true);
+              const dupMsg = "⚠️ Sua conta foi conectada em outro dispositivo.";
+              oldSock.emit("auth_error", dupMsg);
+              oldSock.emit("force_disconnect", { reason: dupMsg });
+              oldSock.emit("system_event", { category: "system", text: dupMsg });
+              setTimeout(() => {
+                try { oldSock.disconnect(true); } catch {}
+              }, 150);
             }
             gameEngine.removePlayer(existingSid);
           }
@@ -802,17 +807,26 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 7. Chat com Abas e Canais (Geral, Grupo, Guilda, Sussurro) + Rate-Limit
+    // 7. Chat com Abas e Canais (Geral, Grupo, Guilda, Sussurro) + Rate-Limit + Escape HTML no servidor (#23)
+    const escapeHtmlServer = (str) => String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
     socket.on("send_chat", async ({ text, channel = "general", to } = {}) => {
       if (!currentPlayer || typeof text !== "string" || text.trim().length === 0) return;
       if (!enforceLimit("send_chat", 5, 15, 5000)) return;
-      const cleanText = text.trim().slice(0, 120);
+      const rawTrimmed = text.trim().slice(0, 120);
 
-      if (cleanText.startsWith("/map ")) {
-        const dest = cleanText.replace("/map ", "").trim();
+      if (rawTrimmed.startsWith("/map ")) {
+        const dest = rawTrimmed.replace("/map ", "").trim();
         await doFastTravel(dest);
         return;
       }
+
+      const cleanText = escapeHtmlServer(rawTrimmed);
 
       if (channel === "whisper" && to) {
         for (const p of gameEngine.players.values()) {

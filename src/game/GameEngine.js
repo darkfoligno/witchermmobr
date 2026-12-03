@@ -1295,7 +1295,6 @@ export class GameEngine {
           const nextGold = Math.max(0, Math.min(999999999, Number(target.gold || 0) + amount));
           target.gold = nextGold;
           target.markDirty?.("gold");
-          await PersistenceManager.savePlayer(target, { force: true });
           await db.execute({
             sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, gold_delta, details)
                   VALUES (?, ?, ?, 'gm_give_gold', ?, ?)`,
@@ -1303,6 +1302,8 @@ export class GameEngine {
           }).catch(() => {});
           this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory || [], gold: target.gold });
         });
+        // #44: savePlayer adquire seu próprio withPlayerLock — chamar fora do bloco evita deadlock reentrante!
+        await PersistenceManager.savePlayer(target, { force: true });
         targetLabel = target.id;
         result = { ok: true, gold: target.gold, message: `${amount > 0 ? "+" : ""}${amount} ouro aplicado a ${target.name} (total: ${target.gold}).` };
       } else if (cmd === "give_item") {

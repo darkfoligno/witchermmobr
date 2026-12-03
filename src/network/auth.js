@@ -10,7 +10,7 @@ const SCRYPT_KEYLEN = 64;
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
 const BCRYPT_WORKER_URL = new URL("./bcryptWorker.js", import.meta.url);
 
-export const SAFE_NAME_REGEX = /^[\p{L}\p{N} ]{3,20}$/u;
+export const SAFE_NAME_REGEX = /^[\p{L}\p{N} ]{3,30}$/u;
 
 export function isValidDisplayName(name) {
   if (typeof name !== "string") return false;

@@ -747,25 +747,36 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
 
   router.post("/quests", checkAdminAuth, async (req, res) => {
     try {
-      const { id, category, title, level_req, description, lore, target_type, target_count, reward_gold, reward_exp, reward_item_id, map_id, status } = req.body;
+      const {
+        id, category, title, level_req, min_level, max_level,
+        description, lore, target_type, target_id, target_monster_code, target_count,
+        reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status
+      } = req.body;
       if (!id || !title || !category) {
         return res.status(400).json({ ok: false, error: "ID, Título e Categoria são obrigatórios." });
       }
       await db.execute({
-        sql: `INSERT INTO game_quests (id, category, title, level_req, description, lore, target_type, target_count, reward_gold, reward_exp, reward_item_id, map_id, status, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
               ON CONFLICT(id) DO UPDATE SET
                 category=excluded.category, title=excluded.title, level_req=excluded.level_req,
+                min_level=excluded.min_level, max_level=excluded.max_level,
                 description=excluded.description, lore=excluded.lore, target_type=excluded.target_type,
+                target_id=excluded.target_id, target_monster_code=excluded.target_monster_code,
                 target_count=excluded.target_count, reward_gold=excluded.reward_gold, reward_exp=excluded.reward_exp,
-                reward_item_id=excluded.reward_item_id, map_id=excluded.map_id, status=excluded.status`,
+                reward_item_id=excluded.reward_item_id, reward_item_count=excluded.reward_item_count,
+                map_id=excluded.map_id, npc_id=excluded.npc_id, status=excluded.status`,
         args: [
-          id, category, title, level_req || "Nv. 1+", description || "", lore || "",
-          target_type || "", Number(target_count) || 1, Number(reward_gold) || 0,
-          Number(reward_exp) || 0, reward_item_id || "", map_id || "vizima", status || "active"
+          id, category, title, level_req || "Nv. 1+",
+          Number(min_level) || 1, Number(max_level) || 99,
+          description || "", lore || "",
+          target_type || "kill_monster", target_id || target_monster_code || "", target_monster_code || target_id || "",
+          Number(target_count) || 1, Number(reward_gold) || 0,
+          Number(reward_exp) || 0, reward_item_id || "", Math.max(1, Number(reward_item_count) || 1),
+          map_id || "pomarbranco", npc_id || "", status || "active"
         ]
       });
-      res.json({ ok: true, message: "Missão do Quadro de Avisos salva com sucesso no banco de dados!" });
+      res.json({ ok: true, message: "Missão salva com sucesso no banco de dados!" });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

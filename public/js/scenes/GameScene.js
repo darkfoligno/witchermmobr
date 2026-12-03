@@ -1712,78 +1712,169 @@ export class GameScene extends Phaser.Scene {
 
   async openNpcConversation(npcData) {
     let dialogueData = null;
+    let fullNpc = null;
+    const npcId = npcData.npcId || npcData.id;
     try {
-      const res = await fetch(`/api/npcs/${npcData.npcId || npcData.id}`);
+      const res = await fetch(`/api/npcs/${encodeURIComponent(npcId)}`);
       if (res.ok) {
-        const full = await res.json();
-        dialogueData = typeof full.dialogue_data === "string" ? JSON.parse(full.dialogue_data) : full.dialogue_data;
+        fullNpc = await res.json();
+        dialogueData = typeof fullNpc.dialogue_data === "string" ? JSON.parse(fullNpc.dialogue_data) : fullNpc.dialogue_data;
       }
     } catch { dialogueData = null; }
 
-    const pages = (dialogueData && dialogueData.pages && dialogueData.pages.length > 0) ? dialogueData.pages : [
-      {
-        id: "page_intro",
-        speaker: npcData.name || "Gaunter O'Dimm",
-        title: npcData.title || "Mestre dos Espelhos",
-        text: "Saudações, viajante do tempo. Você não me reconhece? Poucos me conhecem pelo meu verdadeiro nome, mas muitos me chamam de Gaunter O'Dimm... ou o Mestre dos Espelhos. Eu realizo desejos... por um pequeno preço.",
-        avatar: "/sprites_padronizados/gaunter.png",
-        options: [
-          { text: "Quem é você exatamente?", action: "goto_page", target: "page_who" },
-          { text: "O que você tem a me oferecer?", action: "goto_page", target: "page_deal" },
-          { text: "Proponha-me um enigma.", action: "goto_page", target: "page_riddle" },
-          { text: "Não tenho tempo para charadas. Adeus.", action: "close" }
-        ]
-      },
-      {
-        id: "page_who",
-        speaker: npcData.name || "Gaunter O'Dimm",
-        title: npcData.title || "Mestre dos Espelhos",
-        text: "Um homem comum que viaja pelo mundo vendendo espelhos e concedendo às pessoas o que elas mais desejam. Mas lembre-se: deve-se tomar cuidado com o que deseja, pois o reflexo que você vê pode não ser o seu...",
-        avatar: "/sprites_padronizados/gaunter.png",
-        options: [
-          { text: "Voltar ao início", action: "goto_page", target: "page_intro" },
-          { text: "Adeus.", action: "close" }
-        ]
-      },
-      {
-        id: "page_deal",
-        speaker: npcData.name || "Gaunter O'Dimm",
-        title: npcData.title || "Mestre dos Espelhos",
-        text: "Posso lhe conceder riquezas incalculáveis, agilidade sem igual ou segredos sobre o passado e o futuro. Basta assinar o meu pacto... na encruzilhada, quando a lua cheia atingir o zênite.",
-        avatar: "/sprites_padronizados/gaunter.png",
-        options: [
-          { text: "Voltar ao início", action: "goto_page", target: "page_intro" },
-          { text: "Adeus.", action: "close" }
-        ]
-      },
-      {
-        id: "page_riddle",
-        speaker: npcData.name || "Gaunter O'Dimm",
-        title: npcData.title || "Mestre dos Espelhos",
-        text: "Eu ando com você sem nunca dar um passo. Não tenho peso, mas posso esmagar o homem mais forte. Eu tudo vejo, mas não tenho olhos. Quem sou eu? ... O TEMPO.",
-        avatar: "/sprites_padronizados/gaunter.png",
-        options: [
-          { text: "Impressionante... Voltar ao início", action: "goto_page", target: "page_intro" },
-          { text: "Adeus.", action: "close" }
-        ]
-      }
-    ];
+    let shopItems = [];
+    try {
+      const rawShop = fullNpc?.shop_items ?? npcData.shopItems ?? "[]";
+      shopItems = typeof rawShop === "string" ? JSON.parse(rawShop) : (Array.isArray(rawShop) ? rawShop : []);
+    } catch { shopItems = []; }
+
+    const defaultAvatar = fullNpc?.avatar_url || npcData.avatar_url || `/sprites_padronizados/${npcData.sprite || npcId || "gaunter"}.png`;
+    const pages = (dialogueData && Array.isArray(dialogueData.pages) && dialogueData.pages.length > 0)
+      ? dialogueData.pages
+      : [{
+          id: "page_intro",
+          speaker: npcData.name || "Habitante",
+          title: npcData.title || "",
+          text: `Saudações, bruxo. Em que posso ajudar?`,
+          avatar: defaultAvatar,
+          options: [{ text: "Até logo.", action: "close" }]
+        }];
+
+    // Sincroniza progresso de missões para opções dinâmicas de aceitar/entregar no NPC
+    this.socket?.emit("quest_sync");
+    const uiMgr = window.uiManager;
 
     const showPage = (pageId) => {
-      const page = pages.find(p => p.id === pageId) || pages[0];
+      const page = pages.find((p) => p.id === pageId) || pages[0];
+      const playerLvl = Number(this.localPlayer?.level || 1);
+      const progMap = uiMgr?.characterQuestProgress || {};
+
+      const resolvedOptions = (page.options || []).map((opt) => {
+        const copy = { ...opt };
+        if ((copy.action === "accept_quest" || copy.action === "quest") && copy.questId) {
+          const cq = progMap[copy.questId];
+          if (cq?.status === "completed") {
+            copy.text = `✓ [Concluída] ${copy.text || copy.label || "Missão"}`;
+            copy._questState = "completed";
+          } else if (cq?.status === "active") {
+            const p = Number(cq.progress || 0);
+            const t = Math.max(1, Number(cq.target_count || 1));
+            if (p >= t) {
+              copy.text = `🎁 [ENTREGAR] ${copy.text || copy.label || "Resgatar Recompensa"} (${p}/${t})`;
+              copy._questState = "ready";
+            } else {
+              copy.text = `⚔️ [Em Progresso ${p}/${t}] ${copy.text || copy.label || "Missão"}`;
+              copy._questState = "in_progress";
+            }
+          } else if (copy.minLevel && playerLvl < Number(copy.minLevel)) {
+            copy.text = `🔒 [Nível ${copy.minLevel}+] ${copy.text || copy.label || "Missão"}`;
+          }
+        }
+        return copy;
+      });
+
       window.dispatchEvent(new CustomEvent("show_npc_dialog", {
         detail: {
           speaker: page.speaker || npcData.name,
           title: page.title || npcData.title,
           text: page.text,
-          avatar: page.avatar || npcData.avatar_url || `/sprites_padronizados/${npcData.sprite || 'gaunter'}.png`,
-          options: page.options,
+          avatar: page.avatar || defaultAvatar,
+          options: resolvedOptions,
           onSelectOption: (opt) => {
-            if (opt.action === "goto_page" && opt.target) {
-              showPage(opt.target);
-            } else if (opt.action === "open_shop") {
+            const act = opt.action || "close";
+            const destPage = opt.target || opt.targetPage;
+            if ((act === "goto_page" || act === "page") && destPage) {
+              showPage(destPage);
+            } else if (act === "open_shop" || act === "shop" || act === "open_npc_shop") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.dispatchEvent(new CustomEvent("open_npc_shop_dialog", {
+                detail: {
+                  npcId,
+                  npcName: npcData.name || fullNpc?.name || "Mercador",
+                  shopItems,
+                  initialTab: opt.shopTab || "buy"
+                }
+              }));
+            } else if (act === "open_market") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.dispatchEvent(new CustomEvent("open_market_dialog"));
+            } else if ((act === "accept_quest" || act === "quest") && opt.questId) {
+              if (opt._questState === "ready") {
+                this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
+                showPage("page_intro");
+              } else if (opt._questState === "completed") {
+                uiMgr?.showGameToast("Você já concluiu e resgatou a recompensa desta missão.", "info");
+                showPage(page.id);
+              } else if (opt._questState === "in_progress") {
+                uiMgr?.showGameToast("Derrote o alvo indicado e volte até este NPC para entregar a missão!", "info");
+                showPage(page.id);
+              } else {
+                this.socket?.emit("quest_accept", { questId: opt.questId });
+                if (destPage) showPage(destPage);
+                else showPage("page_intro");
+              }
+            } else if (act === "turn_in_quest" && opt.questId) {
+              this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
+            } else if (act === "portal_hub") {
+              this.socket?.once("avallach_portal_list_data", ({ portals = [] } = {}) => {
+                const portalOpts = portals.map((pt) => ({
+                  text: `🌀 Viajar para ${pt.name} (${pt.questTitle})`,
+                  action: "teleport",
+                  mapId: pt.mapId
+                }));
+                portalOpts.push({ text: "Voltar", action: "goto_page", target: "page_intro" });
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: portals.length > 0
+                      ? "Estes são os portais ressoando com suas missões ativas e regiões desbloqueadas. Para onde devo canalizar o portal?"
+                      : "Nenhum portal regional está sintonizado ainda. Fale com Vesemir para aceitar seu próximo contrato ou aceite minha missão contra a Caçada Selvagem.",
+                    avatar: defaultAvatar,
+                    options: portalOpts,
+                    onSelectOption: (pOpt) => {
+                      if (pOpt.action === "teleport" && pOpt.mapId) {
+                        this.socket?.emit("fast_travel_to_map", { targetMapId: pOpt.mapId });
+                      } else if (pOpt.action === "goto_page") {
+                        showPage(pOpt.target || "page_intro");
+                      }
+                    }
+                  }
+                }));
+              });
+              this.socket?.emit("avallach_portal_list");
+            } else if (act === "wild_hunt_boss") {
+              this.socket?.once("avallach_wild_hunt_result", (res) => {
+                if (res && !res.ok) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: res.message || "Você ainda não cumpre os requisitos para enfrentar Nithral em Undvik.",
+                      avatar: defaultAvatar,
+                      options: [{ text: "Entendido. Voltarei quando estiver pronto.", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                }
+              });
+              this.socket?.emit("avallach_wild_hunt_boss");
+            } else if (act === "loan_request") {
+              const loanText = opt.loanEnabled
+                ? `Posso liberar um empréstimo de até ${opt.loanMaxAmount || 500} Coroas com juros anões moderados.`
+                : "Ha! Empréstimo sem garantias reais, bruxo? Os cofres de Vivaldi não se sustentam com promessas de caçadores de monstros! Volte quando tiver contratos pagos ou use nossa Casa de Leilões para fazer ouro honesto.";
+              window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                detail: {
+                  speaker: npcData.name,
+                  title: npcData.title,
+                  text: loanText,
+                  avatar: defaultAvatar,
+                  options: [{ text: "Entendido, Vimme.", action: "goto_page", target: "page_intro" }],
+                  onSelectOption: () => showPage("page_intro")
+                }
+              }));
+            } else if (act === "teleport" && opt.mapId) {
+              this.socket?.emit("fast_travel_to_map", { targetMapId: opt.mapId });
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }

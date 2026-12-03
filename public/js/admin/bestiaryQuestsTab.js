@@ -398,6 +398,8 @@ export function createBestiaryQuestsModule(ctx) {
         body: JSON.stringify({
           id, category, title, level_req, status,
           target_type: target_id || target_type,
+          target_id: target_id || target_type,
+          target_monster_code: target_id || target_type,
           target_count, map_id, reward_item_id,
           reward_gold, reward_exp, description, lore
         })

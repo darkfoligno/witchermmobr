@@ -370,17 +370,23 @@ export function createNpcsModule(ctx) {
           <input type="text" class="opt-text" value="${optLabel}" placeholder="Texto da escolha do jogador..." style="flex:1; min-width:130px; background:#120e0b; border:1px solid #5a4228; color:#fff; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
           <select class="opt-action" style="background:#120e0b; border:1px solid #5a4228; color:#f6e05e; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
             <option value="close" ${optAction === 'close' ? 'selected' : ''}>🚪 Fechar Diálogo</option>
-            <option value="page" ${optAction === 'page' ? 'selected' : ''}>➡️ Ir para Página</option>
-            <option value="shop" ${optAction === 'shop' ? 'selected' : ''}>🛒 Abrir Loja / Comprar</option>
-            <option value="quest" ${optAction === 'quest' ? 'selected' : ''}>📜 Abrir Missões</option>
+            <option value="page" ${(optAction === 'page' || optAction === 'goto_page') ? 'selected' : ''}>➡️ Ir para Página</option>
+            <option value="open_shop" ${(optAction === 'shop' || optAction === 'open_shop' || optAction === 'open_npc_shop') ? 'selected' : ''}>🛒 Abrir Loja (20 Slots / Vender 50%)</option>
+            <option value="open_market" ${optAction === 'open_market' ? 'selected' : ''}>🏛️ Abrir Casa de Leilões</option>
+            <option value="accept_quest" ${(optAction === 'quest' || optAction === 'accept_quest') ? 'selected' : ''}>📜 Aceitar / Entregar Missão</option>
+            <option value="turn_in_quest" ${optAction === 'turn_in_quest' ? 'selected' : ''}>🎁 Entregar Missão Concluída</option>
+            <option value="portal_hub" ${optAction === 'portal_hub' ? 'selected' : ''}>🌀 Hub de Portais (Avallac'h)</option>
+            <option value="wild_hunt_boss" ${optAction === 'wild_hunt_boss' ? 'selected' : ''}>⚔️ Portal Chefe Caçada Selvagem</option>
+            <option value="loan_request" ${optAction === 'loan_request' ? 'selected' : ''}>💰 Solicitar Empréstimo (Vivaldi)</option>
             <option value="heal" ${optAction === 'heal' ? 'selected' : ''}>❤️ Curar / Descansar</option>
           </select>
-          <div class="opt-page-target-wrap" style="display:${optAction === 'page' ? 'inline-flex' : 'none'}; align-items:center; gap:4px;">
+          <div class="opt-page-target-wrap" style="display:${(optAction === 'page' || optAction === 'goto_page') ? 'inline-flex' : 'none'}; align-items:center; gap:4px;">
             <span style="font-size:0.7rem; color:#cbd5e0;">Destino:</span>
             <select class="opt-target-page" style="background:#120e0b; border:1px solid #5a4228; color:#63b3ed; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
               ${pageOptionsHtml}
             </select>
           </div>
+          <input type="text" class="opt-quest-id" value="${opt.questId || ''}" placeholder="questId (se missão)" style="display:${(optAction === 'quest' || optAction === 'accept_quest' || optAction === 'turn_in_quest') ? 'inline-block' : 'none'}; width:135px; background:#120e0b; border:1px solid #5a4228; color:#9ae6b4; padding:3px 6px; font-size:0.72rem; border-radius:3px; font-family:monospace;">
           <button type="button" class="btn-micro danger btn-del-opt" style="padding:2px 6px; font-size:0.7rem;">✕</button>
         `;
 
@@ -391,12 +397,17 @@ export function createNpcsModule(ctx) {
         optRow.querySelector(".opt-action").onchange = (e) => {
           opt.action = e.target.value;
           const targetWrap = optRow.querySelector(".opt-page-target-wrap");
-          if (targetWrap) targetWrap.style.display = (opt.action === "page") ? "inline-flex" : "none";
-          if (opt.action === "page" && !opt.targetPage && !opt.target) {
+          const questInp = optRow.querySelector(".opt-quest-id");
+          if (targetWrap) targetWrap.style.display = (opt.action === "page" || opt.action === "goto_page") ? "inline-flex" : "none";
+          if (questInp) questInp.style.display = (opt.action === "quest" || opt.action === "accept_quest" || opt.action === "turn_in_quest") ? "inline-block" : "none";
+          if ((opt.action === "page" || opt.action === "goto_page") && !opt.targetPage && !opt.target) {
             opt.targetPage = currentNpcDialoguePages[0]?.id || "page_1";
             opt.target = opt.targetPage;
           }
         };
+        optRow.querySelector(".opt-quest-id")?.addEventListener("change", (e) => {
+          opt.questId = e.target.value.trim();
+        });
         optRow.querySelector(".opt-target-page")?.addEventListener("change", (e) => {
           opt.targetPage = e.target.value;
           opt.target = e.target.value;
@@ -570,23 +581,43 @@ export function createNpcsModule(ctx) {
     container.innerHTML = "";
 
     if (currentNpcShopItems.length === 0) {
-      container.innerHTML = "<span style='font-size:0.75rem; color:#718096; font-style:italic;'>Nenhum item à venda. Clique em '+ Adicionar Item à Loja'.</span>";
+      container.innerHTML = "<span style='font-size:0.75rem; color:#718096; font-style:italic;'>Nenhum item à venda. Clique em '+ Adicionar Item à Loja' (até 20 slots).</span>";
       return;
     }
 
+    const catalogItems = Array.isArray(ctx.state.itemsCache) ? ctx.state.itemsCache : [];
     currentNpcShopItems.forEach((item, idx) => {
+      const curItemId = item.item_id || item.itemId || item.id || "";
       const row = document.createElement("div");
-      row.style = "display:flex; gap:8px; align-items:center; background:#1a1510; padding:6px 10px; border-radius:4px; border:1px solid #5a4228;";
+      row.style = "display:flex; gap:8px; align-items:center; background:#1a1510; padding:6px 10px; border-radius:4px; border:1px solid #5a4228; flex-wrap:wrap;";
+      const optsHtml = [`<option value="">-- Item do Banco --</option>`]
+        .concat(catalogItems.map((it) => `<option value="${it.id}" ${it.id === curItemId ? "selected" : ""}>${it.name} (${it.value || 0}g)</option>`))
+        .join("");
+
       row.innerHTML = `
-        <input type="text" class="shop-item-name" value="${item.name || ''}" placeholder="Nome do item" style="flex:2; background:#120e0b; border:1px solid #705335; color:#fff; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
-        <span style="font-size:0.72rem; color:#ecc94b;">Preço (Ouro):</span>
-        <input type="number" class="shop-item-price" value="${item.price || 100}" min="0" style="width:80px; background:#120e0b; border:1px solid #705335; color:#ecc94b; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
-        <input type="text" class="shop-item-desc" value="${item.desc || ''}" placeholder="Descrição / Efeito" style="flex:3; background:#120e0b; border:1px solid #705335; color:#a0aec0; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
+        <span style="font-size:0.7rem; color:#a0aec0; font-weight:bold;">#${idx + 1}</span>
+        <select class="shop-item-select" style="flex:2; min-width:160px; background:#120e0b; border:1px solid #705335; color:#fff; padding:3px 6px; font-size:0.75rem; border-radius:3px;">${optsHtml}</select>
+        <input type="text" class="shop-item-name" value="${item.name || ''}" placeholder="Nome do item" style="flex:2; min-width:120px; background:#120e0b; border:1px solid #705335; color:#fff; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
+        <span style="font-size:0.72rem; color:#ecc94b;">Preço:</span>
+        <input type="number" class="shop-item-price" value="${item.price ?? 100}" min="0" style="width:76px; background:#120e0b; border:1px solid #705335; color:#ecc94b; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
+        <input type="text" class="shop-item-desc" value="${item.desc || ''}" placeholder="Descrição / Efeito" style="flex:2; min-width:140px; background:#120e0b; border:1px solid #705335; color:#a0aec0; padding:3px 6px; font-size:0.75rem; border-radius:3px;">
         <button type="button" class="btn-micro danger btn-del-shop" style="padding:3px 6px;">✕</button>
       `;
 
+      row.querySelector(".shop-item-select").onchange = (e) => {
+        const chosenId = e.target.value;
+        const found = catalogItems.find((x) => x.id === chosenId);
+        if (found) {
+          item.item_id = found.id;
+          item.name = found.name;
+          item.price = Number(found.value || 50);
+          item.desc = found.description || "";
+          item.icon_url = found.icon_url || "";
+          renderNpcShopItems();
+        }
+      };
       row.querySelector(".shop-item-name").onchange = (e) => item.name = e.target.value;
-      row.querySelector(".shop-item-price").onchange = (e) => item.price = parseInt(e.target.value, 10);
+      row.querySelector(".shop-item-price").onchange = (e) => item.price = parseInt(e.target.value, 10) || 0;
       row.querySelector(".shop-item-desc").onchange = (e) => item.desc = e.target.value;
       row.querySelector(".btn-del-shop").onclick = () => {
         currentNpcShopItems.splice(idx, 1);

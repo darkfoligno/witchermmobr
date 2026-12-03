@@ -444,6 +444,10 @@ export class UIManager {
       this.socket.emit("market_browse");
     });
 
+    window.addEventListener("open_npc_shop_dialog", (e) => {
+      this.openNpcShopWindow(e.detail || {});
+    });
+
     window.addEventListener("open_mail_dialog", () => {
       this.toggleModal("modal-mailbox");
       this.socket.emit("mail_list");
@@ -3074,9 +3078,10 @@ export class UIManager {
         trackBtn.textContent = "✓ MISSÃO CONCLUÍDA";
         trackBtn.onclick = null;
       } else if (canTurnIn) {
-        trackBtn.textContent = `🎁 ENTREGAR MISSÃO (${progress}/${targetCount})`;
+        trackBtn.textContent = `📍 VOLTAR AO NPC PARA ENTREGAR (${progress}/${targetCount})`;
         trackBtn.onclick = () => {
-          this.socket?.emit("quest_turn_in", { questId: q.id });
+          const npcHint = q.npc_id ? `Fale com ${q.npc_id} em Pomar Branco` : "Volte até o NPC que entregou esta missão";
+          this.showGameToast(`📜 ${npcHint} para validar a conclusão e resgatar a recompensa!`, "info");
         };
       } else if (isAccepted) {
         trackBtn.textContent = `★ EM PROGRESSO (${progress}/${targetCount}) — RASTREAR`;
@@ -3659,6 +3664,9 @@ export class UIManager {
     document.getElementById("btn-close-npc-dialog")?.addEventListener("click", () => {
       this.closeNpcDialog();
     });
+    document.getElementById("btn-close-npc-shop")?.addEventListener("click", () => this.closeModal("modal-npc-shop"));
+    document.getElementById("btn-npc-shop-tab-buy")?.addEventListener("click", () => this._switchNpcShopTab("buy"));
+    document.getElementById("btn-npc-shop-tab-sell")?.addEventListener("click", () => this._switchNpcShopTab("sell"));
     document.getElementById("btn-npc-dialog-ok")?.addEventListener("click", () => this.closeNpcDialog());
 
     // Botões e Opções dentro da Configuração
@@ -4937,5 +4945,133 @@ export class UIManager {
     } catch (err) {
       container.innerHTML = `<div style="color: #fc8181; padding: 12px;">Falha ao carregar novidades: ${escapeHtml(err.message)}</div>`;
     }
+  }
+
+  openNpcShopWindow({ npcId, npcName, shopItems = [], initialTab = "buy" } = {}) {
+    this._activeShopNpcId = npcId;
+    this._activeShopNpcName = npcName || "Mercador";
+    this._activeShopItems = Array.isArray(shopItems) ? shopItems.slice(0, 20) : [];
+    this._selectedShopSlot = null;
+
+    const modal = document.getElementById("modal-npc-shop");
+    const titleEl = document.getElementById("npc-shop-title");
+    const goldEl = document.getElementById("npc-shop-gold");
+    if (!modal) return;
+    if (titleEl) titleEl.textContent = `🌿 Loja de ${this._activeShopNpcName}`;
+    if (goldEl) goldEl.textContent = `💰 ${Number(this.currentGold || 0)} Coroas`;
+
+    modal.classList.remove("hidden");
+    this._switchNpcShopTab(initialTab);
+    this._renderNpcShopGrid();
+    this.socket?.emit("get_inventory");
+  }
+
+  _switchNpcShopTab(tab = "buy") {
+    const buyPane = document.getElementById("npc-shop-buy-pane");
+    const sellPane = document.getElementById("npc-shop-sell-pane");
+    const btnBuy = document.getElementById("btn-npc-shop-tab-buy");
+    const btnSell = document.getElementById("btn-npc-shop-tab-sell");
+    const isBuy = tab === "buy";
+    buyPane?.classList.toggle("hidden", !isBuy);
+    sellPane?.classList.toggle("hidden", isBuy);
+    btnBuy?.classList.toggle("primary-btn", isBuy);
+    btnSell?.classList.toggle("primary-btn", !isBuy);
+    if (!isBuy) this._renderNpcSellList();
+  }
+
+  _renderNpcShopGrid() {
+    const grid = document.getElementById("npc-shop-grid");
+    const selName = document.getElementById("npc-shop-sel-name");
+    const selDesc = document.getElementById("npc-shop-sel-desc");
+    const btn1 = document.getElementById("btn-npc-shop-buy-1");
+    const btn5 = document.getElementById("btn-npc-shop-buy-5");
+    if (!grid) return;
+
+    grid.innerHTML = "";
+    const items = this._activeShopItems || [];
+    for (let i = 0; i < 20; i++) {
+      const entry = items[i] || null;
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.style.cssText = `
+        height: 68px; background: rgba(14,10,7,0.92); border: 1px solid ${this._selectedShopSlot === i ? "#f6e05e" : "#4a3828"};
+        border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 4px; cursor: ${entry ? "pointer" : "default"}; position: relative;
+      `;
+      if (entry) {
+        const itemId = entry.item_id || entry.itemId || entry.id;
+        const iconUrl = entry.icon_url || "/assets/icons/witcher3/icon_tw3_pocion_001.png";
+        cell.title = `${entry.name || itemId} — ${entry.price || 0} Coroas`;
+        cell.innerHTML = `
+          <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(entry.name || itemId)}" style="width:32px; height:32px; object-fit:contain;">
+          <span style="font-size:0.65rem; color:#f6e05e; font-weight:bold; margin-top:2px;">${Number(entry.price || 0)}g</span>
+        `;
+        cell.onclick = () => {
+          this._selectedShopSlot = i;
+          this._renderNpcShopGrid();
+          if (selName) selName.textContent = `${entry.name || itemId} (${Number(entry.price || 0)} Coroas)`;
+          if (selDesc) selDesc.textContent = entry.desc || "Suprimento preparado para bruxos.";
+          if (btn1) {
+            btn1.disabled = false;
+            btn1.onclick = () => this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: 1 });
+          }
+          if (btn5) {
+            btn5.disabled = false;
+            btn5.onclick = () => this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: 5 });
+          }
+        };
+      } else {
+        cell.disabled = true;
+        cell.innerHTML = `<span style="font-size:0.62rem; color:#4a3828;">Slot ${i + 1}</span>`;
+      }
+      grid.appendChild(cell);
+    }
+    if (this._selectedShopSlot === null && btn1 && btn5) {
+      btn1.disabled = true;
+      btn5.disabled = true;
+    }
+  }
+
+  _renderNpcSellList() {
+    const list = document.getElementById("npc-shop-sell-list");
+    const goldEl = document.getElementById("npc-shop-gold");
+    if (goldEl) goldEl.textContent = `💰 ${Number(this.currentGold || 0)} Coroas`;
+    if (!list) return;
+
+    const inv = Array.isArray(this.cachedInventory) ? this.cachedInventory : [];
+    const sellable = inv.filter((it) => !it.equipped && !it.is_equipped && Number(it.quantity || 0) > 0);
+    if (sellable.length === 0) {
+      list.innerHTML = `<div style="color:#718096; font-size:0.8rem; padding:12px; text-align:center;">Nenhum item disponível no alforje para venda.</div>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    sellable.forEach((it) => {
+      const unitSell = Math.max(1, Math.floor(Number(it.value || 0) * 0.5));
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; background:rgba(14,10,7,0.85); border:1px solid #4a3828; border-radius:4px;";
+      row.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <img src="${escapeHtml(it.icon_url || "/assets/icons/witcher3/icon_tw3_pocion_001.png")}" style="width:28px; height:28px; object-fit:contain;">
+          <div style="min-width:0;">
+            <div style="color:#e2e8f0; font-size:0.8rem; font-weight:bold;">${escapeHtml(it.name || it.item_id)} <span style="color:#a0aec0;">x${it.quantity}</span></div>
+            <div style="color:#f6e05e; font-size:0.7rem;">Valor de venda (50%): ${unitSell} Coroas/un</div>
+          </div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="witcher-btn btn-sell-1" style="padding:4px 8px; font-size:0.74rem;">Vender 1 (${unitSell}g)</button>
+          ${Number(it.quantity) > 1 ? `<button type="button" class="witcher-btn btn-sell-all" style="padding:4px 8px; font-size:0.74rem;">Tudo (${unitSell * Number(it.quantity)}g)</button>` : ""}
+        </div>
+      `;
+      row.querySelector(".btn-sell-1").onclick = () => {
+        this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: it.id, qty: 1 });
+        setTimeout(() => this._renderNpcSellList(), 250);
+      };
+      row.querySelector(".btn-sell-all")?.addEventListener("click", () => {
+        this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: it.id, qty: Number(it.quantity) });
+        setTimeout(() => this._renderNpcSellList(), 250);
+      });
+      list.appendChild(row);
+    });
   }
 }

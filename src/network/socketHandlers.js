@@ -2005,6 +2005,73 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    // Venda de item para NPC pagando exatamente 50% do valor cadastrado no banco de dados
+    socket.on("shop_sell", async ({ npcId, inventoryId, qty = 1 } = {}) => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      if (!enforceLimit("shop_sell", 10, 30, 10000)) return;
+
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const safeQty = Math.floor(Number(qty ?? 1));
+          if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 999) {
+            return socket.emit("system_event", { category: "system", text: "Quantidade de venda inválida." });
+          }
+          const npc = gameEngine.mapManager.npcs.get(npcId);
+          if (!npc || npc.mapId !== currentPlayer.mapId) {
+            return socket.emit("system_event", { category: "system", text: "Este comerciante não está neste mapa." });
+          }
+          const maxShopDist = Math.max(160, Number(npc.interactionRadius || 60) + 100);
+          if (Math.hypot(currentPlayer.x - npc.x, currentPlayer.y - npc.y) > maxShopDist) {
+            return socket.emit("system_event", { category: "system", text: "Aproxime-se do comerciante para vender itens." });
+          }
+
+          const invRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
+          if (!invRow || Number(invRow.quantity || 0) < safeQty) {
+            return socket.emit("system_event", { category: "system", text: "Item ou quantidade insuficiente no inventário." });
+          }
+          if (invRow.equipped || invRow.is_equipped) {
+            return socket.emit("system_event", { category: "system", text: "Desequipe o item antes de vendê-lo." });
+          }
+
+          const itemDef = gameData.items?.get(invRow.item_id);
+          const dbValue = Number(itemDef?.value ?? invRow.value ?? 0);
+          const unitSellPrice = Math.max(1, Math.floor(dbValue * 0.5));
+          const totalGold = unitSellPrice * safeQty;
+
+          if (Number(invRow.quantity) > safeQty) {
+            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [safeQty, invRow.id] });
+          } else {
+            await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [invRow.id] });
+          }
+
+          await db.execute({
+            sql: "UPDATE characters SET gold = gold + ? WHERE id = ?",
+            args: [totalGold, currentPlayer.id]
+          });
+          currentPlayer.applyGoldAtomic(totalGold);
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+
+          PersistenceManager.logAuditTransaction({
+            characterId: currentPlayer.id,
+            userId: currentPlayer.userId,
+            type: "shop_sell",
+            goldDelta: totalGold,
+            itemId: invRow.item_id,
+            qtyDelta: -safeQty,
+            balanceAfter: currentPlayer.gold,
+            ref: npcId,
+            ip: clientIp
+          });
+
+          socket.emit("gold_gained", { amount: totalGold });
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("system_event", { category: "reward", text: `💰 Vendido ${safeQty}x ${itemDef?.name || invRow.name || invRow.item_id} por ${totalGold} Coroas (50%).` });
+        } catch (err) {
+          console.error("[Shop] Erro ao vender item:", err.message);
+        }
+      });
+    });
+
     // Fase 5 (5.8): Lance (market_bid) e Cancelar Anúncio (market_cancel)
     socket.on("market_bid", async ({ listingId, bidAmount } = {}) => {
       if (!currentPlayer) return;
@@ -2113,19 +2180,27 @@ export function registerSocketHandlers(io, gameEngine) {
         const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
         if (qRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não encontrada." });
         const q = qRes.rows[0];
+        const minLvl = Number(q.min_level || 1);
+        const maxLvl = Number(q.max_level || 99);
+        if (currentPlayer.level < minLvl) {
+          return socket.emit("system_event", { category: "system", text: `Nível ${minLvl} necessário para aceitar "${q.title}".` });
+        }
+        if (currentPlayer.level > maxLvl && maxLvl < 99) {
+          return socket.emit("system_event", { category: "system", text: `Esta missão é recomendada para níveis ${minLvl}–${maxLvl}.` });
+        }
         const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
         await db.execute({
           sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
                 VALUES (?, ?, ?, 'active', 0, ?)`,
           args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, targetCount]
         });
-        socket.emit("quest_accepted", { questId, targetCount, status: "active", progress: 0 });
+        socket.emit("quest_accepted", { questId, targetCount, status: "active", progress: 0, npcId: q.npc_id || null, mapId: q.map_id || null });
       } catch (err) {
         console.error("[Quest] Erro em quest_accept:", err.message);
       }
     });
 
-    socket.on("quest_turn_in", async ({ questId } = {}) => {
+    socket.on("quest_turn_in", async ({ questId, npcId } = {}) => {
       if (!currentPlayer || !questId) return;
       return withPlayerLock(currentPlayer.id, async () => {
         try {
@@ -2137,6 +2212,19 @@ export function registerSocketHandlers(io, gameEngine) {
           const cq = cqRes.rows[0];
           const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
           const q = qRes.rows[0] || {};
+
+          // REGRA GLOBAL DE MISSÕES: toda missão exige voltar até o NPC que a entregou
+          const requiredNpcId = String(q.npc_id || "").trim();
+          if (requiredNpcId) {
+            if (!npcId || npcId !== requiredNpcId) {
+              return socket.emit("system_event", { category: "system", text: `Volte até o NPC (${requiredNpcId}) para validar e resgatar a recompensa.` });
+            }
+            const npc = gameEngine.mapManager.npcs.get(requiredNpcId);
+            if (!npc || npc.mapId !== currentPlayer.mapId || Math.hypot(currentPlayer.x - npc.x, currentPlayer.y - npc.y) > 220) {
+              return socket.emit("system_event", { category: "system", text: `Aproxime-se de ${npc?.name || requiredNpcId} para entregar a missão.` });
+            }
+          }
+
           const needed = Math.max(1, Number(cq.target_count || 1));
 
           // Suporte a objetivo de entrega (item) OU caça (progress >= target_count)
@@ -2150,7 +2238,7 @@ export function registerSocketHandlers(io, gameEngine) {
             }
             currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
           } else if (Number(cq.progress || 0) < needed) {
-            return socket.emit("system_event", { category: "system", text: `Progresso insuficiente (${cq.progress}/${needed}).` });
+            return socket.emit("system_event", { category: "system", text: `Progresso insuficiente (${cq.progress}/${needed}). Derrote o alvo antes de retornar.` });
           }
 
           await db.execute({
@@ -2160,21 +2248,109 @@ export function registerSocketHandlers(io, gameEngine) {
 
           const rewardGold = Math.max(0, Number(q.reward_gold || 50));
           const rewardExp = Math.max(0, Number(q.reward_exp || 100));
+          const rewardItemId = String(q.reward_item_id || "").trim();
+          const rewardItemCount = Math.max(1, Number(q.reward_item_count || 1));
+
           currentPlayer.gold = Number(currentPlayer.gold || 0) + rewardGold;
           if (rewardExp > 0) currentPlayer.addExp(rewardExp);
-          currentPlayer.markDirty?.("gold");
-          await PersistenceManager.savePlayer(currentPlayer, { force: true });
+          if (rewardItemId) {
+            await PersistenceManager.addItemToInventory(currentPlayer.id, rewardItemId, rewardItemCount);
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          }
+          await db.execute({
+            sql: "UPDATE characters SET gold = ?, experience = ?, level = ?, max_hp = ?, max_energy = ? WHERE id = ?",
+            args: [currentPlayer.gold, currentPlayer.exp || 0, currentPlayer.level || 1, currentPlayer.maxHp, currentPlayer.maxEnergy, currentPlayer.id]
+          });
 
           await db.execute({
-            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, balance_after, ref)
-                  VALUES (?, ?, ?, 'quest_turn_in', ?, ?, ?)`,
-            args: [`tx_qti_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, rewardGold, currentPlayer.gold, questId]
+            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                  VALUES (?, ?, ?, 'quest_turn_in', ?, ?, ?, ?, ?)`,
+            args: [`tx_qti_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, rewardGold, rewardItemId || null, rewardItemId ? rewardItemCount : 0, currentPlayer.gold, questId]
           }).catch(() => {});
 
-          socket.emit("quest_completed", { questId, rewardGold, rewardExp });
+          socket.emit("quest_completed", { questId, rewardGold, rewardExp, rewardItemId, rewardItemCount });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         } catch (err) {
           console.error("[Quest] Erro em quest_turn_in:", err.message);
+        }
+      });
+    });
+
+    // Avallac'h: Lista portais desbloqueados conforme missões ativas/concluídas (inclui Kaer Morhen se World Boss ativo)
+    socket.on("avallach_portal_list", async () => {
+      if (!currentPlayer) return;
+      try {
+        const cqRes = await db.execute({
+          sql: `SELECT cq.quest_id, cq.status, gq.title, gq.map_id, gq.category
+                FROM character_quests cq
+                JOIN game_quests gq ON gq.id = cq.quest_id
+                WHERE cq.character_id = ?`,
+          args: [currentPlayer.id]
+        });
+        const portalsMap = new Map();
+        for (const r of cqRes.rows || []) {
+          const mid = String(r.map_id || "").trim();
+          if (!mid || mid === "pomarbranco") continue;
+          const mInfo = gameEngine.mapManager.getMap(mid);
+          if (mInfo && !portalsMap.has(mInfo.id)) {
+            portalsMap.set(mInfo.id, {
+              mapId: mInfo.id,
+              name: mInfo.name,
+              questTitle: r.title,
+              status: r.status
+            });
+          }
+        }
+        // Inclui Kaer Morhen se houver missão de World Boss ativa ou world_boss habilitado para kaermorhen
+        const hasWbQuest = (cqRes.rows || []).some((r) =>
+          r.status === "active" && (String(r.map_id) === "kaermorhen" || String(r.category).toLowerCase().includes("boss") || String(r.title).toLowerCase().includes("kaer morhen"))
+        );
+        if (hasWbQuest && !portalsMap.has("kaermorhen")) {
+          const km = gameEngine.mapManager.getMap("kaermorhen");
+          if (km) portalsMap.set(km.id, { mapId: km.id, name: km.name, questTitle: "World Boss: Kaer Morhen", status: "active" });
+        }
+        socket.emit("avallach_portal_list_data", { portals: Array.from(portalsMap.values()) });
+      } catch (err) {
+        console.error("[Avallach] Erro ao listar portais:", err.message);
+        socket.emit("avallach_portal_list_data", { portals: [] });
+      }
+    });
+
+    // Avallac'h: "Me leve até o Chefe da Caçada Selvagem, estou pronto!"
+    socket.on("avallach_wild_hunt_boss", async () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const killsFetulho = Number(currentPlayer.flags?.kills_fetulho || 0);
+          const fragItem = (currentPlayer.inventory || []).find((i) => i.item_id === "item_fragmento_elfico");
+          const fragQty = Number(fragItem?.quantity || 0);
+
+          const missing = [];
+          if (killsFetulho < 10) {
+            missing.push(`Derrotar o boss Fetulho em Poleiro do Corvo ${10 - killsFetulho}x (atual: ${killsFetulho}/10)`);
+          }
+          if (fragQty < 200) {
+            missing.push(`Possuir ${200 - fragQty}x Fragmento Élfico a mais no inventário (atual: ${fragQty}/200)`);
+          }
+
+          if (missing.length > 0) {
+            const msg = `Ainda não estás pronto para enfrentar Nithral em Undvik. Falta:\n• ${missing.join("\n• ")}`;
+            socket.emit("avallach_wild_hunt_result", { ok: false, killsFetulho, fragQty, missing, message: msg });
+            return;
+          }
+
+          // Consome exatamente 200 Fragmentos Élficos e abre o portal para Undvik — Campo de Gelo
+          if (fragQty > 200) {
+            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 200 WHERE id = ?", args: [fragItem.id] });
+          } else {
+            await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [fragItem.id] });
+          }
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("avallach_wild_hunt_result", { ok: true, message: "Os 200 Fragmentos Élficos ressoaram! Portal aberto para Undvik — Campo de Gelo!" });
+          await doFastTravel("undvik");
+        } catch (err) {
+          console.error("[Avallach] Erro ao abrir portal da Caçada Selvagem:", err.message);
         }
       });
     });

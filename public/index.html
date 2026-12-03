@@ -1265,6 +1265,47 @@
       </div>
     </div>
 
+    <!-- 8.5. JANELA LIMPA DE LOJA DE NPC (COMPRAR EM GRADE 20 SLOTS + VENDER 50%) -->
+    <div id="modal-npc-shop" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="witcher-window medieval-panel" style="max-width: 760px; width: 94%;">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <header class="window-header">
+          <h2 id="npc-shop-title">🌿 Loja de Suprimentos</h2>
+          <span id="npc-shop-gold" style="margin-left:auto; margin-right:16px; color:#f6e05e; font-weight:bold; font-size:0.9rem;">💰 0 Coroas</span>
+          <button class="modal-close-btn" id="btn-close-npc-shop">&times;</button>
+        </header>
+        <div class="window-body" style="padding:14px;">
+          <div style="display:flex; gap:8px; margin-bottom:12px;">
+            <button type="button" id="btn-npc-shop-tab-buy" class="witcher-btn primary-btn" style="padding:6px 14px; font-size:0.82rem;">🛒 Comprar (20 Slots)</button>
+            <button type="button" id="btn-npc-shop-tab-sell" class="witcher-btn" style="padding:6px 14px; font-size:0.82rem;">💰 Vender Itens (50% do Valor)</button>
+          </div>
+
+          <div id="npc-shop-buy-pane">
+            <div id="npc-shop-grid" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:8px;"></div>
+            <div id="npc-shop-selected-bar" style="margin-top:12px; padding:10px; background:rgba(12,9,6,0.85); border:1px solid #5a4228; border-radius:4px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <div style="flex:1; min-width:200px;">
+                <div id="npc-shop-sel-name" style="color:#f6e05e; font-weight:bold; font-size:0.9rem;">Selecione um slot acima</div>
+                <div id="npc-shop-sel-desc" style="color:#cbd5e0; font-size:0.78rem;">Passe o mouse ou clique em um item para ver preço e efeito.</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button type="button" id="btn-npc-shop-buy-1" class="witcher-btn primary-btn" disabled style="padding:6px 12px; font-size:0.8rem;">Comprar 1x</button>
+                <button type="button" id="btn-npc-shop-buy-5" class="witcher-btn" disabled style="padding:6px 12px; font-size:0.8rem;">Comprar 5x</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="npc-shop-sell-pane" class="hidden">
+            <p style="font-size:0.78rem; color:#a0aec0; margin-bottom:8px;">O comerciante compra seus itens pagando exatamente <strong>50%</strong> do valor cadastrado no banco de dados.</p>
+            <div id="npc-shop-sell-list" style="display:flex; flex-direction:column; gap:6px; max-height:310px; overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 9. MENU DE CONTEXTO DO JOGADOR -->
     <div id="player-context-menu" class="player-context-menu hidden">
       <div class="context-menu-header">

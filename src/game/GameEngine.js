@@ -462,13 +462,28 @@ export class GameEngine {
 
     // Atualiza progresso de character_quests (5.10) para todos os elegíveis
     const monCodeForQuest = monster.template?.code || monster.code || "endriuga";
+    const monIdForQuest = monster.template?.id || monCodeForQuest;
     for (const p of allEligible) {
       db.execute({
         sql: `UPDATE character_quests
               SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP
               WHERE character_id = ? AND status = 'active'
-                AND quest_id IN (SELECT id FROM game_quests WHERE target_monster_code = ? OR target_id = ?)`,
-        args: [p.id, monCodeForQuest, monster.template?.id || monCodeForQuest]
+                AND quest_id IN (SELECT id FROM game_quests WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?))`,
+        args: [p.id, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest]
+      }).then(() => {
+        // Sincroniza o cliente em tempo real se houver quest ativa atualizada
+        return db.execute({
+          sql: "SELECT quest_id, progress, target_count FROM character_quests WHERE character_id = ? AND status = 'active'",
+          args: [p.id]
+        });
+      }).then((qRows) => {
+        for (const qr of qRows?.rows || []) {
+          this.io.to(p.socketId).emit("quest_progress", {
+            questId: qr.quest_id,
+            progress: Number(qr.progress || 0),
+            targetCount: Number(qr.target_count || 1)
+          });
+        }
       }).catch(() => {});
     }
 
@@ -495,6 +510,13 @@ export class GameEngine {
       const monCode = monster.template?.code || monster.code || "endriuga";
       const killKey = `kills_${monCode}`;
       p.flags[killKey] = (p.flags[killKey] || 0) + 1;
+      if (monster.isBoss || monster.template?.is_boss) {
+        p.markDirty?.("flags");
+        db.execute({
+          sql: "UPDATE characters SET flags = ? WHERE id = ?",
+          args: [JSON.stringify(p.flags), p.id]
+        }).catch(() => {});
+      }
 
       this.io.to(p.socketId).emit("quest_progress_updated", {
         monsterCode: monCode,

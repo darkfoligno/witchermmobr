@@ -148,37 +148,47 @@ export const ShopItemsSchema = z.array(z.object({
   message: "Cada item da loja precisa de item_id."
 })).max(80);
 
-// 1.2: Schema para dialogue_data de NPCs (goto_page confirmado em GameScene.js:1561)
+// 1.2: Schema para dialogue_data de NPCs (suporta diálogos, missões, loja, leilão, portais e empréstimos)
 const DialogueOptionSchema = z.object({
   label: z.string().max(140).optional(),
   text: z.string().max(140).optional(),
-  action: z.enum(["next", "goto_page", "page", "close", "shop", "open_shop", "quest", "accept_quest", "teleport", "heal", "set_switch", "open_market", "open_mail"]).optional(),
+  action: z.enum([
+    "next", "goto_page", "page", "close", "shop", "open_shop", "open_npc_shop",
+    "quest", "accept_quest", "turn_in_quest", "teleport", "portal_hub", "wild_hunt_boss",
+    "heal", "set_switch", "open_market", "open_mail", "loan_request"
+  ]).optional(),
   target: z.string().max(80).optional(),
-  nextPage: z.union([z.number().int().min(0).max(50), z.string().max(80)]).optional(),
+  targetPage: z.string().max(80).optional(),
+  nextPage: z.union([z.number().int().min(0).max(80), z.string().max(80)]).optional(),
   switchId: z.number().int().min(1).max(100).optional(),
   switchValue: z.boolean().optional(),
   questId: z.string().max(80).optional(),
-  mapId: z.string().max(80).optional()
-});
+  mapId: z.string().max(80).optional(),
+  minLevel: z.number().int().min(1).max(99).optional(),
+  maxLevel: z.number().int().min(1).max(99).optional(),
+  loanEnabled: z.boolean().optional(),
+  loanMaxAmount: z.number().finite().min(0).max(1000000).optional()
+}).passthrough();
 
 const DialoguePageSchema = z.object({
   id: z.string().max(80).optional(),
   title: z.string().max(120).optional(),
   avatar: z.string().max(300).optional(),
-  text: z.string().max(1500).optional(),
-  greeting: z.string().max(1500).optional(),
+  text: z.string().max(2500).optional(),
+  greeting: z.string().max(2500).optional(),
   speaker: z.string().max(100).optional(),
   conditions: BoundedRecord.optional(),
-  options: z.array(DialogueOptionSchema).max(8).optional()
+  options: z.array(DialogueOptionSchema).max(20).optional()
 });
 
 export const DialogueDataSchema = z.union([
-  z.array(DialoguePageSchema).max(30),
+  z.array(DialoguePageSchema).max(60),
   z.object({
-    greeting: z.string().max(1500).optional(),
-    pages: z.array(DialoguePageSchema).max(30).optional(),
-    options: z.array(DialogueOptionSchema).max(8).optional()
-  })
+    greeting: z.string().max(2500).optional(),
+    pages: z.array(DialoguePageSchema).max(60).optional(),
+    options: z.array(DialogueOptionSchema).max(20).optional(),
+    loanConfig: BoundedRecord.optional()
+  }).passthrough()
 ]);
 
 // 1.2: Schema para eventos No-Code (whitelisted actions)

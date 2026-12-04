@@ -436,6 +436,25 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
+    this.socket.on("quest_sync_data", (data) => {
+      this.npcQuestIndicators = data?.npcIndicators || {};
+      this.updateNpcQuestIndicators(this.npcQuestIndicators);
+    });
+    this.socket.on("quest_accepted", () => {
+      this.socket?.emit("quest_sync");
+    });
+    this.socket.on("quest_completed", () => {
+      this.socket?.emit("quest_sync");
+    });
+    this.socket.on("quest_progress", (data) => {
+      if (data && Number(data.progress || 0) >= Number(data.targetCount || 1)) {
+        this.socket?.emit("quest_sync");
+      }
+    });
+    this.socket.on("barao_duel_ended", () => {
+      this.setNpcLocalHidden("baraosangrento", false);
+    });
+
     // Sincronização Hot-Reload do Mundo (Sem Refresh / F5)
     this.socket.on("world_data_updated", async (data) => {
       console.log(`[MMO] Sincronização Hot-Reload recebida: type=${data.type}, mapId=${data.mapId}`);
@@ -694,7 +713,9 @@ export class GameScene extends Phaser.Scene {
   getNormalizedHumanScale(spriteKey, resolvedTexKey = null) {
     const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const TARGET_HUMAN_PX = 60;
-    const targetPx = cleanKey === "zoltan" ? Math.round(TARGET_HUMAN_PX * 0.78) : TARGET_HUMAN_PX;
+    const targetPx = cleanKey === "zoltan"
+      ? Math.round(TARGET_HUMAN_PX * 0.78)
+      : (cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.10) : TARGET_HUMAN_PX);
 
     let texKey = resolvedTexKey;
     if (!texKey || !this.textures.exists(texKey)) {
@@ -722,11 +743,13 @@ export class GameScene extends Phaser.Scene {
           let maxY = -1;
           for (let y = 0; y < frame.height; y++) {
             const rowOff = y * frame.width * 4;
+            let rowOpaque = 0;
             for (let x = 0; x < frame.width; x++) {
-              if (data[rowOff + x * 4 + 3] > 24) {
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-              }
+              if (data[rowOff + x * 4 + 3] > 24) rowOpaque++;
+            }
+            if (rowOpaque >= 4) {
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
             }
           }
           contentH = maxY >= minY ? (maxY - minY + 1) : frame.height;
@@ -1615,8 +1638,8 @@ export class GameScene extends Phaser.Scene {
 
       if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);
 
-      // Sprite do NPC com âncora exata nos pés
-      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth);
+      // Sprite do NPC com âncora exata nos pés (sempre opaco e visível)
+      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
       const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
       spr.setFrame(neutralFrame);
       spr.setInteractive({ useHandCursor: true });
@@ -1656,7 +1679,7 @@ export class GameScene extends Phaser.Scene {
         fontSize: "14px"
       }).setOrigin(0.5).setDepth(depth + 2);
 
-      this.tweens.add({
+      const iconTween = this.tweens.add({
         targets: icon,
         y: icon.y - 4,
         duration: 800,
@@ -1666,6 +1689,7 @@ export class GameScene extends Phaser.Scene {
       });
 
       const openDialog = () => {
+        if (npcEntry.localHidden) return;
         if (this.localPlayerSprite) {
           const dist = Phaser.Math.Distance.Between(this.localPlayerSprite.x, this.localPlayerSprite.y, spr.x, spr.y);
           if (dist > 115) {
@@ -1679,13 +1703,94 @@ export class GameScene extends Phaser.Scene {
 
       spr.on("pointerdown", openDialog);
 
-      this.npcSprites.set(n.id || n.npcId, {
+      const npcId = n.id || n.npcId;
+      const npcEntry = {
         sprite: spr,
         shadow: shadow,
         nameTag: nameTag,
         titleTag: titleTag,
         icon: icon,
+        iconTween: iconTween,
+        localHidden: false,
         data: n
+      };
+      this.npcSprites.set(npcId, npcEntry);
+    }
+
+    this.updateNpcQuestIndicators(this.npcQuestIndicators || {});
+    this.socket?.emit("quest_sync");
+  }
+
+  setNpcLocalHidden(npcKeyOrId, hidden) {
+    if (!this.npcSprites) return;
+    const keyLower = String(npcKeyOrId || "").toLowerCase();
+    for (const [id, npc] of this.npcSprites.entries()) {
+      const sprKey = String(npc.data?.sprite || npc.data?.npcId || id || "").toLowerCase();
+      if (String(id).toLowerCase() === keyLower || sprKey === keyLower) {
+        npc.localHidden = Boolean(hidden);
+        if (npc.sprite) {
+          npc.sprite.setVisible(!hidden);
+          if (hidden) npc.sprite.disableInteractive();
+          else npc.sprite.setInteractive({ useHandCursor: true });
+        }
+        if (npc.shadow) npc.shadow.setVisible(!hidden);
+        if (npc.nameTag) npc.nameTag.setVisible(!hidden);
+        if (npc.titleTag) npc.titleTag.setVisible(!hidden);
+        if (npc.icon) npc.icon.setVisible(!hidden);
+      }
+    }
+  }
+
+  updateNpcQuestIndicators(indicators = {}) {
+    if (!this.npcSprites) return;
+    for (const [id, npc] of this.npcSprites.entries()) {
+      const icon = npc.icon;
+      const spr = npc.sprite;
+      if (!icon || !spr) continue;
+      const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
+      const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
+      const state = indicators[npcKey] || indicators[sprKey] || "none";
+      const baseOffset = npc.data?.title ? 30 : 28;
+      if (state === "turn_in") {
+        icon.setText("?").setStyle({
+          fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+          fontSize: "24px",
+          fontStyle: "bold",
+          color: "#ffd700",
+          stroke: "#000000",
+          strokeThickness: 5,
+          resolution: 3
+        });
+      } else if (state === "available") {
+        icon.setText("!").setStyle({
+          fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
+          fontSize: "24px",
+          fontStyle: "bold",
+          color: "#ffd700",
+          stroke: "#000000",
+          strokeThickness: 5,
+          resolution: 3
+        });
+      } else {
+        icon.setText("💬").setStyle({
+          fontSize: "14px",
+          fontStyle: "normal",
+          color: "#ffffff",
+          stroke: "#000000",
+          strokeThickness: 0
+        });
+      }
+      icon.setY(spr.y - spr.displayHeight - baseOffset);
+      if (npc.iconTween) {
+        npc.iconTween.stop();
+      }
+      npc.iconTween = this.tweens.add({
+        targets: icon,
+        y: icon.y - 5,
+        duration: 750,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
       });
     }
   }
@@ -2112,6 +2217,9 @@ export class GameScene extends Phaser.Scene {
               this.socket?.emit("gaunter_cards_list");
             } else if (act === "barao_duel") {
               this.socket?.once("barao_duel_result", (res) => {
+                if (res?.ok) {
+                  this.setNpcLocalHidden("baraosangrento", true);
+                }
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                   detail: {
                     speaker: npcData.name,
@@ -2155,7 +2263,7 @@ export class GameScene extends Phaser.Scene {
             } else if (act === "arminho_collect") {
               this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
                 const aOpts = quests.map((q) => ({
-                  text: `🌿 ${q.title} (${q.map_id})`,
+                  text: `📜 ${q.title} (${q.map_id})`,
                   questId: q.id
                 }));
                 aOpts.push({ text: "Voltar", questId: null });

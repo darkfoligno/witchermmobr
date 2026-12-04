@@ -2173,14 +2173,50 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("quest_sync", async () => {
       if (!currentPlayer) return;
       try {
-        const res = await db.execute({
-          sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ?",
-          args: [currentPlayer.id]
-        });
-        socket.emit("quest_sync_data", { quests: res.rows || [] });
+        const [res, gqRes] = await Promise.all([
+          db.execute({
+            sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ?",
+            args: [currentPlayer.id]
+          }),
+          db.execute("SELECT id, npc_id, min_level, max_level, target_count FROM game_quests")
+        ]);
+        const progMap = new Map((res.rows || []).map((r) => [r.quest_id, r]));
+        const npcIndicators = {};
+        const lvl = Number(currentPlayer.level || 1);
+        for (const gq of (gqRes.rows || [])) {
+          let npcKey = gq.npc_id || null;
+          if (!npcKey && String(gq.id || "").startsWith("q_ves_")) npcKey = "ves";
+          if (!npcKey && gq.id === "q_barao_world_boss") npcKey = "baraosangrento";
+          if (!npcKey) continue;
+          const cq = progMap.get(gq.id);
+          if (cq && cq.status === "active") {
+            const req = Number(cq.target_count || gq.target_count || 1);
+            if (Number(cq.progress || 0) >= req) {
+              npcIndicators[npcKey] = "turn_in";
+            }
+          } else if (!cq) {
+            const minL = Number(gq.min_level || 1);
+            const maxL = Number(gq.max_level || 99);
+            if (lvl >= minL && (maxL >= 99 || lvl <= maxL)) {
+              if (npcIndicators[npcKey] !== "turn_in") npcIndicators[npcKey] = "available";
+            }
+          }
+        }
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.roche_daily_date !== today && npcIndicators.vernonroche !== "turn_in") {
+          npcIndicators.vernonroche = "available";
+        }
+        if (f.ves_daily_date !== today && npcIndicators.ves !== "turn_in") {
+          npcIndicators.ves = "available";
+        }
+        if (!progMap.has("q_barao_world_boss") && npcIndicators.baraosangrento !== "turn_in") {
+          npcIndicators.baraosangrento = "available";
+        }
+        socket.emit("quest_sync_data", { quests: res.rows || [], npcIndicators });
       } catch (err) {
         console.error("[Quest] Erro em quest_sync:", err.message);
-        socket.emit("quest_sync_data", { quests: [] });
+        socket.emit("quest_sync_data", { quests: [], npcIndicators: {} });
       }
     });
 
@@ -2706,9 +2742,10 @@ export function registerSocketHandlers(io, gameEngine) {
         exp_reward: 0,
         sprite_key: "baraosangrento",
         behavior: "aggressive",
-        scale: 0.28
+        scale: 0.3046
       };
       const mon = new Monster(duelMonId, "barao_duel", currentPlayer.x + 64, currentPlayer.y, currentPlayer.mapId, tpl, gameEngine.mapManager);
+      mon.ownerPlayerId = currentPlayer.id;
       mon.targetPlayerId = currentPlayer.id;
       mon.state = "CHASE";
       gameEngine.monsters.set(duelMonId, mon);

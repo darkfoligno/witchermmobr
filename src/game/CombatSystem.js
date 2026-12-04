@@ -88,7 +88,7 @@ export class CombatSystem {
     let lockedTarget = null;
     if (targetData.targetId) {
       const candidate = this.engine.monsters.get(targetData.targetId);
-      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD") {
+      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
         lockedTarget = candidate;
       }
     }
@@ -525,7 +525,7 @@ export class CombatSystem {
     const inLine = [];
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD") continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const mx = mon.x - player.x;
       const my = mon.y - player.y;
       const proj = mx * dirX + my * dirY;
@@ -547,7 +547,7 @@ export class CombatSystem {
     const oy = originY !== null ? originY : player.y;
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD") continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const dist = Math.hypot(mon.x - ox, mon.y - oy);
       if (dist <= range) {
         inRange.push(mon);

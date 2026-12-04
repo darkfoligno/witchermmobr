@@ -335,6 +335,12 @@ export class GameEngine {
       player._inBaraoDuel = false;
       player._baraoBet = 0;
       player._baraoCheated = false;
+      const duelMonId = `barao_duel_${player.id}`;
+      if (this.monsters.has(duelMonId)) {
+        this.monsters.delete(duelMonId);
+        this.io.to(player.socketId).emit("monster_despawned", { instanceId: duelMonId });
+      }
+      this.io.to(player.socketId).emit("barao_duel_ended", { outcome: "loss" });
     }
     player.flags = player.flags || {};
     player.flags.deaths_total = Number(player.flags.deaths_total || 0) + 1;
@@ -556,10 +562,14 @@ export class GameEngine {
       }
     }
 
-    // Duelo contra o Barão Sanguinário (recompensa de coroas apenas se lutou sem usar skills/magias)
+    // Duelo contra o Barão Sanguinário (100% local ao desafiante)
     if (String(monster.instanceId || "").startsWith("barao_duel_")) {
       this.monsters.delete(monster.instanceId);
-      this.io.to(monster.mapId).emit("monster_despawned", { instanceId: monster.instanceId });
+      const ownerSock = killerPlayer?.socketId || this.findPlayerById(monster.ownerPlayerId)?.socketId;
+      if (ownerSock) {
+        this.io.to(ownerSock).emit("monster_despawned", { instanceId: monster.instanceId });
+        this.io.to(ownerSock).emit("barao_duel_ended", { outcome: "win" });
+      }
       if (killerPlayer && killerPlayer._inBaraoDuel) {
         const bet = Number(killerPlayer._baraoBet || 0);
         const cheated = Boolean(killerPlayer._baraoCheated);
@@ -648,6 +658,10 @@ export class GameEngine {
   removePlayer(socketId) {
     const player = this.players.get(socketId);
     if (player) {
+      const duelMonId = `barao_duel_${player.id}`;
+      if (this.monsters.has(duelMonId)) {
+        this.monsters.delete(duelMonId);
+      }
       // 1. Limpa aggro dos monstros mirados no jogador
       for (const monster of this.monsters.values()) {
         if (monster.targetPlayerId === player.id) {
@@ -768,6 +782,7 @@ export class GameEngine {
       const seenM = new Set();
       for (let i = 0; i < visibleMonsters.length; i++) {
         const mon = visibleMonsters[i];
+        if (mon.ownerPlayerId && mon.ownerPlayerId !== viewer.id) continue;
         const mid = mon.instanceId;
         seenM.add(mid);
         const rx = Math.round(mon.x);

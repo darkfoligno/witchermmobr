@@ -113,9 +113,11 @@ export class Monster {
       this.mapManager.isBlocked(this.mapId, wx, wy) ||
       this.mapManager.isBlocked(this.mapId, wx - 8, wy) ||
       this.mapManager.isBlocked(this.mapId, wx + 8, wy) ||
-      this.mapManager.isInSafeZone(this.mapId, wx, wy) ||
-      this.mapManager.isInSafeZone(this.mapId, wx - 8, wy) ||
-      this.mapManager.isInSafeZone(this.mapId, wx + 8, wy)
+      (!this.ownerPlayerId && (
+        this.mapManager.isInSafeZone(this.mapId, wx, wy) ||
+        this.mapManager.isInSafeZone(this.mapId, wx - 8, wy) ||
+        this.mapManager.isInSafeZone(this.mapId, wx + 8, wy)
+      ))
     );
   }
 
@@ -308,7 +310,7 @@ export class Monster {
     let target = this.resolveTargetPlayer(playersMap);
 
     // Se o alvo morreu, saiu do mapa ou entrou em uma Zona Segura, limpa imediatamente aggro e retorna ao spawn
-    const targetInSafeZone = Boolean(target && this.mapManager?.isInSafeZone(this.mapId, target.x, target.y));
+    const targetInSafeZone = Boolean(!this.ownerPlayerId && target && this.mapManager?.isInSafeZone(this.mapId, target.x, target.y));
     if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId || targetInSafeZone) {
       if (this.targetPlayerId) {
         this.targetPlayerId = null;
@@ -325,9 +327,10 @@ export class Monster {
           ? spatialCtx.playerHash.queryRadius(this.x, this.y, this.aggroRadius)
           : playersMap.values();
         for (const player of candidates) {
+          if (this.ownerPlayerId && player.id !== this.ownerPlayerId) continue;
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
-          if (this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
+          if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
           if (dist <= closestDist) {
             closestDist = dist;

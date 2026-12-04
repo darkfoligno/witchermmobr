@@ -2950,7 +2950,8 @@ export class UIManager {
           this.renderQuestsList();
         }
       });
-      this.socket.on("quest_accepted", ({ questId, targetCount, status, progress } = {}) => {
+      this.socket.on("quest_accepted", (payload = {}) => {
+        const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
         if (!questId) return;
         this.characterQuestProgress = this.characterQuestProgress || {};
         this.characterQuestProgress[questId] = {
@@ -2958,8 +2959,30 @@ export class UIManager {
           progress: Number(progress || 0),
           target_count: Number(targetCount || 1)
         };
-        this.showGameToast("📜 Missão aceita!", "success");
-        this.renderQuestsList();
+        if (!Array.isArray(this.noticeQuestsCache)) this.noticeQuestsCache = [];
+        let existing = this.noticeQuestsCache.find((q) => q.id === questId);
+        if (!existing && title) {
+          existing = {
+            id: questId,
+            title,
+            desc: description || title,
+            level: levelReq || "1+",
+            lore: lore || description || "",
+            rewards: `${Number(rewardGold || 0)} Coroas • ${Number(rewardExp || 0)} EXP`,
+            target_count: Number(targetCount || 1),
+            objectives: [{ text: description || title }],
+            tracked: true
+          };
+          this.noticeQuestsCache.unshift(existing);
+        }
+        if (existing) {
+          existing.tracked = true;
+          this.showQuestDetails(existing);
+        }
+        this.showGameToast(`📜 Missão aceita: ${existing?.title || questId}!`, "success");
+        if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+          this.renderQuestsList();
+        }
       });
       this.socket.on("quest_progress", ({ questId, progress, targetCount } = {}) => {
         if (!questId) return;
@@ -3858,10 +3881,15 @@ export class UIManager {
     }
     txtEl.innerText = text;
 
-    // Atualiza portrait grande com moldura medieval
+    // Atualiza portrait grande recortando exatamente o frame frontal (0,0) quando for spritesheet 4x4
     if (portraitEl) {
       if (avatar && (avatar.startsWith("/") || avatar.startsWith("http") || avatar.startsWith("data:"))) {
-        portraitEl.innerHTML = `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
+        const isSheet = avatar.includes("/sprites_padronizados/") || avatar.includes("/assets/sprites/");
+        if (isSheet) {
+          portraitEl.innerHTML = `<div role="img" aria-label="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; background-image: url('${escapeHtml(avatar)}'); background-size: 400% 400%; background-position: 0% 0%; background-repeat: no-repeat; background-color: #140f0b;"></div>`;
+        } else {
+          portraitEl.innerHTML = `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
+        }
       } else {
         portraitEl.innerHTML = `📜`;
       }
@@ -4580,8 +4608,25 @@ export class UIManager {
   }
 
   initRegionalMaps() {
-    let selectedMapId = "vizima";
+    let selectedMapId = "pomarbranco";
     let readyMapsList = [];
+
+    const ATLAS_META = {
+      pomarbranco: { group: "hub", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true },
+      encruzilhadadopomar: { group: "velen", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true },
+      ilhatarrafa: { group: "velen", order: 11, lvl: "Nv. 6–10", boss: "Dama Bubônica (Pesta)" },
+      midcopse: { group: "velen", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques" },
+      ruinascarbonizadas: { group: "velen", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz (O Gritador)" },
+      lindenvale: { group: "velen", order: 14, lvl: "Nv. 26–33", boss: "Mourntart (Bruxa Sepulcral)" },
+      byways: { group: "velen", order: 15, lvl: "Nv. 34–40", boss: "Sarasti (Ekimmu)" },
+      minadoirmao: { group: "velen", order: 16, lvl: "Nv. 41–45", boss: "Harrisi" },
+      carvalhoancestral: { group: "velen", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral" },
+      pantanoretorcido: { group: "velen", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)" },
+      poleirodocorvo: { group: "velen", order: 19, lvl: "Nv. 56–60", boss: "Fetulho" },
+      undvik: { group: "endgame", order: 30, lvl: "Nv. 50–60 (End-Game)", boss: "Nithral (Caçada Selvagem)" },
+      kaermorhen: { group: "endgame", order: 31, lvl: "World Boss", boss: "World Boss Ativo" },
+      drakkar: { group: "endgame", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige" }
+    };
 
     const doFastTravel = (mapId) => {
       this.closeModal("modal-map");
@@ -4595,6 +4640,43 @@ export class UIManager {
       this.socket.emit("fast_travel_to_map", { targetMapId: mapId });
     };
 
+    const updateIntelCard = (mapId) => {
+      const map = readyMapsList.find((m) => m.id === mapId) || readyMapsList[0];
+      if (!map) return;
+      const meta = ATLAS_META[map.id] || {};
+      const titleEl = document.getElementById("region-intel-title");
+      const lvlEl = document.getElementById("region-intel-level");
+      const statusEl = document.getElementById("region-intel-status");
+      const imgEl = document.getElementById("region-intel-preview-img");
+      const bossEl = document.getElementById("region-intel-boss");
+      const bossWrap = document.getElementById("region-intel-boss-wrap");
+      const monstersEl = document.getElementById("region-intel-monsters");
+      const monstersWrap = document.getElementById("region-intel-monsters-wrap");
+
+      if (titleEl) titleEl.innerText = map.name;
+      if (lvlEl) lvlEl.innerText = meta.lvl || "Região";
+      if (imgEl) imgEl.src = map.bgImage || `/assets/maps/${map.id}.png`;
+
+      const unlocked = Boolean(meta.unlockedByDefault || map.is_default_spawn);
+      if (statusEl) {
+        statusEl.textContent = unlocked ? "🔓 Desbloqueado" : "🧭 Via Portal / Missão";
+        statusEl.style.color = unlocked ? "#9ae6b4" : "#f6e05e";
+        statusEl.style.borderColor = unlocked ? "#48bb78" : "#d69e2e";
+      }
+
+      const bossText = map.boss
+        ? `${map.boss.name}${map.boss.respawn_time ? ` • Respawn: ${map.boss.respawn_time}` : ""}`
+        : (meta.boss || "");
+      if (bossWrap) bossWrap.style.display = bossText ? "block" : "none";
+      if (bossEl) bossEl.innerText = bossText;
+
+      const monstersText = Array.isArray(map.monsters) && map.monsters.length > 0
+        ? map.monsters.map((m) => m.name || m).join(", ")
+        : "";
+      if (monstersWrap) monstersWrap.style.display = monstersText ? "block" : "none";
+      if (monstersEl) monstersEl.innerText = monstersText;
+    };
+
     const loadAndRenderMaps = async () => {
       try {
         const res = await fetch("/api/maps/ready");
@@ -4604,112 +4686,59 @@ export class UIManager {
       }
 
       if (!Array.isArray(readyMapsList) || readyMapsList.length === 0) {
-        readyMapsList = [
-          { id: "pomarbranco", name: "Pomar Branco", width: 1376, height: 768, is_default_spawn: 1 },
-          { id: "encruzilhadadopomar", name: "Encruzilhada do Pomar", width: 1376, height: 768 },
-          { id: "ilhatarrafa", name: "Ilha Tarrafa", width: 1376, height: 768 }
-        ];
+        readyMapsList = [{ id: "pomarbranco", name: "Pomar Branco", is_default_spawn: 1 }];
       }
 
-      // Deduplica mapas por id e nome normalizado
       const seenIds = new Set();
-      const seenNames = new Set();
-      readyMapsList = readyMapsList.filter(m => {
-        if (!m || !m.id) return false;
-        const norm = (m.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (seenIds.has(m.id) || (norm && seenNames.has(norm))) return false;
+      readyMapsList = readyMapsList.filter((m) => {
+        if (!m || !m.id || seenIds.has(m.id)) return false;
         seenIds.add(m.id);
-        if (norm) seenNames.add(norm);
         return true;
-      });
+      }).sort((a, b) => (ATLAS_META[a.id]?.order ?? 99) - (ATLAS_META[b.id]?.order ?? 99));
 
-      if (!readyMapsList.some(m => m.id === selectedMapId)) {
+      if (!readyMapsList.some((m) => m.id === selectedMapId)) {
         selectedMapId = readyMapsList[0].id;
       }
 
-      // 1. Atualiza pills de regiões
-      const pillsContainer = document.getElementById("map-region-pills");
-      if (pillsContainer) {
-        pillsContainer.innerHTML = readyMapsList.map((m) => `
-          <button type="button" class="region-pill ${m.id === selectedMapId ? 'active' : ''}" data-region="${escapeHtml(m.id)}">
-            ${escapeHtml(m.name)} ${m.is_default_spawn ? '🚩' : '✨'}
-          </button>
-        `).join("");
-
-        pillsContainer.querySelectorAll(".region-pill").forEach(btn => {
-          btn.addEventListener("click", () => {
-            pillsContainer.querySelectorAll(".region-pill").forEach(b => b.classList.remove("active"));
-            btn.classList.add("active");
-            selectedMapId = btn.dataset.region;
-            updateIntelCard(selectedMapId);
-          });
-        });
-      }
-
-      // 2. Renderiza os PONTOS VERMELHOS interativos no pergaminho
-      const parchment = document.getElementById("world-map-parchment-container");
-      if (parchment) {
-        parchment.innerHTML = `<div class="parchment-compass-emblem">🧭 N</div>`;
-
-        const pinPositions = [
-          { top: "52%", left: "46%" },  // Vizima
-          { top: "24%", left: "74%" },  // Kaer Morhen
-          { top: "68%", left: "28%" },  // Pomar Branco
-          { top: "34%", left: "22%" },  // Skellige / Kaer Trolde
-          { top: "72%", left: "68%" },  // Velen / Pântano
-          { top: "45%", left: "80%" },  // Novigrad
-          { top: "82%", left: "44%" },  // Beauclair / Sul
-          { top: "18%", left: "42%" },  // Mahakam / Norte
-          { top: "58%", left: "86%" },  // Toussaint
-          { top: "38%", left: "58%" },  // Encruzilhada
-          { top: "78%", left: "18%" }   // Ilhas / Ilha Tarrafa
+      const listEl = document.getElementById("map-atlas-list");
+      if (listEl) {
+        const groups = [
+          { key: "hub", label: "🏰 Cidade Hub" },
+          { key: "velen", label: "⚔️ Arco 1 — Velen (Por Nível)" },
+          { key: "endgame", label: "❄️ Especial / End-Game" }
         ];
+        listEl.innerHTML = "";
+        for (const g of groups) {
+          const items = readyMapsList.filter((m) => (ATLAS_META[m.id]?.group || "velen") === g.key);
+          if (items.length === 0) continue;
+          const hdr = document.createElement("div");
+          hdr.style.cssText = "font-size:0.72rem; color:#ecc94b; font-weight:bold; text-transform:uppercase; letter-spacing:0.6px; margin:6px 2px 2px 2px; border-bottom:1px solid #3d2c1c; padding-bottom:2px;";
+          hdr.textContent = g.label;
+          listEl.appendChild(hdr);
 
-        readyMapsList.forEach((m, idx) => {
-          const pos = pinPositions[idx % pinPositions.length];
-          const pin = document.createElement("div");
-          pin.className = "parchment-pin pin-fast-travel";
-          pin.style.top = pos.top;
-          pin.style.left = pos.left;
-          pin.title = `Clique para viajar até ${m.name}`;
-          pin.innerHTML = `
-            <div class="pin-red-pulse-dot"></div>
-            <span class="pin-fast-travel-label">${escapeHtml(m.name)}</span>
-          `;
-          pin.addEventListener("click", () => {
-            selectedMapId = m.id;
-            updateIntelCard(m.id);
-            doFastTravel(m.id);
-          });
-          parchment.appendChild(pin);
-        });
+          for (const m of items) {
+            const meta = ATLAS_META[m.id] || {};
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const isActive = m.id === selectedMapId;
+            btn.style.cssText = `
+              display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left;
+              padding:6px 8px; border-radius:4px; cursor:pointer; font-size:0.78rem;
+              background:${isActive ? "#3a2816" : "rgba(26,20,14,0.85)"};
+              border:1px solid ${isActive ? "#ecc94b" : "#4a3828"};
+              color:${isActive ? "#fff5d6" : "#e2e8f0"};
+            `;
+            btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
+            btn.onclick = () => {
+              selectedMapId = m.id;
+              loadAndRenderMaps();
+            };
+            listEl.appendChild(btn);
+          }
+        }
       }
 
       updateIntelCard(selectedMapId);
-    };
-
-    const updateIntelCard = (mapId) => {
-      const map = readyMapsList.find(m => m.id === mapId) || readyMapsList[0];
-      if (!map) return;
-      const titleEl = document.getElementById("region-intel-title");
-      const monstersEl = document.getElementById("region-intel-monsters");
-      const bossEl = document.getElementById("region-intel-boss");
-      if (titleEl) titleEl.innerText = map.name;
-
-      // Lista monstros reais catalogados no mapa
-      const monstersText = Array.isArray(map.monsters) && map.monsters.length > 0
-        ? map.monsters.map(m => m.name || m).join(", ")
-        : "";
-      if (monstersEl) monstersEl.innerText = monstersText;
-
-      // Chefe da região e tempo de respawn
-      let bossText = "";
-      if (map.boss) {
-        const bName = map.boss.name || "Chefe de Área";
-        const bRespawn = map.boss.respawn_time ? ` • Respawn: ${map.boss.respawn_time}` : "";
-        bossText = `${bName}${bRespawn}`;
-      }
-      if (bossEl) bossEl.innerText = bossText;
     };
 
     document.getElementById("btn-travel-selected-region")?.addEventListener("click", () => {

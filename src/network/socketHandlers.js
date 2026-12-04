@@ -2204,7 +2204,20 @@ export function registerSocketHandlers(io, gameEngine) {
                 VALUES (?, ?, ?, 'active', 0, ?)`,
           args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, targetCount]
         });
-        socket.emit("quest_accepted", { questId, targetCount, status: "active", progress: 0, npcId: q.npc_id || null, mapId: q.map_id || null });
+        socket.emit("quest_accepted", {
+          questId,
+          targetCount,
+          status: "active",
+          progress: 0,
+          npcId: q.npc_id || null,
+          mapId: q.map_id || null,
+          title: q.title || questId,
+          description: q.description || "",
+          levelReq: q.level_req || "Nv. 1+",
+          lore: q.lore || "",
+          rewardGold: Number(q.reward_gold || 0),
+          rewardExp: Number(q.reward_exp || 0)
+        });
       } catch (err) {
         console.error("[Quest] Erro em quest_accept:", err.message);
       }
@@ -2639,12 +2652,11 @@ export function registerSocketHandlers(io, gameEngine) {
       return withPlayerLock(currentPlayer.id, async () => {
         const row = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
         if (!row || Number(row.quantity || 0) < 100) {
-          return socket.emit("system_event", { category: "system", text: "São necessárias pelo menos 100 cartas para realizar a troca." });
+          return socket.emit("gaunter_cards_trade_result", { ok: false, text: "São necessárias pelo menos 100 cartas para selar este pacto." });
         }
         await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 50 WHERE id = ?", args: [row.id] });
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
-        // Desbloqueia herói correspondente nas flags do usuário/personagem
         const heroHint = String(row.item_id || row.name).replace(/^gwent_/, "").replace(/^Carta de Gwent[_ ]*(da|de|do)?\s*/i, "").trim().toLowerCase();
         currentPlayer.flags = currentPlayer.flags || {};
         currentPlayer.flags.unlocked_gwent_heroes = currentPlayer.flags.unlocked_gwent_heroes || [];
@@ -2653,7 +2665,7 @@ export function registerSocketHandlers(io, gameEngine) {
         }
         await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-        socket.emit("system_event", { category: "reward", text: `🃏 Pacto selado! 50 cartas consumidas e herói "${heroHint}" desbloqueado!` });
+        socket.emit("gaunter_cards_trade_result", { ok: true, text: `🃏 Pacto selado! Tomei 50 cópias e o herói "${heroHint}" agora responde ao seu chamado!` });
       });
     });
 
@@ -2751,7 +2763,7 @@ export function registerSocketHandlers(io, gameEngine) {
       currentPlayer.hp = currentPlayer.maxHp;
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());
-      socket.emit("system_event", { category: "reward", text: "💚 Arminho canalizou as forças da natureza e restaurou 100% da sua Vida!" });
+      socket.emit("arminho_heal_result", { ok: true, text: "Que a brisa de Skellige feche suas feridas, bruxo. Sua vitalidade e energia estão 100% restauradas!" });
     });
 
     socket.on("arminho_collect_list", async () => {
@@ -2790,16 +2802,16 @@ export function registerSocketHandlers(io, gameEngine) {
         "12": { gold: 600, exp: 3000 }
       });
       const cfg = rates[hKey];
-      if (!cfg) return socket.emit("system_event", { category: "system", text: "Duração de treino inválida (2, 4, 8 ou 12h)." });
+      if (!cfg) return socket.emit("crach_train_result", { ok: false, text: "Duração de treino inválida (escolha 2, 4, 8 ou 12 horas)." });
       if (currentPlayer.flags?.crach_training) {
-        return socket.emit("system_event", { category: "system", text: "Já há um herói em treinamento. Resgate-o primeiro." });
+        return socket.emit("crach_train_result", { ok: false, text: "Já tens um guerreiro suando no pátio comigo! Resgate-o antes de enviar outro." });
       }
       if (heroId === currentPlayer.heroId) {
-        return socket.emit("system_event", { category: "system", text: "Troque para outro herói antes de colocar este em treino." });
+        return socket.emit("crach_train_result", { ok: false, text: "Não dá para treinar o corpo que estás usando agora, rapaz! Troque de herói primeiro." });
       }
       const cost = Number(cfg.gold || 100);
       if (Number(currentPlayer.gold || 0) < cost) {
-        return socket.emit("system_event", { category: "system", text: `Coroas insuficientes (${cost} necessárias).` });
+        return socket.emit("crach_train_result", { ok: false, text: `Faltam coroas no seu bolso! Preciso de ${cost} Coroas para pagar instrutores e hidromel.` });
       }
       currentPlayer.gold -= cost;
       const endsAt = Date.now() + Number(hKey) * 3600 * 1000;
@@ -2810,19 +2822,19 @@ export function registerSocketHandlers(io, gameEngine) {
         args: [currentPlayer.gold, JSON.stringify(currentPlayer.flags), currentPlayer.id]
       });
       socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-      socket.emit("system_event", { category: "reward", text: `⏳ ${heroId} iniciou treino de ${hKey}h com Crach an Craite!` });
+      socket.emit("crach_train_result", { ok: true, text: `Feito! ${heroId} já está treinando duro por ${hKey} horas. Volte para resgatá-lo quando terminar!` });
     });
 
     socket.on("crach_train_claim", async () => {
       if (!currentPlayer) return;
       const tr = currentPlayer.flags?.crach_training;
       if (!tr) {
-        return socket.emit("system_event", { category: "system", text: "Nenhum herói em treinamento no momento." });
+        return socket.emit("crach_claim_result", { ok: false, text: "Você não tem nenhum herói treinando comigo agora, rapaz!" });
       }
       const remMs = Number(tr.endsAt || 0) - Date.now();
       if (remMs > 0) {
         const mins = Math.ceil(remMs / 60000);
-        return socket.emit("system_event", { category: "system", text: `⏳ Treinamento ainda em curso! Faltam aproximadamente ${mins} minuto(s).` });
+        return socket.emit("crach_claim_result", { ok: false, text: `Tenha paciência, guerreiro! ${tr.heroId} ainda está no treino — faltam cerca de ${mins} minuto(s).` });
       }
       const expGain = Math.max(50, Number(tr.exp || 300));
       await db.execute({
@@ -2834,14 +2846,15 @@ export function registerSocketHandlers(io, gameEngine) {
         sql: "UPDATE characters SET flags = ? WHERE id = ?",
         args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
       });
-      socket.emit("system_event", { category: "reward", text: `🎓 ${tr.heroId} concluiu o treino e recebeu +${expGain} EXP!` });
+      socket.emit("crach_claim_result", { ok: true, text: `Haha! ${tr.heroId} voltou mais forte que um urso de Ard Skellig e ganhou +${expGain} EXP!` });
     });
 
     socket.on("crach_drakkar_enter", async () => {
       if (!currentPlayer) return;
       if (currentPlayer.partyId) {
-        return socket.emit("system_event", { category: "system", text: "⛵ Saia do grupo (party) antes de entrar no Drakkar de Skellige (3vs3)!" });
+        return socket.emit("crach_drakkar_result", { ok: false, text: "No Drakkar de Skellige (3vs3) a fila é solo! Saia do grupo (party) antes de embarcar." });
       }
+      socket.emit("crach_drakkar_result", { ok: true });
       await doFastTravel("drakkar");
     });
 

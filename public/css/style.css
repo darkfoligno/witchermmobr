@@ -8631,7 +8631,7 @@ body {
   font-family: 'MedievalSharp', Georgia, serif;
   font-size: 0.88rem;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
 }
 
@@ -8639,8 +8639,6 @@ body {
   background: linear-gradient(180deg, rgba(64, 48, 32, 0.98) 0%, rgba(35, 25, 17, 0.98) 100%);
   border-color: #d4af37;
   color: #fff2b2;
-  box-shadow: 0 0 8px rgba(212, 175, 55, 0.35);
-  transform: translateX(3px);
 }
 
 .npc-choice-btn:focus-visible {

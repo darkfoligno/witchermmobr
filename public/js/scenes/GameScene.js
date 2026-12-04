@@ -49,8 +49,8 @@ export class GameScene extends Phaser.Scene {
     const initialZoom = isMobile ? 1.25 : 1.4;
     this.cameras.main.setZoom(initialZoom);
     this.currentZoom = initialZoom;
-    this.cameras.main.roundPixels = true;
-    this.cameras.main.setRoundPixels(true);
+    this.cameras.main.roundPixels = false;
+    this.cameras.main.setRoundPixels(false);
 
     // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX)
     this.vfx = new VFXManager(this);
@@ -1666,6 +1666,14 @@ export class GameScene extends Phaser.Scene {
       });
 
       const openDialog = () => {
+        if (this.localPlayerSprite) {
+          const dist = Phaser.Math.Distance.Between(this.localPlayerSprite.x, this.localPlayerSprite.y, spr.x, spr.y);
+          if (dist > 115) {
+            this.clickMoveTarget = { x: spr.x, y: spr.y };
+            window.uiManager?.showGameToast?.("Chegue mais perto para conversar.", "info");
+            return;
+          }
+        }
         this.openNpcConversation(n);
       };
 
@@ -1846,18 +1854,38 @@ export class GameScene extends Phaser.Scene {
               window.dispatchEvent(new CustomEvent("open_market_dialog"));
             } else if ((act === "accept_quest" || act === "quest") && opt.questId) {
               if (opt._questState === "ready") {
+                this.socket?.once("quest_completed", () => {
+                  showPage("page_intro");
+                });
                 this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
-                showPage("page_intro");
               } else if (opt._questState === "completed") {
-                uiMgr?.showGameToast("Você já concluiu e resgatou a recompensa desta missão.", "info");
-                showPage(page.id);
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: "Você já concluiu este contrato e recebeu sua recompensa!",
+                    avatar: defaultAvatar,
+                    options: [{ text: "Voltar", action: "goto_page", target: page.id }],
+                    onSelectOption: () => showPage(page.id)
+                  }
+                }));
               } else if (opt._questState === "in_progress") {
-                uiMgr?.showGameToast("Derrote o alvo indicado e volte até este NPC para entregar a missão!", "info");
-                showPage(page.id);
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: "O alvo ainda não foi derrotado! Cumpra o contrato e volte até mim para validar a conclusão.",
+                    avatar: defaultAvatar,
+                    options: [{ text: "Entendido.", action: "goto_page", target: page.id }],
+                    onSelectOption: () => showPage(page.id)
+                  }
+                }));
               } else {
+                this.socket?.once("quest_accepted", () => {
+                  if (destPage) showPage(destPage);
+                  else showPage("page_intro");
+                });
                 this.socket?.emit("quest_accept", { questId: opt.questId });
-                if (destPage) showPage(destPage);
-                else showPage("page_intro");
               }
             } else if (act === "turn_in_quest" && opt.questId) {
               this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
@@ -2062,8 +2090,21 @@ export class GameScene extends Phaser.Scene {
                     avatar: defaultAvatar,
                     options: cOpts,
                     onSelectOption: (cOpt) => {
-                      if (cOpt.inventoryId) this.socket?.emit("gaunter_cards_trade", { inventoryId: cOpt.inventoryId });
-                      else showPage("page_intro");
+                      if (cOpt.inventoryId) {
+                        this.socket?.once("gaunter_cards_trade_result", (res) => {
+                          window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                            detail: {
+                              speaker: npcData.name,
+                              title: npcData.title,
+                              text: res.text,
+                              avatar: defaultAvatar,
+                              options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                              onSelectOption: () => showPage("page_intro")
+                            }
+                          }));
+                        });
+                        this.socket?.emit("gaunter_cards_trade", { inventoryId: cOpt.inventoryId });
+                      } else showPage("page_intro");
                     }
                   }
                 }));
@@ -2098,8 +2139,19 @@ export class GameScene extends Phaser.Scene {
               });
               this.socket?.emit("barao_world_boss_check");
             } else if (act === "arminho_heal") {
+              this.socket?.once("arminho_heal_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: [{ text: "Obrigado, Arminho.", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
               this.socket?.emit("arminho_heal");
-              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else if (act === "arminho_collect") {
               this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
                 const aOpts = quests.map((q) => ({
@@ -2166,8 +2218,21 @@ export class GameScene extends Phaser.Scene {
                           avatar: defaultAvatar,
                           options: durOpts,
                           onSelectOption: (dOpt) => {
-                            if (dOpt.hours) this.socket?.emit("crach_train_start", { heroId: hOpt.heroId, hours: dOpt.hours });
-                            else showPage("page_intro");
+                            if (dOpt.hours) {
+                              this.socket?.once("crach_train_result", (res) => {
+                                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                                  detail: {
+                                    speaker: npcData.name,
+                                    title: npcData.title,
+                                    text: res.text,
+                                    avatar: defaultAvatar,
+                                    options: [{ text: "Entendido, Jarl.", action: "goto_page", target: "page_intro" }],
+                                    onSelectOption: () => showPage("page_intro")
+                                  }
+                                }));
+                              });
+                              this.socket?.emit("crach_train_start", { heroId: hOpt.heroId, hours: dOpt.hours });
+                            } else showPage("page_intro");
                           }
                         }
                       }));
@@ -2177,11 +2242,37 @@ export class GameScene extends Phaser.Scene {
               });
               this.socket?.emit("crach_train_info");
             } else if (act === "crach_claim") {
+              this.socket?.once("crach_claim_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res.text,
+                    avatar: defaultAvatar,
+                    options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
               this.socket?.emit("crach_train_claim");
-              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else if (act === "crach_drakkar") {
+              this.socket?.once("crach_drakkar_result", (res) => {
+                if (res && !res.ok) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: res.text,
+                      avatar: defaultAvatar,
+                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                } else {
+                  document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                }
+              });
               this.socket?.emit("crach_drakkar_enter");
-              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }
@@ -2532,7 +2623,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.camLookAhead) this.camLookAhead = { x: 0, y: 0 };
       this.camLookAhead.x += (targetLookX - this.camLookAhead.x) * 0.06;
       this.camLookAhead.y += (targetLookY - this.camLookAhead.y) * 0.06;
-      this.cameras.main.setFollowOffset(-Math.round(this.camLookAhead.x), -Math.round(this.camLookAhead.y));
+      this.cameras.main.setFollowOffset(-this.camLookAhead.x, -this.camLookAhead.y);
 
       // Animação de caminhada com cadência suave
       const spriteKey = this.localPlayerSprite.texture?.key || this.localPlayer.sprite || "geralt";
@@ -2564,7 +2655,7 @@ export class GameScene extends Phaser.Scene {
       if (this.camLookAhead) {
         this.camLookAhead.x += (0 - this.camLookAhead.x) * 0.05;
         this.camLookAhead.y += (0 - this.camLookAhead.y) * 0.05;
-        this.cameras.main.setFollowOffset(-Math.round(this.camLookAhead.x), -Math.round(this.camLookAhead.y));
+        this.cameras.main.setFollowOffset(-this.camLookAhead.x, -this.camLookAhead.y);
       }
 
       // Parado - preserva a direção com postura neutra com tolerância de 100ms para evitar micro-cortes

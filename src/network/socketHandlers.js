@@ -486,6 +486,23 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
+    // Salto de emergência para destravar colisão (cooldown 2s)
+    socket.on("player_unstuck_jump", ({ x, y } = {}) => {
+      if (!currentPlayer || currentPlayer.hp <= 0 || currentPlayer.isDead) return;
+      const now = Date.now();
+      if (currentPlayer._lastUnstuckJump && now - currentPlayer._lastUnstuckJump < 1800) return;
+      const nx = Number(x);
+      const ny = Number(y);
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      if (Math.hypot(nx - currentPlayer.x, ny - currentPlayer.y) > 220) return;
+      if (gameEngine.mapManager?.isBlocked(currentPlayer.mapId, nx, ny)) return;
+      currentPlayer._lastUnstuckJump = now;
+      currentPlayer.x = nx;
+      currentPlayer.y = ny;
+      currentPlayer.lastMoveTime = now;
+      socket.emit("correct_position", { x: nx, y: ny });
+    });
+
     // 5.1 Viagem Rápida pelo Mapa do Continente (Fast Travel)
     const getCombatLockRemainingSec = (player) => {
       if (!player) return 0;
@@ -2801,6 +2818,30 @@ export function registerSocketHandlers(io, gameEngine) {
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());
       socket.emit("arminho_heal_result", { ok: true, text: "Que a brisa de Skellige feche suas feridas, bruxo. Sua vitalidade e energia estão 100% restauradas!" });
+    });
+
+    // NPCs de Apoio (Sarah, Johnny, Dama do Lago, Trololo): Cura 100% PV + Retorno ao Pomar Branco
+    socket.on("npc_support_heal", ({ npcId } = {}) => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      currentPlayer.hp = currentPlayer.maxHp;
+      currentPlayer.energy = currentPlayer.maxEnergy;
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      const id = String(npcId || "").toLowerCase();
+      const lines = {
+        sarah: "Prontinho! Fiz uma mágica de púero bem quentinha! Você tá novinho em folha, hehehe!",
+        johnny: "Tomei emprestado um pouco de brilho do sol do pântano pra você! Agora tá 100% inteiro, amigo!",
+        damadolago: "Que as águas cristalinas lavem suas chagas e restaurem tua força vital, bruxo.",
+        trololo: "Trololo passa erva boa de Redânia! Hoomano forte de novo! Agora não morre perto dos barcos!"
+      };
+      socket.emit("npc_support_heal_result", {
+        ok: true,
+        text: lines[id] || "Sua vitalidade e energia foram 100% restauradas!"
+      });
+    });
+
+    socket.on("npc_teleport_pomar", async () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      await doFastTravel("pomarbranco", { bypassCombatCheck: true });
     });
 
     socket.on("arminho_collect_list", async () => {

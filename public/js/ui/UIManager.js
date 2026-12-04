@@ -2453,27 +2453,63 @@ export class UIManager {
     // Escala do Radar: 1px de tela do minimapa = ~5px do mundo (alcance visível de ~350px)
     const worldScale = 0.18;
 
-    // 2. Elementos Relativos de Terreno (Estrada e Rio)
-    // Rio desenhado relativo à posição do jogador
-    const riverWorldY = 600; // Rio Pontar
-    const relRiverY = cy + (riverWorldY - player.y) * worldScale;
-    if (relRiverY >= -20 && relRiverY <= h + 20) {
-      ctx.strokeStyle = "#1a3a52";
-      ctx.lineWidth = 9;
-      ctx.beginPath();
-      ctx.moveTo(0, relRiverY);
-      ctx.lineTo(w, relRiverY);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#2b567a";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, relRiverY - 2);
-      ctx.lineTo(w, relRiverY - 2);
-      ctx.stroke();
+    // 2. Áreas de Safe Zone do mapa atual (retângulo translúcido verde/azul-claro com borda sutil)
+    const activeScene = window.gameScene || window.phaserGame?.scene?.getScene("GameScene");
+    const safeZones = activeScene?.safeZones;
+    if (Array.isArray(safeZones) && safeZones.length > 0) {
+      ctx.save();
+      ctx.fillStyle = "rgba(56, 178, 172, 0.22)";
+      ctx.strokeStyle = "rgba(129, 230, 217, 0.65)";
+      ctx.lineWidth = 1.2;
+      for (const z of safeZones) {
+        const zx = cx + (Number(z.x || 0) - player.x) * worldScale;
+        const zy = cy + (Number(z.y || 0) - player.y) * worldScale;
+        const zw = Number(z.w || z.width || 0) * worldScale;
+        const zh = Number(z.h || z.height || 0) * worldScale;
+        if (zw > 0 && zh > 0) {
+          ctx.fillRect(zx, zy, zw, zh);
+          ctx.strokeRect(zx, zy, zw, zh);
+        }
+      }
+      ctx.restore();
     }
 
-    // 3. Monstros Próximos (Ícones Oficiais The Witcher 3: Crânios com Chifres Carmesim)
+    // 2.5 NPCs com missão disponível (!) ou entrega (?)
+    const npcSprites = activeScene?.npcSprites;
+    const npcIndicators = activeScene?.npcQuestIndicators || {};
+    if (npcSprites && typeof npcSprites.entries === "function") {
+      for (const [id, npc] of npcSprites.entries()) {
+        if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
+        const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
+        const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
+        const qState = npcIndicators[npcKey] || npcIndicators[sprKey] || "none";
+        if (qState !== "available" && qState !== "turn_in") continue;
+
+        const dx = (npc.sprite.x - player.x) * worldScale;
+        const dy = (npc.sprite.y - player.y) * worldScale;
+        const dist = Math.hypot(dx, dy);
+        let nx = cx + dx;
+        let ny = cy + dy;
+        if (dist > radarR - 7) {
+          const ang = Math.atan2(dy, dx);
+          nx = cx + Math.cos(ang) * (radarR - 7);
+          ny = cy + Math.sin(ang) * (radarR - 7);
+        }
+        ctx.save();
+        ctx.fillStyle = "#ffd700";
+        ctx.strokeStyle = "#000000";
+        ctx.lineWidth = 2.5;
+        ctx.font = "bold 12px 'Cinzel', Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const sym = qState === "turn_in" ? "?" : "!";
+        ctx.strokeText(sym, nx, ny);
+        ctx.fillText(sym, nx, ny);
+        ctx.restore();
+      }
+    }
+
+    // 3. Monstros Próximos (Caveira pequena p/ comuns, Caveira vermelha gigante p/ Boss)
     if (this.lastWorldEntities?.monsters) {
       for (const m of this.lastWorldEntities.monsters) {
         if (m.state === "DEAD") continue;
@@ -2484,58 +2520,48 @@ export class UIManager {
         // Limita ao raio do radar
         let mx = cx + dx;
         let my = cy + dy;
-        const isClamped = dist > radarR - 6;
+        const isClamped = dist > radarR - 7;
         if (isClamped) {
           const angle = Math.atan2(dy, dx);
-          mx = cx + Math.cos(angle) * (radarR - 6);
-          my = cy + Math.sin(angle) * (radarR - 6);
+          mx = cx + Math.cos(angle) * (radarR - 7);
+          my = cy + Math.sin(angle) * (radarR - 7);
         }
 
         ctx.save();
         ctx.translate(mx, my);
 
         if (m.isBoss) {
-          // Chefe / Grifo: Crânio Demoníaco Dourado com Chifres
-          ctx.fillStyle = "#c53030";
-          ctx.strokeStyle = "#ffd700";
-          ctx.lineWidth = 1.5;
+          // Boss do mapa: Caveira vermelha gigante destacada
+          ctx.fillStyle = "#e53e3e";
+          ctx.strokeStyle = "#1a0000";
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(0, 0, 5, 0, Math.PI * 2);
+          ctx.arc(0, -1, 6.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-
-          // Chifres do Chefe
-          ctx.strokeStyle = "#ffd700";
-          ctx.lineWidth = 1.3;
+          // Maxilar
+          ctx.fillRect(-3.2, 3, 6.4, 3.2);
+          ctx.strokeRect(-3.2, 3, 6.4, 3.2);
+          // Olhos e nariz escuros
+          ctx.fillStyle = "#1a0000";
           ctx.beginPath();
-          ctx.moveTo(-4, -2); ctx.lineTo(-7, -6);
-          ctx.moveTo(4, -2); ctx.lineTo(7, -6);
-          ctx.stroke();
+          ctx.arc(-2.2, -1.5, 1.4, 0, Math.PI * 2);
+          ctx.arc(2.2, -1.5, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(-0.8, 0.8, 1.6, 1.5);
         } else {
-          // Monstro Normal / Endriúga: Glifo de Fera Vermelha com Presas e Borda Escura
-          ctx.fillStyle = isClamped ? "#9b2c2c" : "#e53e3e";
+          // Monstro comum: Caveira pequena
+          ctx.fillStyle = isClamped ? "#cbd5e0" : "#f7fafc";
           ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
-          ctx.moveTo(0, -5);
-          ctx.lineTo(4.5, 0);
-          ctx.lineTo(0, 5);
-          ctx.lineTo(-4.5, 0);
-          ctx.closePath();
+          ctx.arc(0, -0.5, 3.3, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-
-          // Chifres / Presas da Besta
-          ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 1.0;
-          ctx.beginPath();
-          ctx.moveTo(-3, -2); ctx.lineTo(-5, -5);
-          ctx.moveTo(3, -2); ctx.lineTo(5, -5);
-          ctx.stroke();
-
-          // Ponto de Olhos Rubis
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(-1, -1, 2, 2);
+          ctx.fillRect(-1.8, 1.8, 3.6, 1.8);
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(-1.7, -1.3, 1.1, 1.1);
+          ctx.fillRect(0.6, -1.3, 1.1, 1.1);
         }
 
         ctx.restore();

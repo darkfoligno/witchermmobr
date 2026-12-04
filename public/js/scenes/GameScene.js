@@ -84,6 +84,8 @@ export class GameScene extends Phaser.Scene {
       S: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S, false),
       D: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D, false)
     };
+    this.unstuckKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J, false);
+    this._lastUnstuckJumpMs = 0;
 
     // Atalhos 1 a 6 (Sinais/Habilidades), R, F, T (Consumíveis), 0 (Mochila)
     window.addEventListener("keydown", (e) => {
@@ -899,6 +901,12 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  isSlicedSpriteReady(key) {
+    if (!key || !this.textures.exists(key)) return false;
+    const tex = this.textures.get(key);
+    return Boolean(tex && tex.frameTotal > 1);
+  }
+
   applyHeroAppearance(sprite, heroKey, facing = "down") {
     if (!sprite || !heroKey) return;
 
@@ -907,6 +915,11 @@ export class GameScene extends Phaser.Scene {
     if (!this.textures.exists(targetKey)) {
       if (this.textures.exists(`hero_${targetKey}`)) targetKey = `hero_${targetKey}`;
       else if (targetKey.startsWith("hero_") && this.textures.exists(targetKey.replace(/^hero_/, ""))) targetKey = targetKey.replace(/^hero_/, "");
+    }
+
+    if (!this.isSlicedSpriteReady(targetKey)) {
+      sprite.setVisible(false);
+      return;
     }
 
     // Registra chave aplicada no sprite para evitar re-execução desnecessária a cada tick
@@ -924,6 +937,7 @@ export class GameScene extends Phaser.Scene {
     // 3. Obtém o frame neutro e aplica textura COM o frame especificado (evitando __BASE 1024x1024)
     const neutralFrame = this.getNeutralFrame(targetKey, facing);
     sprite.setTexture(targetKey, neutralFrame);
+    sprite.setVisible(true);
 
     // 4. Mipmap linear suave e seguro (não quebra WebGL com texturas NPOT)
     if (window.enableHeroMipmap) window.enableHeroMipmap(targetKey);
@@ -1638,8 +1652,9 @@ export class GameScene extends Phaser.Scene {
 
       if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);
 
-      // Sprite do NPC com âncora exata nos pés (sempre opaco e visível)
-      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
+      // Sprite do NPC com âncora exata nos pés (só exibe se a spritesheet já estiver fatiada em frames)
+      const npcTexReady = this.isSlicedSpriteReady(spriteKey);
+      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(npcTexReady);
       const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
       spr.setFrame(neutralFrame);
       spr.setInteractive({ useHandCursor: true });
@@ -2260,6 +2275,23 @@ export class GameScene extends Phaser.Scene {
                 }));
               });
               this.socket?.emit("arminho_heal");
+            } else if (act === "support_heal") {
+              this.socket?.once("npc_support_heal_result", (res) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: res?.text || "Sua vitalidade foi restaurada!",
+                    avatar: defaultAvatar,
+                    options: [{ text: "Obrigado!", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
+              this.socket?.emit("npc_support_heal", { npcId });
+            } else if (act === "teleport_pomar_branco") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              this.socket?.emit("npc_teleport_pomar");
             } else if (act === "arminho_collect") {
               this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
                 const aOpts = quests.map((q) => ({
@@ -2545,6 +2577,104 @@ export class GameScene extends Phaser.Scene {
     return this.collisionGrid[idx] === 1;
   }
 
+  isEntityBlocked(tx, ty, curX = null, curY = null) {
+    const checkList = (entities, radius) => {
+      for (const ent of entities) {
+        if (!ent || !ent.visible || ent.isDying) continue;
+        const ex = ent.x;
+        const ey = ent.y;
+        const nextDist = Math.hypot(tx - ex, ty - ey);
+        if (nextDist < radius) {
+          if (curX !== null && curY !== null) {
+            const curDist = Math.hypot(curX - ex, curY - ey);
+            if (nextDist >= curDist) continue; // Permite afastar-se caso já esteja sobreposto
+          }
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (this.otherPlayers && checkList(this.otherPlayers.values(), 20)) return true;
+    if (this.monsters && checkList(this.monsters.values(), 22)) return true;
+    if (this.npcSprites) {
+      for (const npc of this.npcSprites.values()) {
+        if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
+        const ex = npc.sprite.x;
+        const ey = npc.sprite.y;
+        const nextDist = Math.hypot(tx - ex, ty - ey);
+        if (nextDist < 20) {
+          if (curX !== null && curY !== null) {
+            const curDist = Math.hypot(curX - ex, curY - ey);
+            if (nextDist >= curDist) continue;
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  performUnstuckJump() {
+    if (!this.localPlayerSprite || this.isDead || this._isJumpingUnstuck) return;
+    const now = Date.now();
+    if (now - (this._lastUnstuckJumpMs || 0) < 2000) return;
+
+    const curX = this.localPlayerSprite.x;
+    const curY = this.localPlayerSprite.y;
+    let freePos = null;
+    const dirs = [
+      [0, -1], [1, 0], [0, 1], [-1, 0],
+      [1, -1], [1, 1], [-1, 1], [-1, -1]
+    ];
+    for (let r = 24; r <= 192; r += 16) {
+      for (const [dx, dy] of dirs) {
+        const px = curX + dx * r;
+        const py = curY + dy * r;
+        if (!this.isSolid(px, py) && !this.isEntityBlocked(px, py)) {
+          freePos = { x: px, y: py };
+          break;
+        }
+      }
+      if (freePos) break;
+    }
+    if (!freePos) {
+      window.uiManager?.showGameToast?.("Nenhum ponto livre encontrado por perto.", "warning");
+      return;
+    }
+
+    this._lastUnstuckJumpMs = now;
+    this._isJumpingUnstuck = true;
+    const spr = this.localPlayerSprite;
+    const startX = curX;
+    const startY = curY;
+
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: 220,
+      ease: "Sine.easeInOut",
+      onUpdate: (tw) => {
+        const t = tw.getValue();
+        const lx = Phaser.Math.Linear(startX, freePos.x, t);
+        const ly = Phaser.Math.Linear(startY, freePos.y, t);
+        const arcY = Math.sin(t * Math.PI) * 24;
+        spr.x = lx;
+        spr.y = ly - arcY;
+        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(lx, ly);
+        if (this.localPlayerNameText) this.localPlayerNameText.setPosition(lx, spr.y - spr.displayHeight - 6);
+      },
+      onComplete: () => {
+        spr.x = freePos.x;
+        spr.y = freePos.y;
+        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(freePos.x, freePos.y);
+        if (this.localPlayerNameText) this.localPlayerNameText.setPosition(freePos.x, freePos.y - spr.displayHeight - 6);
+        this._isJumpingUnstuck = false;
+        this.socket?.emit("player_unstuck_jump", { x: freePos.x, y: freePos.y });
+      }
+    });
+  }
+
   update(time, delta) {
     this.updateAmbientAtmosphere(time, delta);
     this.updateTargetSelectionIndicator(time);
@@ -2595,6 +2725,9 @@ export class GameScene extends Phaser.Scene {
     const isNpcDialogOpen = !document.getElementById("modal-npc-dialog")?.classList.contains("hidden");
 
     if (!isNpcDialogOpen) {
+      if (this.unstuckKey && Phaser.Input.Keyboard.JustDown(this.unstuckKey)) {
+        this.performUnstuckJump();
+      }
       if (this.cursors.left.isDown || this.wasd.A.isDown) dx -= 1;
       if (this.cursors.right.isDown || this.wasd.D.isDown) dx += 1;
       if (this.cursors.up.isDown || this.wasd.W.isDown) dy -= 1;
@@ -2661,14 +2794,18 @@ export class GameScene extends Phaser.Scene {
       let nextX = this.localPlayerSprite.x;
       let nextY = this.localPlayerSprite.y;
 
-      // Colisão em X e Y independente permitindo deslizamento suave nas paredes
-      // Testa pontos de pé do personagem (largura 18px)
-      const canMoveX = !this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY);
+      // Colisão em X e Y independente permitindo deslizamento suave nas paredes e contorno de entidades
+      // Testa pontos de pé do personagem (largura 18px) + hitbox sólida nos pés de jogadores/NPCs/monstros
+      const curX = this.localPlayerSprite.x;
+      const curY = this.localPlayerSprite.y;
+      const canMoveX = !this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY)
+        && !this.isEntityBlocked(nextX + ndx, nextY, curX, curY);
       if (canMoveX) {
         nextX += ndx;
       }
 
-      const canMoveY = !this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6);
+      const canMoveY = !this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6)
+        && !this.isEntityBlocked(nextX, nextY + ndy, curX, curY);
       if (canMoveY) {
         nextY += ndy;
       }
@@ -3070,7 +3207,8 @@ export class GameScene extends Phaser.Scene {
         const mKey = m.sprite || "endriuga";
         const initialMDepth = 100 + Math.floor(m.y);
         if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
-        mSprite = this.add.sprite(m.x, m.y, mKey, 0).setOrigin(0.5, 0.96).setDepth(initialMDepth);
+        const mTexReady = this.isSlicedSpriteReady(mKey);
+        mSprite = this.add.sprite(m.x, m.y, mKey, 0).setOrigin(0.5, 0.96).setDepth(initialMDepth).setVisible(mTexReady);
         const mMeta = window.SPRITES_MANIFEST?.[mKey];
         const monScale = (m.scale !== undefined && m.scale !== null && Number(m.scale) > 0)
           ? Number(m.scale)
@@ -3106,7 +3244,8 @@ export class GameScene extends Phaser.Scene {
         this.handleMonsterDeath(m.instanceId, mSprite);
       } else {
         if (mSprite.isDying) return;
-        mSprite.setVisible(true);
+        const mTexKey = mSprite.texture?.key || m.sprite;
+        mSprite.setVisible(this.isSlicedSpriteReady(mTexKey));
         if (!mSprite.input || !mSprite.input.enabled) {
           mSprite.setInteractive({ useHandCursor: true });
         }
@@ -3857,8 +3996,8 @@ export class GameScene extends Phaser.Scene {
           this.showFloatingText(data.x, data.y - 35, `+${ev.amount} HP`, "#48bb78", false);
         } else if (ev.type === "player_transformed") {
           const targetSprite = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
-          if (targetSprite && ev.sprite) {
-            targetSprite.setTexture(ev.sprite);
+          if (targetSprite && ev.sprite && this.isSlicedSpriteReady(ev.sprite)) {
+            targetSprite.setTexture(ev.sprite, 0);
             if (window.enableHeroMipmap) window.enableHeroMipmap(ev.sprite);
             const scale = this.getHeroScale(ev.sprite);
             targetSprite.setScale(scale);

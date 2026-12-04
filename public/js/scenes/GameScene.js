@@ -790,9 +790,7 @@ export class GameScene extends Phaser.Scene {
   getNormalizedHumanScale(spriteKey, resolvedTexKey = null) {
     const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const TARGET_HUMAN_PX = 60;
-    const targetPx = cleanKey === "zoltan"
-      ? Math.round(TARGET_HUMAN_PX * 0.72)
-      : (cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.18) : TARGET_HUMAN_PX);
+    const targetPx = cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.18) : TARGET_HUMAN_PX;
 
     let texKey = resolvedTexKey;
     if (!texKey || !this.textures.exists(texKey)) {
@@ -4406,8 +4404,7 @@ export class GameScene extends Phaser.Scene {
 
     const cleanKey = String(heroKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const style = this.getBasicAttackStyle(cleanKey);
-    const isZoltan = cleanKey === "zoltan";
-    const zoltanMult = isZoltan ? 0.82 : 1.0;
+    const zoltanMult = 1.0;
     const dir = ["up", "left", "down", "right"].includes(facing) ? facing : "down";
 
     // Micro-reação corporal sutil sincronizada

@@ -791,8 +791,8 @@ export class GameScene extends Phaser.Scene {
     const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const TARGET_HUMAN_PX = 60;
     const targetPx = cleanKey === "zoltan"
-      ? Math.round(TARGET_HUMAN_PX * 0.78)
-      : (cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.10) : TARGET_HUMAN_PX);
+      ? Math.round(TARGET_HUMAN_PX * 0.72)
+      : (cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.18) : TARGET_HUMAN_PX);
 
     let texKey = resolvedTexKey;
     if (!texKey || !this.textures.exists(texKey)) {

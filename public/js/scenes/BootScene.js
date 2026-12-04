@@ -56,7 +56,7 @@ export class BootScene extends Phaser.Scene {
     ];
     for (const key of defaultHeroKeys) {
       if (!loadedKeys.has(key)) {
-        const isHd = ["geralt", "triss", "ciri", "yennefer", "keira", "dandelion", "lambert", "eskel", "shani"].includes(key);
+        const isHd = ["geralt", "triss", "ciri", "yennefer", "keira", "dandelion", "lambert", "eskel", "zoltan", "shani"].includes(key);
         const fw = isHd ? 256 : 48;
         const fh = isHd ? 256 : 48;
         this.load.spritesheet(key, `/sprites_padronizados/${key}.png?v=${Date.now()}`, {

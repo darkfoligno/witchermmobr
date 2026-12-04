@@ -170,12 +170,12 @@
     "url": "/sprites_padronizados/hero_zoltan.png",
     "cols": 4,
     "rows": 4,
-    "frameWidth": 192,
-    "frameHeight": 192,
+    "frameWidth": 256,
+    "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 1,
+    "scale": 0.24,
     "category": "hero",
-    "filter": "nearest"
+    "filter": "linear"
   },
   "keira": {
     "key": "keira",
@@ -266,12 +266,12 @@
     "url": "/sprites_padronizados/zoltan.png",
     "cols": 4,
     "rows": 4,
-    "frameWidth": 192,
-    "frameHeight": 192,
+    "frameWidth": 256,
+    "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 1,
+    "scale": 0.24,
     "category": "hero",
-    "filter": "nearest"
+    "filter": "linear"
   },
   "enemyspritesheet2": {
     "key": "enemyspritesheet2",

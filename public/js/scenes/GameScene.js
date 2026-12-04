@@ -21,6 +21,23 @@ export class GameScene extends Phaser.Scene {
     this.mapLayers = null;
     this._loadedMapTextureKeys = new Set();
     this._buildingMapId = null;
+    this._activeWeaponOverlays = new Set();
+  }
+
+  preload() {
+    const v = Date.now();
+    const lpcSpecs = [
+      { key: "lpc_sword",  url: `/assets/weapons/lpc/lpc_sword.png?v=${v}`,  fw: 192, fh: 192 },
+      { key: "lpc_saber",  url: `/assets/weapons/lpc/lpc_saber.png?v=${v}`,  fw: 128, fh: 128 },
+      { key: "lpc_dagger", url: `/assets/weapons/lpc/lpc_dagger.png?v=${v}`, fw: 64,  fh: 64  },
+      { key: "lpc_axe",    url: `/assets/weapons/lpc/lpc_axe.png?v=${v}`,    fw: 192, fh: 192 },
+      { key: "lpc_bow",    url: `/assets/weapons/lpc/lpc_bow.png?v=${v}`,    fw: 64,  fh: 64  }
+    ];
+    for (const s of lpcSpecs) {
+      if (!this.textures.exists(s.key)) {
+        this.load.spritesheet(s.key, s.url, { frameWidth: s.fw, frameHeight: s.fh });
+      }
+    }
   }
 
   create() {
@@ -601,23 +618,61 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    window.addEventListener("local_player_hero_switched", (e) => {
+    if (this._boundOnLocalHeroSwitched) {
+      window.removeEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);
+    }
+    this._boundOnLocalHeroSwitched = async (e) => {
       const p = e.detail?.player;
-      if (p && this.localPlayer) {
-        this.localPlayer.heroId = p.heroId;
-        this.localPlayer.sprite = p.sprite;
-        this.localPlayer.name = p.name;
-        this.localPlayer.level = p.level;
-
-        if (this.localPlayerSprite) {
-          this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
-          if (this.localPlayerNameText) {
-            this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
-            this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
-          }
-        }
+      if (!p || !this.localPlayer) {
+        if (window.WitcherLoading) window.WitcherLoading.hide();
+        return;
       }
-    });
+
+      if (window.WitcherLoading) {
+        window.WitcherLoading.show({
+          title: `Trocando para ${p.heroName || p.name || "Herói"}`,
+          subtitle: "Carregando personagem e mapa..."
+        });
+        window.WitcherLoading.progress(65);
+      }
+
+      this.cleanupBeforeHeroSwitch(p);
+
+      this.localPlayer.id = p.id || this.localPlayer.id;
+      this.localPlayer.heroId = p.heroId;
+      this.localPlayer.sprite = p.sprite;
+      this.localPlayer.name = p.name;
+      this.localPlayer.level = p.level;
+
+      if (e.detail?.map && e.detail.map.id && e.detail.map.id !== this.currentMapId) {
+        this.clearOtherEntities();
+        await this.buildMapFromData(e.detail.map);
+      }
+
+      if (this.localPlayerSprite) {
+        if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+          this.localPlayerSprite.setPosition(p.x, p.y);
+          if (this.localPlayerShadow) this.localPlayerShadow.setPosition(p.x, p.y);
+        }
+        this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || p.facing || "down");
+        if (this.localPlayerNameText) {
+          this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
+          this.localPlayerNameText.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6);
+        }
+        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+        this.cameras.main.setFollowOffset(0, -35);
+      }
+
+      this.socket?.emit("quest_sync");
+
+      if (window.WitcherLoading) {
+        window.WitcherLoading.progress(100);
+        setTimeout(() => {
+          window.WitcherLoading.hide();
+        }, 220);
+      }
+    };
+    window.addEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);
 
     this.socket.on("fast_travel_success", async (data) => {
       // 1. Ativa a tela de carregamento profissional Witcher
@@ -2770,6 +2825,7 @@ export class GameScene extends Phaser.Scene {
   update(time, delta) {
     this.updateAmbientAtmosphere(time, delta);
     this.updateTargetSelectionIndicator(time);
+    this.updateActiveWeaponOverlays();
     if (!this.localPlayerSprite || !this.socket) return;
     if (this.isDead) return;
     // Não processa movimento se estiver digitando em chat ou formulários
@@ -4259,9 +4315,52 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.flash(300, 255, 215, 0, false);
   }
 
+  cleanupBeforeHeroSwitch(nextPlayer = null) {
+    // Destrói overlays de armas LPC pendentes
+    if (this._activeWeaponOverlays) {
+      for (const ov of this._activeWeaponOverlays) {
+        if (ov && ov.active) ov.destroy();
+      }
+      this._activeWeaponOverlays.clear();
+    }
+    // Limpa tweens/estados pendentes do sprite local sem corromper texturas do mapa
+    if (this.localPlayerSprite) {
+      this.tweens.killTweensOf(this.localPlayerSprite);
+      this.localPlayerSprite.angle = 0;
+      this.localPlayerSprite._inBasicLunge = false;
+      this.localPlayerSprite.anims?.stop();
+    }
+    this.isAttacking = false;
+    this.autoAttackTargetId = null;
+    this.clickMoveTarget = null;
+    // Remove duplicatas residuais em otherPlayers
+    if (nextPlayer?.id && this.otherPlayers?.has(nextPlayer.id)) {
+      const dup = this.otherPlayers.get(nextPlayer.id);
+      if (dup.nameTag) dup.nameTag.destroy();
+      if (dup.shadow) dup.shadow.destroy();
+      dup.destroy();
+      this.otherPlayers.delete(nextPlayer.id);
+    }
+  }
+
+  updateActiveWeaponOverlays() {
+    if (!this._activeWeaponOverlays || this._activeWeaponOverlays.size === 0) return;
+    for (const ov of this._activeWeaponOverlays) {
+      if (!ov || !ov.active || !ov._ownerSprite || !ov._ownerSprite.active) {
+        if (ov && ov.active) ov.destroy();
+        this._activeWeaponOverlays.delete(ov);
+        continue;
+      }
+      const owner = ov._ownerSprite;
+      ov.setPosition(owner.x + (ov._offX || 0), owner.y + (ov._offY || -24));
+      ov.setDepth(ov._facing === "up" ? (owner.depth - 1) : (owner.depth + 2));
+    }
+  }
+
   getBasicAttackStyle(heroKey) {
     const k = String(heroKey || "").replace(/^hero_/, "").toLowerCase();
-    if (["geralt", "ciri", "eskel", "letho", "cerys", "olgierd"].includes(k)) return "sword";
+    if (k === "olgierd") return "saber";
+    if (["geralt", "ciri", "eskel", "letho", "cerys"].includes(k)) return "sword";
     if (["dandelion", "priscilla"].includes(k)) return "lute";
     if (["sigismund", "syanna", "vlodimir"].includes(k)) return "dagger";
     if (k === "lambert") return "bow";
@@ -4270,141 +4369,68 @@ export class GameScene extends Phaser.Scene {
     return "magic";
   }
 
-  ensureWeaponTextures() {
-    if (this._weaponTexturesReady) return;
-    this._weaponTexturesReady = true;
+  ensureLpcWeaponAnims() {
+    if (this._lpcWeaponAnimsReady) return;
+    this._lpcWeaponAnimsReady = true;
 
-    const makeTex = (key, w, h, drawFn) => {
-      if (this.textures.exists(key)) return;
-      const g = this.make.graphics({ x: 0, y: 0, add: false });
-      drawFn(g);
-      g.generateTexture(key, w, h);
-      g.destroy();
-    };
+    const defs = [
+      { key: "lpc_sword",  cols: 6, fps: 26 },
+      { key: "lpc_saber",  cols: 6, fps: 26 },
+      { key: "lpc_dagger", cols: 8, fps: 36 },
+      { key: "lpc_axe",    cols: 6, fps: 22 },
+      { key: "lpc_bow",    cols: 8, fps: 32 }
+    ];
+    // Ordem oficial LPC: Linha 0 = up, Linha 1 = left, Linha 2 = down, Linha 3 = right
+    const rowDirs = ["up", "left", "down", "right"];
 
-    // Espada (sword)
-    makeTex("weapon_sword", 20, 48, (g) => {
-      g.fillStyle(0xd9e2ec, 1);
-      g.fillTriangle(10, 2, 6, 34, 14, 34);
-      g.fillStyle(0xffffff, 0.85);
-      g.fillRect(9, 6, 2, 27);
-      g.fillStyle(0xc8a44d, 1);
-      g.fillRect(3, 33, 14, 3);
-      g.fillStyle(0x5c3a21, 1);
-      g.fillRect(8, 36, 4, 8);
-      g.fillStyle(0xc8a44d, 1);
-      g.fillCircle(10, 45, 2.5);
-    });
-
-    // Machado (axe)
-    makeTex("weapon_axe", 28, 48, (g) => {
-      g.fillStyle(0x6b4423, 1);
-      g.fillRect(12, 8, 4, 38);
-      g.fillStyle(0xa0aec0, 1);
-      g.fillEllipse(8, 15, 13, 16);
-      g.fillEllipse(20, 15, 13, 16);
-      g.fillStyle(0xe2e8f0, 0.9);
-      g.fillRect(2, 10, 2, 10);
-      g.fillRect(24, 10, 2, 10);
-      g.fillStyle(0xd69e2e, 1);
-      g.fillRect(11, 12, 6, 6);
-    });
-
-    // Adaga (dagger)
-    makeTex("weapon_dagger", 14, 32, (g) => {
-      g.fillStyle(0xe2e8f0, 1);
-      g.fillTriangle(7, 2, 4, 21, 10, 21);
-      g.fillStyle(0x94a3b8, 1);
-      g.fillRect(2, 20, 10, 2.5);
-      g.fillStyle(0x3b2618, 1);
-      g.fillRect(5.5, 22.5, 3, 7);
-    });
-
-    // Alaúde (lute)
-    makeTex("weapon_lute", 26, 44, (g) => {
-      g.fillStyle(0x8b4513, 1);
-      g.fillRect(11, 4, 4, 18);
-      g.fillStyle(0xd97706, 1);
-      g.fillEllipse(13, 30, 20, 22);
-      g.lineStyle(1.5, 0x5c2d0c, 1);
-      g.strokeEllipse(13, 30, 20, 22);
-      g.fillStyle(0x2d1606, 1);
-      g.fillCircle(13, 28, 4);
-      g.lineStyle(1, 0xfef08a, 0.85);
-      g.lineBetween(12, 6, 12, 36);
-      g.lineBetween(14, 6, 14, 36);
-    });
-
-    // Arco (bow)
-    makeTex("weapon_bow", 22, 46, (g) => {
-      g.lineStyle(3, 0x8b5a2b, 1);
-      g.beginPath();
-      g.arc(4, 23, 18, -Math.PI * 0.44, Math.PI * 0.44, false);
-      g.strokePath();
-      g.lineStyle(1.2, 0xf1f5f9, 0.9);
-      g.lineBetween(7, 6, 7, 40);
-    });
-
-    // Flecha (arrow)
-    makeTex("weapon_arrow", 28, 10, (g) => {
-      g.fillStyle(0x92400e, 1);
-      g.fillRect(4, 4, 18, 2);
-      g.fillStyle(0xe2e8f0, 1);
-      g.fillTriangle(27, 5, 20, 2, 20, 8);
-      g.fillStyle(0xfef3c7, 1);
-      g.fillTriangle(1, 2, 6, 5, 1, 8);
-    });
+    for (const d of defs) {
+      if (!this.textures.exists(d.key)) continue;
+      for (let r = 0; r < 4; r++) {
+        const animKey = `${d.key}_${rowDirs[r]}`;
+        if (this.anims.exists(animKey)) continue;
+        const start = r * d.cols;
+        const end = start + d.cols - 1;
+        this.anims.create({
+          key: animKey,
+          frames: this.anims.generateFrameNumbers(d.key, { start, end }),
+          frameRate: d.fps,
+          repeat: 0
+        });
+      }
+    }
   }
 
   playWeaponSwing(heroSprite, heroKey, facing = "down", opts = {}) {
     if (!heroSprite || !heroSprite.active) return;
-    this.ensureWeaponTextures();
+    this.ensureLpcWeaponAnims();
 
     const cleanKey = String(heroKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const style = this.getBasicAttackStyle(cleanKey);
     const isZoltan = cleanKey === "zoltan";
     const zoltanMult = isZoltan ? 0.82 : 1.0;
+    const dir = ["up", "left", "down", "right"].includes(facing) ? facing : "down";
 
-    // 1. Reação corporal harmoniosa: leve inclinação de 5° + avanço sutil de 3px + retorno em 140ms
+    // Micro-reação corporal sutil sincronizada
     if (!heroSprite._inBasicLunge) {
       heroSprite._inBasicLunge = true;
-      const tiltDeg = facing === "left" ? -5 : (facing === "right" ? 5 : (facing === "down" ? 4 : -4));
-      const nudgeX = facing === "left" ? -3 : (facing === "right" ? 3 : 0);
-      const nudgeY = facing === "up" ? -3 : (facing === "down" ? 3 : 0);
-      const baseX = heroSprite.x;
-      const baseY = heroSprite.y;
+      const nudgeX = dir === "left" ? -3 : (dir === "right" ? 3 : 0);
+      const nudgeY = dir === "up" ? -3 : (dir === "down" ? 3 : 0);
       this.tweens.add({
         targets: heroSprite,
-        angle: tiltDeg,
-        x: baseX + nudgeX,
-        y: baseY + nudgeY,
-        duration: 70,
+        x: heroSprite.x + nudgeX,
+        y: heroSprite.y + nudgeY,
+        duration: 65,
         ease: "Quad.easeOut",
         yoyo: true,
         onComplete: () => {
-          if (heroSprite && heroSprite.active) {
-            heroSprite.angle = 0;
-            heroSprite._inBasicLunge = false;
-          }
+          if (heroSprite && heroSprite.active) heroSprite._inBasicLunge = false;
         }
       });
     }
 
-    // 2. Offsets finos na mão do sprite chibi + profundidade (atrás quando olhando para cima)
-    const handMap = {
-      right: { ox: 7,  oy: -18, flipX: false },
-      left:  { ox: -7, oy: -18, flipX: true  },
-      down:  { ox: 8,  oy: -17, flipX: false },
-      up:    { ox: 7,  oy: -22, flipX: false }
-    };
-    const hm = handMap[facing] || handMap.down;
-    const handOffX = hm.ox * zoltanMult;
-    const handOffY = hm.oy * zoltanMult;
-    const getHandPos = () => ({ x: heroSprite.x + handOffX, y: heroSprite.y + handOffY });
-    const getWpnDepth = () => (facing === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 2));
-
-    // Resolve alvo para mira
-    const startHand = getHandPos();
+    // Resolve alvo para projéteis (arco, alaúde/notas, garras, magia)
+    const originX = heroSprite.x;
+    const originY = heroSprite.y - Math.round(24 * zoltanMult);
     let tx = Number(opts.targetX);
     let ty = Number(opts.targetY);
     if (opts.targetId) {
@@ -4415,179 +4441,96 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
-      const reach = (style === "bow" || style === "magic" || style === "lute") ? 130 : 28;
-      tx = startHand.x + (facing === "right" ? reach : facing === "left" ? -reach : 0);
-      ty = startHand.y + (facing === "down" ? reach : facing === "up" ? -reach : 0);
+      const reach = (style === "bow" || style === "magic" || style === "lute") ? 140 : 32;
+      tx = originX + (dir === "right" ? reach : dir === "left" ? -reach : 0);
+      ty = originY + (dir === "down" ? reach : dir === "up" ? -reach : 0);
     }
-
-    const aimRad = Math.atan2(ty - startHand.y, tx - startHand.x);
+    const aimRad = Math.atan2(ty - originY, tx - originX);
     const aimDeg = Phaser.Math.RadToDeg(aimRad);
 
-    // Helper para escala exata baseada na altura real da textura (18-22px armas / 13-15px adaga)
-    const calcWeaponScale = (texKey, targetPx) => {
-      const frame = this.textures.exists(texKey) ? this.textures.get(texKey).get(0) : null;
-      const rawH = Math.max(8, Number(frame?.height || 32));
-      return (targetPx * zoltanMult) / rawH;
+    // 1. ARMAS LPC ANIMADAS (sword, saber, axe, dagger, bow)
+    const lpcMap = {
+      sword:  { tex: "lpc_sword",  scale: 0.72 * zoltanMult, offY: -24 * zoltanMult },
+      saber:  { tex: "lpc_saber",  scale: 0.78 * zoltanMult, offY: -24 * zoltanMult },
+      axe:    { tex: "lpc_axe",    scale: 0.72 * zoltanMult, offY: -24 * zoltanMult },
+      dagger: { tex: "lpc_dagger", scale: 0.88 * zoltanMult, offY: -24 * zoltanMult },
+      bow:    { tex: "lpc_bow",    scale: 0.88 * zoltanMult, offY: -24 * zoltanMult }
     };
 
-    const syncToHand = (obj, extraX = 0, extraY = 0) => {
-      if (!obj || !obj.active || !heroSprite || !heroSprite.active) return;
-      const p = getHandPos();
-      obj.setPosition(p.x + extraX, p.y + extraY);
-      obj.setDepth(getWpnDepth());
-    };
+    if (lpcMap[style]) {
+      const cfg = lpcMap[style];
+      const animKey = `${cfg.tex}_${dir}`;
+      if (this.textures.exists(cfg.tex) && this.anims.exists(animKey)) {
+        const wpnSpr = this.add.sprite(heroSprite.x, heroSprite.y + cfg.offY, cfg.tex, 0)
+          .setOrigin(0.5, 0.5)
+          .setScale(cfg.scale)
+          .setDepth(dir === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 2));
 
-    // 3. ESPADA & MACHADO: preparação 35ms (-65°, alpha 0->1) -> golpe 110ms (Cubic.easeOut +75°) -> fade-out 55ms
-    if (style === "sword" || style === "axe") {
-      const texKey = style === "axe" ? "weapon_axe" : "weapon_sword";
-      const targetH = style === "axe" ? 21 : 20;
-      const wScale = calcWeaponScale(texKey, targetH);
-      const baseDirDeg = aimDeg + 90;
-      const swingSign = facing === "left" ? -1 : 1;
-      const windupDeg = baseDirDeg - 65 * swingSign;
-      const strikeDeg = baseDirDeg + 75 * swingSign;
+        wpnSpr._ownerSprite = heroSprite;
+        wpnSpr._offX = 0;
+        wpnSpr._offY = cfg.offY;
+        wpnSpr._facing = dir;
+        if (!this._activeWeaponOverlays) this._activeWeaponOverlays = new Set();
+        this._activeWeaponOverlays.add(wpnSpr);
 
-      const wpn = this.add.image(startHand.x, startHand.y, texKey)
-        .setOrigin(0.5, 0.90)
-        .setScale(wScale)
-        .setFlipX(hm.flipX)
-        .setDepth(getWpnDepth())
-        .setAngle(baseDirDeg - 30 * swingSign)
-        .setAlpha(0);
+        wpnSpr.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+          this._activeWeaponOverlays?.delete(wpnSpr);
+          if (wpnSpr && wpnSpr.active) wpnSpr.destroy();
+        });
+        wpnSpr.play(animKey);
+      }
 
-      // Fase 1: Preparação (35ms)
-      this.tweens.add({
-        targets: wpn,
-        angle: windupDeg,
-        alpha: 1,
-        duration: 35,
-        ease: "Sine.easeOut",
-        onUpdate: () => syncToHand(wpn),
-        onComplete: () => {
-          if (!wpn.active) return;
-          // Rastro fino e translúcido na ponta da lâmina no pico do golpe (90ms)
-          const tipRadius = targetH * zoltanMult * 0.92;
-          const pNow = getHandPos();
-          const slash = this.add.graphics().setDepth(heroSprite.depth + 3);
-          slash.lineStyle(style === "axe" ? 2.4 : 1.8, cleanKey === "ciri" ? 0x5eead4 : 0xf1f5f9, 0.55);
-          slash.beginPath();
-          slash.arc(pNow.x, pNow.y, tipRadius, aimRad - 0.95, aimRad + 0.95, false);
-          slash.strokePath();
-          this.tweens.add({
-            targets: slash,
-            alpha: 0,
-            duration: 90,
-            ease: "Quad.easeOut",
-            onComplete: () => slash.destroy()
-          });
-
-          // Fase 2: Golpe veloz (110ms)
-          this.tweens.add({
-            targets: wpn,
-            angle: strikeDeg,
-            duration: 110,
-            ease: "Cubic.easeOut",
-            onUpdate: () => syncToHand(wpn),
-            onComplete: () => {
-              if (!wpn.active) return;
-              // Fase 3: Fade-out suave acompanhando a mão (55ms)
-              this.tweens.add({
-                targets: wpn,
-                alpha: 0,
-                duration: 55,
-                ease: "Quad.easeOut",
-                onUpdate: () => syncToHand(wpn),
-                onComplete: () => wpn.destroy()
-              });
-            }
-          });
+      // Lambert (arco/besta): projétil de flecha sincronizado indo até o alvo
+      if (style === "bow") {
+        const hasArrowTex = this.textures.exists("weapon_arrow");
+        let arrow;
+        if (hasArrowTex) {
+          const af = this.textures.get("weapon_arrow").get(0);
+          const isVert = af ? (af.height > af.width) : false;
+          const aScale = (isVert ? 18 : 6) / Math.max(8, Number(af?.height || 18));
+          arrow = this.add.image(originX, originY, "weapon_arrow")
+            .setOrigin(0.5, 0.5)
+            .setScale(aScale)
+            .setDepth(heroSprite.depth + 4)
+            .setAngle(isVert ? (aimDeg + 90) : aimDeg);
+        } else {
+          arrow = this.add.rectangle(originX, originY, 16, 2.5, 0xe2e8f0)
+            .setDepth(heroSprite.depth + 4)
+            .setAngle(aimDeg);
         }
-      });
+        const dist = Math.hypot(tx - originX, ty - originY);
+        const travelMs = Math.max(100, Math.min(220, Math.round(dist * 0.55)));
+        this.tweens.add({
+          targets: arrow,
+          x: tx,
+          y: ty,
+          duration: travelMs,
+          ease: "Linear",
+          onComplete: () => arrow.destroy()
+        });
+      }
       return;
     }
 
-    // 4. ADAGA (dagger): estocada +9px em 60ms (Cubic.easeOut) + retorno em 70ms acompanhando a mão
-    if (style === "dagger") {
-      const wScale = calcWeaponScale("weapon_dagger", 14);
-      const wpn = this.add.image(startHand.x, startHand.y, "weapon_dagger")
-        .setOrigin(0.5, 0.90)
-        .setScale(wScale)
-        .setDepth(getWpnDepth())
-        .setAngle(aimDeg + 90)
-        .setAlpha(0.95);
-
-      const thrustObj = { dist: 0 };
-      this.tweens.add({
-        targets: thrustObj,
-        dist: 9 * zoltanMult,
-        duration: 60,
-        ease: "Cubic.easeOut",
-        onUpdate: () => syncToHand(wpn, Math.cos(aimRad) * thrustObj.dist, Math.sin(aimRad) * thrustObj.dist),
-        onComplete: () => {
-          if (!wpn.active) return;
-          const pNow = getHandPos();
-          const streak = this.add.graphics().setDepth(heroSprite.depth + 3);
-          streak.lineStyle(1.5, 0xf8fafc, 0.55);
-          streak.lineBetween(
-            pNow.x + Math.cos(aimRad) * 6,
-            pNow.y + Math.sin(aimRad) * 6,
-            pNow.x + Math.cos(aimRad) * 20,
-            pNow.y + Math.sin(aimRad) * 20
-          );
-          this.tweens.add({ targets: streak, alpha: 0, duration: 90, onComplete: () => streak.destroy() });
-
-          this.tweens.add({
-            targets: thrustObj,
-            dist: 0,
-            duration: 70,
-            ease: "Quad.easeIn",
-            onUpdate: () => {
-              syncToHand(wpn, Math.cos(aimRad) * thrustObj.dist, Math.sin(aimRad) * thrustObj.dist);
-              wpn.alpha = Math.max(0, thrustObj.dist / (9 * zoltanMult));
-            },
-            onComplete: () => wpn.destroy()
-          });
-        }
-      });
-      return;
-    }
-
-    // 5. ALAÚDE (lute): balanço curto na mão + 3 notas musicais pequenas até o alvo
+    // 2. ALAÚDE (Dandelion, Priscilla): notas musicais douradas indo ao alvo
     if (style === "lute") {
-      const wScale = calcWeaponScale("weapon_lute", 20);
-      const wpn = this.add.image(startHand.x, startHand.y, "weapon_lute")
-        .setOrigin(0.5, 0.90)
-        .setScale(wScale)
-        .setDepth(getWpnDepth())
-        .setAngle(aimDeg + 65);
-
-      this.tweens.add({
-        targets: wpn,
-        angle: aimDeg + 115,
-        duration: 130,
-        yoyo: true,
-        ease: "Sine.easeInOut",
-        onUpdate: () => syncToHand(wpn),
-        onComplete: () => wpn.destroy()
-      });
-
       const notes = ["♪", "♫", "♪"];
       notes.forEach((sym, i) => {
-        const note = this.add.text(startHand.x, startHand.y, sym, {
-          fontSize: "11px",
+        const note = this.add.text(originX, originY, sym, {
+          fontSize: "13px",
           fontStyle: "bold",
           color: "#ffd700",
           stroke: "#000000",
-          strokeThickness: 2
+          strokeThickness: 2.5
         }).setOrigin(0.5).setDepth(heroSprite.depth + 4);
         this.tweens.add({
           targets: note,
-          x: tx + (i - 1) * 7,
-          y: ty - 6 + (i === 1 ? -6 : 4),
-          alpha: { from: 0.95, to: 0 },
-          scale: { from: 0.85, to: 1.15 },
-          duration: 210,
-          delay: i * 40,
+          x: tx + (i - 1) * 8,
+          y: ty - 6 + (i === 1 ? -7 : 5),
+          alpha: { from: 1, to: 0 },
+          scale: { from: 0.85, to: 1.25 },
+          duration: 220,
+          delay: i * 45,
           ease: "Quad.easeOut",
           onComplete: () => note.destroy()
         });
@@ -4595,80 +4538,34 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 6. ARCO (bow): arco pequeno na mão apontado para o alvo + flecha fina rápida
-    if (style === "bow") {
-      const wScale = calcWeaponScale("weapon_bow", 20);
-      const wpn = this.add.image(startHand.x, startHand.y, "weapon_bow")
-        .setOrigin(0.5, 0.5)
-        .setScale(wScale)
-        .setDepth(getWpnDepth())
-        .setAngle(aimDeg);
-
-      this.tweens.add({
-        targets: wpn,
-        alpha: { from: 1, to: 0 },
-        duration: 170,
-        ease: "Quad.easeIn",
-        onUpdate: () => syncToHand(wpn),
-        onComplete: () => wpn.destroy()
-      });
-
-      const arrowFrame = this.textures.exists("weapon_arrow") ? this.textures.get("weapon_arrow").get(0) : null;
-      const arrowIsVertical = arrowFrame ? (arrowFrame.height > arrowFrame.width) : false;
-      const aScale = calcWeaponScale("weapon_arrow", arrowIsVertical ? 18 : 6);
-      const arrow = this.add.image(startHand.x, startHand.y, "weapon_arrow")
-        .setOrigin(0.5, 0.5)
-        .setScale(aScale)
-        .setDepth(heroSprite.depth + 4)
-        .setAngle(arrowIsVertical ? (aimDeg + 90) : aimDeg);
-
-      const dist = Math.hypot(tx - startHand.x, ty - startHand.y);
-      const travelMs = Math.max(100, Math.min(200, Math.round(dist * 0.55)));
-      this.tweens.add({
-        targets: arrow,
-        x: tx,
-        y: ty,
-        duration: travelMs,
-        ease: "Linear",
-        onComplete: () => arrow.destroy()
-      });
-      return;
-    }
-
-    // 7. GARRAS (claws): 3 riscos finos e curvos vermelho-escuro (sem arma)
+    // 3. GARRAS (Regis, Morkvarg, Dettlaff): 3 riscos vermelhos
     if (style === "claws") {
-      const cx = Math.hypot(tx - startHand.x, ty - startHand.y) < 85 ? tx : (startHand.x + Math.cos(aimRad) * 22);
-      const cy = Math.hypot(tx - startHand.x, ty - startHand.y) < 85 ? ty : (startHand.y + Math.sin(aimRad) * 22);
+      const cx = Math.hypot(tx - originX, ty - originY) < 90 ? tx : (originX + Math.cos(aimRad) * 24);
+      const cy = Math.hypot(tx - originX, ty - originY) < 90 ? ty : (originY + Math.sin(aimRad) * 24);
       const clawGfx = this.add.graphics().setDepth(heroSprite.depth + 4);
-      clawGfx.lineStyle(1.8, 0x991b1b, 0.8);
+      clawGfx.lineStyle(2, 0xdc2626, 0.9);
       for (const offset of [-5, 0, 5]) {
         clawGfx.beginPath();
-        clawGfx.arc(cx + offset - 4, cy + 4, 13, -Math.PI * 0.65, -Math.PI * 0.1, false);
+        clawGfx.arc(cx + offset - 4, cy + 4, 14, -Math.PI * 0.65, -Math.PI * 0.1, false);
         clawGfx.strokePath();
       }
       this.tweens.add({
         targets: clawGfx,
         alpha: 0,
-        duration: 140,
+        duration: 160,
         ease: "Quad.easeOut",
         onComplete: () => clawGfx.destroy()
       });
       return;
     }
 
-    // 8. MAGIA (magic): brilho discreto na mão + projétil mágico rápido
-    const glow = this.add.circle(startHand.x, startHand.y, 5, 0x38bdf8, 0.75).setDepth(heroSprite.depth + 3);
-    this.tweens.add({
-      targets: glow,
-      scale: 1.5,
-      alpha: 0,
-      duration: 110,
-      onComplete: () => glow.destroy()
-    });
+    // 4. MAGIA (demais heróis): brilho rápido + projétil mágico padrão
+    const glow = this.add.circle(originX, originY, 5, 0x38bdf8, 0.75).setDepth(heroSprite.depth + 3);
+    this.tweens.add({ targets: glow, scale: 1.5, alpha: 0, duration: 110, onComplete: () => glow.destroy() });
 
-    const bolt = this.add.circle(startHand.x, startHand.y, 4, 0xc084fc, 0.95).setDepth(heroSprite.depth + 4);
+    const bolt = this.add.circle(originX, originY, 4.5, 0xc084fc, 0.95).setDepth(heroSprite.depth + 4);
     bolt.setStrokeStyle(1.5, 0xe0f2fe, 0.85);
-    const dist = Math.hypot(tx - startHand.x, ty - startHand.y);
+    const dist = Math.hypot(tx - originX, ty - originY);
     const travelMs = Math.max(110, Math.min(210, Math.round(dist * 0.65)));
     this.tweens.add({
       targets: bolt,
@@ -4678,13 +4575,7 @@ export class GameScene extends Phaser.Scene {
       ease: "Quad.easeOut",
       onComplete: () => {
         const burst = this.add.circle(tx, ty, 5, 0x38bdf8, 0.65).setDepth(heroSprite.depth + 4);
-        this.tweens.add({
-          targets: burst,
-          scale: 1.9,
-          alpha: 0,
-          duration: 110,
-          onComplete: () => burst.destroy()
-        });
+        this.tweens.add({ targets: burst, scale: 1.9, alpha: 0, duration: 110, onComplete: () => burst.destroy() });
         bolt.destroy();
       }
     });

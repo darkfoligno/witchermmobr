@@ -350,6 +350,7 @@ export class UIManager {
     });
 
     this.socket.on("switch_hero_error", (msg) => {
+      if (window.WitcherLoading) window.WitcherLoading.hide();
       this.showGameToast(msg, "warning");
       const btn = document.getElementById("btn-switch-hero");
       if (btn) btn.disabled = false;
@@ -1755,6 +1756,13 @@ export class UIManager {
       return;
     }
     if (this.socket) {
+      if (window.WitcherLoading) {
+        window.WitcherLoading.show({
+          title: "Trocando de Personagem...",
+          subtitle: "Carregando personagem e mapa..."
+        });
+        window.WitcherLoading.progress(25);
+      }
       this.socket.emit("switch_hero_in_game", { heroId });
     }
   }

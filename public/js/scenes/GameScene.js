@@ -691,14 +691,60 @@ export class GameScene extends Phaser.Scene {
     this.monsters.clear();
   }
 
+  getNormalizedHumanScale(spriteKey, resolvedTexKey = null) {
+    const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
+    const TARGET_HUMAN_PX = 60;
+    const targetPx = cleanKey === "zoltan" ? Math.round(TARGET_HUMAN_PX * 0.78) : TARGET_HUMAN_PX;
+
+    let texKey = resolvedTexKey;
+    if (!texKey || !this.textures.exists(texKey)) {
+      if (this.textures.exists(spriteKey)) texKey = spriteKey;
+      else if (this.textures.exists(`hero_${cleanKey}`)) texKey = `hero_${cleanKey}`;
+      else if (this.textures.exists(cleanKey)) texKey = cleanKey;
+    }
+    if (!texKey || !this.textures.exists(texKey)) return 0.28;
+
+    this._humanContentHeightCache = this._humanContentHeightCache || new Map();
+    let contentH = this._humanContentHeightCache.get(texKey);
+    if (!contentH) {
+      try {
+        const tex = this.textures.get(texKey);
+        const frame = tex.get(0);
+        const src = tex.getSourceImage();
+        if (frame && src && frame.width > 0 && frame.height > 0) {
+          const cv = document.createElement("canvas");
+          cv.width = frame.width;
+          cv.height = frame.height;
+          const ctx = cv.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(src, frame.cutX || 0, frame.cutY || 0, frame.width, frame.height, 0, 0, frame.width, frame.height);
+          const data = ctx.getImageData(0, 0, frame.width, frame.height).data;
+          let minY = frame.height;
+          let maxY = -1;
+          for (let y = 0; y < frame.height; y++) {
+            const rowOff = y * frame.width * 4;
+            for (let x = 0; x < frame.width; x++) {
+              if (data[rowOff + x * 4 + 3] > 24) {
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          contentH = maxY >= minY ? (maxY - minY + 1) : frame.height;
+        }
+      } catch {
+        contentH = 0;
+      }
+      if (!contentH || contentH < 12) {
+        const meta = window.SPRITES_MANIFEST?.[spriteKey] || window.SPRITES_MANIFEST?.[`hero_${cleanKey}`] || window.SPRITES_MANIFEST?.[cleanKey];
+        contentH = Number(meta?.frameHeight || meta?.frameWidth || 205);
+      }
+      this._humanContentHeightCache.set(texKey, contentH);
+    }
+    return Number((targetPx / contentH).toFixed(4));
+  }
+
   getHeroScale(spriteKey) {
-    if (!spriteKey) return 0.28;
-    const cleanKey = spriteKey.replace(/^hero_/, "");
-    const meta = window.SPRITES_MANIFEST?.[spriteKey] || window.SPRITES_MANIFEST?.[`hero_${cleanKey}`] || window.SPRITES_MANIFEST?.[cleanKey];
-    if (meta && meta.scale) return meta.scale;
-    if (meta && meta.frameWidth && meta.frameWidth >= 128) return 0.28;
-    if (["zoltan", "canoleta", "endriuga"].includes(cleanKey)) return 1.0;
-    return 0.28;
+    return this.getNormalizedHumanScale(spriteKey);
   }
 
   getNeutralFrame(spriteKey, facing = "down") {
@@ -1564,7 +1610,7 @@ export class GameScene extends Phaser.Scene {
       const nx = Math.round(rawX * mapScale);
       const ny = Math.round(rawY * mapScale);
       const spriteKey = n.sprite || n.npcId || "gaunter";
-      const npcScale = n.scale || 0.24;
+      const npcScale = this.getNormalizedHumanScale(spriteKey);
       const depth = 100 + Math.floor(ny);
 
       if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);

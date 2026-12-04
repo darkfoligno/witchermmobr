@@ -2461,6 +2461,12 @@ function initAdminApp() {
     if (!await customConfirm(`Publicar '${currentMap.name}' oficialmente no servidor?\nTodos os jogadores online verão a nova versão do mapa.`)) return;
 
     try {
+      // Garante que o rascunho atual (incluindo posições movidas de NPCs/eventos) seja salvo antes de publicar
+      await fetch(`/api/admin/maps/${currentMap.id}/draft`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({ draft_data: currentMap.data })
+      });
       const res = await fetch(`/api/admin/maps/${currentMap.id}/publish`, {
         method: "POST",
         headers: getHeaders()
@@ -2989,6 +2995,8 @@ function initAdminApp() {
     const newObj = JSON.parse(JSON.stringify(clipboardMapEntity.data));
     newObj.x = targetTile.x;
     newObj.y = targetTile.y;
+    newObj.tileX = targetTile.x;
+    newObj.tileY = targetTile.y;
 
     if (clipboardMapEntity.type === "event") {
       newObj.id = `EV_${Date.now().toString().slice(-4)}`;

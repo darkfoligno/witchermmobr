@@ -516,6 +516,15 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
           return res.status(400).json({ ok: false, error: `Dados de mapa inválidos: ${mapCheck.error}` });
         }
         const dataObj = mapCheck.value || {};
+      // Sincroniza x/y com tileX/tileY em spawns e events para nunca divergir após mover/colar no /admin
+      if (Array.isArray(dataObj.spawns)) {
+        for (const sp of dataObj.spawns) {
+          if (sp && Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y)) && Number(sp.x) <= 200 && Number(sp.y) <= 200) {
+            sp.tileX = Number(sp.x);
+            sp.tileY = Number(sp.y);
+          }
+        }
+      }
         const mapScale = req.body.map_scale !== undefined ? parseFloat(req.body.map_scale) : (dataObj.map_scale !== undefined ? parseFloat(dataObj.map_scale) : null);
         if (mapScale !== null && !isNaN(mapScale)) {
           dataObj.map_scale = mapScale;
@@ -645,6 +654,15 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         return res.status(400).json({ ok: false, error: `draft_data inválido: ${mapCheck.error}` });
       }
       const dataObj = mapCheck.value || {};
+      // Sincroniza x/y com tileX/tileY em spawns e events para nunca divergir após mover/colar no /admin
+      if (Array.isArray(dataObj.spawns)) {
+        for (const sp of dataObj.spawns) {
+          if (sp && Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y)) && Number(sp.x) <= 200 && Number(sp.y) <= 200) {
+            sp.tileX = Number(sp.x);
+            sp.tileY = Number(sp.y);
+          }
+        }
+      }
       
       const rawW = dataObj.width ? dataObj.width : null;
       const rawH = dataObj.height ? dataObj.height : null;

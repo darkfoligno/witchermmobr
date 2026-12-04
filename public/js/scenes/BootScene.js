@@ -222,14 +222,50 @@ export class BootScene extends Phaser.Scene {
         }
       } else {
         // Padrão Atual / IA 4 colunas x 4 linhas:
-        // Na folha 4x4, a coluna 1 possui a postura neutra com os dois pés apoiados no chão
-        const idleCol = 1;
-        const dirs = [
-          { name: "down", frames: [0, 1, 2, 3], idle: 0 * 4 + idleCol, atk: [0, 1, 2, 0] },
-          { name: "left", frames: [4, 5, 6, 7], idle: 1 * 4 + idleCol, atk: [4, 5, 6, 4] },
-          { name: "right", frames: [8, 9, 10, 11], idle: 2 * 4 + idleCol, atk: [8, 9, 10, 8] },
-          { name: "up", frames: [12, 13, 14, 15], idle: 3 * 4 + idleCol, atk: [12, 13, 14, 12] }
-        ];
+        // Na folha 4x4, a coluna 1 possui a postura neutra (com exceções especiais para Liche e Necroso)
+        const cleanK = String(key || "").replace(/^hero_/, "").toLowerCase();
+        let dirs;
+        if (cleanK === "liche") {
+          // Liche: reserva índices [2, 5, 8] (frames 3, 6, 9) exclusivamente p/ teletransporte/intangibilidade
+          dirs = [
+            { name: "down",  frames: [0, 1, 3],       idle: 1,  atk: [0, 1, 3] },
+            { name: "left",  frames: [4, 6, 7],       idle: 4,  atk: [4, 6, 7] },
+            { name: "right", frames: [9, 10, 11],     idle: 9,  atk: [9, 10, 11] },
+            { name: "up",    frames: [12, 13, 14, 15], idle: 13, atk: [12, 13, 14] }
+          ];
+          if (!this.anims.exists("liche_teleport")) {
+            this.anims.create({
+              key: "liche_teleport",
+              frames: this.anims.generateFrameNumbers(key, { frames: [2, 5, 8] }),
+              frameRate: 8,
+              repeat: 0
+            });
+          }
+        } else if (cleanK === "necroso") {
+          // Necroso: reserva índices [3, 11, 15] (frames 4, 12, 16) exclusivamente p/ HP crítico / prestes a explodir
+          dirs = [
+            { name: "down",  frames: [0, 1, 2],    idle: 1,  atk: [0, 1, 2] },
+            { name: "left",  frames: [4, 5, 6, 7], idle: 5,  atk: [4, 5, 6] },
+            { name: "right", frames: [8, 9, 10],   idle: 9,  atk: [8, 9, 10] },
+            { name: "up",    frames: [12, 13, 14], idle: 13, atk: [12, 13, 14] }
+          ];
+          if (!this.anims.exists("necroso_critical")) {
+            this.anims.create({
+              key: "necroso_critical",
+              frames: this.anims.generateFrameNumbers(key, { frames: [3, 11, 15, 11] }),
+              frameRate: 7,
+              repeat: -1
+            });
+          }
+        } else {
+          const idleCol = 1;
+          dirs = [
+            { name: "down", frames: [0, 1, 2, 3], idle: 0 * 4 + idleCol, atk: [0, 1, 2, 0] },
+            { name: "left", frames: [4, 5, 6, 7], idle: 1 * 4 + idleCol, atk: [4, 5, 6, 4] },
+            { name: "right", frames: [8, 9, 10, 11], idle: 2 * 4 + idleCol, atk: [8, 9, 10, 8] },
+            { name: "up", frames: [12, 13, 14, 15], idle: 3 * 4 + idleCol, atk: [12, 13, 14, 12] }
+          ];
+        }
 
         for (const pfx of animPrefixes) {
           for (const d of dirs) {

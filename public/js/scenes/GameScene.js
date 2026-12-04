@@ -860,7 +860,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Padrão 4x4:
-    // Na folha 4x4 do jogo, a postura com os dois pés apoiados no chão é a Coluna 1
+    // Liche reserva índice 5 (frame 6) para teletransporte, então usa índice 4 como neutro de 'left'
+    if (String(cleanKey).toLowerCase() === "liche" && facing === "left") return 4;
     const neutralCol = 1;
     return row * 4 + neutralCol;
   }
@@ -935,14 +936,48 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else {
-      // 4x4
-      const idleCol = 1;
-      const dirs = [
-        { name: "down", frames: [0, 1, 2, 3], idle: 0 * 4 + idleCol, atk: [0, 1, 2, 0] },
-        { name: "left", frames: [4, 5, 6, 7], idle: 1 * 4 + idleCol, atk: [4, 5, 6, 4] },
-        { name: "right", frames: [8, 9, 10, 11], idle: 2 * 4 + idleCol, atk: [8, 9, 10, 8] },
-        { name: "up", frames: [12, 13, 14, 15], idle: 3 * 4 + idleCol, atk: [12, 13, 14, 12] }
-      ];
+      // 4x4 (com regras especiais para Liche e Necroso)
+      const cleanLow = String(cleanKey || "").toLowerCase();
+      let dirs;
+      if (cleanLow === "liche") {
+        dirs = [
+          { name: "down",  frames: [0, 1, 3],       idle: 1,  atk: [0, 1, 3] },
+          { name: "left",  frames: [4, 6, 7],       idle: 4,  atk: [4, 6, 7] },
+          { name: "right", frames: [9, 10, 11],     idle: 9,  atk: [9, 10, 11] },
+          { name: "up",    frames: [12, 13, 14, 15], idle: 13, atk: [12, 13, 14] }
+        ];
+        if (!this.anims.exists("liche_teleport")) {
+          this.anims.create({
+            key: "liche_teleport",
+            frames: this.anims.generateFrameNumbers(validTex, { frames: [2, 5, 8] }),
+            frameRate: 8,
+            repeat: 0
+          });
+        }
+      } else if (cleanLow === "necroso") {
+        dirs = [
+          { name: "down",  frames: [0, 1, 2],    idle: 1,  atk: [0, 1, 2] },
+          { name: "left",  frames: [4, 5, 6, 7], idle: 5,  atk: [4, 5, 6] },
+          { name: "right", frames: [8, 9, 10],   idle: 9,  atk: [8, 9, 10] },
+          { name: "up",    frames: [12, 13, 14], idle: 13, atk: [12, 13, 14] }
+        ];
+        if (!this.anims.exists("necroso_critical")) {
+          this.anims.create({
+            key: "necroso_critical",
+            frames: this.anims.generateFrameNumbers(validTex, { frames: [3, 11, 15, 11] }),
+            frameRate: 7,
+            repeat: -1
+          });
+        }
+      } else {
+        const idleCol = 1;
+        dirs = [
+          { name: "down", frames: [0, 1, 2, 3], idle: 0 * 4 + idleCol, atk: [0, 1, 2, 0] },
+          { name: "left", frames: [4, 5, 6, 7], idle: 1 * 4 + idleCol, atk: [4, 5, 6, 4] },
+          { name: "right", frames: [8, 9, 10, 11], idle: 2 * 4 + idleCol, atk: [8, 9, 10, 8] },
+          { name: "up", frames: [12, 13, 14, 15], idle: 3 * 4 + idleCol, atk: [12, 13, 14, 12] }
+        ];
+      }
       for (const pfx of animPrefixes) {
         for (const d of dirs) {
           if (!this.anims.exists(`${pfx}_walk_${d.name}`)) {
@@ -3481,10 +3516,26 @@ export class GameScene extends Phaser.Scene {
         }
 
         const sKey = mSprite.texture?.key || m.sprite || "endriuga";
+        const cleanMKey = String(sKey).replace(/^hero_/, "").toLowerCase();
         this.ensureHeroAnimations(sKey);
-        if (m.isMoving) {
+
+        // Regra especial Necroso: HP crítico (<= 20%) usa exclusivamente os frames [3, 11, 15] (4, 12, 16)
+        if (cleanMKey === "necroso" && m.maxHp > 0 && (m.hp / m.maxHp) <= 0.20 && this.anims.exists("necroso_critical")) {
+          mSprite.anims.play("necroso_critical", true);
+        } else if (cleanMKey === "liche" && mSprite._inLicheTeleport) {
+          // Aguarda término dos frames especiais [2, 5, 8] de teletransporte/intangibilidade
+        } else if (cleanMKey === "liche" && mSprite._prevLicheX !== undefined && Math.hypot(m.x - mSprite._prevLicheX, m.y - mSprite._prevLicheY) > 75 && this.anims.exists("liche_teleport")) {
+          mSprite._inLicheTeleport = true;
+          mSprite.setAlpha(0.75);
+          mSprite.anims.play("liche_teleport", true);
+          mSprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+            if (mSprite && mSprite.active) {
+              mSprite._inLicheTeleport = false;
+              mSprite.setAlpha(1);
+            }
+          });
+        } else if (m.isMoving) {
           mSprite._lastMoveTime = Date.now();
-          const cleanMKey = sKey.replace(/^hero_/, "");
           const mFacing = m.facing || 'down';
           const animCandidates = [
             `${sKey}_walk_${mFacing}`,
@@ -3504,6 +3555,10 @@ export class GameScene extends Phaser.Scene {
             const neutralFrame = this.getNeutralFrame(sKey, m.facing || 'down');
             mSprite.setFrame(neutralFrame);
           }
+        }
+        if (cleanMKey === "liche") {
+          mSprite._prevLicheX = m.x;
+          mSprite._prevLicheY = m.y;
         }
       }
     }

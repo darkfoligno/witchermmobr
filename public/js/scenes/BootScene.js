@@ -293,6 +293,10 @@ export class BootScene extends Phaser.Scene {
       if (!game || !game.textures || !game.textures.exists(texKey)) return;
       const tex = game.textures.get(texKey);
       if (!tex || !tex.source) return;
+      if (window.SPRITES_MANIFEST?.[texKey]?.filter === "nearest") {
+        tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+        return;
+      }
 
       const gl = game.renderer?.gl;
       for (const src of tex.source) {

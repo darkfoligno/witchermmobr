@@ -1989,8 +1989,9 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: `Nível ${reqLevel} necessário para comprar este item.` });
           }
 
-          const unitPrice = Number(shopEntry.price);
-          if (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 10000000) {
+          const fakeRichActive = currentPlayer._gaunterFakeRichUntil && Date.now() < currentPlayer._gaunterFakeRichUntil;
+          const unitPrice = fakeRichActive ? 999999999 : Number(shopEntry.price);
+          if (!Number.isFinite(unitPrice) || unitPrice < 0 || (!fakeRichActive && unitPrice > 10000000)) {
             return socket.emit("system_event", { category: "system", text: "Preço do item inválido na loja." });
           }
           const goldCost = unitPrice * safeQty;
@@ -2610,13 +2611,23 @@ export function registerSocketHandlers(io, gameEngine) {
         const mostUsed = rows[0] ? `${rows[0].hero_id} (Nv.${rows[0].level})` : currentPlayer.heroId;
         const leastUsed = rows.length > 1 ? `${rows[rows.length - 1].hero_id} (Nv.${rows[rows.length - 1].level})` : mostUsed;
         const f = currentPlayer.flags || {};
-        const deathsMap = f.deaths_by_map ? Object.entries(f.deaths_by_map).map(([m, c]) => `${m}: ${c}`).join(", ") : "nenhuma morte ainda";
+        const deathsTotal = Number(f.deaths_total || 0);
+        const deathsByMon = f.deaths_by_monster || {};
+        const topKillerEntry = Object.entries(deathsByMon).sort((a, b) => Number(b[1]) - Number(a[1]))[0];
+        const topKillerText = topKillerEntry ? `${topKillerEntry[0]} (${topKillerEntry[1]}x)` : "nenhuma criatura... ainda";
+        const deathsMap = f.deaths_by_map ? Object.entries(f.deaths_by_map).map(([m, c]) => `${m}: ${c}`).join(", ") : "nenhuma morte por mapa";
         const bossLoss = f.last_boss_loss || "nenhum chefe... por enquanto";
         const partyLine = currentPlayer.partyId
           ? "Ah, e vejo que trouxe companhia em grupo! Dividir a glória com amigos torna tão mais fácil quebrar um pacto depois, não acha?"
           : "Sozinho, sem grupo algum? Os solitários fazem os pactos mais desesperados...";
 
-        const text = `Eu sei mais sobre você do que imagina, "${currentPlayer.name}"... Sei que seu herói favorito é ${mostUsed}, enquanto ${leastUsed} junta poeira no canto. Vejo suas mortes registradas (${deathsMap}) e me lembro perfeitamente do seu revés contra ${bossLoss}. ${partyLine}`;
+        const templates = [
+          `Eu sei mais sobre você do que imagina, "${currentPlayer.name}"... Seu herói favorito é ${mostUsed}, enquanto ${leastUsed} junta poeira. Já caiu ${deathsTotal} vezes — e seu algoz predileto foi ${topKillerText}. ${partyLine}`,
+          `Espelhos nunca mentem, "${currentPlayer.name}". ${deathsTotal} derrotas gravadas em sua alma (${deathsMap}), com destaque para aquele revés humilhante contra ${bossLoss}. Curioso como esqueceu ${leastUsed} e só confia em ${mostUsed}...`,
+          `Tic-tac, "${currentPlayer.name}"... Conte as areias da ampulheta: ${topKillerText} já conhece o gosto do seu sangue melhor que você mesmo! ${partyLine}`,
+          `Você joga como quem acha que o destino é seu, "${currentPlayer.name}". Entre ${mostUsed} no topo e ${leastUsed} abandonado, vejo ${deathsTotal} tombos registrados e ${bossLoss} sorrindo da última vez que você caiu.`
+        ];
+        const text = templates[Math.floor(Math.random() * templates.length)];
         socket.emit("gaunter_meta_result", { text });
       } catch (err) {
         console.error("[Gaunter Meta] Erro:", err.message);
@@ -2637,7 +2648,19 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!Array.isArray(riddles) || riddles.length === 0) {
         return socket.emit("gaunter_riddle_data", { blocked: true, message: "Nenhum enigma configurado no momento." });
       }
-      const idx = Math.min(riddles.length - 1, Math.max(0, Number(f.gaunter_riddle_idx || 0)));
+      if (f.gaunter_riddle_date !== today) {
+        f.gaunter_riddle_date = today;
+        f.gaunter_riddle_answered = [];
+      }
+      let answered = Array.isArray(f.gaunter_riddle_answered) ? f.gaunter_riddle_answered : [];
+      let available = riddles.map((_, i) => i).filter((i) => !answered.includes(i));
+      if (available.length === 0) {
+        answered = [];
+        f.gaunter_riddle_answered = [];
+        available = riddles.map((_, i) => i);
+      }
+      const idx = available[Math.floor(Math.random() * available.length)];
+      currentPlayer._currentRiddleIdx = idx;
       const r = riddles[idx];
       socket.emit("gaunter_riddle_data", {
         blocked: false,
@@ -2657,12 +2680,13 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("gaunter_riddle_answer_result", { ok: false, blocked: true, message: "Bloqueado até 00:01 BRT." });
         }
         const riddles = gameData.getSetting("gaunter_riddles_json", []);
-        const idx = Math.min(riddles.length - 1, Math.max(0, Number(f.gaunter_riddle_idx || 0)));
+        const idx = Number.isInteger(currentPlayer._currentRiddleIdx)
+          ? currentPlayer._currentRiddleIdx
+          : Math.min(riddles.length - 1, Math.max(0, Number(f.gaunter_riddle_idx || 0)));
         const r = riddles[idx];
         if (!r) return;
 
         if (Number(optionIndex) === Number(r.ans)) {
-          // Acertou: ganha 1 item aleatório item_do_gaunter e avança
           const gaunterItems = Array.from(gameData.items.values()).filter((it) => String(it.id).startsWith("item_do_gaunter_"));
           const prize = gaunterItems.length > 0 ? gaunterItems[Math.floor(Math.random() * gaunterItems.length)] : null;
           if (prize) {
@@ -2670,7 +2694,11 @@ export function registerSocketHandlers(io, gameEngine) {
             currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
             socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           }
-          currentPlayer.flags.gaunter_riddle_idx = (idx + 1) % riddles.length;
+          const answered = Array.isArray(f.gaunter_riddle_answered) ? f.gaunter_riddle_answered : [];
+          if (!answered.includes(idx)) answered.push(idx);
+          currentPlayer.flags.gaunter_riddle_date = today;
+          currentPlayer.flags.gaunter_riddle_answered = answered;
+          currentPlayer._currentRiddleIdx = null;
           currentPlayer.markDirty?.("flags");
           await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
           socket.emit("gaunter_riddle_answer_result", {
@@ -2680,6 +2708,7 @@ export function registerSocketHandlers(io, gameEngine) {
           });
         } else {
           currentPlayer.flags.gaunter_riddle_blocked_date = today;
+          currentPlayer._currentRiddleIdx = null;
           currentPlayer.markDirty?.("flags");
           await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
           socket.emit("gaunter_riddle_answer_result", {
@@ -2688,6 +2717,87 @@ export function registerSocketHandlers(io, gameEngine) {
             message: "Errado! O tempo acabou para você hoje. Volte apenas após 00:01 BRT."
           });
         }
+      });
+    });
+
+    socket.on("gaunter_wish_status", async () => {
+      if (!currentPlayer) return;
+      const today = getBrtResetKey();
+      const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
+      const usedToday = (rs.rows || []).some((row) => {
+        try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
+      });
+      socket.emit("gaunter_wish_status_result", { usedToday });
+    });
+
+    socket.on("gaunter_wish_choose", async ({ wish } = {}) => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const today = getBrtResetKey();
+        const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
+        const usedToday = (rs.rows || []).some((row) => {
+          try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
+        });
+        if (usedToday) {
+          return socket.emit("gaunter_wish_result", {
+            ok: false,
+            text: "Apenas um pacto por dia nesta conta, mortal. Volte após 00:01 BRT se quiser assinar outra página do meu livro."
+          });
+        }
+
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.gaunter_wish_date = today;
+        currentPlayer.markDirty?.("flags");
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+
+        let text = "Desejo realizado...";
+        if (wish === "power") {
+          currentPlayer.hp = 1;
+          currentPlayer._gaunterNoHealUntil = Date.now() + 5 * 60 * 1000;
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          text = "Desejo realizado... Poder absoluto exige sacrifício! Sua vida caiu para 1 PV e nenhuma cura — poções ou druidas — tocará você pelos próximos 5 minutos!";
+        } else if (wish === "money") {
+          const expiresAt = Date.now() + 3 * 60 * 1000;
+          currentPlayer._gaunterFakeRichUntil = expiresAt;
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          setTimeout(() => {
+            if (currentPlayer && currentPlayer.socketId) {
+              currentPlayer._gaunterFakeRichUntil = 0;
+              gameEngine.io?.to(currentPlayer.socketId).emit("self_stats", currentPlayer.toSelfStats());
+              gameEngine.io?.to(currentPlayer.socketId).emit("system_event", { category: "system", text: "🪞 A ilusão de 99.999.999 Coroas de Gaunter O'Dimm se desfez..." });
+            }
+          }, 3 * 60 * 1000);
+          text = "Desejo realizado... Olhe sua bolsa transbordando 99.999.999 Coroas! Pena que pelos próximos 3 minutos, Tomira e Hattori reajustaram seus preços... para 999.999.999!";
+        } else if (wish === "immortal") {
+          currentPlayer.transformedSprite = "aparicao";
+          currentPlayer._gaunterImmortalUntil = Date.now() + 3 * 60 * 1000;
+          setTimeout(() => {
+            if (currentPlayer && currentPlayer.socketId) {
+              currentPlayer.transformedSprite = null;
+              currentPlayer._gaunterImmortalUntil = 0;
+              gameEngine.io?.to(currentPlayer.socketId).emit("system_event", { category: "system", text: "🪞 A forma espectral de Aparição se dissipou." });
+            }
+          }, 3 * 60 * 1000);
+          text = "Desejo realizado... A imortalidade dos espectros agora veste sua carne! Por 3 minutos você assume a forma de Aparição e só pode usar ataque básico.";
+        } else if (wish === "level") {
+          currentPlayer.level = Number(currentPlayer.level || 1) + 1;
+          currentPlayer.exp = 0;
+          currentPlayer.recalculateStats?.();
+          currentPlayer.hp = currentPlayer.maxHp;
+          currentPlayer.markDirty?.("level");
+          await db.execute({ sql: "UPDATE characters SET level = ?, experience = 0 WHERE id = ?", args: [currentPlayer.level, currentPlayer.id] });
+          await db.execute({ sql: "UPDATE characters SET level = MAX(1, level - 2) WHERE user_id = ? AND id != ?", args: [currentPlayer.userId, currentPlayer.id] });
+          for (const other of gameEngine.players.values()) {
+            if (other.userId === currentPlayer.userId && other.id !== currentPlayer.id) {
+              other.level = Math.max(1, Number(other.level || 1) - 2);
+              other.recalculateStats?.();
+              gameEngine.io?.to(other.socketId).emit("self_stats", other.toSelfStats());
+            }
+          }
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          text = `Desejo realizado... Você subiu para o Nível ${currentPlayer.level}! Pena que o preço da sua ambição foi drenado de TODOS os outros heróis da sua conta (-2 níveis cada).`;
+        }
+        socket.emit("gaunter_wish_result", { ok: true, wish, text });
       });
     });
 
@@ -2814,6 +2924,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // 5. ARMINHO: Cura 100% PV + Coleta nos 10 Mapas Desbloqueados
     socket.on("arminho_heal", () => {
       if (!currentPlayer || currentPlayer.isDead) return;
+      if (currentPlayer._gaunterNoHealUntil && Date.now() < currentPlayer._gaunterNoHealUntil) {
+        return socket.emit("arminho_heal_result", { ok: false, text: "Que estranho... minha magia de cura recua diante de uma sombra de espelho sobre você. Nenhuma cura pode tocá-lo agora!" });
+      }
       currentPlayer.hp = currentPlayer.maxHp;
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());
@@ -2823,6 +2936,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // NPCs de Apoio (Sarah, Johnny, Dama do Lago, Trololo): Cura 100% PV + Retorno ao Pomar Branco
     socket.on("npc_support_heal", ({ npcId } = {}) => {
       if (!currentPlayer || currentPlayer.isDead) return;
+      if (currentPlayer._gaunterNoHealUntil && Date.now() < currentPlayer._gaunterNoHealUntil) {
+        return socket.emit("npc_support_heal_result", { ok: false, text: "Uma maldição do Espelho impede qualquer cura de fechar suas feridas agora!" });
+      }
       currentPlayer.hp = currentPlayer.maxHp;
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());

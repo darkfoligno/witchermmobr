@@ -60,7 +60,10 @@ export class CombatSystem {
       };
     }
 
-    // 1. Validação estrita de Recarga (Cooldown) e Energia
+    // 1. Validação estrita de Recarga (Cooldown), Energia e Pacto de Imortalidade de Gaunter
+    if (player._gaunterImmortalUntil && Date.now() < player._gaunterImmortalUntil && slotNum > 1) {
+      return { success: false, reason: "A forma de Aparição bloqueia suas habilidades — use apenas ataque básico!" };
+    }
     const check = player.canCastSkill(skill);
     if (!check.canCast) {
       return { success: false, reason: check.reason };

@@ -331,6 +331,7 @@ export class GameEngine {
     console.log(`[Combate] O jogador ${player.name} foi abatido por ${killerName}.`);
     const isDuelDeath = Boolean(player._inBaraoDuel);
     const lostExp = isDuelDeath ? 0 : player.applyDeathPenalty();
+    const duelBet = Number(player._baraoBet || 0);
     if (isDuelDeath) {
       player._inBaraoDuel = false;
       player._baraoBet = 0;
@@ -340,13 +341,19 @@ export class GameEngine {
         this.monsters.delete(duelMonId);
         this.io.to(player.socketId).emit("monster_despawned", { instanceId: duelMonId });
       }
-      this.io.to(player.socketId).emit("barao_duel_ended", { outcome: "loss" });
+      this.io.to(player.socketId).emit("barao_duel_ended", {
+        outcome: "loss",
+        bet: duelBet,
+        text: `Ha! Parece que o velho bêbado ainda sabe bater forte! Você caiu no chão — nenhuma das ${duelBet} Coroas vai para o seu bolso hoje, bruxo!`
+      });
     }
     player.flags = player.flags || {};
     player.flags.deaths_total = Number(player.flags.deaths_total || 0) + 1;
     player.flags.deaths_by_map = player.flags.deaths_by_map || {};
     player.flags.deaths_by_map[player.mapId] = Number(player.flags.deaths_by_map[player.mapId] || 0) + 1;
     if (killerName && killerName !== "Inimigo") {
+      player.flags.deaths_by_monster = player.flags.deaths_by_monster || {};
+      player.flags.deaths_by_monster[killerName] = Number(player.flags.deaths_by_monster[killerName] || 0) + 1;
       player.flags.last_boss_loss = killerName;
     }
     player.markDirty?.("flags");
@@ -566,31 +573,41 @@ export class GameEngine {
     if (String(monster.instanceId || "").startsWith("barao_duel_")) {
       this.monsters.delete(monster.instanceId);
       const ownerSock = killerPlayer?.socketId || this.findPlayerById(monster.ownerPlayerId)?.socketId;
-      if (ownerSock) {
-        this.io.to(ownerSock).emit("monster_despawned", { instanceId: monster.instanceId });
-        this.io.to(ownerSock).emit("barao_duel_ended", { outcome: "win" });
-      }
+      let duelOutcomeText = "Você venceu o duelo contra o Barão Sanguinário!";
+      let duelCheated = false;
+      let duelBet = 0;
       if (killerPlayer && killerPlayer._inBaraoDuel) {
-        const bet = Number(killerPlayer._baraoBet || 0);
-        const cheated = Boolean(killerPlayer._baraoCheated);
+        duelBet = Number(killerPlayer._baraoBet || 0);
+        duelCheated = Boolean(killerPlayer._baraoCheated);
         killerPlayer._inBaraoDuel = false;
         killerPlayer._baraoBet = 0;
         killerPlayer._baraoCheated = false;
-        if (cheated) {
+        if (duelCheated) {
+          duelOutcomeText = "Você usou truques e magias num duelo de aço limpo! Não pagarei uma única coroa por essa trapaça!";
           this.io.to(killerPlayer.socketId).emit("system_event", {
             category: "combat",
-            text: "🩸 Barão Sanguinário: 'Você usou truques e magias num duelo de punhos e aço! Não pagarei uma única coroa por essa trapaça!'"
+            text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
           });
-        } else if (bet > 0) {
-          killerPlayer.gold = Number(killerPlayer.gold || 0) + bet;
+        } else if (duelBet > 0) {
+          killerPlayer.gold = Number(killerPlayer.gold || 0) + duelBet;
           killerPlayer.markDirty?.("gold");
-          db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [bet, killerPlayer.id] }).catch(() => {});
-          this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: bet });
+          db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [duelBet, killerPlayer.id] }).catch(() => {});
+          this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: duelBet });
+          duelOutcomeText = `Maldição, você me venceu limpo! Aqui estão suas ${duelBet} Coroas, como combinado.`;
           this.io.to(killerPlayer.socketId).emit("system_event", {
             category: "reward",
-            text: `🩸 Barão Sanguinário: 'Maldição, você me venceu limpo! Aqui estão suas ${bet} Coroas.'`
+            text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
           });
         }
+      }
+      if (ownerSock) {
+        this.io.to(ownerSock).emit("monster_despawned", { instanceId: monster.instanceId });
+        this.io.to(ownerSock).emit("barao_duel_ended", {
+          outcome: "win",
+          cheated: duelCheated,
+          bet: duelBet,
+          text: duelOutcomeText
+        });
       }
       return;
     }

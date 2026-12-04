@@ -479,11 +479,9 @@ export class MapManager {
         await this.loadNpcsFromDB();
       }
 
-      // Transmite evento de atualização em tempo real para os clientes conectados
-      const payload = { type, mapId, timestamp: Date.now() };
-      if (mapId && this.engine.io) {
-        this.engine.io.to(mapId).emit("world_data_updated", payload);
-      } else if (this.engine.io) {
+      // Transmite evento de atualização em tempo real para TODOS os clientes conectados
+      const payload = { type, mapId, version: Date.now(), timestamp: Date.now() };
+      if (this.engine.io) {
         this.engine.io.emit("world_data_updated", payload);
       }
       return { success: true, timestamp: payload.timestamp };

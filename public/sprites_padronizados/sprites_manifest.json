@@ -170,11 +170,12 @@
     "url": "/sprites_padronizados/hero_zoltan.png",
     "cols": 4,
     "rows": 4,
-    "frameWidth": 48,
-    "frameHeight": 48,
+    "frameWidth": 192,
+    "frameHeight": 192,
     "pattern": "4x4",
     "scale": 1,
-    "category": "hero"
+    "category": "hero",
+    "filter": "nearest"
   },
   "keira": {
     "key": "keira",
@@ -265,11 +266,12 @@
     "url": "/sprites_padronizados/zoltan.png",
     "cols": 4,
     "rows": 4,
-    "frameWidth": 48,
-    "frameHeight": 48,
+    "frameWidth": 192,
+    "frameHeight": 192,
     "pattern": "4x4",
     "scale": 1,
-    "category": "hero"
+    "category": "hero",
+    "filter": "nearest"
   },
   "enemyspritesheet2": {
     "key": "enemyspritesheet2",
@@ -1218,5 +1220,101 @@
     "scale": 1,
     "filter": "nearest",
     "category": "fauna"
+  },
+  "arminho": {
+    "key": "arminho",
+    "url": "/sprites_padronizados/arminho.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "trololo": {
+    "key": "trololo",
+    "url": "/sprites_padronizados/trololo.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "damadolago": {
+    "key": "damadolago",
+    "url": "/sprites_padronizados/damadolago.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "sarah": {
+    "key": "sarah",
+    "url": "/sprites_padronizados/sarah.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "johnny": {
+    "key": "johnny",
+    "url": "/sprites_padronizados/johnny.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "crach": {
+    "key": "crach",
+    "url": "/sprites_padronizados/crach.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "baraosangrento": {
+    "key": "baraosangrento",
+    "url": "/sprites_padronizados/baraosangrento.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "nithral": {
+    "key": "nithral",
+    "url": "/sprites_padronizados/nithral.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.56,
+    "filter": "linear",
+    "category": "boss"
   }
 }

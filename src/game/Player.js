@@ -574,6 +574,7 @@ export class Player {
   }
 
   heal(amount) {
+    if (this._gaunterNoHealUntil && Date.now() < this._gaunterNoHealUntil) return;
     this.hp = Math.min(this.maxHp, this.hp + amount);
   }
 
@@ -677,6 +678,8 @@ export class Player {
       });
     }
 
+    const now = Date.now();
+    const fakeRich = this._gaunterFakeRichUntil && now < this._gaunterFakeRichUntil;
     return {
       hp: Math.round(this.hp),
       maxHp: this.maxHp,
@@ -686,7 +689,8 @@ export class Player {
       level: this.level,
       exp: this.exp,
       expToNext: this.getExpRequired(this.level),
-      gold: this.gold,
+      gold: fakeRich ? 99999999 : this.gold,
+      gaunterFakeRichUntil: fakeRich ? this._gaunterFakeRichUntil : 0,
       attack: this.attack,
       defense: this.defense,
       speed: Math.round(this.baseSpeed),

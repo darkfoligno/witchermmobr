@@ -453,8 +453,20 @@ export class GameScene extends Phaser.Scene {
         this.socket?.emit("quest_sync");
       }
     });
-    this.socket.on("barao_duel_ended", () => {
+    this.socket.on("barao_duel_ended", (res) => {
       this.setNpcLocalHidden("baraosangrento", false);
+      if (res?.text) {
+        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+          detail: {
+            speaker: "Barão Sanguinário",
+            title: "Resultado do Duelo",
+            text: res.text,
+            avatar: "/sprites_padronizados/baraosangrento.png",
+            options: [{ text: "Fechar", action: "close" }],
+            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
+          }
+        }));
+      }
     });
 
     // Sincronização Hot-Reload do Mundo (Sem Refresh / F5)
@@ -463,7 +475,7 @@ export class GameScene extends Phaser.Scene {
       if (!data.mapId || data.mapId === this.currentMapId || (this.currentMapId && this.currentMapId.includes(data.mapId))) {
         try {
           if (data.type === "map_image" && data.bgImage) {
-            const newKey = `map_bg_${this.currentMapId}_v${data.imageVersion || Date.now()}`;
+            const newKey = `map_bg_${this.currentMapId}_v${data.imageVersion || data.version || Date.now()}`;
             if (Array.isArray(this.mapTileLayers)) {
               for (let i = this.mapTileLayers.length - 1; i >= 0; i--) {
                 const layer = this.mapTileLayers[i];
@@ -473,26 +485,34 @@ export class GameScene extends Phaser.Scene {
                 }
               }
             }
+            if (this._loadedMapTextureKeys) {
+              for (const oldK of this._loadedMapTextureKeys) {
+                if (this.textures.exists(oldK)) this.textures.remove(oldK);
+              }
+              this._loadedMapTextureKeys.clear();
+            }
             this._renderParallaxLayer(newKey, data.bgImage, 0, this.currentMapScale || 1.0);
             return;
           }
-          const res = await fetch(`/api/maps/${this.currentMapId}`);
+          const res = await fetch(`/api/maps/${this.currentMapId}?t=${Date.now()}`, { cache: "no-store" });
           const json = await res.json();
           if (json.ok && json.data) {
             const mapObj = json.data.published_data ? JSON.parse(json.data.published_data) : (json.data.draft_data ? JSON.parse(json.data.draft_data) : null);
             if (mapObj) {
               mapObj.id = json.data.id;
+              mapObj.name = json.data.name || mapObj.name;
               mapObj.mapScale = Number(json.data.map_scale) || 1.0;
               mapObj.map_scale = mapObj.mapScale;
+              mapObj.imageVersion = data.version || mapObj.image_version || json.data.version || Date.now();
               mapObj.nativeWidth = json.data.width > 200 ? json.data.width : (json.data.width * 32 || 1376);
               mapObj.nativeHeight = json.data.height > 200 ? json.data.height : (json.data.height * 32 || 768);
-              this.mapEvents = Array.isArray(mapObj.events) ? mapObj.events : [];
-              this._syncSafeZonesFromMap(mapObj, mapObj.mapScale);
-              this.buildMapCollisionGrid(mapObj, mapObj.mapScale);
-              this.setupNpcs(mapObj);
-              if (typeof this.renderMapEvents === "function") {
-                this.renderMapEvents(mapObj);
+              if (this._loadedMapTextureKeys) {
+                for (const oldK of this._loadedMapTextureKeys) {
+                  if (this.textures.exists(oldK)) this.textures.remove(oldK);
+                }
+                this._loadedMapTextureKeys.clear();
               }
+              await this.buildMapFromData(mapObj);
               if (this.localPlayerSprite) {
                 this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
               }
@@ -1940,8 +1960,15 @@ export class GameScene extends Phaser.Scene {
               copy.text = `⚔️ [Em Progresso ${p}/${t}] ${copy.text || copy.label || "Missão"}`;
               copy._questState = "in_progress";
             }
-          } else if (copy.minLevel && playerLvl < Number(copy.minLevel)) {
-            copy.text = `🔒 [Nível ${copy.minLevel}+] ${copy.text || copy.label || "Missão"}`;
+          } else if ((copy.minLevel && playerLvl < Number(copy.minLevel)) || (copy.maxLevel && Number(copy.maxLevel) < 99 && playerLvl > Number(copy.maxLevel))) {
+            const minL = Number(copy.minLevel || 1);
+            const maxL = Number(copy.maxLevel || 99);
+            copy.text = maxL < 99
+              ? `🔒 [Nv. ${minL}–${maxL}] ${copy.text || copy.label || "Missão"}`
+              : `🔒 [Nível ${minL}+] ${copy.text || copy.label || "Missão"}`;
+            copy._levelBlocked = true;
+            copy._minLevel = minL;
+            copy._maxLevel = maxL;
           }
         }
         return copy;
@@ -1997,6 +2024,18 @@ export class GameScene extends Phaser.Scene {
                     text: "O alvo ainda não foi derrotado! Cumpra o contrato e volte até mim para validar a conclusão.",
                     avatar: defaultAvatar,
                     options: [{ text: "Entendido.", action: "goto_page", target: page.id }],
+                    onSelectOption: () => showPage(page.id)
+                  }
+                }));
+              } else if (opt._levelBlocked) {
+                const rangeLabel = opt._maxLevel < 99 ? `níveis ${opt._minLevel} a ${opt._maxLevel}` : `nível ${opt._minLevel}+`;
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: `Este contrato exige ${rangeLabel}. Seu herói ativo está no nível ${playerLvl}.`,
+                    avatar: defaultAvatar,
+                    options: [{ text: "Voltar", action: "goto_page", target: page.id }],
                     onSelectOption: () => showPage(page.id)
                   }
                 }));
@@ -2138,6 +2177,59 @@ export class GameScene extends Phaser.Scene {
                 }));
               });
               this.socket?.emit("gaunter_meta_inspect");
+            } else if (act === "gaunter_wish") {
+              this.socket?.once("gaunter_wish_status_result", ({ usedToday } = {}) => {
+                if (usedToday) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: "Ah, meu amigo apressado... Você já assinou seu pacto hoje! Volte após 00:01 BRT se quiser tentar a sorte novamente.",
+                      avatar: defaultAvatar,
+                      options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                }
+                const wishOpts = [
+                  { text: "⚔️ Quero muito poder!", wish: "power" },
+                  { text: "💰 Preciso de muito dinheiro!", wish: "money" },
+                  { text: "👻 Quero ser imortal!", wish: "immortal" },
+                  { text: "⭐ Quero subir de nível!", wish: "level" },
+                  { text: "Pensar melhor...", wish: null }
+                ];
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: "Senhor Espelho",
+                    text: "Hehehe! Adoro quando um mortal pede um desejo! Escolha com sabedoria — cada palavra tem o seu preço exato:",
+                    avatar: defaultAvatar,
+                    options: wishOpts,
+                    onSelectOption: (wOpt) => {
+                      if (!wOpt.wish) return showPage("page_intro");
+                      this.socket?.once("gaunter_wish_result", (res) => {
+                        this.cameras.main.shake(320, 0.01);
+                        this.cameras.main.flash(450, 210, 40, 40);
+                        if (this.localPlayerSprite) {
+                          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 60, "DESEJO REALIZADO...", "#ffd700", true);
+                        }
+                        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                          detail: {
+                            speaker: npcData.name,
+                            title: "Pacto Selado",
+                            text: res?.text || "Desejo realizado...",
+                            avatar: defaultAvatar,
+                            options: [{ text: "O que você fez?!", action: "close" }],
+                            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
+                          }
+                        }));
+                      });
+                      this.socket?.emit("gaunter_wish_choose", { wish: wOpt.wish });
+                    }
+                  }
+                }));
+              });
+              this.socket?.emit("gaunter_wish_status");
             } else if (act === "gaunter_riddle") {
               const askNextRiddle = () => {
                 this.socket?.once("gaunter_riddle_data", (rd) => {

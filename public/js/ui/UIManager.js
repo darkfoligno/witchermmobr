@@ -2934,7 +2934,7 @@ export class UIManager {
             ],
             rewards: `${r.reward_gold || 50} Coroas • ${r.reward_exp || 150} EXP`,
             status: r.status || "active",
-            tracked: r.id === "c_praga_endriugas" || r.id === "q_chegada_vizima"
+            tracked: false
           }));
         }
       } catch (err) {
@@ -5044,6 +5044,7 @@ export class UIManager {
 
     grid.innerHTML = "";
     const items = this._activeShopItems || [];
+    const fakeRich = Boolean(this.localPlayerState?.gaunterFakeRichUntil && Date.now() < this.localPlayerState.gaunterFakeRichUntil);
     for (let i = 0; i < 20; i++) {
       const entry = items[i] || null;
       const cell = document.createElement("button");
@@ -5056,15 +5057,16 @@ export class UIManager {
       if (entry) {
         const itemId = entry.item_id || entry.itemId || entry.id;
         const iconUrl = entry.icon_url || "/assets/icons/witcher3/icon_tw3_pocion_001.png";
-        cell.title = `${entry.name || itemId} — ${entry.price || 0} Coroas`;
+        const shownPrice = fakeRich ? 999999999 : Number(entry.price || 0);
+        cell.title = `${entry.name || itemId} — ${shownPrice} Coroas`;
         cell.innerHTML = `
           <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(entry.name || itemId)}" style="width:32px; height:32px; object-fit:contain;">
-          <span style="font-size:0.65rem; color:#f6e05e; font-weight:bold; margin-top:2px;">${Number(entry.price || 0)}g</span>
+          <span style="font-size:0.65rem; color:#f6e05e; font-weight:bold; margin-top:2px;">${shownPrice}g</span>
         `;
         cell.onclick = () => {
           this._selectedShopSlot = i;
           this._renderNpcShopGrid();
-          if (selName) selName.textContent = `${entry.name || itemId} (${Number(entry.price || 0)} Coroas)`;
+          if (selName) selName.textContent = `${entry.name || itemId} (${shownPrice} Coroas)`;
           if (selDesc) selDesc.textContent = entry.desc || "Suprimento preparado para bruxos.";
           if (btn1) {
             btn1.disabled = false;

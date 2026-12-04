@@ -72,9 +72,8 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine) {
 
   // 1. Poções e Alimentos TW3
   if (key === "POT_SWALLOW" || idLow === "item_swallow") {
-    player.buffs.set("heal_over_time", { expiresAt: now + 20000, hpPerSec: 18 });
-    player.heal(80);
-    return { used: true, message: "Você bebeu Andorinha (+80 HP e +18 HP/s por 20s)!" };
+    player.buffs.set("heal_over_time", { expiresAt: now + 6000, hpPerSec: 30 });
+    return { used: true, message: "Você bebeu Andorinha (+30 HP/s por 6s)!" };
   }
   if (key === "FOOD_BREAD" || key === "FOOD_WATER" || key === "FOOD_WINE_TOUSSAINT" || idLow.startsWith("food_")) {
     const hpPerSec = key === "FOOD_WINE_TOUSSAINT" ? 16 : (key === "FOOD_BREAD" ? 10 : 8);
@@ -82,61 +81,61 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine) {
     return { used: true, message: `Você consumiu ${itemDef?.name || itemRow?.name} (+${hpPerSec} HP/s por 15s).` };
   }
   if (key === "POT_WHITE_RAFFARD") {
-    const amt = Math.round(player.maxHp * 0.75);
+    const amt = Math.round(player.maxHp * 0.60);
     player.heal(amt);
-    return { used: true, message: `Você bebeu Raffard Branco e recuperou ${amt} PV instantaneamente!` };
+    return { used: true, message: `Você bebeu Raffard Branco e recuperou ${amt} PV (60% HP) instantaneamente!` };
   }
   if (key === "POT_FULL_MOON") {
-    const bonus = Math.round(player.maxHp * 0.25);
-    player.buffs.set("max_hp_buff", { expiresAt: now + 60000, amount: bonus });
+    const bonus = 300;
+    player.buffs.set("max_hp_buff", { expiresAt: now + 30000, amount: bonus });
     player.heal(bonus);
-    return { used: true, message: `Lua Cheia ativa! +${bonus} HP máximo por 60s.` };
+    return { used: true, message: `Lua Cheia ativa! +${bonus} HP máximo por 30s.` };
   }
   if (key === "POT_BLIZZARD") {
-    player.buffs.set("reflex_boost", { expiresAt: now + 40000, dodgePct: 22, hastePct: 20 });
-    return { used: true, message: "Nevasca ativa! Reflexos aguçados (+22% evasão e velocidade por 40s)." };
+    player.buffs.set("reflex_boost", { expiresAt: now + 30000, dodgePct: 25, hastePct: 20 });
+    return { used: true, message: "Nevasca ativa! Reflexos aguçados (+25% esquiva e velocidade; abates estendem o efeito)." };
   }
   if (key === "POT_TAWNY_OWL") {
-    player.buffs.set("energy_regen_boost", { expiresAt: now + 60000, energyPerSec: 14 });
-    return { used: true, message: "Coruja-do-Pantanal ativa! Regeneração de vigor acelerada por 60s." };
+    player.buffs.set("energy_regen_boost", { expiresAt: now + 15000, energyPerSec: 20 });
+    return { used: true, message: "Coruja-do-Pantanal ativa! +20 regeneração de vigor/energia por 15s." };
   }
   if (key === "POT_CAT") {
-    player.buffs.set("night_vision", { expiresAt: now + 120000 });
-    return { used: true, message: "Poção Gato ativa! Visão noturna aguçada por 2 minutos." };
+    player.buffs.set("night_vision", { expiresAt: now + 30000 });
+    return { used: true, message: "Poção Gato ativa! Visão noturna aguçada por 30s." };
   }
   if (key === "POT_WHITE_HONEY") {
     player.buffs.clear();
-    return { used: true, message: "Mel Branco consumido! Toda toxicidade e efeitos ativos foram purificados." };
+    return { used: true, message: "Mel Branco consumido! Toda toxicidade e efeitos de poções/buffs ativos foram removidos." };
   }
   if (key === "POT_WIVES_TEARS") {
     for (const deb of ["burn", "poison", "slow", "bleed", "intoxication"]) player.buffs.delete(deb);
-    return { used: true, message: "Lágrimas de Esposas consumidas! Intoxicação e debuffs leves removidos." };
+    return { used: true, message: "Lágrimas de Esposas consumidas! Intoxicação por álcool e debuffs leves removidos." };
   }
   if (key === "POT_PETRIS_PHILTER") {
-    player.buffs.set("sign_intensity_buff", { expiresAt: now + 60000, bonusPct: 25 });
-    return { used: true, message: "Fórmula de Petri ativa! +25% intensidade de Sinais/Magia por 60s." };
+    player.buffs.set("sign_intensity_buff", { expiresAt: now + 20000, bonusPct: 35 });
+    return { used: true, message: "Fórmula de Petri ativa! +35% intensidade de Sinais/Magias por 20s." };
   }
   if (key === "POT_MARIBOR_FOREST" || idLow === "item_energy_pot") {
     player.energy = Math.min(player.maxEnergy, player.energy + 100);
-    player.buffs.set("adrenaline_burst", { expiresAt: now + 30000, bonusPct: 15 });
-    return { used: true, message: "Floresta de Maribor! +100 Vigor e +15% adrenalina de combate por 30s." };
+    player.buffs.set("adrenaline_burst", { expiresAt: now + 25000, bonusPct: 15 });
+    return { used: true, message: "Floresta de Maribor! +100 Vigor e +15% adrenalina de combate por 25s." };
   }
   if (key === "POT_KILLER_WHALE") {
-    player.buffs.set("water_breathing", { expiresAt: now + 120000 });
-    return { used: true, message: "Baleia Assassina ativa! Fôlego subaquático por 2 minutos." };
+    player.buffs.set("water_breathing", { expiresAt: now + 40000 });
+    return { used: true, message: "Baleia Assassina ativa! Fôlego e visão subaquática por 40s." };
   }
   if (key === "POT_GOLDEN_ORIOLE") {
     player.buffs.delete("poison");
-    player.buffs.set("poison_heal_convert", { expiresAt: now + 90000 });
-    return { used: true, message: "Oriole Dourado ativo! Venenos são neutralizados e agora curam você por 90s." };
+    player.buffs.set("poison_heal_convert", { expiresAt: now + 60000 });
+    return { used: true, message: "Oriole Dourado ativo! Imunidade a veneno e conversão de dano venenoso em cura por 60s." };
   }
   if (key === "POT_BLACK_BLOOD") {
-    player.buffs.set("retaliation_damage", { expiresAt: now + 60000, pct: 40 });
-    return { used: true, message: "Sangue Negro ativo! Vampiros e necrófagos sofrem 40% de dano refletido por 60s." };
+    player.buffs.set("retaliation_damage", { expiresAt: now + 45000, pct: 40 });
+    return { used: true, message: "Sangue Negro ativo! Vampiros e necrófagos sofrem 40% de dano refletido por 45s." };
   }
   if (key === "POT_THUNDERBOLT" || idLow === "item_thunderbolt") {
-    player.buffs.set("atk_buff", { expiresAt: now + 45000, bonusPct: 25 });
-    return { used: true, message: "Trovoada ativa! +25% poder de ataque por 45s." };
+    player.buffs.set("atk_buff", { expiresAt: now + 20000, bonusPct: 25, flatAtk: 15 });
+    return { used: true, message: "Trovão ativo! +25% ATK (+15 ATK) por 20s." };
   }
   if (key === "POT_CLEARANCE") {
     player.cooldowns?.clear();

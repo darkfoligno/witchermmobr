@@ -8,6 +8,7 @@ import { PersistenceManager } from "../db/persistence.js";
 import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
+import WitcherItemEffects from "./WitcherItemEffects.js";
 import { performance } from "perf_hooks";
 
 export class GameEngine {
@@ -184,6 +185,7 @@ export class GameEngine {
     for (const player of this.players.values()) {
       try {
         player.update(dt);
+      WitcherItemEffects.onTick(player, dt / 1000);
       } catch (err) {
         console.error(`[GameEngine] Erro no tick do jogador ${player?.id}:`, err.message);
       }
@@ -296,7 +298,8 @@ export class GameEngine {
     const lvlMult = Math.max(0.25, Math.min(2.5, 1 + lvlDiff * 0.05));
     const effectiveAtk = Math.max(1, Math.round(monster.attack * lvlMult));
 
-    const res = player.takeDamage(effectiveAtk);
+    const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
+    const res = player.takeDamage(mitigatedAtk);
 
     // Passiva de Roubo de Vida (Vampirismo / Lifesteal)
     if (monster.specialBehaviors && monster.specialBehaviors.lifestealPercent > 0 && res.damageTaken > 0) {
@@ -404,6 +407,7 @@ export class GameEngine {
   }
 
   async handleMonsterDeath(monster, killerPlayer) {
+    if (killerPlayer) WitcherItemEffects.onKill(killerPlayer, monster);
     // 0. Passiva de Explosão Mortal ao Morrer
     if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
       const exp = monster.specialBehaviors.explodeOnDeath;

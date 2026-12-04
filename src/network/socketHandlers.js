@@ -6,6 +6,7 @@ import { gameData } from "../game/GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { CONFIG } from "../config/config.js";
 import { UseEffectSchema, validateWithSchema } from "../security/schemas.js";
+import WitcherItemEffects from "../game/WitcherItemEffects.js";
 
 // 1.4 Extração do IP real atrás de proxy reverso (respeitando TRUST_PROXY)
 export function getSocketClientIp(socket) {
@@ -1332,18 +1333,10 @@ export function registerSocketHandlers(io, gameEngine) {
         let used = false;
         let message = "";
 
-        if (itemRow.item_id === "item_swallow") {
-          currentPlayer.heal(180);
+        const effectRes = await WitcherItemEffects.onUseItem(currentPlayer, itemRow, itemDef, gameEngine);
+        if (effectRes.used) {
           used = true;
-          message = "Você bebeu a Poção Andorinha e regenerou 180 pontos de vida!";
-        } else if (itemRow.item_id === "item_thunderbolt") {
-          currentPlayer.buffs.set("thunderbolt", { expiresAt: Date.now() + 30000 });
-          used = true;
-          message = "Você bebeu a Poção Trovoada! +15 de ataque por 30s.";
-        } else if (itemRow.item_id === "item_energy_pot") {
-          currentPlayer.energy = Math.min(currentPlayer.maxEnergy, currentPlayer.energy + 100);
-          used = true;
-          message = "Você bebeu Floresta de Maribor e recuperou 100 de energia!";
+          message = effectRes.message;
         } else if (itemRow.use_effect) {
           // 1.1 Execução segura de use_effect via whitelist validada por schema (zero eval/Function)
           const parsedEff = validateWithSchema(UseEffectSchema, itemRow.use_effect, 16384);

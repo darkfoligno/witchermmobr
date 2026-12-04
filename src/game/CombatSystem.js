@@ -1,6 +1,7 @@
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { evaluateSafeFormula } from "../security/formulaParser.js";
+import WitcherItemEffects from "./WitcherItemEffects.js";
 
 export class CombatSystem {
   constructor(gameEngine) {
@@ -240,7 +241,8 @@ export class CombatSystem {
             }
 
             const isMagic = skill.damage_type === "magic" || ["fire", "lightning", "ice", "arcane", "burn"].includes(skill.animation_id);
-            const res = mon.takeDamage(rawDmg, player, isMagic);
+            const boostedDmg = WitcherItemEffects.onDealDamage(player, mon, rawDmg, skill);
+      const res = mon.takeDamage(boostedDmg, player, isMagic);
 
             // Aplica Controle de Grupo e Efeitos de Status com teste de resistência a debuffs
             if (["stun", "freeze", "slow", "root", "burn", "poison", "bleed"].includes(skill.effect_type)) {

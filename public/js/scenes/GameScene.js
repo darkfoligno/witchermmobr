@@ -4363,36 +4363,48 @@ export class GameScene extends Phaser.Scene {
     const cleanKey = String(heroKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const style = this.getBasicAttackStyle(cleanKey);
     const isZoltan = cleanKey === "zoltan";
-    const weaponScale = isZoltan ? 0.78 : 1.0;
+    const zoltanMult = isZoltan ? 0.82 : 1.0;
 
-    // Lunge físico ágil de 4px na direção do golpe
-    const origHeroX = heroSprite.x;
-    const origHeroY = heroSprite.y;
-    let lungeDx = 0;
-    let lungeDy = 0;
-    if (facing === "left") lungeDx = -4;
-    else if (facing === "right") lungeDx = 4;
-    else if (facing === "up") lungeDy = -4;
-    else lungeDy = 4;
-
+    // 1. Reação corporal harmoniosa: leve inclinação de 5° + avanço sutil de 3px + retorno em 140ms
     if (!heroSprite._inBasicLunge) {
       heroSprite._inBasicLunge = true;
+      const tiltDeg = facing === "left" ? -5 : (facing === "right" ? 5 : (facing === "down" ? 4 : -4));
+      const nudgeX = facing === "left" ? -3 : (facing === "right" ? 3 : 0);
+      const nudgeY = facing === "up" ? -3 : (facing === "down" ? 3 : 0);
+      const baseX = heroSprite.x;
+      const baseY = heroSprite.y;
       this.tweens.add({
         targets: heroSprite,
-        x: origHeroX + lungeDx,
-        y: origHeroY + lungeDy,
-        duration: 65,
-        yoyo: true,
+        angle: tiltDeg,
+        x: baseX + nudgeX,
+        y: baseY + nudgeY,
+        duration: 70,
         ease: "Quad.easeOut",
+        yoyo: true,
         onComplete: () => {
-          if (heroSprite) {
+          if (heroSprite && heroSprite.active) {
+            heroSprite.angle = 0;
             heroSprite._inBasicLunge = false;
           }
         }
       });
     }
 
-    // Resolve posição do alvo
+    // 2. Offsets finos na mão do sprite chibi + profundidade (atrás quando olhando para cima)
+    const handMap = {
+      right: { ox: 7,  oy: -18, flipX: false },
+      left:  { ox: -7, oy: -18, flipX: true  },
+      down:  { ox: 8,  oy: -17, flipX: false },
+      up:    { ox: 7,  oy: -22, flipX: false }
+    };
+    const hm = handMap[facing] || handMap.down;
+    const handOffX = hm.ox * zoltanMult;
+    const handOffY = hm.oy * zoltanMult;
+    const getHandPos = () => ({ x: heroSprite.x + handOffX, y: heroSprite.y + handOffY });
+    const getWpnDepth = () => (facing === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 2));
+
+    // Resolve alvo para mira
+    const startHand = getHandPos();
     let tx = Number(opts.targetX);
     let ty = Number(opts.targetY);
     if (opts.targetId) {
@@ -4403,140 +4415,179 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
-      const reach = (style === "bow" || style === "magic" || style === "lute") ? 140 : 34;
-      tx = heroSprite.x + (facing === "right" ? reach : facing === "left" ? -reach : 0);
-      ty = heroSprite.y - 20 + (facing === "down" ? reach : facing === "up" ? -reach : 0);
+      const reach = (style === "bow" || style === "magic" || style === "lute") ? 130 : 28;
+      tx = startHand.x + (facing === "right" ? reach : facing === "left" ? -reach : 0);
+      ty = startHand.y + (facing === "down" ? reach : facing === "up" ? -reach : 0);
     }
 
-    // Âncora na mão conforme direção + profundidade (atrás quando olhando para cima)
-    const handOffsets = {
-      down:  { ox: 11,  oy: -19, baseDeg: 145 },
-      up:    { ox: -9,  oy: -24, baseDeg: -35 },
-      right: { ox: 12,  oy: -21, baseDeg: 55  },
-      left:  { ox: -12, oy: -21, baseDeg: -125 }
-    };
-    const anchor = handOffsets[facing] || handOffsets.down;
-    const handX = heroSprite.x + anchor.ox * weaponScale;
-    const handY = heroSprite.y + anchor.oy * weaponScale;
-    const weaponDepth = facing === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 2);
-    const aimRad = Math.atan2(ty - handY, tx - handX);
+    const aimRad = Math.atan2(ty - startHand.y, tx - startHand.x);
     const aimDeg = Phaser.Math.RadToDeg(aimRad);
 
-    // 1. ESPADA (sword): swing em arco de 140° + rastro de corte prateado
-    if (style === "sword") {
-      const startDeg = aimDeg - 70 + 90;
-      const endDeg = aimDeg + 70 + 90;
-      const wpn = this.add.image(handX, handY, "weapon_sword")
-        .setOrigin(0.5, 0.88)
-        .setScale(weaponScale)
-        .setDepth(weaponDepth)
-        .setAngle(startDeg);
+    // Helper para escala exata baseada na altura real da textura (18-22px armas / 13-15px adaga)
+    const calcWeaponScale = (texKey, targetPx) => {
+      const frame = this.textures.exists(texKey) ? this.textures.get(texKey).get(0) : null;
+      const rawH = Math.max(8, Number(frame?.height || 32));
+      return (targetPx * zoltanMult) / rawH;
+    };
 
+    const syncToHand = (obj, extraX = 0, extraY = 0) => {
+      if (!obj || !obj.active || !heroSprite || !heroSprite.active) return;
+      const p = getHandPos();
+      obj.setPosition(p.x + extraX, p.y + extraY);
+      obj.setDepth(getWpnDepth());
+    };
+
+    // 3. ESPADA & MACHADO: preparação 35ms (-65°, alpha 0->1) -> golpe 110ms (Cubic.easeOut +75°) -> fade-out 55ms
+    if (style === "sword" || style === "axe") {
+      const texKey = style === "axe" ? "weapon_axe" : "weapon_sword";
+      const targetH = style === "axe" ? 21 : 20;
+      const wScale = calcWeaponScale(texKey, targetH);
+      const baseDirDeg = aimDeg + 90;
+      const swingSign = facing === "left" ? -1 : 1;
+      const windupDeg = baseDirDeg - 65 * swingSign;
+      const strikeDeg = baseDirDeg + 75 * swingSign;
+
+      const wpn = this.add.image(startHand.x, startHand.y, texKey)
+        .setOrigin(0.5, 0.90)
+        .setScale(wScale)
+        .setFlipX(hm.flipX)
+        .setDepth(getWpnDepth())
+        .setAngle(baseDirDeg - 30 * swingSign)
+        .setAlpha(0);
+
+      // Fase 1: Preparação (35ms)
       this.tweens.add({
         targets: wpn,
-        angle: endDeg,
-        duration: 160,
-        ease: "Cubic.easeOut",
-        onComplete: () => wpn.destroy()
-      });
+        angle: windupDeg,
+        alpha: 1,
+        duration: 35,
+        ease: "Sine.easeOut",
+        onUpdate: () => syncToHand(wpn),
+        onComplete: () => {
+          if (!wpn.active) return;
+          // Rastro fino e translúcido na ponta da lâmina no pico do golpe (90ms)
+          const tipRadius = targetH * zoltanMult * 0.92;
+          const pNow = getHandPos();
+          const slash = this.add.graphics().setDepth(heroSprite.depth + 3);
+          slash.lineStyle(style === "axe" ? 2.4 : 1.8, cleanKey === "ciri" ? 0x5eead4 : 0xf1f5f9, 0.55);
+          slash.beginPath();
+          slash.arc(pNow.x, pNow.y, tipRadius, aimRad - 0.95, aimRad + 0.95, false);
+          slash.strokePath();
+          this.tweens.add({
+            targets: slash,
+            alpha: 0,
+            duration: 90,
+            ease: "Quad.easeOut",
+            onComplete: () => slash.destroy()
+          });
 
-      const slash = this.add.graphics().setDepth(heroSprite.depth + 3);
-      slash.lineStyle(3.5, cleanKey === "ciri" ? 0x5eead4 : 0xe2e8f0, 0.9);
-      slash.beginPath();
-      slash.arc(handX, handY, 32 * weaponScale, aimRad - 1.15, aimRad + 1.15, false);
-      slash.strokePath();
-      this.tweens.add({ targets: slash, alpha: 0, duration: 180, onComplete: () => slash.destroy() });
+          // Fase 2: Golpe veloz (110ms)
+          this.tweens.add({
+            targets: wpn,
+            angle: strikeDeg,
+            duration: 110,
+            ease: "Cubic.easeOut",
+            onUpdate: () => syncToHand(wpn),
+            onComplete: () => {
+              if (!wpn.active) return;
+              // Fase 3: Fade-out suave acompanhando a mão (55ms)
+              this.tweens.add({
+                targets: wpn,
+                alpha: 0,
+                duration: 55,
+                ease: "Quad.easeOut",
+                onUpdate: () => syncToHand(wpn),
+                onComplete: () => wpn.destroy()
+              });
+            }
+          });
+        }
+      });
       return;
     }
 
-    // 2. MACHADO (axe): swing pesado de 170° + rastro de corte grosso
-    if (style === "axe") {
-      const startDeg = aimDeg - 85 + 90;
-      const endDeg = aimDeg + 85 + 90;
-      const wpn = this.add.image(handX, handY, "weapon_axe")
-        .setOrigin(0.5, 0.88)
-        .setScale(weaponScale * 1.05)
-        .setDepth(weaponDepth)
-        .setAngle(startDeg);
-
-      this.tweens.add({
-        targets: wpn,
-        angle: endDeg,
-        duration: 220,
-        ease: "Quad.easeInOut",
-        onComplete: () => wpn.destroy()
-      });
-
-      const slash = this.add.graphics().setDepth(heroSprite.depth + 3);
-      slash.lineStyle(6.5, 0xfbbf24, 0.78);
-      slash.beginPath();
-      slash.arc(handX, handY, 35 * weaponScale, aimRad - 1.45, aimRad + 1.45, false);
-      slash.strokePath();
-      this.tweens.add({ targets: slash, alpha: 0, duration: 220, onComplete: () => slash.destroy() });
-      return;
-    }
-
-    // 3. ADAGA (dagger): estocada rápida (vai e volta 14px) + risco fino de corte
+    // 4. ADAGA (dagger): estocada +9px em 60ms (Cubic.easeOut) + retorno em 70ms acompanhando a mão
     if (style === "dagger") {
-      const thrustX = handX + Math.cos(aimRad) * 14;
-      const thrustY = handY + Math.sin(aimRad) * 14;
-      const wpn = this.add.image(handX, handY, "weapon_dagger")
-        .setOrigin(0.5, 0.85)
-        .setScale(weaponScale)
-        .setDepth(weaponDepth)
-        .setAngle(aimDeg + 90);
+      const wScale = calcWeaponScale("weapon_dagger", 14);
+      const wpn = this.add.image(startHand.x, startHand.y, "weapon_dagger")
+        .setOrigin(0.5, 0.90)
+        .setScale(wScale)
+        .setDepth(getWpnDepth())
+        .setAngle(aimDeg + 90)
+        .setAlpha(0.95);
 
+      const thrustObj = { dist: 0 };
       this.tweens.add({
-        targets: wpn,
-        x: thrustX,
-        y: thrustY,
-        duration: 120,
-        yoyo: true,
+        targets: thrustObj,
+        dist: 9 * zoltanMult,
+        duration: 60,
         ease: "Cubic.easeOut",
-        onComplete: () => wpn.destroy()
-      });
+        onUpdate: () => syncToHand(wpn, Math.cos(aimRad) * thrustObj.dist, Math.sin(aimRad) * thrustObj.dist),
+        onComplete: () => {
+          if (!wpn.active) return;
+          const pNow = getHandPos();
+          const streak = this.add.graphics().setDepth(heroSprite.depth + 3);
+          streak.lineStyle(1.5, 0xf8fafc, 0.55);
+          streak.lineBetween(
+            pNow.x + Math.cos(aimRad) * 6,
+            pNow.y + Math.sin(aimRad) * 6,
+            pNow.x + Math.cos(aimRad) * 20,
+            pNow.y + Math.sin(aimRad) * 20
+          );
+          this.tweens.add({ targets: streak, alpha: 0, duration: 90, onComplete: () => streak.destroy() });
 
-      const streak = this.add.graphics().setDepth(heroSprite.depth + 3);
-      streak.lineStyle(2, 0xf8fafc, 0.95);
-      streak.lineBetween(handX, handY, handX + Math.cos(aimRad) * 34, handY + Math.sin(aimRad) * 34);
-      this.tweens.add({ targets: streak, alpha: 0, duration: 150, onComplete: () => streak.destroy() });
+          this.tweens.add({
+            targets: thrustObj,
+            dist: 0,
+            duration: 70,
+            ease: "Quad.easeIn",
+            onUpdate: () => {
+              syncToHand(wpn, Math.cos(aimRad) * thrustObj.dist, Math.sin(aimRad) * thrustObj.dist);
+              wpn.alpha = Math.max(0, thrustObj.dist / (9 * zoltanMult));
+            },
+            onComplete: () => wpn.destroy()
+          });
+        }
+      });
       return;
     }
 
-    // 4. ALAÚDE (lute): balanço do alaúde + onda/notas musicais douradas até o alvo
+    // 5. ALAÚDE (lute): balanço curto na mão + 3 notas musicais pequenas até o alvo
     if (style === "lute") {
-      const wpn = this.add.image(handX, handY, "weapon_lute")
-        .setOrigin(0.5, 0.8)
-        .setScale(weaponScale * 0.95)
-        .setDepth(weaponDepth)
-        .setAngle(aimDeg + 50);
+      const wScale = calcWeaponScale("weapon_lute", 20);
+      const wpn = this.add.image(startHand.x, startHand.y, "weapon_lute")
+        .setOrigin(0.5, 0.90)
+        .setScale(wScale)
+        .setDepth(getWpnDepth())
+        .setAngle(aimDeg + 65);
 
       this.tweens.add({
         targets: wpn,
-        angle: aimDeg + 130,
-        duration: 190,
+        angle: aimDeg + 115,
+        duration: 130,
         yoyo: true,
         ease: "Sine.easeInOut",
+        onUpdate: () => syncToHand(wpn),
         onComplete: () => wpn.destroy()
       });
 
-      const notes = ["♪", "♫"];
+      const notes = ["♪", "♫", "♪"];
       notes.forEach((sym, i) => {
-        const note = this.add.text(handX, handY, sym, {
-          fontSize: "16px",
+        const note = this.add.text(startHand.x, startHand.y, sym, {
+          fontSize: "11px",
           fontStyle: "bold",
           color: "#ffd700",
           stroke: "#000000",
-          strokeThickness: 3
+          strokeThickness: 2
         }).setOrigin(0.5).setDepth(heroSprite.depth + 4);
         this.tweens.add({
           targets: note,
-          x: tx + (i === 0 ? -8 : 8),
-          y: ty - 8 + (i === 0 ? -6 : 6),
-          alpha: { from: 1, to: 0.1 },
-          scale: { from: 0.85, to: 1.3 },
-          duration: 230,
-          delay: i * 45,
+          x: tx + (i - 1) * 7,
+          y: ty - 6 + (i === 1 ? -6 : 4),
+          alpha: { from: 0.95, to: 0 },
+          scale: { from: 0.85, to: 1.15 },
+          duration: 210,
+          delay: i * 40,
           ease: "Quad.easeOut",
           onComplete: () => note.destroy()
         });
@@ -4544,30 +4595,35 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 5. ARCO (bow): arco apontado para o alvo + projétil de flecha até o alvo
+    // 6. ARCO (bow): arco pequeno na mão apontado para o alvo + flecha fina rápida
     if (style === "bow") {
-      const wpn = this.add.image(handX, handY, "weapon_bow")
+      const wScale = calcWeaponScale("weapon_bow", 20);
+      const wpn = this.add.image(startHand.x, startHand.y, "weapon_bow")
         .setOrigin(0.5, 0.5)
-        .setScale(weaponScale * 0.95)
-        .setDepth(weaponDepth)
+        .setScale(wScale)
+        .setDepth(getWpnDepth())
         .setAngle(aimDeg);
 
       this.tweens.add({
         targets: wpn,
-        scaleX: weaponScale * 1.12,
-        duration: 110,
-        yoyo: true,
+        alpha: { from: 1, to: 0 },
+        duration: 170,
+        ease: "Quad.easeIn",
+        onUpdate: () => syncToHand(wpn),
         onComplete: () => wpn.destroy()
       });
 
-      const arrow = this.add.image(handX, handY, "weapon_arrow")
+      const arrowFrame = this.textures.exists("weapon_arrow") ? this.textures.get("weapon_arrow").get(0) : null;
+      const arrowIsVertical = arrowFrame ? (arrowFrame.height > arrowFrame.width) : false;
+      const aScale = calcWeaponScale("weapon_arrow", arrowIsVertical ? 18 : 6);
+      const arrow = this.add.image(startHand.x, startHand.y, "weapon_arrow")
         .setOrigin(0.5, 0.5)
-        .setScale(weaponScale)
+        .setScale(aScale)
         .setDepth(heroSprite.depth + 4)
-        .setAngle(aimDeg);
+        .setAngle(arrowIsVertical ? (aimDeg + 90) : aimDeg);
 
-      const dist = Math.hypot(tx - handX, ty - handY);
-      const travelMs = Math.max(120, Math.min(240, Math.round(dist * 0.7)));
+      const dist = Math.hypot(tx - startHand.x, ty - startHand.y);
+      const travelMs = Math.max(100, Math.min(200, Math.round(dist * 0.55)));
       this.tweens.add({
         targets: arrow,
         x: tx,
@@ -4579,39 +4635,41 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 6. GARRAS (claws): 3 riscos paralelos vermelho-sangue no alvo/frente (sem sprite de arma)
+    // 7. GARRAS (claws): 3 riscos finos e curvos vermelho-escuro (sem arma)
     if (style === "claws") {
-      const cx = Math.hypot(tx - handX, ty - handY) < 95 ? tx : (handX + Math.cos(aimRad) * 28);
-      const cy = Math.hypot(tx - handX, ty - handY) < 95 ? ty : (handY + Math.sin(aimRad) * 28);
+      const cx = Math.hypot(tx - startHand.x, ty - startHand.y) < 85 ? tx : (startHand.x + Math.cos(aimRad) * 22);
+      const cy = Math.hypot(tx - startHand.x, ty - startHand.y) < 85 ? ty : (startHand.y + Math.sin(aimRad) * 22);
       const clawGfx = this.add.graphics().setDepth(heroSprite.depth + 4);
-      clawGfx.lineStyle(3, 0xdc2626, 0.95);
-      for (const offset of [-7, 0, 7]) {
-        clawGfx.lineBetween(cx - 14 + offset, cy - 14, cx + 14 + offset, cy + 14);
+      clawGfx.lineStyle(1.8, 0x991b1b, 0.8);
+      for (const offset of [-5, 0, 5]) {
+        clawGfx.beginPath();
+        clawGfx.arc(cx + offset - 4, cy + 4, 13, -Math.PI * 0.65, -Math.PI * 0.1, false);
+        clawGfx.strokePath();
       }
       this.tweens.add({
         targets: clawGfx,
         alpha: 0,
-        duration: 190,
+        duration: 140,
         ease: "Quad.easeOut",
         onComplete: () => clawGfx.destroy()
       });
       return;
     }
 
-    // 7. MAGIA (magic): brilho rápido + projétil mágico padrão até o alvo
-    const glow = this.add.circle(handX, handY, 8, 0x38bdf8, 0.85).setDepth(heroSprite.depth + 3);
+    // 8. MAGIA (magic): brilho discreto na mão + projétil mágico rápido
+    const glow = this.add.circle(startHand.x, startHand.y, 5, 0x38bdf8, 0.75).setDepth(heroSprite.depth + 3);
     this.tweens.add({
       targets: glow,
-      scale: 1.7,
+      scale: 1.5,
       alpha: 0,
-      duration: 140,
+      duration: 110,
       onComplete: () => glow.destroy()
     });
 
-    const bolt = this.add.circle(handX, handY, 5.5, 0xc084fc, 1).setDepth(heroSprite.depth + 4);
-    bolt.setStrokeStyle(2, 0xe0f2fe, 0.9);
-    const dist = Math.hypot(tx - handX, ty - handY);
-    const travelMs = Math.max(130, Math.min(240, Math.round(dist * 0.75)));
+    const bolt = this.add.circle(startHand.x, startHand.y, 4, 0xc084fc, 0.95).setDepth(heroSprite.depth + 4);
+    bolt.setStrokeStyle(1.5, 0xe0f2fe, 0.85);
+    const dist = Math.hypot(tx - startHand.x, ty - startHand.y);
+    const travelMs = Math.max(110, Math.min(210, Math.round(dist * 0.65)));
     this.tweens.add({
       targets: bolt,
       x: tx,
@@ -4619,12 +4677,12 @@ export class GameScene extends Phaser.Scene {
       duration: travelMs,
       ease: "Quad.easeOut",
       onComplete: () => {
-        const burst = this.add.circle(tx, ty, 6, 0x38bdf8, 0.8).setDepth(heroSprite.depth + 4);
+        const burst = this.add.circle(tx, ty, 5, 0x38bdf8, 0.65).setDepth(heroSprite.depth + 4);
         this.tweens.add({
           targets: burst,
-          scale: 2.2,
+          scale: 1.9,
           alpha: 0,
-          duration: 140,
+          duration: 110,
           onComplete: () => burst.destroy()
         });
         bolt.destroy();

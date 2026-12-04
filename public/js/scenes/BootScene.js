@@ -20,6 +20,10 @@ export class BootScene extends Phaser.Scene {
       frameWidth: 96,
       frameHeight: 64
     });
+    const weaponTypes = ["sword", "axe", "dagger", "lute", "bow", "arrow"];
+    for (const wt of weaponTypes) {
+      this.load.image(`weapon_${wt}`, `/assets/weapons/${wt}.png?v=${Date.now()}`);
+    }
 
     // 2. Carrega Spritesheets Dinâmicos via Manifesto Universal (Suporte 3x4, 4x4, RPG Maker VX/MV/MZ)
     const manifest = window.SPRITES_MANIFEST || {};

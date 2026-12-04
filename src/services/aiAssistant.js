@@ -15,16 +15,28 @@ export const SUPPORTED_EVENT_ACTION_TYPES = [
   "set_variable"
 ];
 
+export function getGeminiConfig() {
+  const dbKey = gameData.getSetting ? gameData.getSetting("gemini_api_key", "") : "";
+  const dbModel = gameData.getSetting ? gameData.getSetting("gemini_model", "") : "";
+  const apiKey = String(process.env.GEMINI_API_KEY || dbKey || "").trim();
+  const model = String(process.env.GEMINI_MODEL || dbModel || "gemini-flash-latest").trim();
+  const maskedKey = apiKey.length > 8 ? `${apiKey.slice(0, 5)}...${apiKey.slice(-4)}` : (apiKey ? "***" : "");
+  return { apiKey, model, hasApiKey: Boolean(apiKey), maskedKey };
+}
+
 export function isAiEnabled() {
-  return String(process.env.AI_ENABLED || "false").toLowerCase() === "true";
+  const { hasApiKey } = getGeminiConfig();
+  return hasApiKey || String(process.env.AI_ENABLED || "false").toLowerCase() === "true";
 }
 
 export function getAiAssistantStatus() {
+  const { hasApiKey, maskedKey, model } = getGeminiConfig();
   return {
     aiEnabled: isAiEnabled(),
-    hasApiKey: Boolean(process.env.GEMINI_API_KEY),
-    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
-    supportedTargets: ["monster", "npc", "item", "status_effect", "event"]
+    hasApiKey,
+    maskedKey,
+    model,
+    supportedTargets: ["monster", "npc", "item", "status_effect", "event", "hero_skill", "monster_behavior"]
   };
 }
 
@@ -117,12 +129,72 @@ function buildDeterministicDraft(targetType, prompt, liveCtx) {
   };
 }
 
-async function callGeminiForDraft(targetType, prompt, liveCtx) {
-  const apiKey = process.env.GEMINI_API_KEY;
+export async function callGeminiJson(systemInstruction, userPrompt, overrideConfig = {}) {
+  const cfg = getGeminiConfig();
+  const apiKey = String(overrideConfig.apiKey || cfg.apiKey || "").trim();
+  const model = String(overrideConfig.model || cfg.model || "gemini-flash-latest").trim();
   if (!apiKey) return null;
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\nPedido do admin: ${userPrompt}` }] }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.25 }
+    })
+  });
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    throw new Error(`Gemini HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`);
+  }
+  const body = await res.json();
+  const rawText = body?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  return JSON.parse(cleaned);
+}
+
+export async function generateSkillEffectWithGemini({ mode, prompt, context = {} } = {}) {
+  const { hasApiKey, model } = getGeminiConfig();
+  if (!hasApiKey) {
+    return { ok: false, status: 400, error: "Gemini API Key não configurada no /admin." };
+  }
+  const cleanPrompt = String(prompt || "").trim();
+  if (cleanPrompt.length < 4) {
+    return { ok: false, status: 400, error: "Descreva o efeito desejado (mínimo 4 caracteres)." };
+  }
+
+  const systemInstruction = mode === "monster_behavior"
+    ? [
+        "Você é o Assistente de IA do motor de combate de The Witcher MMO 2D.",
+        "Gere APENAS um objeto JSON válido para o campo `special_behaviors` de um monstro/boss.",
+        "Campos suportados: immunities (array de 'physical','magic','fire','poison','stun'), fleeBelowHpPercent (number 0-90), enrageBelowHpPercent (number 0-90), enrageAtkMult (number 1.1-2.5), reflectDamagePercent (number 0-50), healOnHitPercent (number 0-50), periodicAoEDamage (number), periodicCooldownMs (number), summonCode (string), description (string).",
+        `Contexto do monstro: ${JSON.stringify(context)}`
+      ].join("\n")
+    : [
+        "Você é o Assistente de IA do motor de habilidades de heróis de The Witcher MMO 2D.",
+        "Gere APENAS um objeto JSON válido com os campos exatos da habilidade:",
+        "{ effect_type, target_mode, formula, damage_multiplier, energy_cost, cooldown_ms, range, duration_ms, animation_id, description }",
+        "Valores permitidos:",
+        "- effect_type: 'damage' | 'magic_damage' | 'dot' | 'aoe' | 'projectile' | 'heal' | 'buff' | 'shield' | 'dash' | 'stun'",
+        "- target_mode: 'single_enemy' | 'aoe_enemies' | 'line' | 'self' | 'ally'",
+        "- formula: use variáveis 'a.atk', 'a.mat', 'b.def', 'b.mdef' (ex: 'a.atk * 1.6 - b.def * 0.25' ou 'a.mat * 1.8 - b.mdef * 0.2')",
+        "- animation_id: 'anim_slash' | 'anim_fire' | 'anim_ice' | 'anim_lightning' | 'anim_heal' | 'anim_shield' | 'anim_shadow'",
+        `Contexto da habilidade: ${JSON.stringify(context)}`
+      ].join("\n");
+
+  try {
+    const data = await callGeminiJson(systemInstruction, cleanPrompt);
+    return { ok: true, data, model };
+  } catch (err) {
+    return { ok: false, status: 502, error: `Falha ao consultar Gemini: ${err.message}` };
+  }
+}
+
+async function callGeminiForDraft(targetType, prompt, liveCtx) {
   const systemInstruction = [
     "Você é o Assistente de IA do painel /admin de The Witcher MMO 2D.",
     "Responda EXCLUSIVAMENTE com um objeto JSON válido (sem markdown, sem comentários).",
@@ -134,21 +206,7 @@ async function callGeminiForDraft(targetType, prompt, liveCtx) {
       : ""
   ].join("\n");
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\nPedido do admin: ${prompt}` }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.2 }
-    })
-  });
-  if (!res.ok) {
-    throw new Error(`Gemini HTTP ${res.status}`);
-  }
-  const body = await res.json();
-  const rawText = body?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-  return JSON.parse(cleaned);
+  return callGeminiJson(systemInstruction, prompt);
 }
 
 function validateDraftPayload(targetType, payload) {
@@ -202,7 +260,8 @@ export async function generateAiDraft({ targetType, prompt }) {
   let payload = null;
   let source = "local_structured_draft";
 
-  if (process.env.GEMINI_API_KEY) {
+  const { hasApiKey } = getGeminiConfig();
+  if (hasApiKey) {
     try {
       payload = await callGeminiForDraft(type, cleanPrompt, liveCtx);
       source = "gemini_api";

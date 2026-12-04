@@ -5051,6 +5051,89 @@ function initAdminApp() {
     if (iconPreview) iconPreview.src = e.target.value;
   });
 
+  document.getElementById("btn-sk-ai-generate")?.addEventListener("click", async () => {
+    const prompt = document.getElementById("sk-ai-prompt")?.value?.trim() || "";
+    if (!prompt) return showToast("Descreva o efeito desejado para a habilidade.", "warning");
+    const btn = document.getElementById("btn-sk-ai-generate");
+    const origTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Gerando...";
+    try {
+      const res = await fetch("/api/admin/ai/skill-effect", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          mode: "hero_skill",
+          prompt,
+          context: {
+            id: document.getElementById("sk-id")?.value,
+            name: document.getElementById("sk-name")?.value,
+            hero: document.getElementById("sk-owner-hero")?.value
+          }
+        })
+      });
+      const json = await res.json();
+      if (json.ok && json.data) {
+        const d = json.data;
+        if (d.effect_type && document.getElementById("sk-effect-type")) document.getElementById("sk-effect-type").value = d.effect_type;
+        if (d.target_mode && document.getElementById("sk-target-mode")) document.getElementById("sk-target-mode").value = d.target_mode;
+        if (d.formula !== undefined && document.getElementById("sk-formula")) document.getElementById("sk-formula").value = d.formula;
+        if (d.damage_multiplier !== undefined && document.getElementById("sk-dmg")) document.getElementById("sk-dmg").value = d.damage_multiplier;
+        if (d.energy_cost !== undefined && document.getElementById("sk-cost")) document.getElementById("sk-cost").value = d.energy_cost;
+        if (d.cooldown_ms !== undefined && document.getElementById("sk-cd")) document.getElementById("sk-cd").value = d.cooldown_ms;
+        if (d.range !== undefined && document.getElementById("sk-range")) document.getElementById("sk-range").value = d.range;
+        if (d.duration_ms !== undefined && document.getElementById("sk-dur")) document.getElementById("sk-dur").value = d.duration_ms;
+        if (d.animation_id && document.getElementById("sk-anim")) document.getElementById("sk-anim").value = d.animation_id;
+        if (d.description && document.getElementById("sk-desc")) document.getElementById("sk-desc").value = d.description;
+        showToast("Efeito da habilidade gerado pelo Gemini! Clique em Atualizar para salvar.", "success");
+      } else {
+        showToast(json.error || "Falha ao gerar efeito com Gemini.", "error");
+      }
+    } catch (err) {
+      showToast(`Erro Gemini: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origTxt;
+    }
+  });
+
+  document.getElementById("btn-mon-ai-generate")?.addEventListener("click", async () => {
+    const prompt = document.getElementById("mon-ai-prompt")?.value?.trim() || "";
+    if (!prompt) return showToast("Descreva o comportamento/habilidade do inimigo.", "warning");
+    const btn = document.getElementById("btn-mon-ai-generate");
+    const origTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Gerando...";
+    try {
+      const res = await fetch("/api/admin/ai/skill-effect", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          mode: "monster_behavior",
+          prompt,
+          context: {
+            id: document.getElementById("m-id")?.value,
+            name: document.getElementById("m-name")?.value,
+            level: document.getElementById("m-level")?.value
+          }
+        })
+      });
+      const json = await res.json();
+      if (json.ok && json.data) {
+        const el = document.getElementById("monster-special-behaviors-json");
+        if (el) el.value = JSON.stringify(json.data, null, 2);
+        showToast("Comportamento/efeito do inimigo gerado pelo Gemini! Salve o monstro para aplicar.", "success");
+      } else {
+        showToast(json.error || "Falha ao gerar efeito do inimigo.", "error");
+      }
+    } catch (err) {
+      showToast(`Erro Gemini: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origTxt;
+    }
+  });
+
   document.getElementById("skill-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = document.getElementById("sk-id").value;

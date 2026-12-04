@@ -1367,6 +1367,10 @@
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:8px;">
+                  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <input type="text" id="mon-ai-prompt" placeholder="Descreva a passiva/habilidade do inimigo (ex: fica imune a magia abaixo de 40% HP e reflete 20% do dano)..." style="flex:1; min-width:220px; background:#0e0a13; border:1px solid #6b46c1; color:#fff; padding:6px 10px; border-radius:4px; font-size:0.8rem;">
+                    <button type="button" id="btn-mon-ai-generate" class="btn-action" style="background:linear-gradient(135deg,#6b46c1,#4c1d95); border-color:#b794f4;">✨ Gerar com Gemini IA</button>
+                  </div>
                   <div>
                     <label style="font-size:0.78rem; color:#ecc94b; font-weight:600; display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
                       <span>Configuração Estruturada (JSON de special_behaviors):</span>
@@ -1997,6 +2001,13 @@
               <div class="form-field full-width">
                 <label>Descrição Detalhada do Efeito:</label>
                 <textarea id="sk-desc" rows="3"></textarea>
+              </div>
+              <div class="form-field full-width" style="background:linear-gradient(180deg,#18121f,#110c17); border:1px solid #b794f4; border-radius:6px; padding:10px;">
+                <label style="color:#d6bcfa; font-weight:bold; font-size:0.82rem; margin-bottom:6px; display:block;">✨ Programar Efeito da Habilidade com Gemini IA</label>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <input type="text" id="sk-ai-prompt" placeholder="Descreva o efeito (ex: golpe giratório em área que causa dano físico alto com recarga de 6s)..." style="flex:1; min-width:220px; background:#0e0a13; border:1px solid #6b46c1; color:#fff; padding:6px 10px; border-radius:4px; font-size:0.8rem;">
+                  <button type="button" id="btn-sk-ai-generate" class="btn-action" style="background:linear-gradient(135deg,#6b46c1,#4c1d95); border-color:#b794f4;">✨ Gerar Efeito com Gemini IA</button>
+                </div>
               </div>
             </div>
 
@@ -3012,6 +3023,13 @@
           <span id="ai-assistant-status-badge" style="font-size:0.85rem; font-weight:bold; color:#ecc94b;">⚪ Desativado (AI_ENABLED=false)</span>
         </div>
         <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:14px; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#0e0a07; border:1px solid #4a3828; padding:10px; border-radius:4px;">
+            <label style="color:#ecc94b; font-weight:bold; font-size:0.8rem;">🔑 Gemini API Key:</label>
+            <input type="password" id="ai-gemini-key-input" placeholder="Cole a Gemini API Key (deixe vazio para manter a atual)..." style="flex:1; min-width:220px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px; font-size:0.8rem;">
+            <input type="text" id="ai-gemini-model-input" value="gemini-flash-latest" placeholder="Modelo" style="width:170px; background:#0c0906; border:1px solid #5a4228; color:#a3e635; padding:6px 10px; border-radius:4px; font-size:0.8rem; font-family:monospace;">
+            <button type="button" id="btn-save-gemini-key" class="btn-action save">💾 Salvar &amp; Testar Key</button>
+            <span id="ai-gemini-key-status" style="font-size:0.78rem; color:#cbd5e0;"></span>
+          </div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
             <label style="color:#ecc94b; font-weight:bold;">Tipo:</label>
             <select id="ai-assist-target" style="background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px;">

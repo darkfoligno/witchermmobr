@@ -218,6 +218,102 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine) {
     };
   }
 
+  // 6. Munição de Besta (AMMO_BOLT_COMMON / AMMO_BOLT_EXPLOSIVE)
+  if (key === "AMMO_BOLT_COMMON" || key === "AMMO_BOLT_EXPLOSIVE" || idLow.startsWith("ammo_bolt_")) {
+    const isExp = key === "AMMO_BOLT_EXPLOSIVE" || idLow.includes("explosive");
+    player._equippedBolt = isExp ? "explosive" : "common";
+    return {
+      used: true,
+      consume: false,
+      message: isExp
+        ? "🏹 Virote Explosivo armado! Seus ataques à distância/besta causarão explosão de fogo bônus (consome 1 virote por disparo)."
+        : "🏹 Virote Comum armado para ataques à distância/besta (+15% dano, consome 1 virote por disparo)."
+    };
+  }
+
+  // 7. Fragmento Élfico do Gaunter O'Dimm (inspeção/uso sem alterar dados base)
+  if (key === "FRAG_ELFICO_GAUNTER" || idLow === "frag_elfico_gaunter") {
+    return {
+      used: true,
+      consume: false,
+      message: `🪞 O ${itemDef?.name || "Fragmento Élfico do Gaunter O'Dimm"} vibra com ecos do Senhor Espelho... Leve-o a Gaunter O'Dimm em Pomar Branco para seus pactos e desejos ancestrais.`
+    };
+  }
+
+  // 8. Receitas Superiores (RECIPE_SUPERIOR_*): consome 3 unidades para desbloquear permanentemente
+  if (key.startsWith("RECIPE_SUPERIOR_") || idLow.startsWith("recipe_superior_")) {
+    player.flags = player.flags || {};
+    const learned = Array.isArray(player.flags.learned_recipes) ? player.flags.learned_recipes : [];
+    if (learned.includes(key)) {
+      return { used: true, consume: false, message: `📜 Você já domina a ${itemDef?.name || itemRow?.name}!` };
+    }
+    const qty = Number(itemRow?.quantity || 1);
+    if (qty < 3) {
+      return {
+        used: true,
+        consume: false,
+        message: `📜 ${itemDef?.name || itemRow?.name}: você possui ${qty}/3 unidades. Junte 3 unidades para desbloquear a receita superior permanentemente!`
+      };
+    }
+    learned.push(key);
+    player.flags.learned_recipes = learned;
+    player.markDirty?.("flags");
+    db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(player.flags), player.id] }).catch(() => {});
+    return {
+      used: true,
+      consume: true,
+      consumeQty: 3,
+      message: `✨ Receita desbloqueada permanentemente: ${itemDef?.name || itemRow?.name}! (3 unidades consumidas)`
+    };
+  }
+
+  // 9. Fragmentos de Energia (FRAG_ENERGY_*): consome 10 unidades para transmutar/ascender
+  if (key.startsWith("FRAG_ENERGY_") || idLow.startsWith("frag_energy_")) {
+    const qty = Number(itemRow?.quantity || 1);
+    if (qty < 10) {
+      return {
+        used: true,
+        consume: false,
+        message: `⚡ ${itemDef?.name || itemRow?.name}: você possui ${qty}/10 unidades. Reúna 10 unidades para transmutar e ascender seu poder!`
+      };
+    }
+    player.flags = player.flags || {};
+    player.flags.energy_ascensions = Number(player.flags.energy_ascensions || 0) + 1;
+    player.attack = Number(player.attack || 10) + 2;
+    player.exp = Number(player.exp || 0) + 250;
+    player.markDirty?.("flags");
+    db.execute({ sql: "UPDATE characters SET flags = ?, experience = experience + 250 WHERE id = ?", args: [JSON.stringify(player.flags), player.id] }).catch(() => {});
+    return {
+      used: true,
+      consume: true,
+      consumeQty: 10,
+      message: `⚡ Transmutação concluída! 10x ${itemDef?.name || itemRow?.name} convertidos em +250 EXP e +2 Poder de Ascensão permanente!`
+    };
+  }
+
+  // 10. Materiais e Itens de Missão (ação craft_or_info / use_material)
+  if (itemDef?.type === "material" || itemRow?.type === "material" || itemDef?.type === "quest" || itemRow?.type === "quest") {
+    const nm = itemDef?.name || itemRow?.name || key;
+    const nLow = nm.toLowerCase();
+    let station = "Bancada de Alquimia (Poções, Óleos e Bombas)";
+    let icon = "⚗️";
+    if (/min[eé]rio|lingote|placa|ferro|prata|a[cç]o|dimer|oricalco|meteorito|couro|madeira|linho|pele/.test(nLow)) {
+      station = "Forja / Artesanato (Éibhear Hattori — Armas e Armaduras)";
+      icon = "⚒️";
+    } else if (/mutag|ess[eê]ncia/.test(nLow)) {
+      station = "Alquimia Avançada & Transmutação de Mutagênicos";
+      icon = "🧬";
+    } else if (itemDef?.type === "quest" || itemRow?.type === "quest") {
+      station = "Item de Missão / Troca Especial em Pomar Branco";
+      icon = "📜";
+    }
+    return {
+      used: true,
+      consume: false,
+      message: `${icon} [${station}] ${nm} — ${itemDef?.description || "Material pronto para uso na estação correspondente."}`
+    };
+  }
+
   return { used: false, message: "" };
 }
 
@@ -270,6 +366,28 @@ export function onDealDamage(player, monster, baseDamage, skill = null) {
 
   const gCrit = player.buffs.get("gaunter_crit");
   if (gCrit && gCrit.expiresAt > now && Math.random() < 0.35) mult *= 1.5;
+
+  // Munição de Besta (AMMO_BOLT_COMMON / AMMO_BOLT_EXPLOSIVE) em ataques à distância
+  const isRanged = Boolean(player.heroId === "lambert" || skill?.effect_type === "projectile" || Number(skill?.range || 0) >= 150);
+  if (isRanged && player._equippedBolt && Array.isArray(player.inventory)) {
+    const targetCode = player._equippedBolt === "explosive" ? "AMMO_BOLT_EXPLOSIVE" : "AMMO_BOLT_COMMON";
+    const boltRow = player.inventory.find((it) => String(it.code || "").toUpperCase() === targetCode && Number(it.quantity || 0) > 0);
+    if (boltRow) {
+      boltRow.quantity = Math.max(0, Number(boltRow.quantity) - 1);
+      if (boltRow.quantity > 0) {
+        db.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ?", args: [boltRow.id] }).catch(() => {});
+      } else {
+        db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [boltRow.id] }).catch(() => {});
+        player.inventory = player.inventory.filter((it) => it.id !== boltRow.id);
+      }
+      if (player._equippedBolt === "explosive") {
+        mult += 0.35;
+        monster?.applyStatusEffect?.("burn", 4000, Math.max(6, Math.round(dmg * 0.2)));
+      } else {
+        mult += 0.15;
+      }
+    }
+  }
 
   dmg = Math.max(1, Math.round(dmg * mult));
 

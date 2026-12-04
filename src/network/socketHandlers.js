@@ -1331,11 +1331,15 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         let used = false;
+        let consume = true;
+        let consumeQty = 1;
         let message = "";
 
         const effectRes = await WitcherItemEffects.onUseItem(currentPlayer, itemRow, itemDef, gameEngine);
         if (effectRes.used) {
           used = true;
+          consume = effectRes.consume !== false;
+          consumeQty = Math.max(1, Number(effectRes.consumeQty || 1));
           message = effectRes.message;
         } else if (itemRow.use_effect) {
           // 1.1 Execução segura de use_effect via whitelist validada por schema (zero eval/Function)
@@ -1384,14 +1388,17 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         if (used) {
-          if (itemRow.quantity > 1) {
-            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ?", args: [itemRow.id] });
-            itemRow.quantity -= 1;
-          } else {
-            await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [itemRow.id] });
-            currentPlayer.inventory = currentPlayer.inventory.filter((i) => i.id !== itemRow.id);
+          if (consume) {
+            if (itemRow.quantity > consumeQty) {
+              await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [consumeQty, itemRow.id] });
+              itemRow.quantity -= consumeQty;
+            } else {
+              await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [itemRow.id] });
+              currentPlayer.inventory = currentPlayer.inventory.filter((i) => i.id !== itemRow.id);
+            }
           }
           socket.emit("system_event", { category: "system", text: message });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         }
       } catch (err) {

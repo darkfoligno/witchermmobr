@@ -4980,10 +4980,65 @@ function initAdminApp() {
   document.getElementById("btn-delete-monster")?.addEventListener("click", deleteActiveMonster);
   document.getElementById("btn-delete-monster-top")?.addEventListener("click", deleteActiveMonster);
 
+  async function syncSkillFormSelects() {
+    if (!Array.isArray(ctx.state.animationsCache) || ctx.state.animationsCache.length === 0) {
+      try {
+        const aRes = await fetch("/api/admin/animations", { headers: getHeaders() });
+        if (aRes.ok) ctx.state.animationsCache = await aRes.json();
+      } catch {}
+    }
+    const animSel = document.getElementById("sk-anim");
+    if (animSel && Array.isArray(ctx.state.animationsCache) && ctx.state.animationsCache.length > 0) {
+      const cur = animSel.value;
+      animSel.innerHTML = ctx.state.animationsCache.map((a) => {
+        const val = a.id.startsWith("anim_") ? a.id : `anim_${a.name || a.id}`;
+        return `<option value="${escapeHtml(val)}">${escapeHtml(val)} (${escapeHtml(a.name || a.id)})</option>`;
+      }).join("");
+      if (cur && Array.from(animSel.options).some((o) => o.value === cur)) animSel.value = cur;
+    }
+
+    const ownerSel = document.getElementById("sk-owner-hero");
+    if (ownerSel) {
+      try {
+        const hRes = await fetch("/api/admin/heroes", { headers: getHeaders() });
+        if (hRes.ok) {
+          const heroes = await hRes.json();
+          const curH = ownerSel.value;
+          ownerSel.innerHTML = `<option value="generic">📦 Catálogo Pronta / Sem Vínculo Fixo (generic)</option>` +
+            heroes.map((h) => `<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)} (${escapeHtml(h.id)})</option>`).join("");
+          if (curH) ownerSel.value = curH;
+        }
+      } catch {}
+    }
+  }
+
+  document.getElementById("btn-new-skill")?.addEventListener("click", async () => {
+    await syncSkillFormSelects();
+    document.getElementById("sk-id").value = `sk_custom_${Date.now().toString().slice(-5)}`;
+    document.getElementById("sk-name").value = "";
+    document.getElementById("sk-slot").value = 1;
+    document.getElementById("sk-cost").value = 15;
+    document.getElementById("sk-cd").value = 1800;
+    if (document.getElementById("sk-level")) document.getElementById("sk-level").value = 1;
+    document.getElementById("sk-dmg").value = 1.5;
+    if (document.getElementById("sk-range")) document.getElementById("sk-range").value = 65;
+    if (document.getElementById("sk-owner-hero")) document.getElementById("sk-owner-hero").value = "generic";
+    if (document.getElementById("sk-formula")) document.getElementById("sk-formula").value = "a.atk * 3.5 - b.def * 1.5";
+    if (document.getElementById("sk-target-mode")) document.getElementById("sk-target-mode").value = "single_enemy";
+    if (document.getElementById("sk-effect-type")) document.getElementById("sk-effect-type").value = "damage";
+    if (document.getElementById("sk-dur")) document.getElementById("sk-dur").value = 3000;
+    document.getElementById("sk-desc").value = "";
+    document.getElementById("sk-name")?.focus();
+    showToast("Esboço de nova habilidade pronto! Configure e salve para disponibilizar no seletor de heróis.", "info");
+  });
+
   async function loadSkills() {
     try {
+      await syncSkillFormSelects();
       const res = await fetch("/api/admin/skills", { headers: getHeaders() });
       skillsCache = await res.json();
+      const titleEl = document.getElementById("skills-list-title");
+      if (titleEl) titleEl.textContent = `Habilidades (${skillsCache.length} Total)`;
       const list = document.getElementById("skills-list");
       if (!list) return;
       list.innerHTML = "";
@@ -5156,9 +5211,10 @@ function initAdminApp() {
 
   document.getElementById("skill-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const id = document.getElementById("sk-id").value;
+    const id = (document.getElementById("sk-id").value || "").trim() || `sk_${Date.now()}`;
     const payload = {
       name: document.getElementById("sk-name").value,
+      slot: parseInt(document.getElementById("sk-slot")?.value || "1", 10) || 1,
       hero_id: document.getElementById("sk-owner-hero")?.value || "generic",
       energy_cost: parseInt(document.getElementById("sk-cost").value, 10),
       cooldown_ms: parseInt(document.getElementById("sk-cd").value, 10),
@@ -6060,9 +6116,19 @@ function initAdminApp() {
   async function loadHeroSkills(heroId) {
     const container = document.getElementById("hero-skills-container");
     if (!container) return;
-    container.innerHTML = "<span style='font-size:0.75rem; color:#a0aec0;'>Carregando árvore de habilidades...</span>";
+    container.innerHTML = "<span style='font-size:0.75rem; color:#a0aec0;'>Carregando árvore de habilidades e sincronizando banco...</span>";
 
     try {
+      // Garante sincronia 100% ao vivo com as tabelas `animations` e `skills` do banco de dados
+      if (!Array.isArray(ctx.state.animationsCache) || ctx.state.animationsCache.length === 0) {
+        const aRes = await fetch("/api/admin/animations", { headers: getHeaders() });
+        if (aRes.ok) ctx.state.animationsCache = await aRes.json();
+      }
+      if (!Array.isArray(skillsCache) || skillsCache.length === 0) {
+        const sRes = await fetch("/api/admin/skills", { headers: getHeaders() });
+        if (sRes.ok) skillsCache = await sRes.json();
+      }
+
       const res = await fetch(`/api/admin/heroes/${heroId}/skills`, { headers: getHeaders() });
       const rawSkills = await res.json();
       
@@ -6118,23 +6184,41 @@ function initAdminApp() {
       const row = document.createElement("div");
       row.style = `display:flex; align-items:center; gap:8px; background:${isVacant ? '#120d09' : '#19130d'}; padding:6px 10px; border-radius:4px; border:1px ${isVacant ? 'dashed #4a3828' : 'solid #5a4228'}; flex-wrap:wrap; opacity:${isVacant ? '0.85' : '1'};`;
       
-      let animOptions = `<option value="">-- VFX Padrão --</option>`;
+      let animOptions = `<option value="anim_slash">-- VFX Padrão (anim_slash) --</option>`;
       if (Array.isArray(ctx.state.animationsCache)) {
         ctx.state.animationsCache.forEach(a => {
-          const isSel = (sk.animation_id === a.id || sk.animation_id === a.name || sk.animation_id === `anim_${a.name}`) ? "selected" : "";
-          animOptions += `<option value="${escapeHtml(a.id)}" ${isSel}>🎬 ${escapeHtml(a.name)}</option>`;
+          const val = a.id.startsWith("anim_") ? a.id : `anim_${a.name || a.id}`;
+          const isSel = (sk.animation_id === val || sk.animation_id === a.id || sk.animation_id === a.name || sk.animation_id === `anim_${a.name}`) ? "selected" : "";
+          animOptions += `<option value="${escapeHtml(val)}" ${isSel}>🎬 ${escapeHtml(a.name || a.id)}</option>`;
+        });
+      }
+
+      let dbSkillOptions = `<option value="">📋 Usar Habilidade Pronta do Banco...</option>`;
+      if (Array.isArray(skillsCache) && skillsCache.length > 0) {
+        const sortedSkills = [...skillsCache].sort((a, b) => {
+          const ag = a.hero_id === "generic" ? 0 : 1;
+          const bg = b.hero_id === "generic" ? 0 : 1;
+          if (ag !== bg) return ag - bg;
+          return String(a.name || "").localeCompare(String(b.name || ""));
+        });
+        sortedSkills.forEach((dbSk) => {
+          const ownerTag = dbSk.hero_id === "generic" ? "Catálogo" : dbSk.hero_id;
+          dbSkillOptions += `<option value="${escapeHtml(dbSk.id)}">[${escapeHtml(ownerTag)}] ${escapeHtml(dbSk.name)} (${escapeHtml(dbSk.animation_id || "anim_slash")})</option>`;
         });
       }
 
       row.innerHTML = `
-        <span style="font-weight:bold; font-size:0.76rem; color:${slotNum <= 8 ? '#ecc94b' : '#a0aec0'}; width:50px;">Slot ${slotNum}:</span>
+        <span style="font-weight:bold; font-size:0.76rem; color:${slotNum <= 9 ? '#ecc94b' : '#a0aec0'}; width:50px;">Slot ${slotNum}:</span>
         <div style="position:relative; width:26px; height:26px; cursor:pointer;" class="btn-change-sk-icon" title="Clique para escolher ícone da habilidade">
           <img src="${escapeHtml(sk.icon_url || '/assets/icons/sk_sword.png')}" class="hero-sk-icon-img" style="width:24px; height:24px; border:1px solid #705335; border-radius:3px; image-rendering:pixelated;" alt="Icon">
           <span style="position:absolute; bottom:-2px; right:-2px; font-size:8px; background:rgba(0,0,0,0.8); border-radius:2px; line-height:1;">✏️</span>
         </div>
-        <input type="text" class="hero-sk-name" value="${escapeHtml(sk.name || '')}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:2; min-width:130px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
+        <select class="hero-sk-db-preset" style="max-width:165px; font-size:0.71rem; background:#141a14; color:#68d391; border:1px solid #2f855a; padding:2px 4px; border-radius:3px;" title="Importar configuração completa de uma habilidade pronta cadastrada no banco de dados">
+          ${dbSkillOptions}
+        </select>
+        <input type="text" class="hero-sk-name" value="${escapeHtml(sk.name || '')}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:2; min-width:120px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
         <span style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">VFX:</span>
-        <select class="hero-sk-anim" style="max-width:135px; font-size:0.72rem; background:#120e0a; color:#ecc94b; border:1px solid #705335; padding:2px 4px; border-radius:3px;" title="Animação VFX executada por esta habilidade">
+        <select class="hero-sk-anim" style="max-width:135px; font-size:0.72rem; background:#120e0a; color:#ecc94b; border:1px solid #705335; padding:2px 4px; border-radius:3px;" title="Animação VFX sincronizada do banco de dados">
           ${animOptions}
         </select>
         <span style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">Nv Lock:</span>
@@ -6147,6 +6231,29 @@ function initAdminApp() {
           <span>🎬</span> Testar
         </button>
       `;
+
+      row.querySelector(".hero-sk-db-preset").onchange = (e) => {
+        const pickedId = e.target.value;
+        if (!pickedId) return;
+        const tpl = (skillsCache || []).find((x) => x.id === pickedId);
+        if (!tpl) return;
+        sk.name = tpl.name;
+        sk.description = tpl.description || "";
+        sk.energy_cost = Number(tpl.energy_cost) || 0;
+        sk.cooldown_ms = Number(tpl.cooldown_ms) || 1000;
+        sk.range = Number(tpl.range) || 60;
+        sk.damage_multiplier = Number(tpl.damage_multiplier) || 1.0;
+        sk.target_mode = tpl.target_mode || "single_enemy";
+        sk.effect_type = tpl.effect_type || "damage";
+        sk.duration_ms = Number(tpl.duration_ms) || 0;
+        sk.animation_id = tpl.animation_id || "anim_slash";
+        sk.cast_anim = tpl.cast_anim || "lunge";
+        sk.icon_url = tpl.icon_url || "/assets/icons/sk_sword.png";
+        sk.formula = tpl.formula || "";
+        sk.is_vacant = false;
+        renderHeroSkillsTable();
+        showToast(`Habilidade "${tpl.name}" vinculada ao Slot ${slotNum}! Clique em Salvar Habilidades para gravar.`, "info");
+      };
 
       row.querySelector(".btn-change-sk-icon").onclick = () => {
         openIconPickerModal(null, null, (path) => {

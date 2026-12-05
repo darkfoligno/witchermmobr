@@ -1823,8 +1823,11 @@
     <section id="tab-skills" class="engine-tab-content">
       <div class="split-view">
         <aside class="sidebar-list">
-          <div class="list-controls">
-            <span class="list-title">Habilidades (72 Total)</span>
+          <div class="list-controls" style="display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="list-title" id="skills-list-title">Habilidades do Banco</span>
+              <button type="button" id="btn-new-skill" class="btn-micro" style="background:#2f855a; color:#fff; border-color:#48bb78;">+ Nova Skill</button>
+            </div>
             <input type="text" id="filter-skills" class="filter-input-micro" placeholder="🔍 Buscar...">
           </div>
           <div class="entity-list" id="skills-list"></div>
@@ -1836,15 +1839,15 @@
             <div class="form-grid">
               <div class="form-field">
                 <label>ID da Habilidade:</label>
-                <input type="text" id="sk-id" readonly>
+                <input type="text" id="sk-id" placeholder="ex: sk_corte_lunar">
               </div>
               <div class="form-field">
                 <label>Nome:</label>
                 <input type="text" id="sk-name" required>
               </div>
               <div class="form-field">
-                <label>Slot da Hotbar (1 a 8):</label>
-                <input type="number" id="sk-slot" min="1" max="8" required>
+                <label>Slot da Hotbar (1 a 16):</label>
+                <input type="number" id="sk-slot" min="1" max="16" value="1" required>
               </div>
               <div class="form-field">
                 <label>Custo de Vigor / Energia:</label>

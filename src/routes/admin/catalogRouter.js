@@ -204,6 +204,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         await db.execute({
           sql: `UPDATE skills SET
                   name = COALESCE(?, name),
+                  hero_id = COALESCE(?, hero_id),
+                  slot = COALESCE(?, slot),
                   energy_cost = COALESCE(?, energy_cost),
                   cooldown_ms = COALESCE(?, cooldown_ms),
                   damage_multiplier = COALESCE(?, damage_multiplier),
@@ -213,12 +215,15 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                   required_level = COALESCE(?, required_level),
                   range = COALESCE(?, range),
                   formula = COALESCE(?, formula),
+                  target_mode = COALESCE(?, target_mode),
                   effect_type = COALESCE(?, effect_type),
                   duration_ms = COALESCE(?, duration_ms),
                   state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END
                 WHERE id = ?`,
           args: [
             name ?? null,
+            hero_id ?? null,
+            toIntOrNull(req.body?.slot ?? key_slot),
             toNumOrNull(energy_cost),
             toIntOrNull(cooldown_ms),
             toNumOrNull(damage_multiplier),
@@ -228,6 +233,7 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
             toIntOrNull(required_level),
             effRange,
             rawFormula ?? null,
+            req.body?.target_mode ?? null,
             effect_type ?? null,
             toIntOrNull(duration_ms),
             state_id !== undefined ? state_id : null,
@@ -239,23 +245,24 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         await db.execute({
           sql: `INSERT INTO skills (
                   id, hero_id, slot, name, energy_cost, cooldown_ms, damage_multiplier,
-                  description, animation_id, icon_url, required_level, range, formula, effect_type, duration_ms, state_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  description, animation_id, icon_url, required_level, range, formula, target_mode, effect_type, duration_ms, state_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             req.params.id,
-            hero_id ?? "geralt",
-            toIntOrNull(key_slot) ?? 1,
+            hero_id ?? "generic",
+            toIntOrNull(req.body?.slot ?? key_slot) ?? 1,
             name ?? req.params.id,
             toNumOrNull(energy_cost) ?? 10,
             toIntOrNull(cooldown_ms) ?? 1500,
             toNumOrNull(damage_multiplier) ?? 1.0,
             description ?? "",
-            animation_id ?? null,
-            icon_url ?? null,
+            animation_id ?? "anim_slash",
+            icon_url ?? "/assets/icons/sk_sword.png",
             toIntOrNull(required_level) ?? 1,
             effRange ?? 80,
             rawFormula ?? null,
-            effect_type ?? null,
+            req.body?.target_mode ?? "single_enemy",
+            effect_type ?? "damage",
             toIntOrNull(duration_ms) ?? 0,
             state_id ?? null
           ]
@@ -386,19 +393,23 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         }
         for (const s of skills) {
           const slotNum = Number(s.slot) || 1;
-          const skillId = s.id || `${id}_${slotNum}`;
+          const skillId = `${id}_${slotNum}`;
           await db.execute({
-            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description, formula)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, target_mode, effect_type, duration_ms, animation_id, cast_anim, icon_url, required_level, description, formula)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
+                    hero_id = excluded.hero_id,
                     slot = excluded.slot,
                     name = excluded.name,
                     energy_cost = excluded.energy_cost,
                     cooldown_ms = excluded.cooldown_ms,
                     range = excluded.range,
                     damage_multiplier = excluded.damage_multiplier,
+                    target_mode = excluded.target_mode,
                     effect_type = excluded.effect_type,
+                    duration_ms = excluded.duration_ms,
                     animation_id = excluded.animation_id,
+                    cast_anim = excluded.cast_anim,
                     icon_url = excluded.icon_url,
                     required_level = excluded.required_level,
                     description = excluded.description,
@@ -406,7 +417,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
             args: [
               skillId, id, slotNum, s.name || `Habilidade ${slotNum}`,
               Number(s.energy_cost) || 0, Number(s.cooldown_ms) || 1000, Number(s.range) || 60,
-              Number(s.damage_multiplier) || 1.0, s.effect_type || "damage", s.animation_id || "anim_slash",
+              Number(s.damage_multiplier) || 1.0, s.target_mode || "single_enemy", s.effect_type || "damage",
+              Number(s.duration_ms) || 0, s.animation_id || "anim_slash",
               s.cast_anim || "lunge", s.icon_url || "/assets/icons/sk_sword.png",
               Number(s.required_level) || 1, s.description || "", s.formula || ""
             ]

@@ -4567,7 +4567,17 @@ function initAdminApp() {
     document.getElementById("m-name").value = m.name;
     const elLevel = document.getElementById("m-level");
     if (elLevel) elLevel.value = m.level || 1;
-    document.getElementById("m-type").value = m.type;
+    const elType = document.getElementById("m-type");
+    if (elType) {
+      const tVal = m.type || "beast";
+      if (tVal && !Array.from(elType.options).some((o) => o.value === tVal)) {
+        const opt = document.createElement("option");
+        opt.value = tVal;
+        opt.textContent = tVal;
+        elType.appendChild(opt);
+      }
+      elType.value = tVal;
+    }
     document.getElementById("m-behavior").value = m.behavior || "passive";
     const mSc = m.scale || 0.34;
     document.getElementById("m-scale").value = mSc;
@@ -4823,27 +4833,37 @@ function initAdminApp() {
 
   document.getElementById("monster-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const rawName = (document.getElementById("m-name")?.value || "").trim();
+    const slugCode = rawName.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "monstro";
+    const rawId = (document.getElementById("m-id")?.value || "").trim() || `m_${slugCode}`;
+    const rawCode = (document.getElementById("m-code")?.value || "").trim() || rawId;
+    const rawType = (document.getElementById("m-type")?.value || "").trim() || "Feras";
+    const rawScale = parseFloat(document.getElementById("m-scale")?.value);
+    const safeScale = Number.isFinite(rawScale) && rawScale >= 0.05 ? rawScale : 0.34;
+    const prevMon = (monstersCache || []).find((x) => x.id === rawId);
+    const computedBoss = (safeScale >= 0.48 || document.getElementById("m-behavior")?.value === "world_boss_phases" || prevMon?.is_boss) ? 1 : 0;
+
     const payload = {
-      id: document.getElementById("m-id").value,
-      code: document.getElementById("m-code").value,
-      name: document.getElementById("m-name").value,
-      level: parseInt(document.getElementById("m-level")?.value || "1", 10),
-      type: document.getElementById("m-type").value,
-      behavior: document.getElementById("m-behavior").value,
-      scale: parseFloat(document.getElementById("m-scale").value),
-      is_boss: (parseFloat(document.getElementById("m-scale").value) >= 1.5 || document.getElementById("m-behavior").value === "world_boss_phases") ? 1 : 0,
-      max_hp: parseInt(document.getElementById("m-hp").value, 10),
-      attack_power: parseInt(document.getElementById("m-attack").value, 10),
-      defense: parseInt(document.getElementById("m-defense").value, 10),
-      magic_attack: parseInt(document.getElementById("m-magic-attack")?.value || "15", 10),
-      magic_defense: parseInt(document.getElementById("m-magic-defense")?.value || "8", 10),
-      crit_resistance: parseFloat(document.getElementById("m-crit-resistance")?.value || "5"),
-      debuff_resistance: parseFloat(document.getElementById("m-debuff-resistance")?.value || "5"),
-      move_speed: parseInt(document.getElementById("m-speed").value, 10),
-      aggro_radius: parseInt(document.getElementById("m-aggro").value, 10),
-      attack_range: parseInt(document.getElementById("m-range").value, 10),
-      attack_cooldown_ms: parseInt(document.getElementById("m-cooldown").value, 10),
-      exp_reward: parseInt(document.getElementById("m-exp").value, 10),
+      id: rawId,
+      code: rawCode,
+      name: rawName || rawCode,
+      level: Math.max(1, parseInt(document.getElementById("m-level")?.value || "1", 10) || 1),
+      type: rawType,
+      behavior: document.getElementById("m-behavior")?.value || "aggressive",
+      scale: safeScale,
+      is_boss: computedBoss,
+      max_hp: Math.max(1, parseInt(document.getElementById("m-hp")?.value || "100", 10) || 100),
+      attack_power: Math.max(0, parseInt(document.getElementById("m-attack")?.value || "10", 10) || 0),
+      defense: Math.max(0, parseInt(document.getElementById("m-defense")?.value || "5", 10) || 0),
+      magic_attack: Math.max(0, parseInt(document.getElementById("m-magic-attack")?.value || "15", 10) || 0),
+      magic_defense: Math.max(0, parseInt(document.getElementById("m-magic-defense")?.value || "8", 10) || 0),
+      crit_resistance: Math.max(0, parseFloat(document.getElementById("m-crit-resistance")?.value || "5") || 0),
+      debuff_resistance: Math.max(0, parseFloat(document.getElementById("m-debuff-resistance")?.value || "5") || 0),
+      move_speed: Math.max(0, parseInt(document.getElementById("m-speed")?.value || "70", 10) || 70),
+      aggro_radius: Math.max(0, parseInt(document.getElementById("m-aggro")?.value || "200", 10) || 200),
+      attack_range: Math.max(0, parseInt(document.getElementById("m-range")?.value || "55", 10) || 55),
+      attack_cooldown_ms: Math.max(100, parseInt(document.getElementById("m-cooldown")?.value || "1400", 10) || 1400),
+      exp_reward: Math.max(0, parseInt(document.getElementById("m-exp")?.value || "25", 10) || 0),
       sprite_key: document.getElementById("m-sprite").value,
       icon_url: document.getElementById("m-icon").value,
       debuff_type: document.getElementById("m-debuff-type")?.value || "none",
@@ -4884,11 +4904,11 @@ function initAdminApp() {
           method: "POST",
           headers: getHeaders(),
           body: JSON.stringify({
-            monster_id: payload.id,
+            monster_id: data.id || payload.id,
             item_id: d.item_id,
-            drop_chance_percent: d.drop_chance_percent,
-            min_quantity: d.min_quantity,
-            max_quantity: d.max_quantity
+            drop_chance_percent: Math.max(0, Math.min(100, Number(d.drop_chance_percent) || 10)),
+            min_quantity: Math.max(1, parseInt(d.min_quantity || 1, 10) || 1),
+            max_quantity: Math.max(1, parseInt(d.max_quantity || d.min_quantity || 1, 10) || 1)
           })
         });
       }

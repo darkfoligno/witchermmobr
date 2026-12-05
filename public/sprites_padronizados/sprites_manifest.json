@@ -1531,5 +1531,29 @@
     "scale": 0.34,
     "filter": "linear",
     "category": "monster"
+  },
+  "ekkimu": {
+    "key": "ekkimu",
+    "url": "/sprites_padronizados/ekkimu.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.52,
+    "filter": "linear",
+    "category": "monster"
+  },
+  "bruxasepulcral": {
+    "key": "bruxasepulcral",
+    "url": "/sprites_padronizados/bruxasepulcral.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.52,
+    "filter": "linear",
+    "category": "monster"
   }
 }

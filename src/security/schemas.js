@@ -130,9 +130,13 @@ export const SpecialBehaviorsSchema = z.object({
   lifestealPercent: z.number().finite().min(0).max(100).optional(),
   reflectDamagePercent: z.number().finite().min(0).max(100).optional(),
   // Apenas imunidades efetivamente tratadas em Monster.js:443-453 (magic, physical, weaponType)
-  immunities: z.array(z.enum(["magic", "physical", "silver", "steel"])).max(4).optional(),
+  immunities: z.array(z.string().max(40)).max(8).optional(),
+  enrageBelowHpPercent: z.number().finite().min(0).max(100).optional(),
+  enrageAtkMult: z.number().finite().min(0.5).max(10).optional(),
+  explodeBelowHpPercent: z.number().finite().min(0).max(100).optional(),
+  teleportOnHit: z.boolean().optional(),
   rules: z.array(MonsterRuleSchema).max(15).optional()
-}).strict();
+}).passthrough();
 
 // 1.2: Schema para shop_items de NPCs
 export const ShopItemsSchema = z.array(z.object({
@@ -333,9 +337,9 @@ export const SafeIdParamSchema = z.string().trim().min(1).max(120).regex(/^[a-zA
 
 export const MonsterPayloadSchema = z.object({
   id: z.string().max(100).optional(),
-  code: z.string().min(1).max(80),
+  code: z.string().max(80).optional(),
   name: z.string().min(1).max(120),
-  type: z.string().min(1).max(60).optional(),
+  type: z.string().max(60).nullable().optional(),
   max_hp: numPos(5000000),
   attack_power: numNonNeg(500000),
   defense: numNonNeg(500000),
@@ -346,16 +350,19 @@ export const MonsterPayloadSchema = z.object({
   move_speed: numNonNeg(1000),
   aggro_radius: numNonNeg(2000).optional(),
   attack_range: numNonNeg(1000).optional(),
-  attack_cooldown_ms: numPos(60000).optional(),
+  attack_cooldown_ms: numNonNeg(60000).optional(),
   exp_reward: numNonNeg(5000000).optional(),
-  sprite_key: z.string().max(100).optional(),
-  behavior: z.string().max(40).optional(),
-  scale: z.coerce.number().finite().gt(0).max(10).optional(),
+  sprite_key: z.string().max(100).nullable().optional(),
+  behavior: z.string().max(40).nullable().optional(),
+  scale: z.coerce.number().finite().min(0.05).max(10).optional(),
   is_boss: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
   icon_url: z.string().max(300).nullable().optional(),
-  skills: z.union([z.string().max(2000), z.array(z.string().max(80)).max(20)]).nullable().optional(),
+  skills: z.union([z.string().max(4000), z.array(z.string().max(80)).max(20), z.record(z.string(), z.any())]).nullable().optional(),
   level: intRange(1, 99).optional(),
-  respawn_sec: numPos(86400).optional(),
+  respawn_sec: numNonNeg(86400).optional(),
+  debuff_type: z.string().max(60).nullable().optional(),
+  debuff_chance: numNonNeg(100).optional(),
+  debuff_duration: numNonNeg(3600).optional(),
   special_behaviors: z.union([z.string().max(64 * 1024), SpecialBehaviorsSchema]).nullable().optional()
 });
 

@@ -199,7 +199,22 @@ export class GameEngine {
       try {
         const spatialCtx = {
           playerHash: this.playerHashByMap.get(monster.mapId) || null,
-          monsterHash: this.monsterHashByMap.get(monster.mapId) || null
+          monsterHash: this.monsterHashByMap.get(monster.mapId) || null,
+          onMonsterDotTick: (mon, dmg, dotKey, isDead, attacker) => {
+            this.io?.to(mon.mapId).emit("combat_event", {
+              type: "combat_hit",
+              targetId: mon.instanceId,
+              damage: dmg,
+              isCrit: false,
+              isDead,
+              x: mon.x,
+              y: mon.y,
+              effect: dotKey
+            });
+            if (isDead && attacker) {
+              this.handleMonsterDeath(mon, attacker);
+            }
+          }
         };
         monster.update(dt, this.players, (mon, targetPlayer) => {
           this.handleMonsterAttack(mon, targetPlayer);
@@ -289,6 +304,20 @@ export class GameEngine {
       return;
     }
 
+    // Cegueira (Blind): 55% de chance do monstro errar o golpe
+    if (monster.ccEffects?.has("blind") && Math.random() < 0.55) {
+      this.io.to(player.mapId).emit("combat_event", {
+        type: "monster_attack",
+        monsterId: monster.instanceId,
+        monsterName: monster.template.name,
+        targetPlayerId: player.id,
+        damage: 0,
+        absorbed: true,
+        missed: true
+      });
+      return;
+    }
+
     // Matemática de Diferença de Nível (MMO Level Disparity):
     // Monstros com nível superior causam dano amplificado (+5% por nível acima, máx 2.5x).
     // Jogadores com nível superior mitigam dano (-5% por nível acima, mín 0.25x).
@@ -296,10 +325,30 @@ export class GameEngine {
     const plyLvl = Number(player.level || 1);
     const lvlDiff = monLvl - plyLvl;
     const lvlMult = Math.max(0.25, Math.min(2.5, 1 + lvlDiff * 0.05));
-    const effectiveAtk = Math.max(1, Math.round(monster.attack * lvlMult));
+    const weakenMult = monster.ccEffects?.has("weaken") ? 0.70 : 1.0;
+    const effectiveAtk = Math.max(1, Math.round(monster.attack * lvlMult * weakenMult));
 
     const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
     const res = player.takeDamage(mitigatedAtk);
+
+    // Reflexão de dano (Postura Inabalável / Quen) e Contra-Ataque (Aparar / Guarda de Kaer Morhen / Nobre de Redânia)
+    const totalRetaliation = (Number(res.reflectedDamage) || 0) + (Number(res.counterDamage) || 0);
+    if (totalRetaliation > 0 && monster.state !== "DEAD") {
+      const retRes = monster.takeDamage(totalRetaliation, player, false, "retaliation");
+      this.io.to(player.mapId).emit("combat_event", {
+        type: "combat_hit",
+        targetId: monster.instanceId,
+        damage: retRes.damageTaken,
+        isCrit: false,
+        isDead: retRes.isDead,
+        x: monster.x,
+        y: monster.y,
+        effect: res.counterDamage > 0 ? "parry" : "reflect"
+      });
+      if (retRes.isDead) {
+        this.handleMonsterDeath(monster, player);
+      }
+    }
 
     // Passiva de Roubo de Vida (Vampirismo / Lifesteal)
     if (monster.specialBehaviors && monster.specialBehaviors.lifestealPercent > 0 && res.damageTaken > 0) {

@@ -3,6 +3,7 @@ import { CONFIG } from "../config/config.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { gameData } from "./GameData.js";
 import { rpgMakerNextLevelExp, calculateHeroBaseStats } from "./rpgMakerCurves.js";
+import { getHeroStanceConfig } from "./data/HeroStances.js";
 
 export class Player {
   constructor({ id, socketId, userId, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, gameEngine }) {
@@ -60,6 +61,10 @@ export class Player {
     this.transformedSprite = null;
     this.transformationExpiry = 0;
     this.transformationBonuses = null;
+
+    // Postura / Mecânica Exclusiva do Herói ([Z] - "mode_a" | "mode_b")
+    this.activeStance = "mode_a";
+    this.lastStanceToggle = 0;
 
     // Social
     this.partyId = null;
@@ -159,11 +164,42 @@ export class Player {
     this.debuffResistance = this.hero.debuffResistance || 15;
     this.critResistance = this.hero.critResistance || 15;
 
+    this.activeStance = "mode_a";
     this.cooldowns.clear();
     this.buffs.clear();
     this.revertTransformation();
     this.lastHeroSwitch = Date.now();
     this.spawnProtectionUntil = Date.now() + 5000;
+  }
+
+  setStance(stanceKey) {
+    this.activeStance = (stanceKey === "mode_b" || stanceKey === "silver" || stanceKey === "strong") ? "mode_b" : "mode_a";
+    this.lastStanceToggle = Date.now();
+    this.recalculateStats();
+  }
+
+  getStanceMods() {
+    return getHeroStanceConfig(this.heroId, this.activeStance)?.mods || {};
+  }
+
+  cleanseDebuffs() {
+    const DEBUFF_KEYS = [
+      "slow", "bleed", "poison", "burn", "weaken", "vulnerability",
+      "armor_shred", "magic_shred", "blind", "fear", "silence",
+      "root", "stun", "freeze", "antiheal"
+    ];
+    for (const k of DEBUFF_KEYS) {
+      this.buffs.delete(k);
+    }
+  }
+
+  applyCC(effectType, durationMs = 2500) {
+    if (this.buffs.has("cc_immune") || this.buffs.has("invulnerable")) return false;
+    const mods = this.getStanceMods();
+    if ((effectType === "bleed" || effectType === "poison") && mods.bleedPoisonImmune) return false;
+    if (effectType === "knockback" && mods.knockbackImmune) return false;
+    this.buffs.set(effectType, { expiresAt: Date.now() + durationMs });
+    return true;
   }
 
   applyTransformation(spriteKey, durationMs = 15000, bonuses = {}) {
@@ -215,19 +251,23 @@ export class Player {
       }
     }
 
+    const stanceMods = this.getStanceMods();
+    const defMult = Number(stanceMods.defMult) || 1;
+    const speedMult = Number(stanceMods.speedMult) || 1;
+
     this.maxHp = baseStats.hp + bonusHp;
     this.hp = Math.min(this.hp || this.maxHp, this.maxHp);
     this.maxEnergy = baseStats.energy + bonusEnergy;
     this.energy = Math.min(this.energy || this.maxEnergy, this.maxEnergy);
     this.attack = baseStats.physAtk + bonusAtk;
-    this.defense = baseStats.physDef + bonusDef;
+    this.defense = Math.round((baseStats.physDef + bonusDef) * defMult);
     this.physAtk = this.attack;
     this.magicAtk = baseStats.magicAtk + bonusMagicAtk;
     this.physDef = this.defense;
-    this.magicDef = baseStats.magicDef + bonusMagicDef;
+    this.magicDef = Math.round((baseStats.magicDef + bonusMagicDef) * defMult);
     this.debuffResistance = Math.min(100, (Number(heroClass?.debuff_resistance) || 0) + bonusResDebuff);
     this.critResistance = Math.min(100, (Number(heroClass?.crit_resistance) || 0) + bonusResCrit);
-    this.moveSpeed = baseStats.speed + bonusSpeed;
+    this.moveSpeed = Math.round((baseStats.speed + bonusSpeed) * speedMult);
     this.baseSpeed = this.moveSpeed * this.speedScale;
   }
 
@@ -269,11 +309,15 @@ export class Player {
 
     // 4. Regeneração Natural de Energia e Vida fora de combate + Cura ao longo do tempo (HoT)
     const dtSec = dt / 1000;
+    const stanceMods = this.getStanceMods();
+    if (stanceMods.combatRegenPctPerSec && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
+      this.heal(this.maxHp * stanceMods.combatRegenPctPerSec * dtSec);
+    }
     const hotBuff = this.buffs.get("heal_over_time");
     if (hotBuff && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
       const hotSt = gameData.getStatusEffect?.("heal_over_time");
-      const hpPerSec = Number(hotBuff.hpPerSec) || Number(hotSt?.hot_heal) || 10;
-      this.hp = Math.min(this.maxHp, this.hp + hpPerSec * dtSec);
+      const hpPerSec = Number(hotBuff.hpPerSec) || Number(hotSt?.hot_heal) || 18;
+      this.heal(hpPerSec * dtSec);
     }
     if (this.energy < this.maxEnergy) {
       this.energy = Math.min(this.maxEnergy, this.energy + 8 * dtSec);
@@ -302,9 +346,12 @@ export class Player {
     }
 
     let speedMult = 1.0;
-    if (this.buffs.has("speed_boost")) {
+    if (this.buffs.has("speed_boost") || this.buffs.has("speed_buff")) {
       const spdSt = gameData.getStatusEffect?.("speed_boost");
-      speedMult += spdSt?.speed_mult ? (Number(spdSt.speed_mult) - 1.0) : 0.35;
+      speedMult += spdSt?.speed_mult ? (Number(spdSt.speed_mult) - 1.0) : 0.38;
+    }
+    if (this.buffs.has("stealth")) {
+      speedMult += 0.20;
     }
     if (this.buffs.has("slow")) {
       const slowSt = gameData.getStatusEffect?.("slow");
@@ -457,6 +504,12 @@ export class Player {
     }
 
     const slotKey = String(skill.slot || skill.key_slot || "1");
+    if (this.buffs.has("silence") && slotKey !== "1") {
+      return { canCast: false, reason: "Você está silenciado!" };
+    }
+    if ((this.buffs.has("stun") || this.buffs.has("freeze")) && skill.effect_type !== "cleanse_and_atk_buff" && skill.effect_type !== "cleanse_and_energy") {
+      return { canCast: false, reason: "Você está atordoado/congelado!" };
+    }
     const cdEnd = this.cooldowns.get(slotKey) || 0;
 
     if (now < cdEnd) {
@@ -495,25 +548,58 @@ export class Player {
       this.isMeditating = false;
     }
 
+    if (this.buffs.has("invulnerable")) {
+      return { damageTaken: 0, absorbed: true, invulnerable: true, isDead: false };
+    }
+
+    const stanceMods = this.getStanceMods();
+    const dodgeChance = Math.min(0.60, (Number(stanceMods.dodgeChance) || 0) + (this.buffs.has("stealth") ? 0.35 : 0));
+    if (dodgeChance > 0 && Math.random() < dodgeChance) {
+      return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
+    }
+
     let effectiveDefense = isMagic ? (this.magicDef || this.defense) : (this.physDef || this.defense);
     if (this.buffs.has("dwarf_fury")) {
       const dfDef = gameData.getStatusEffect?.("dwarf_fury");
       const mult = dfDef && Number.isFinite(Number(dfDef.defense_mult)) ? Number(dfDef.defense_mult) : 0;
       effectiveDefense = Math.round(effectiveDefense * mult);
     }
-    if (this.buffs.has("iron_skin")) {
+    if (this.buffs.has("iron_skin") || this.buffs.has("party_def_buff")) {
       const isDef = gameData.getStatusEffect?.("iron_skin");
-      const bonus = isDef && Number.isFinite(Number(isDef.defense_flat)) ? Number(isDef.defense_flat) : 25;
-      effectiveDefense += bonus;
+      const bonus = isDef && Number.isFinite(Number(isDef.defense_flat)) ? Number(isDef.defense_flat) : 30;
+      effectiveDefense = Math.round(effectiveDefense * 1.30) + bonus;
     }
 
     const reduction = effectiveDefense / (effectiveDefense + 100);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
+    if (stanceMods.damageTakenMult) {
+      netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.damageTakenMult)));
+    }
+    if (this.buffs.has("damage_reduction")) {
+      netDamage = Math.max(1, Math.round(netDamage * 0.60));
+    }
+
+    let reflectedDamage = 0;
+    let counterDamage = 0;
+
+    if (this.buffs.has("parry")) {
+      counterDamage = Math.max(10, Math.round(this.attack * 1.35));
+      netDamage = Math.max(1, Math.round(netDamage * 0.20));
+    } else if (stanceMods.counterHitPct) {
+      counterDamage = Math.max(5, Math.round(this.attack * Number(stanceMods.counterHitPct)));
+    }
+
+    if (this.buffs.has("reflect")) {
+      reflectedDamage += Math.max(5, Math.round(netDamage * 0.60));
+      netDamage = Math.max(1, Math.round(netDamage * 0.55));
+    }
+
     // Quen Geralt: Reflete 35% do dano de volta (lido de status_effects)
     if (this.buffs.has("quen_reflect")) {
       const quenSt = gameData.getStatusEffect?.("quen_reflect");
       const reflectRatio = Number(quenSt?.shield_reflect ?? 0.35);
+      reflectedDamage += Math.max(2, Math.round(netDamage * reflectRatio));
       netDamage = Math.round(netDamage * (1 - reflectRatio));
     }
 
@@ -521,20 +607,22 @@ export class Player {
       const shield = this.buffs.get("shield");
       if (shield.amount >= netDamage) {
         shield.amount -= netDamage;
-        return { damageTaken: 0, absorbed: true, isDead: false };
+        return { damageTaken: 0, absorbed: true, isDead: false, reflectedDamage, counterDamage };
       } else {
         netDamage -= shield.amount;
         this.buffs.delete("shield");
       }
     }
 
-    // Yennefer: Necromancia Proibida impede morte por 5 segundos
-    if (this.buffs.has("death_prevention")) {
+    // Yennefer / Morkvarg: Impede morte enquanto durar o efeito (mínimo 1 de HP)
+    if (this.buffs.has("death_prevention") || this.buffs.has("undying")) {
       this.hp = Math.max(1, this.hp - netDamage);
       return {
         damageTaken: netDamage,
         absorbed: false,
-        isDead: false
+        isDead: false,
+        reflectedDamage,
+        counterDamage
       };
     }
 
@@ -548,7 +636,9 @@ export class Player {
     return {
       damageTaken: netDamage,
       absorbed: false,
-      isDead: this.isDead
+      isDead: this.isDead,
+      reflectedDamage,
+      counterDamage
     };
   }
 
@@ -575,7 +665,8 @@ export class Player {
 
   heal(amount) {
     if (this._gaunterNoHealUntil && Date.now() < this._gaunterNoHealUntil) return;
-    this.hp = Math.min(this.maxHp, this.hp + amount);
+    const effAmt = this.buffs.has("antiheal") ? amount * 0.35 : amount;
+    this.hp = Math.min(this.maxHp, this.hp + effAmt);
   }
 
   getExpRequired(level) {
@@ -657,6 +748,8 @@ export class Player {
       critResistance: this.critResistance,
       speed: Math.round(this.baseSpeed),
       partyId: this.partyId,
+      activeStance: this.activeStance || "mode_a",
+      isStealthed: this.buffs.has("stealth"),
       isMeditating: this.isMeditating,
       spawnProtectionUntil: this.spawnProtectionUntil || 0
     };
@@ -694,6 +787,7 @@ export class Player {
       attack: this.attack,
       defense: this.defense,
       speed: Math.round(this.baseSpeed),
+      activeStance: this.activeStance || "mode_a",
       buffs: buffsArr,
       cooldowns: cooldownsObj
     };

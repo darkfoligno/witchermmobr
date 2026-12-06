@@ -7,6 +7,141 @@
  * sem requerer nenhum download ou textura externa.
  */
 
+export const SKILL_PROCEDURAL_VFX = {
+  cerys_1: "playShieldBash",
+  cerys_6: "playMahakamGroundSlam",
+
+  ciri_1: "playBlinkWithAfterImage",
+  ciri_2: "playZireaelSlash",
+  ciri_3: "playBlinkWithAfterImage",
+  ciri_4: "playTimeDistortion",
+  ciri_5: "playTimeDistortion",
+  ciri_6: "playDimensionalSlaughter",
+
+  dandelion_1: "playBardNotesBarrage",
+  dandelion_2: "playBardMusicAura",
+  dandelion_3: "playSonicBlade",
+  dandelion_5: "playBardConeChords",
+  dandelion_6: "playGrandOperaClimax",
+  dandelion_8: "playBardMusicAura",
+
+  dettlaff_3: "playChaosRavens",
+
+  dijkstra_3: "playSummonMinions",
+  dijkstra_6: "playBoltRain",
+
+  eskel_1: "playQuenShield",
+  eskel_2: "playSwordSlash",
+  eskel_3: "playAardWave",
+  eskel_4: "playYrdenTrap",
+  eskel_5: "playIgniBurst",
+  eskel_6: "playAxiiHypnosis",
+  eskel_8: "playMeditationAura",
+
+  filippa_1: "playChainLightning",
+  filippa_4: "playFireball",
+  filippa_6: "playElectricStorm",
+
+  fringilla_2: "playDecoyExplosion",
+  fringilla_8: "playChaosPortal",
+
+  geralt_1: "playSwordSlash",
+  geralt_2: "playIgniBurst",
+  geralt_3: "playAardWave",
+  geralt_4: "playQuenShield",
+  geralt_5: "playYrdenTrap",
+  geralt_6: "playSwordSlash",
+  geralt_7: "playAxiiHypnosis",
+  geralt_8: "playMeditationAura",
+
+  hjalmar_1: "playHeavyAxeSlam",
+  hjalmar_2: "playMahakamGroundSlam",
+  hjalmar_4: "playHeavyAxeSlam",
+  hjalmar_5: "playAxeWhirlwind",
+  hjalmar_6: "playHeavyAxeSlam",
+
+  keira_1: "playChainLightning",
+  keira_4: "playChainLightning",
+  keira_6: "playElectricStorm",
+  keira_7: "playHealingAura",
+  keira_8: "playBlinkWithAfterImage",
+
+  lambert_1: "playCrossbowBolt",
+  lambert_2: "playExplosion",
+  lambert_3: "playAardWave",
+  lambert_4: "playYrdenTrap",
+  lambert_5: "playAlchemicalInferno",
+  lambert_6: "playCrossbowBolt",
+  lambert_7: "playNorthernWindBomb",
+
+  letho_2: "playQuenShield",
+  letho_3: "playAardWave",
+  letho_4: "playIgniBurst",
+  letho_5: "playYrdenTrap",
+  letho_6: "playSwordSlash",
+  letho_7: "playNorthernWindBomb",
+
+  olgierd_1: "playSwordSlash",
+  olgierd_2: "playBlinkWithAfterImage",
+  olgierd_4: "playSwordSlash",
+
+  priscilla_1: "playBardNotesBarrage",
+  priscilla_2: "playBardMusicAura",
+  priscilla_3: "playBardSoundwaveBurst",
+  priscilla_5: "playBardConeChords",
+  priscilla_6: "playGrandOperaClimax",
+
+  regis_3: "playHealingAura",
+  regis_5: "playChaosRavens",
+
+  shani_2: "playHealingAura",
+  shani_4: "playHealingAura",
+  shani_6: "playHealingAura",
+
+  syanna_7: "playCrossbowBolt",
+
+  triss_1: "playFireball",
+  triss_4: "playIgniBurst",
+  triss_6: "playMeteorRain",
+  triss_7: "playBlinkWithAfterImage",
+
+  yennefer_1: "playChainLightning",
+  yennefer_2: "playChaosRavens",
+  yennefer_3: "playChaosPortal",
+  yennefer_6: "playElectricStorm",
+
+  zoltan_1: "playHeavyAxeSlam",
+  zoltan_3: "playHeavyAxeSlam",
+  zoltan_5: "playAxeWhirlwind",
+  zoltan_6: "playMahakamGroundSlam"
+};
+
+const CASTER_CENTERED_PROCEDURAL = new Set([
+  "playBardMusicAura",
+  "playGrandOperaClimax",
+  "playQuenShield",
+  "playMeditationAura",
+  "playAxeWhirlwind",
+  "playHealingAura"
+]);
+
+const TARGET_CENTERED_PROCEDURAL = new Set([
+  "playMahakamGroundSlam",
+  "playTimeDistortion",
+  "playDimensionalSlaughter",
+  "playYrdenTrap",
+  "playElectricStorm",
+  "playHeavyAxeSlam",
+  "playExplosion",
+  "playAlchemicalInferno",
+  "playNorthernWindBomb",
+  "playBardSoundwaveBurst",
+  "playBoltRain",
+  "playMeteorRain",
+  "playSummonMinions",
+  "playDecoyExplosion"
+]);
+
 export class VFXManager {
   constructor(scene) {
     this.scene = scene;
@@ -240,12 +375,30 @@ export class VFXManager {
    * Ponto de entrada central para executar qualquer habilidade pelo ID ou Slot
    */
   playSkillEffect(data) {
-    const fromX = data.x || 0;
-    const fromY = data.y || 0;
-    const toX = data.targetX || fromX;
-    const toY = data.targetY || fromY;
+    const fromX = data.fromX ?? data.x ?? 0;
+    const fromY = data.fromY ?? data.y ?? 0;
+    const toX = data.movedPlayer ? (data.x ?? data.targetX ?? fromX) : (data.targetX ?? fromX);
+    const toY = data.movedPlayer ? (data.y ?? data.targetY ?? fromY) : (data.targetY ?? fromY);
     const skillId = (data.skillId || "").toLowerCase();
     const slot = data.slot || parseInt(skillId.split("_")[1] || "1", 10) || 1;
+
+    // Ponte direta SKILL_PROCEDURAL_VFX (23 Heróis × 8 Slots)
+    const mappedMethod = SKILL_PROCEDURAL_VFX[skillId];
+    if (mappedMethod && typeof this[mappedMethod] === "function") {
+      if (mappedMethod === "playChaosPortal") {
+        this.playChaosPortal(fromX, fromY);
+        if (Math.hypot(toX - fromX, toY - fromY) > 16) {
+          this.playChaosPortal(toX, toY);
+        }
+      } else if (CASTER_CENTERED_PROCEDURAL.has(mappedMethod)) {
+        this[mappedMethod](data.x ?? fromX, data.y ?? fromY);
+      } else if (TARGET_CENTERED_PROCEDURAL.has(mappedMethod)) {
+        this[mappedMethod](data.targetX ?? toX, data.targetY ?? toY);
+      } else {
+        this[mappedMethod](fromX, fromY, data.targetX ?? toX, data.targetY ?? toY);
+      }
+      return;
+    }
 
     // Garante que o disparo de virote do Lambert sempre seja renderizado em linha reta até o alvo
     if (skillId.includes("lambert") && Number(slot) === 1) {
@@ -1149,5 +1302,59 @@ export class VFXManager {
     });
 
     this.createHitSparks(x, y, color);
+  }
+
+  playSummonMinions(centerX, centerY) {
+    for (let i = 0; i < 2; i++) {
+      const offX = i === 0 ? -22 : 22;
+      const shadow = this.scene.add.graphics().setDepth(20);
+      shadow.fillStyle(0x1a202c, 0.85);
+      shadow.fillRoundedRect(centerX + offX - 8, centerY - 26, 16, 26, 4);
+      shadow.lineStyle(1.5, 0xecc94b, 0.85);
+      shadow.strokeRoundedRect(centerX + offX - 8, centerY - 26, 16, 26, 4);
+      this.playSwordSlash(centerX + offX, centerY, centerX, centerY, false);
+      this.scene.tweens.add({
+        targets: shadow,
+        alpha: 0,
+        duration: 2100,
+        onComplete: () => shadow.destroy()
+      });
+    }
+  }
+
+  playDecoyExplosion(centerX, centerY) {
+    const mirror = this.scene.add.graphics().setDepth(22);
+    mirror.lineStyle(2, 0xb794f4, 0.9);
+    mirror.fillStyle(0x9f7aea, 0.35);
+    mirror.fillRoundedRect(centerX - 9, centerY - 28, 18, 28, 4);
+    mirror.strokeRoundedRect(centerX - 9, centerY - 28, 18, 28, 4);
+    this.scene.tweens.add({
+      targets: mirror,
+      scaleX: 1.25,
+      scaleY: 1.25,
+      alpha: 0,
+      duration: 650,
+      onComplete: () => {
+        mirror.destroy();
+        this.playExplosion(centerX, centerY - 12, 0xb794f4, 24);
+      }
+    });
+  }
+
+  playStanceAuraPulse(x, y, tintColor = 0xffd700) {
+    const ring = this.scene.add.graphics().setDepth(19);
+    this.scene.tweens.add({
+      targets: { r: 6 },
+      r: 28,
+      duration: 340,
+      onUpdate: (tween) => {
+        ring.clear();
+        const r = tween.getValue();
+        ring.lineStyle(2.2, tintColor, Math.max(0, 0.9 - r / 30));
+        ring.strokeEllipse(x, y - 4, r * 1.6, r * 0.9);
+      },
+      onComplete: () => ring.destroy()
+    });
+    this.createHitSparks(x, y - 16, tintColor);
   }
 }

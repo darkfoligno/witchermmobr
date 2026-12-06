@@ -7,6 +7,7 @@ import { PersistenceManager } from "../db/persistence.js";
 import { CONFIG } from "../config/config.js";
 import { UseEffectSchema, validateWithSchema } from "../security/schemas.js";
 import WitcherItemEffects from "../game/WitcherItemEffects.js";
+import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 
 // 1.4 Extração do IP real atrás de proxy reverso (respeitando TRUST_PROXY)
 export function getSocketClientIp(socket) {
@@ -815,6 +816,8 @@ export function registerSocketHandlers(io, gameEngine) {
         io.to(currentPlayer.mapId).emit("player_protection_ended", { playerId: currentPlayer.id });
       }
 
+      const fromX = currentPlayer.x;
+      const fromY = currentPlayer.y;
       const result = gameEngine.combat.handlePlayerSkillCast(currentPlayer, slot, targetData);
 
       if (result.success && currentPlayer._inBaraoDuel && Number(slot) > 1) {
@@ -824,6 +827,9 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!result.success) {
         socket.emit("skill_cast_failed", { slot, reason: result.reason });
       } else {
+        if (result.movedPlayer) {
+          currentPlayer.resetMovementBudget();
+        }
         io.to(currentPlayer.mapId).emit("skill_executed", {
           playerId: currentPlayer.id,
           slot,
@@ -832,8 +838,11 @@ export function registerSocketHandlers(io, gameEngine) {
           animationId: result.animationId,
           castAnim: result.castAnim,
           cooldownMs: result.cooldownMs,
+          fromX: result.fromX ?? fromX,
+          fromY: result.fromY ?? fromY,
           x: currentPlayer.x,
           y: currentPlayer.y,
+          movedPlayer: Boolean(result.movedPlayer),
           targetX: result.targetX,
           targetY: result.targetY,
           angle: result.angle,
@@ -842,6 +851,27 @@ export function registerSocketHandlers(io, gameEngine) {
           events: result.events
         });
       }
+    });
+
+    // 6.1 Alternância de Postura / Modo Exclusivo do Herói ([Z])
+    socket.on("player_toggle_stance", ({ stance } = {}) => {
+      if (!currentPlayer || currentPlayer.hp <= 0 || currentPlayer.isDead) return;
+      const now = Date.now();
+      if (currentPlayer.lastStanceToggle && now - currentPlayer.lastStanceToggle < 1400) {
+        return;
+      }
+      const nextStance = (stance === "mode_b" || stance === "silver" || stance === "strong") ? "mode_b" : "mode_a";
+      currentPlayer.setStance(nextStance);
+      const cfg = getHeroStanceConfig(currentPlayer.heroId, nextStance);
+      io.to(currentPlayer.mapId).emit("player_stance_changed", {
+        playerId: currentPlayer.id,
+        heroId: currentPlayer.heroId,
+        stance: nextStance,
+        stanceName: cfg.name,
+        tint: cfg.tint,
+        color: cfg.color,
+        icon: cfg.icon
+      });
     });
 
     // 7. Chat com Abas e Canais (Geral, Grupo, Guilda, Sussurro) + Rate-Limit + Escape HTML no servidor (#23)

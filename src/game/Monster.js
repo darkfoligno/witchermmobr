@@ -67,8 +67,10 @@ export class Monster {
     this._stuckCheckX = spawnX;
     this._stuckCheckY = spawnY;
 
-    // Timers de Controle de Grupo (CC) e Buffs próprios (buff_speed, buff_defense)
-    this.ccEffects = new Map(); // 'slow', 'stun', 'root', 'freeze' -> expiresAt
+    // Timers de Controle de Grupo (CC), DoTs e Buffs próprios (buff_speed, buff_defense)
+    this.ccEffects = new Map(); // 'slow', 'stun', 'root', 'freeze', 'fear', 'taunt', 'blind', 'silence', 'weaken', 'armor_shred', 'magic_shred', 'vulnerability', 'antiheal', 'burn', 'bleed', 'poison' -> expiresAt
+    this.dotEffects = new Map(); // 'burn' | 'bleed' | 'poison' -> { dps, expiresAt, attacker, accumMs }
+    this.tauntedByPlayerId = null;
     this.buffs = new Map();     // 'buff_speed', 'buff_defense' -> expiresAt
 
     // Registro de dano por jogador (Combate Compartilhado & Last Hit)
@@ -272,9 +274,10 @@ export class Monster {
 
     const dtSec = dt / 1000;
 
-    // Executa Passiva de Regeneração de HP
+    // Executa Passiva de Regeneração de HP (reduzida em 80% sob antiheal)
     if (this.specialBehaviors.regenPerSec && this.specialBehaviors.regenPerSec > 0 && this.hp < this.maxHp) {
-      this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * dtSec));
+      const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
+      this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * antiHealMult * dtSec));
     }
 
     // Executa Passiva de Invisibilidade
@@ -288,15 +291,41 @@ export class Monster {
       this.isInvisible = false;
     }
 
-    // 2. Limpeza de CCs e Buffs expirados
+    // 2. Limpeza de CCs, DoTs e Buffs expirados
     for (const [effect, expiresAt] of this.ccEffects.entries()) {
       if (now >= expiresAt) {
         this.ccEffects.delete(effect);
+        if (effect === "taunt") this.tauntedByPlayerId = null;
+      }
+    }
+    for (const [dotKey, dotData] of this.dotEffects.entries()) {
+      if (now >= dotData.expiresAt) {
+        this.dotEffects.delete(dotKey);
+      } else {
+        dotData.accumMs = (dotData.accumMs || 0) + dt;
+        if (dotData.accumMs >= 1000 && this.state !== "DEAD") {
+          const ticks = Math.floor(dotData.accumMs / 1000);
+          dotData.accumMs -= ticks * 1000;
+          const dotDmg = Math.max(1, Math.round(dotData.dps * ticks));
+          const dotRes = this.takeDamage(dotDmg, dotData.attacker || null, dotKey === "burn", "dot", { isDot: true });
+          if (spatialCtx?.onMonsterDotTick) {
+            spatialCtx.onMonsterDotTick(this, dotDmg, dotKey, dotRes.isDead, dotData.attacker || null);
+          }
+          if (dotRes.isDead) return;
+        }
       }
     }
     for (const [buffKey, expiresAt] of this.buffs.entries()) {
       if (now >= expiresAt) {
         this.buffs.delete(buffKey);
+      }
+    }
+
+    // Se estiver sob Provocação (Taunt), força o foco no provocador
+    if (this.ccEffects.has("taunt") && this.tauntedByPlayerId) {
+      this.targetPlayerId = this.tauntedByPlayerId;
+      if (this.state === "IDLE" || this.state === "RETURNING") {
+        this.state = "CHASE";
       }
     }
 
@@ -329,6 +358,7 @@ export class Monster {
         for (const player of candidates) {
           if (this.ownerPlayerId && player.id !== this.ownerPlayerId) continue;
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
+          if (player.buffs?.has("stealth")) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
           if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
@@ -360,10 +390,10 @@ export class Monster {
       this.evaluateRules("onTargetDistance", { player: target, playersMap, dtSec });
     }
 
-    // Executa Fuga quando HP estiver abaixo do limiar (ex: 30%)
+    // Executa Fuga quando HP estiver abaixo do limiar (ex: 30%) ou sob efeito de Medo (Fear)
     const fleeThreshold = this.specialBehaviors.fleeBelowHpPercent || 0;
     const shouldFlee = (fleeThreshold > 0 && target && (this.hp / this.maxHp) <= (fleeThreshold / 100));
-    this.isFleeing = shouldFlee || (this.fleeUntil && now < this.fleeUntil);
+    this.isFleeing = shouldFlee || (this.fleeUntil && now < this.fleeUntil) || this.ccEffects.has("fear");
     if (this.isFleeing && target && !this.ccEffects.has("root")) {
       const fx = this.x - target.x;
       const fy = this.y - target.y;
@@ -452,7 +482,8 @@ export class Monster {
       const dist = Math.hypot(dx, dy);
 
       if (now - this.lastDamageTime >= 3500) {
-        this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * 0.15) * dtSec);
+        const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
+        this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * 0.15 * antiHealMult) * dtSec);
       }
 
       if (dist < 10) {
@@ -565,14 +596,14 @@ export class Monster {
     }
   }
 
-  takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical") {
+  takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical", options = {}) {
     if (this.state === "DEAD") {
       return { damageTaken: 0, isDead: false };
     }
 
     // Validação de Imunidades Especiais (Passivas IA)
     const immunities = this.specialBehaviors.immunities || [];
-    if (immunities.length > 0) {
+    if (immunities.length > 0 && !options.isDot) {
       if (isMagic && immunities.includes("magic")) {
         return { damageTaken: 0, immune: true, isDead: false };
       }
@@ -584,10 +615,26 @@ export class Monster {
       }
     }
 
-    // Redução de dano pela defesa do monstro (com suporte a buff_defense +50%)
-    const effectiveDefense = this.buffs.has("buff_defense") ? Math.round(this.defense * 1.5) : this.defense;
+    // Redução de dano pela defesa física ou mágica do monstro (com shreds, perfuração e vulnerabilidade)
+    const rawDefBase = isMagic ? (this.magicDef ?? this.defense) : this.defense;
+    let effectiveDefense = this.buffs.has("buff_defense") ? Math.round(rawDefBase * 1.5) : rawDefBase;
+    if (!isMagic && this.ccEffects.has("armor_shred")) {
+      effectiveDefense = Math.round(effectiveDefense * 0.55);
+    }
+    if (isMagic && this.ccEffects.has("magic_shred")) {
+      effectiveDefense = Math.round(effectiveDefense * 0.55);
+    }
+    if (options.ignoreDef) {
+      effectiveDefense = 0;
+    } else if (options.armorPenPct && options.armorPenPct > 0) {
+      effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - Math.min(1, options.armorPenPct))));
+    }
+
     const reduction = effectiveDefense / (effectiveDefense + 70);
-    const netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
+    let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
+    if (this.ccEffects.has("vulnerability")) {
+      netDamage = Math.round(netDamage * 1.30);
+    }
 
     this.hp -= netDamage;
     this.lastDamageTime = Date.now();
@@ -607,9 +654,11 @@ export class Monster {
       }
     }
 
-    // Regra Ouro MMO: Ao tomar dano fora do estado DEAD, atrai aggro imediato para o agressor
+    // Regra Ouro MMO: Ao tomar dano fora do estado DEAD, atrai aggro imediato para o agressor (respeitando Taunt ativo)
     if (attackerPlayer && this.state !== "DEAD") {
-      this.targetPlayerId = attackerPlayer.id;
+      if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
+        this.targetPlayerId = attackerPlayer.id;
+      }
       this.state = "CHASE";
     }
 
@@ -662,7 +711,8 @@ export class Monster {
           break;
         }
         case "healPercent": {
-          const amt = (this.maxHp * (act.amount || 10)) / 100;
+          const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
+          const amt = ((this.maxHp * (act.amount || 10)) / 100) * antiHealMult;
           this.hp = Math.min(this.maxHp, this.hp + amt);
           break;
         }
@@ -701,6 +751,7 @@ export class Monster {
   }
 
   evaluateRules(trigger, context) {
+    if (this.ccEffects.has("silence")) return;
     const rules = this.specialBehaviors?.rules;
     if (!Array.isArray(rules) || rules.length === 0) return;
     const now = Date.now();
@@ -739,8 +790,23 @@ export class Monster {
     }
   }
 
-  applyCC(effectType, durationMs) {
-    this.ccEffects.set(effectType, Date.now() + durationMs);
+  applyCC(effectType, durationMs, extra = {}) {
+    const exp = Date.now() + durationMs;
+    this.ccEffects.set(effectType, exp);
+    if (effectType === "taunt" && extra.tauntedByPlayerId) {
+      this.tauntedByPlayerId = extra.tauntedByPlayerId;
+      this.targetPlayerId = extra.tauntedByPlayerId;
+      if (this.state !== "DEAD") this.state = "CHASE";
+    }
+    if (["burn", "bleed", "poison"].includes(effectType)) {
+      const dps = Math.max(4, Number(extra.dps) || 14);
+      this.dotEffects.set(effectType, {
+        dps,
+        expiresAt: exp,
+        attacker: extra.attacker || null,
+        accumMs: 0
+      });
+    }
   }
 
   /**
@@ -770,6 +836,8 @@ export class Monster {
     this.targetPlayerId = null;
     this.isMoving = false;
     this.ccEffects.clear();
+    this.dotEffects.clear();
+    this.tauntedByPlayerId = null;
     this.buffs.clear();
     this.damageContributors.clear();
   }

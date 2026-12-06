@@ -1,4 +1,5 @@
 import { escapeHtml, renderChatMessageHtml, renderPartyMemberRowHtml } from "./safeRender.js";
+import { getHeroBothStances, getHeroStanceConfig } from "../data/HeroStances.js";
 
 export class UIManager {
   constructor(socket) {
@@ -1253,9 +1254,10 @@ export class UIManager {
     const signsBox = document.getElementById("hud-hotbar-signs");
     if (signsBox) signsBox.innerHTML = "";
 
+    this.currentHeroSkills = skills;
     const playerLvl = this.localPlayerState?.level || 1;
 
-    // 8 Slots na Roda HUD Medieval (Slots 1 a 6: Habilidades | Slots 7 e 8: Poção e Óleo Utilitários)
+    // 8 Slots na Roda HUD Medieval (Slots 1 a 8 de Habilidades do Herói)
     for (let slot = 1; slot <= 8; slot++) {
       const slotDiv = document.createElement("div");
       const keyLabel = String(slot);
@@ -1263,7 +1265,7 @@ export class UIManager {
       slotDiv.dataset.slot = slot;
 
       let sk = null;
-      if (slot <= 6) {
+      if (slot <= 8) {
         sk = skills.find(s => Number(s.slot) === slot || Number(s.slot_index) === slot);
         if (!sk && slot <= skills.length) {
           sk = skills[slot - 1];
@@ -1298,7 +1300,7 @@ export class UIManager {
         this.hotbarSlotSkillMapping = this.hotbarSlotSkillMapping || {};
         this.hotbarSlotSkillMapping[slot] = sk.slot || sk.slot_index || slot;
 
-        const defaultReqLevels = [1, 2, 3, 5, 7, 10];
+        const defaultReqLevels = [1, 2, 5, 15, 25, 35, 45, 50];
         const reqLevel = Number(sk.required_level || sk.unlockLevel || sk.unlock_level || defaultReqLevels[slot - 1] || 1);
         const isLocked = Number(playerLvl) < reqLevel;
         const iconSrc = sk.icon_url || `/assets/icons/hud_slot_${keyLabel}.png`;
@@ -1403,6 +1405,7 @@ export class UIManager {
 
     this.setupConsumableSlots();
     this.renderSkillsModal(skills);
+    this.syncHeroStanceUI(heroId || this.localPlayerState?.heroId || this.selectedHeroId || "geralt", this.currentStanceMode || "mode_a");
   }
 
   setupConsumableSlots() {
@@ -1569,70 +1572,110 @@ export class UIManager {
     });
   }
 
+  syncHeroStanceUI(heroId, stanceMode = null) {
+    const cleanHero = String(heroId || this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
+    const isWitcher = ["geralt", "lambert", "eskel"].includes(cleanHero);
+    const both = getHeroBothStances(cleanHero);
+    const activeKey = (stanceMode === "mode_b" || stanceMode === "silver" || stanceMode === "strong") ? "mode_b" : "mode_a";
+    this.currentStanceMode = activeKey;
+    this.currentSword = activeKey === "mode_b" ? "silver" : "steel";
+    this.currentStance = activeKey === "mode_b" ? "strong" : "agile";
+
+    const witcherSwordsGroup = document.getElementById("group-witcher-swords");
+    const combatStancesGroup = document.getElementById("group-combat-stances");
+    if (isWitcher) {
+      witcherSwordsGroup?.classList.remove("hidden");
+      combatStancesGroup?.classList.add("hidden");
+    } else {
+      witcherSwordsGroup?.classList.add("hidden");
+      combatStancesGroup?.classList.remove("hidden");
+    }
+
+    const bindBtnMeta = (btn, cfg, isActive) => {
+      if (!btn || !cfg) return;
+      btn.classList.toggle("active", isActive);
+      const iconEl = btn.querySelector(".sword-icon");
+      const nameEl = btn.querySelector(".sword-name");
+      if (iconEl) iconEl.textContent = cfg.icon;
+      if (nameEl) nameEl.textContent = cfg.shortLabel;
+      btn.title = `${cfg.name} [Tecla Z]\n${cfg.desc}`;
+      btn.onmouseenter = (e) => {
+        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Postura Ativa" : "Clique ou pressione [Z] para alternar", cfg.desc);
+      };
+      btn.onmousemove = (e) => this.positionFloatingTooltip(e);
+      btn.onmouseleave = () => this.hideFloatingTooltip();
+    };
+
+    bindBtnMeta(document.getElementById("btn-sword-steel"), both.mode_a, activeKey === "mode_a");
+    bindBtnMeta(document.getElementById("btn-sword-silver"), both.mode_b, activeKey === "mode_b");
+    bindBtnMeta(document.getElementById("btn-stance-agile"), both.mode_a, activeKey === "mode_a");
+    bindBtnMeta(document.getElementById("btn-stance-strong"), both.mode_b, activeKey === "mode_b");
+  }
+
   setupSwordToggle() {
+    this.currentStanceMode = "mode_a";
     this.currentSword = "steel";
     this.currentStance = "agile";
+    this._lastStanceToggleMs = 0;
+
     const steelBtn = document.getElementById("btn-sword-steel");
     const silverBtn = document.getElementById("btn-sword-silver");
     const agileBtn = document.getElementById("btn-stance-agile");
     const strongBtn = document.getElementById("btn-stance-strong");
 
-    const setSword = (sword) => {
-      this.currentSword = sword;
-      if (sword === "steel") {
-        steelBtn?.classList.add("active");
-        silverBtn?.classList.remove("active");
-        this.showCombatNotice("⚔️ Espada de Aço Equipada", "Especializada contra Humanoides, Bandidos e Feras (+15% Dano Físico)", "#e2e8f0");
-      } else {
-        silverBtn?.classList.add("active");
-        steelBtn?.classList.remove("active");
-        this.showCombatNotice("🗡️ Espada de Prata Empunhada", "Especializada contra Criaturas, Necrófagos e Espectros (+25% Dano Mágico/Prata)", "#63b3ed");
+    const activateHeroMode = (targetMode, interactive = true) => {
+      const now = Date.now();
+      if (interactive && now - this._lastStanceToggleMs < 1500) {
+        const rem = ((1500 - (now - this._lastStanceToggleMs)) / 1000).toFixed(1);
+        this.showGameToast(`⏳ Aguarde ${rem}s para alternar de postura novamente.`, "info");
+        return;
       }
-      window.dispatchEvent(new CustomEvent("sword_toggled", { detail: { sword } }));
+      if (interactive) this._lastStanceToggleMs = now;
+
+      const heroKey = String(this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
+      const normalized = (targetMode === "mode_b" || targetMode === "silver" || targetMode === "strong") ? "mode_b" : "mode_a";
+      const cfg = getHeroStanceConfig(heroKey, normalized);
+
+      this.syncHeroStanceUI(heroKey, normalized);
+      if (this.localPlayerState) {
+        this.localPlayerState.activeStance = normalized;
+      }
+
+      if (interactive) {
+        this.showCombatNotice(`${cfg.icon} ${cfg.name}`, cfg.desc, cfg.color);
+        if (this.socket) {
+          this.socket.emit("player_toggle_stance", { stance: normalized });
+        }
+      }
+
+      window.dispatchEvent(new CustomEvent("combat_stance_toggled", {
+        detail: { stance: normalized, heroId: heroKey, config: cfg }
+      }));
+      if (["geralt", "lambert", "eskel"].includes(heroKey)) {
+        window.dispatchEvent(new CustomEvent("sword_toggled", {
+          detail: { sword: normalized === "mode_b" ? "silver" : "steel", stance: normalized, config: cfg }
+        }));
+      }
     };
 
-    const setStance = (stance) => {
-      this.currentStance = stance;
-      if (stance === "agile") {
-        agileBtn?.classList.add("active");
-        strongBtn?.classList.remove("active");
-        this.showCombatNotice("⚡ Postura Ágil Ativada", "+20% Velocidade de Ataque, Esquiva Aumentada, Golpes Rápidos", "#48bb78");
+    const handleBtnClick = (desiredMode) => {
+      if (window.innerWidth <= 820 || this.currentStanceMode === desiredMode) {
+        activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
       } else {
-        strongBtn?.classList.add("active");
-        agileBtn?.classList.remove("active");
-        this.showCombatNotice("💥 Postura Forte Ativada", "+35% Dano Bruto, Perfuração de Armadura, Golpes Pesados", "#ed8936");
+        activateHeroMode(desiredMode, true);
       }
-      window.dispatchEvent(new CustomEvent("combat_stance_toggled", { detail: { stance } }));
     };
 
-    steelBtn?.addEventListener("click", () => {
-      if (window.innerWidth <= 820) setSword(this.currentSword === "steel" ? "silver" : "steel");
-      else setSword("steel");
-    });
-    silverBtn?.addEventListener("click", () => {
-      if (window.innerWidth <= 820) setSword(this.currentSword === "silver" ? "steel" : "silver");
-      else setSword("silver");
-    });
-    agileBtn?.addEventListener("click", () => {
-      if (window.innerWidth <= 820) setStance(this.currentStance === "agile" ? "strong" : "agile");
-      else setStance("agile");
-    });
-    strongBtn?.addEventListener("click", () => {
-      if (window.innerWidth <= 820) setStance(this.currentStance === "strong" ? "agile" : "strong");
-      else setStance("strong");
-    });
+    steelBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
+    silverBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
+    agileBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
+    strongBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
 
     window.addEventListener("keydown", (e) => {
       if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-      if (!e.key) return;
+      if (e.repeat || !e.key) return;
       if (e.key.toLowerCase() === "z") {
-        const heroKey = (this.localPlayerState?.sprite || this.localPlayerState?.heroId || this.selectedHeroId || "geralt").toLowerCase();
-        const isWitcher = ["geralt", "lambert", "eskel"].includes(heroKey);
-        if (isWitcher) {
-          setSword(this.currentSword === "steel" ? "silver" : "steel");
-        } else {
-          setStance(this.currentStance === "agile" ? "strong" : "agile");
-        }
+        activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
       }
     });
   }
@@ -2270,15 +2313,13 @@ export class UIManager {
       };
     }
 
-    // Alterna dinamicamente entre grupo de Espadas (Bruxos) e Posturas de Combate (Outros Heróis)
-    const witcherSwordsGroup = document.getElementById("group-witcher-swords");
-    const combatStancesGroup = document.getElementById("group-combat-stances");
-    if (isWitcher) {
-      witcherSwordsGroup?.classList.remove("hidden");
-      combatStancesGroup?.classList.add("hidden");
-    } else {
-      witcherSwordsGroup?.classList.add("hidden");
-      combatStancesGroup?.classList.remove("hidden");
+    // Sincroniza dinamicamente os 2 Modos Exclusivos do Herói Ativo no centro da Roda ([Z])
+    const targetHeroKey = String(player.heroId || player.sprite || this.selectedHeroId || "geralt").toLowerCase();
+    const targetStance = player.activeStance || this.currentStanceMode || "mode_a";
+    if (this._lastSyncedStanceHero !== targetHeroKey || this._lastSyncedStanceMode !== targetStance) {
+      this._lastSyncedStanceHero = targetHeroKey;
+      this._lastSyncedStanceMode = targetStance;
+      this.syncHeroStanceUI(targetHeroKey, targetStance);
     }
 
     // Atualiza Barra de Experiência (EXP Padrão Ouro MMO: base 100 * lvl^1.6)

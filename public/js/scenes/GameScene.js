@@ -1,4 +1,4 @@
-import { VFXManager } from "../vfx/VFXManager.js";
+import { VFXManager, SKILL_PROCEDURAL_VFX } from "../vfx/VFXManager.js";
 
 export class GameScene extends Phaser.Scene {
   constructor() {
@@ -138,6 +138,17 @@ export class GameScene extends Phaser.Scene {
 
     window.addEventListener("cast_skill_intent", (e) => {
       this.castSkill(e.detail.slot || e.detail.keySlot || 1, e.detail.targetSlot);
+    });
+
+    window.addEventListener("combat_stance_toggled", (e) => {
+      const cfg = e.detail?.config;
+      if (this.localPlayerSprite && cfg) {
+        this.vfx?.playStanceAuraPulse(this.localPlayerSprite.x, this.localPlayerSprite.y, cfg.tint || 0xffd700);
+        this.localPlayerSprite.setTint(cfg.tint || 0xffd700);
+        this.time.delayedCall(200, () => {
+          if (this.localPlayerSprite && !this.isDead) this.localPlayerSprite.clearTint();
+        });
+      }
     });
 
     window.addEventListener("space_action_intent", () => {
@@ -310,7 +321,7 @@ export class GameScene extends Phaser.Scene {
       "world_update", "skill_executed", "combat_event", "event_actions", "correct_position",
       "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
       "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left",
-      "fast_travel_success", "map_collision_updated", "map_live_updated", "player_hero_switched"
+      "fast_travel_success", "map_collision_updated", "map_live_updated", "player_hero_switched", "player_stance_changed"
     ].forEach((evName) => this.socket.off(evName));
 
     // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE
@@ -328,6 +339,20 @@ export class GameScene extends Phaser.Scene {
     this.socket.on("world_update", (data) => this.handleWorldUpdate(data));
     this.socket.on("skill_executed", (data) => this.handleSkillExecuted(data));
     this.socket.on("combat_event", (evt) => this.handleCombatEvent(evt));
+    this.socket.on("player_stance_changed", (stData) => {
+      if (!stData || stData.playerId === this.localPlayer?.id) return;
+      const other = this.otherPlayers.get(stData.playerId);
+      if (other) {
+        this.vfx?.playStanceAuraPulse(other.x, other.y, stData.tint || 0xffd700);
+        other.setTint(stData.tint || 0xffd700);
+        this.time.delayedCall(200, () => {
+          if (other.active) other.clearTint();
+        });
+        if (stData.stanceName) {
+          this.showFloatingText(other.x, other.y - 44, `${stData.icon || "⚔️"} ${stData.stanceName}`, stData.color || "#ecc94b", false);
+        }
+      }
+    });
     this.socket.on("event_actions", (data) => this.handleEventActions(data));
     this.socket.on("correct_position", (pos) => {
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
@@ -3959,9 +3984,48 @@ export class GameScene extends Phaser.Scene {
       }));
     }
 
+    // 0.5 Sincroniza deslocamento instantâneo (Dash / Blink / Salto / Recuo) validado pelo servidor
+    if (data.movedPlayer && Number.isFinite(Number(data.x)) && Number.isFinite(Number(data.y))) {
+      if (data.playerId === this.localPlayer?.id && this.localPlayerSprite) {
+        this.tweens.add({
+          targets: this.localPlayerSprite,
+          x: Number(data.x),
+          y: Number(data.y),
+          duration: 95,
+          ease: "Quad.easeOut",
+          onUpdate: () => {
+            if (this.localPlayerShadow && this.localPlayerSprite) {
+              this.localPlayerShadow.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y);
+            }
+            if (this.localPlayerNameText && this.localPlayerSprite) {
+              this.localPlayerNameText.x = this.localPlayerSprite.x;
+              this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
+            }
+          },
+          onComplete: () => {
+            if (this.localPlayer) {
+              this.localPlayer.x = Number(data.x);
+              this.localPlayer.y = Number(data.y);
+            }
+          }
+        });
+      } else {
+        const otherSprite = this.otherPlayers.get(data.playerId);
+        if (otherSprite) {
+          this.tweens.add({
+            targets: otherSprite,
+            x: Number(data.x),
+            y: Number(data.y),
+            duration: 95,
+            ease: "Quad.easeOut"
+          });
+        }
+      }
+    }
+
     // 1. Pose do Conjurador com avanço no sentido correto da mira
     if (data.playerId === this.localPlayer?.id && this.localPlayerSprite) {
-      if (data.castAnim === "lunge") {
+      if (data.castAnim === "lunge" && !data.movedPlayer) {
         if (Number(data.slot) !== 1) {
           const facing = this.localPlayer.facing || "down";
           const origX = this.localPlayerSprite.x;
@@ -4023,8 +4087,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 2. Executa Efeitos Visuais Procedurais em Tempo Real (VFXManager) — slot 1 usa animação dinâmica dedicada
-    if (this.vfx && Number(data.slot) !== 1) {
+    // 2. Executa Efeitos Visuais Procedurais em Tempo Real (VFXManager + SKILL_PROCEDURAL_VFX)
+    const lowerSkillId = (data.skillId || "").toLowerCase();
+    if (this.vfx && (Number(data.slot) !== 1 || SKILL_PROCEDURAL_VFX[lowerSkillId])) {
       this.vfx.playSkillEffect(data);
     }
 
@@ -4036,7 +4101,7 @@ export class GameScene extends Phaser.Scene {
     const rawImpactY = data.targetY || data.y;
     const isBasicAttack = (Number(data.slot) === 1);
 
-    if (!isBasicAttack && this.anims.exists(animKey)) {
+    if ((!isBasicAttack || animKey !== "anim_slash") && this.anims.exists(animKey)) {
       // 1. Alinhamento de Altura: centro do tronco do alvo (displayHeight * 0.5) em vez dos pés
       let target = null;
       if (data.targetId) {
@@ -4104,6 +4169,9 @@ export class GameScene extends Phaser.Scene {
         else targetScale = 0.65;
       }
 
+      if (isBasicAttack) {
+        targetScale *= 0.65;
+      }
       animSprite.setScale(targetScale);
       animSprite.play(animKey);
       animSprite.on("animationcomplete", () => animSprite.destroy());
@@ -4202,7 +4270,16 @@ export class GameScene extends Phaser.Scene {
             this.handleMonsterDeath(ev.targetId, mSprite);
           }
         } else if (ev.type === "heal") {
-          this.showFloatingText(data.x, data.y - 35, `+${ev.amount} HP`, "#48bb78", false);
+          const healTarget = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : (this.otherPlayers.get(ev.playerId) || { x: data.x, y: data.y });
+          if (healTarget) {
+            this.showFloatingText(healTarget.x, healTarget.y - 35, `+${ev.amount} HP`, "#48bb78", false);
+          }
+        } else if (ev.type === "teleport" && !data.movedPlayer) {
+          const tpSprite = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
+          if (tpSprite && Number.isFinite(Number(ev.x)) && Number.isFinite(Number(ev.y))) {
+            tpSprite.x = Number(ev.x);
+            tpSprite.y = Number(ev.y);
+          }
         } else if (ev.type === "player_transformed") {
           const targetSprite = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
           if (targetSprite && ev.sprite && this.isSlicedSpriteReady(ev.sprite)) {
@@ -4230,11 +4307,17 @@ export class GameScene extends Phaser.Scene {
           this.lastCombatTime = Date.now();
         }
         if (this.localPlayerSprite) {
-          // Dano tomado pelo jogador: texto flutuante em vermelho vivo com pop
-          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, `-${evt.damage}`, "#ff3333", false);
-          // Flash vermelho tátil no próprio herói
-          this.localPlayerSprite.setTint(0xff3333);
-          this.time.delayedCall(120, () => this.localPlayerSprite.clearTint());
+          if (evt.missed) {
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ESQUIVA!", "#63b3ed", false);
+          } else if (evt.absorbed && (!evt.damage || evt.damage <= 0)) {
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ABSORVIDO!", "#ecc94b", false);
+          } else {
+            // Dano tomado pelo jogador: texto flutuante em vermelho vivo com pop
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, `-${evt.damage}`, "#ff3333", false);
+            // Flash vermelho tátil no próprio herói
+            this.localPlayerSprite.setTint(0xff3333);
+            this.time.delayedCall(120, () => this.localPlayerSprite.clearTint());
+          }
         }
         // Vinheta suave nas bordas da tela (ZERO tremor de tela)
         const vignette = document.getElementById("witcher-vignette-overlay");

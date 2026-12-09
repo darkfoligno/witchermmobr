@@ -7791,8 +7791,8 @@ function initAdminApp() {
     const query = document.getElementById("sprite-browser-search")?.value.toLowerCase().trim() || "";
 
     const filtered = spritesCache.filter(s => {
-      const isMon = s.key.startsWith("m_") || s.key.includes("monster") || s.key.includes("evil") || s.key.includes("beast");
-      const isHero = s.key.startsWith("hero_") || s.key.includes("actor") || ["geralt", "ciri", "yen", "triss", "dandelion", "zoltan", "vesemir"].includes(s.key);
+      const isMon = s.category === "monster" || s.key.startsWith("m_") || s.key.includes("monster") || s.key.includes("evil") || s.key.includes("beast");
+      const isHero = s.category === "hero" || s.key.startsWith("hero_") || s.key.includes("actor") || ["geralt", "ciri", "yen", "triss", "dandelion", "zoltan", "vesemir"].includes(s.key);
       const isVxAce = (s.frame_width === 32 || s.cols === 3) || s.key.includes("vxace");
 
       if (spriteFilterCategory === "monsters" && !isMon) return false;

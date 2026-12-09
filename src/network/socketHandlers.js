@@ -757,7 +757,12 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
       const { x, y, seq } = targetPos || {};
+      const prevX = currentPlayer.x;
+      const prevY = currentPlayer.y;
       const res = currentPlayer.validateAndMove(x, y);
+      if (res.valid && currentPlayer._gatheringActive && Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 4) {
+        gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao se mover.");
+      }
       if (!res.valid) {
         const now = Date.now();
         if (!socket._lastCorrectPosAt || (now - socket._lastCorrectPosAt) >= 100) {
@@ -1347,6 +1352,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 6. Lançamento de Habilidades (1 a 8)
     safeOn("player_cast_skill", ({ slot, targetData } = {}) => {
+      if (currentPlayer?._gatheringActive) {
+        gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao atacar.");
+      }
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
       // Quebra proteção de renascimento ao atacar ou lançar habilidade
@@ -5598,6 +5606,16 @@ export function registerSocketHandlers(io, gameEngine) {
       if (currentPlayer.mapId === "drakkar") {
         await doFastTravel("pomarbranco", { bypassCombatCheck: true });
       }
+    });
+
+    safeOn("start_fishing", async (payload = {}) => {
+      if (!currentPlayer) return;
+      await gameEngine.gatheringSystem?.startFishing(currentPlayer, socket, payload);
+    });
+
+    safeOn("start_mining", async (payload = {}) => {
+      if (!currentPlayer) return;
+      await gameEngine.gatheringSystem?.startMining(currentPlayer, socket, payload);
     });
 
     // 7. HATTORI (MESTRE FERREIRO EM POMAR BRANCO): Vender, Reparar, Desmontar e Melhorar (+1 a +10)

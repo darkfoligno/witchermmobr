@@ -865,6 +865,26 @@ export async function runMigrations() {
         args: [it.id, it.id, it.name, it.type, it.desc, it.value, it.icon, it.rarity, it.use_effect, it.max_stack, it.icon, it.max_durability, it.full_sell_value]
       });
     }
+
+    // Garante Vara de Pesca e Picareta na loja da Tomira
+    const tomRes = await db.execute("SELECT shop_items FROM npcs WHERE id = 'tomira'");
+    if (tomRes.rows[0]) {
+      const tomShop = JSON.parse(tomRes.rows[0].shop_items || "[]");
+      const tools = [
+        { itemId: "vara_pesca", price: 50, name: "Vara de Pesca", icon_url: "/assets/items/vara_pesca.png", description: "Vara rústica para pescar nos pontos com bolhas na beira da água (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 50 },
+        { itemId: "picareta", price: 60, name: "Picareta", icon_url: "/assets/items/picareta.png", description: "Picareta resistente usada para extrair minérios em rochas de cavernas (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 60 }
+      ];
+      let changed = false;
+      for (const t of tools) {
+        if (!tomShop.some((s) => s.itemId === t.itemId)) {
+          tomShop.unshift(t);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await db.execute({ sql: "UPDATE npcs SET shop_items = ? WHERE id = 'tomira'", args: [JSON.stringify(tomShop)] });
+      }
+    }
   } catch (err) {
     console.warn("[Migrations] Aviso ao garantir itens de pesca/mineração:", err.message);
   }

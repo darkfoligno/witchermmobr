@@ -3,6 +3,7 @@ import { CombatSystem } from "./CombatSystem.js";
 import { ArenaManager } from "./ArenaManager.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
+import { GatheringSystem } from "./GatheringSystem.js";
 import { Monster } from "./Monster.js";
 import { SpatialHash } from "./SpatialHash.js";
 import { gameData } from "./GameData.js";
@@ -27,6 +28,7 @@ export class GameEngine {
     this.arenaManager = new ArenaManager(this);
     this.loot = new LootSystem(this);
     this.mapManager = new MapManager(this);
+    this.gatheringSystem = new GatheringSystem(this);
 
     this.tickInterval = null;
     this.autoSaveInterval = null;
@@ -1834,6 +1836,7 @@ export class GameEngine {
 
       // A7/A8: Limpeza centralizada de Arena, timers, pets/summons, duelo e estado online
       this.arenaManager?.leaveRoom?.(player);
+      this.gatheringSystem?.cancel?.(player.id);
       if (player.combatLogTimer) {
         clearTimeout(player.combatLogTimer);
         player.combatLogTimer = null;

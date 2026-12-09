@@ -506,7 +506,8 @@ export class GameScene extends Phaser.Scene {
       if (!data) return;
       const isMe = !data.playerId || data.playerId === this.localPlayer?.id;
       const spr = isMe ? this.localPlayerSprite : this.otherPlayers?.get(data.playerId);
-      if (spr) this.startMiningAnimation(data.playerId || "local", spr, data, data.durationMs || 10000);
+      const rockEntry = (this._miningNodeEntries || []).find((n) => n.id === data.nodeId || (Math.hypot(n.x - Number(data.x || 0), n.y - Number(data.y || 0)) < 24));
+      if (spr) this.startMiningAnimation(data.playerId || "local", spr, { ...data, rockContainer: rockEntry?.container || null }, data.durationMs || 10000);
     });
     onSock("player_mining_end", (data) => {
       if (!data) return;
@@ -7350,12 +7351,8 @@ export class GameScene extends Phaser.Scene {
       container.setInteractive({ useHandCursor: true });
       container.on("pointerdown", (pointer, lx, ly, evt) => {
         if (evt?.stopPropagation) evt.stopPropagation();
-        const myKey = this.localPlayer?.id || "local";
         if (this.socket) {
           this.socket.emit("start_mining", { nodeId: node.id || `mine_${idx}`, x: pos.x, y: pos.y });
-        }
-        if (this.localPlayerSprite && !this._miningOverlays?.has(myKey)) {
-          this.startMiningAnimation(myKey, this.localPlayerSprite, { x: pos.x, y: pos.y, rockContainer: container }, 10000);
         }
       });
 
@@ -7400,12 +7397,8 @@ export class GameScene extends Phaser.Scene {
 
       container.on("pointerdown", (pointer, lx, ly, evt) => {
         if (evt?.stopPropagation) evt.stopPropagation();
-        const myKey = this.localPlayer?.id || "local";
         if (this.socket) {
           this.socket.emit("start_fishing", { spotId: spot.id || `fish_${idx}`, x: pos.x, y: pos.y });
-        }
-        if (this.localPlayerSprite && !this._fishingOverlays?.has(myKey)) {
-          this.startFishingAnimation(myKey, this.localPlayerSprite, { x: pos.x, y: pos.y }, 20000);
         }
       });
 

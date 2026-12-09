@@ -871,6 +871,9 @@ export class Player {
     if (this.isMeditating) {
       this.isMeditating = false;
     }
+    if (this._gatheringActive && typeof this._onGatheringDamage === "function") {
+      this._onGatheringDamage();
+    }
 
     if (
       this.buffs.has("sleep") ||
@@ -1028,6 +1031,9 @@ export class Player {
     if (this.isMeditating) {
       this.isMeditating = false;
     }
+    if (this._gatheringActive && typeof this._onGatheringDamage === "function") {
+      this._onGatheringDamage();
+    }
     if (this.spawnProtectionUntil) {
       this.spawnProtectionUntil = 0;
     }
@@ -1097,6 +1103,9 @@ export class Player {
 
     if (this.isMeditating) {
       this.isMeditating = false;
+    }
+    if (this._gatheringActive && typeof this._onGatheringDamage === "function") {
+      this._onGatheringDamage();
     }
 
     if (this.buffs.has("invulnerable")) {

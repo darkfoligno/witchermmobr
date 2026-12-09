@@ -135,6 +135,30 @@ export class MapManager {
 
         const scaledRespawnZones = scaleZonesList(parsed?.respawnZones, "rz");
         const scaledChestZones = scaleZonesList(parsed?.chestZones, "cz");
+        const scaledFishingSpots = (Array.isArray(parsed?.fishingSpots) ? parsed.fishingSpots : []).map((s, idx) => {
+          const rx = Number(s?.px ?? s?.x ?? 0);
+          const ry = Number(s?.py ?? s?.y ?? 0);
+          return {
+            id: s?.id || `fish_${idx + 1}`,
+            x: Math.round(rx * mapScale),
+            y: Math.round(ry * mapScale),
+            px: Math.round(rx),
+            py: Math.round(ry),
+            direction: s?.direction || "down"
+          };
+        });
+        const scaledMiningNodes = (Array.isArray(parsed?.miningNodes) ? parsed.miningNodes : []).map((m, idx) => {
+          const rx = Number(m?.px ?? m?.x ?? 0);
+          const ry = Number(m?.py ?? m?.y ?? 0);
+          return {
+            id: m?.id || `mine_${idx + 1}`,
+            x: Math.round(rx * mapScale),
+            y: Math.round(ry * mapScale),
+            px: Math.round(rx),
+            py: Math.round(ry),
+            frame: m?.frame
+          };
+        });
 
         // Constrói a malha de colisão unificada combinando caixas delineadas e camadas pintadas
         const mapBoxes = parsed?.collisions || [];
@@ -203,6 +227,8 @@ export class MapManager {
           safeZones: scaledSafeZones,
           respawnZones: scaledRespawnZones,
           chestZones: scaledChestZones,
+          fishingSpots: scaledFishingSpots,
+          miningNodes: scaledMiningNodes,
           data: parsed
         });
         } catch (mapErr) {
@@ -242,6 +268,8 @@ export class MapManager {
       safeZones: Array.isArray(map.data?.safeZones) ? map.data.safeZones : [],
       respawnZones: Array.isArray(map.data?.respawnZones) ? map.data.respawnZones : [],
       chestZones: Array.isArray(map.data?.chestZones) ? map.data.chestZones : [],
+      fishingSpots: Array.isArray(map.data?.fishingSpots) ? map.data.fishingSpots : [],
+      miningNodes: Array.isArray(map.data?.miningNodes) ? map.data.miningNodes : [],
       events: Array.isArray(map.data?.events) ? map.data.events : [],
       spawns: Array.isArray(map.data?.spawns) ? map.data.spawns : [],
       npcs,

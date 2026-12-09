@@ -543,6 +543,14 @@ function initAdminApp() {
       setEditorMode("chestzone");
       showToast("🧰 Modo Zona de Baús ativo: desenhe por Retângulo ou Traço Livre onde baús podem surgir.", "info");
     });
+    document.getElementById("btn-fishing-spot-tool")?.addEventListener("click", () => {
+      setEditorMode("fishingspot");
+      showToast("🎣 Modo Ponto de Pesca ativo: clique na beira da água para colocar ou remover um ponto de pesca.", "info");
+    });
+    document.getElementById("btn-mining-node-tool")?.addEventListener("click", () => {
+      setEditorMode("miningnode");
+      showToast("⛏️ Modo Rocha de Mineração ativo: clique para colocar ou remover uma rocha minerável.", "info");
+    });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
       try {
@@ -579,6 +587,8 @@ function initAdminApp() {
     const safeZoneBtn = document.getElementById("btn-safe-zone-tool");
     const respawnZoneBtn = document.getElementById("btn-respawn-zone-tool");
     const chestZoneBtn = document.getElementById("btn-chest-zone-tool");
+    const fishBtn = document.getElementById("btn-fishing-spot-tool");
+    const mineBtn = document.getElementById("btn-mining-node-tool");
     const menuEvents = document.getElementById("menu-mode-events");
     const statusMode = document.getElementById("status-editor-mode");
 
@@ -589,6 +599,8 @@ function initAdminApp() {
     safeZoneBtn?.classList.toggle("active", editorMode === "safezone");
     respawnZoneBtn?.classList.toggle("active", editorMode === "respawnzone");
     chestZoneBtn?.classList.toggle("active", editorMode === "chestzone");
+    fishBtn?.classList.toggle("active", editorMode === "fishingspot");
+    mineBtn?.classList.toggle("active", editorMode === "miningnode");
 
     if (editorMode === "collision") {
       menuEvents?.classList.remove("active-mode");
@@ -605,6 +617,12 @@ function initAdminApp() {
     } else if (editorMode === "chestzone") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🧰 Zona de Drop de Baús (Retângulo / Traço Livre)";
+    } else if (editorMode === "fishingspot") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🎣 Ponto de Pesca (Clique para adicionar/remover)";
+    } else if (editorMode === "miningnode") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: ⛏️ Rocha de Mineração (Clique para adicionar/remover)";
     } else if (editorMode === "clone-patch") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🩹 Retocar Mapa (Carimbo)";
@@ -1768,6 +1786,29 @@ function initAdminApp() {
         return;
       }
 
+      if (editorMode === "fishingspot" || editorMode === "miningnode") {
+        const isFish = editorMode === "fishingspot";
+        const arrKey = isFish ? "fishingSpots" : "miningNodes";
+        if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
+        const arr = currentMap.data[arrKey];
+        const hitIdx = arr.findIndex((item) => Math.hypot(px - Number(item.px ?? item.x ?? 0), py - Number(item.py ?? item.y ?? 0)) <= 20);
+        pushUndoState();
+        if (hitIdx >= 0) {
+          arr.splice(hitIdx, 1);
+          showToast(isFish ? "🎣 Ponto de Pesca removido!" : "⛏️ Rocha de Mineração removida!", "info");
+        } else {
+          const idx = arr.length + 1;
+          const entry = isFish
+            ? { id: `fish_${Date.now()}_${idx}`, x: Math.round(px), y: Math.round(py), px: Math.round(px), py: Math.round(py), direction: "down" }
+            : { id: `mine_${Date.now()}_${idx}`, x: Math.round(px), y: Math.round(py), px: Math.round(px), py: Math.round(py) };
+          arr.push(entry);
+          showToast(isFish ? `🎣 Ponto de Pesca #${idx} adicionado!` : `⛏️ Rocha de Mineração #${idx} adicionada!`, "success");
+        }
+        renderMapEventsOverlay();
+        saveMapDraft();
+        return;
+      }
+
       if (editorMode === "collision-erase") {
         const hitIdx = findCollisionRectAt(px, py);
         if (hitIdx >= 0) {
@@ -2375,6 +2416,8 @@ function initAdminApp() {
       safeZones: Array.isArray(currentMap.data.safeZones) ? currentMap.data.safeZones : [],
       respawnZones: Array.isArray(currentMap.data.respawnZones) ? currentMap.data.respawnZones : [],
       chestZones: Array.isArray(currentMap.data.chestZones) ? currentMap.data.chestZones : [],
+      fishingSpots: Array.isArray(currentMap.data.fishingSpots) ? currentMap.data.fishingSpots : [],
+      miningNodes: Array.isArray(currentMap.data.miningNodes) ? currentMap.data.miningNodes : [],
       spawns: Array.isArray(currentMap.data.spawns) ? currentMap.data.spawns : [],
       events: Array.isArray(currentMap.data.events) ? currentMap.data.events : []
     };
@@ -2387,6 +2430,8 @@ function initAdminApp() {
     currentMap.data.safeZones = Array.isArray(snap.safeZones) ? snap.safeZones : [];
     currentMap.data.respawnZones = Array.isArray(snap.respawnZones) ? snap.respawnZones : [];
     currentMap.data.chestZones = Array.isArray(snap.chestZones) ? snap.chestZones : [];
+    currentMap.data.fishingSpots = Array.isArray(snap.fishingSpots) ? snap.fishingSpots : [];
+    currentMap.data.miningNodes = Array.isArray(snap.miningNodes) ? snap.miningNodes : [];
     currentMap.data.spawns = Array.isArray(snap.spawns) ? snap.spawns : [];
     currentMap.data.events = Array.isArray(snap.events) ? snap.events : [];
     selectedCollisionIdx = -1;
@@ -2785,6 +2830,42 @@ function initAdminApp() {
       ctx.textBaseline = "middle";
       const isArea = (ev.width && ev.width > 1) || (ev.height && ev.height > 1);
       ctx.fillText(isArea ? `EV (${ev.width}x${ev.height})` : "EV", px + ew / 2, py + eh / 2);
+    });
+
+    // 3.5. Renderiza Pontos de Pesca (fishingSpots) e Rochas de Mineração (miningNodes)
+    (currentMap.data.fishingSpots || []).forEach((fs) => {
+      const fx = Number(fs.px ?? fs.x ?? 0);
+      const fy = Number(fs.py ?? fs.y ?? 0);
+      ctx.save();
+      ctx.fillStyle = "rgba(49, 130, 206, 0.35)";
+      ctx.strokeStyle = "#4fd1c5";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("🎣", fx, fy);
+      ctx.restore();
+    });
+    (currentMap.data.miningNodes || []).forEach((mn) => {
+      const mx = Number(mn.px ?? mn.x ?? 0);
+      const my = Number(mn.py ?? mn.y ?? 0);
+      ctx.save();
+      ctx.fillStyle = "rgba(113, 128, 150, 0.45)";
+      ctx.strokeStyle = "#ed8936";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⛏️", mx, my);
+      ctx.restore();
     });
 
     // 4. Se houver entidade selecionada, desenha moldura dourada brilhante com cantos destacados

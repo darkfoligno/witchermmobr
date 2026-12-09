@@ -1284,16 +1284,23 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 6.1 Alternância de Postura / Modo Exclusivo do Herói ([Z])
+    // 6.1 Alternância de Postura / Modo Exclusivo do Herói ([Z]) — Cooldown obrigatório de 20s
     socket.on("player_toggle_stance", ({ stance } = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0 || currentPlayer.isDead) return;
       const now = Date.now();
-      if (currentPlayer.lastStanceToggle && now - currentPlayer.lastStanceToggle < 1400) {
+      const COOLDOWN_MS = 20000;
+      if (currentPlayer.lastStanceToggle && now - currentPlayer.lastStanceToggle < COOLDOWN_MS) {
+        const remainingMs = COOLDOWN_MS - (now - currentPlayer.lastStanceToggle);
+        const remSec = Math.ceil(remainingMs / 1000);
+        socket.emit("stance_cooldown", { remainingMs, cooldownMs: COOLDOWN_MS });
+        socket.emit("system_event", { category: "combat", text: `⏳ Aguarde ${remSec}s para alternar de modo novamente.` });
         return;
       }
       const nextStance = (stance === "mode_b" || stance === "silver" || stance === "strong") ? "mode_b" : "mode_a";
       currentPlayer.setStance(nextStance);
       const cfg = getHeroStanceConfig(currentPlayer.heroId, nextStance);
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("stance_cooldown", { remainingMs: COOLDOWN_MS, cooldownMs: COOLDOWN_MS });
       io.to(currentPlayer.mapId).emit("player_stance_changed", {
         playerId: currentPlayer.id,
         heroId: currentPlayer.heroId,

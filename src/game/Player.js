@@ -538,30 +538,43 @@ export class Player {
 
     const stanceMods = this.getStanceMods();
     const defMult = (Number(stanceMods.defMult) || 1) * lodgeDefMult;
+    const magicDefMult = (Number(stanceMods.magicDefMult) || 1) * defMult;
     const speedMult = Number(stanceMods.speedMult) || 1;
+    const hpMult = Number(stanceMods.hpMult) || 1;
+    const physAtkMult = Number(stanceMods.physAtkMult) || 1;
+    const magicAtkMult = Number(stanceMods.magicAtkMult) || 1;
+    const stanceCritBonus = Math.round((Number(stanceMods.critBonus) || 0) * 100);
+    const stanceCritDmgAdd = Math.round((Number(stanceMods.critDmgAdd) || 0) * 100);
+    const stanceDodgeBonus = Math.round((Number(stanceMods.dodgeChance) || 0) * 100);
+    const stanceDebuffRes = Number(stanceMods.debuffResBonus) || 0;
+    const stanceElemRes = Number(stanceMods.elemResBonus) || 0;
+    const stanceHpRegenMult = Number(stanceMods.hpRegenMult) || 1;
+    const stanceEnRegenMult = Number(stanceMods.energyRegenMult) || 1;
 
-    this.maxHp = Math.round((baseStats.hp + bonusHp) * nwHpMult * auraHpMult);
+    this.maxHp = Math.round((baseStats.hp + bonusHp) * nwHpMult * auraHpMult * hpMult);
     this.hp = Math.min(Number.isFinite(this.hp) ? this.hp : this.maxHp, this.maxHp);
     this.maxEnergy = Math.round((baseStats.energy + bonusEnergy) * auraEnMult);
     this.energy = Math.min(Number.isFinite(this.energy) ? this.energy : this.maxEnergy, this.maxEnergy);
-    this.attack = baseStats.physAtk + bonusAtk;
+    this.attack = Math.round((baseStats.physAtk + bonusAtk) * physAtkMult);
     this.defense = Math.round((baseStats.physDef + bonusDef) * defMult);
     this.physAtk = this.attack;
-    this.magicAtk = baseStats.magicAtk + bonusMagicAtk;
+    this.magicAtk = Math.round((baseStats.magicAtk + bonusMagicAtk) * magicAtkMult);
     this.physDef = this.defense;
-    this.magicDef = Math.round((baseStats.magicDef + bonusMagicDef) * defMult);
-    this.debuffResistance = Math.min(90, Math.max(0, (baseStats.debuffResistance ?? 0) + bonusResDebuff));
+    this.magicDef = Math.round((baseStats.magicDef + bonusMagicDef) * magicDefMult);
+    this.debuffResistance = Math.min(90, Math.max(0, (baseStats.debuffResistance ?? 0) + bonusResDebuff + stanceDebuffRes));
     this.critDamageResistance = Math.min(90, Math.max(0, (baseStats.critDamageResistance ?? 0) + bonusResCrit));
     this.critResistance = this.critDamageResistance;
-    this.critChance = Math.min(95, Math.max(1, (baseStats.critChance ?? 15) + bonusCritChance));
-    this.critDamage = Math.min(350, Math.max(125, (baseStats.critDamage ?? 165) + bonusCritDamage));
-    this.evasion = Math.min(65, Math.max(0, (baseStats.evasion ?? 8) + bonusEvasion + (lodgeBuff ? Number(lodgeBuff.evasionBonus || 15) : 0)));
-    this.hpRegen = Math.max(1, (baseStats.hpRegen ?? 6) + bonusHpRegen);
-    this.energyRegen = Math.max(2, (baseStats.energyRegen ?? 8) + bonusEnergyRegen);
+    this.critChance = Math.min(95, Math.max(1, (baseStats.critChance ?? 15) + bonusCritChance + stanceCritBonus));
+    this.critDamage = Math.min(350, Math.max(125, (baseStats.critDamage ?? 165) + bonusCritDamage + stanceCritDmgAdd));
+    this.evasion = Math.min(65, Math.max(0, (baseStats.evasion ?? 8) + bonusEvasion + stanceDodgeBonus + (lodgeBuff ? Number(lodgeBuff.evasionBonus || 15) : 0)));
+    this.hpRegen = Math.max(1, Math.round(((baseStats.hpRegen ?? 6) + bonusHpRegen) * stanceHpRegenMult));
+    this.energyRegen = Math.max(2, Math.round(((baseStats.energyRegen ?? 8) + bonusEnergyRegen) * stanceEnRegenMult));
     this.physResistance = Math.min(75, Math.max(0, (baseStats.physResistance ?? 10) + bonusPhysRes));
-    this.elemResistance = Math.min(75, Math.max(0, (baseStats.elemResistance ?? 10) + bonusElemRes));
+    this.elemResistance = Math.min(75, Math.max(0, (baseStats.elemResistance ?? 10) + bonusElemRes + stanceElemRes));
     this.moveSpeed = Math.round((baseStats.speed + bonusSpeed) * speedMult);
     this.baseSpeed = this.moveSpeed * this.speedScale;
+    const baseAtkSpeedMs = this.hero?.attackSpeedMs || 800;
+    this.attackSpeedMs = stanceMods.atkSpeedMult ? Math.max(350, Math.round(baseAtkSpeedMs / Number(stanceMods.atkSpeedMult))) : baseAtkSpeedMs;
 
     // Aplica cartas da Arena 3v3 de forma idempotente dentro do recálculo
     const arenaBuffs = Array.isArray(this.arenaBuffs) ? this.arenaBuffs : [];
@@ -852,8 +865,8 @@ export class Player {
     this.lastBudgetRefill = now;
     this.lastMoveTime = now;
 
-    const maxBudget = effectiveSpeed * 1.2 + 48;
-    const refillRate = effectiveSpeed * 1.10;
+    const maxBudget = effectiveSpeed * 1.35 + 64;
+    const refillRate = effectiveSpeed * 1.15;
     this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
     const dx = newX - this.x;
@@ -1097,6 +1110,9 @@ export class Player {
 
     if (stanceMods.damageTakenMult) {
       netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.damageTakenMult)));
+    }
+    if (damageType === "magic" && stanceMods.magicDamageTakenMult) {
+      netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.magicDamageTakenMult)));
     }
     if (this.buffs.has("sleep")) this.buffs.delete("sleep");
     if (this.buffs.has("vulnerability")) {

@@ -166,8 +166,11 @@ export class CombatSystem {
     if (stanceMods.mobilityCdMult && (MOBILITY_EFFECTS.has(skill.effect_type) || (skill.effect_type === "invulnerable" && skill.target_mode === "line"))) {
       effectiveCd *= Number(stanceMods.mobilityCdMult);
     }
-    if (stanceMods.signCdMult && player.heroId === "geralt" && [2, 3, 4, 5, 7].includes(slotNum)) {
+    if (stanceMods.signCdMult && ["geralt", "eskel"].includes(player.heroId) && [2, 3, 4, 5, 7, 8].includes(slotNum)) {
       effectiveCd *= Number(stanceMods.signCdMult);
+    }
+    if (stanceMods.healCdMult && (String(skill.effect_type || "").includes("heal") || skill.effect_type === "cleanse_and_heal")) {
+      effectiveCd *= Number(stanceMods.healCdMult);
     }
     if (stanceMods.missingHpScaleMax) {
       const missingPct = Math.max(0, 1 - (player.hp / Math.max(1, player.maxHp)));
@@ -1103,6 +1106,18 @@ export class CombatSystem {
     if ((mon.isBoss || mon.template?.is_boss) && stanceMods.bossDmgMult) {
       rawDmg *= Number(stanceMods.bossDmgMult);
     }
+    if (stanceMods.vsDebuffedDmgMult && ((mon.ccEffects?.size || 0) > 0 || (mon.dotEffects?.size || 0) > 0)) {
+      rawDmg *= Number(stanceMods.vsDebuffedDmgMult);
+    }
+    if (stanceMods.vsCcDmgMult && (mon.ccEffects?.size || 0) > 0) {
+      rawDmg *= Number(stanceMods.vsCcDmgMult);
+    }
+    if (stanceMods.vsMarkedDmgMult && mon.ccEffects?.has?.("mark")) {
+      rawDmg *= Number(stanceMods.vsMarkedDmgMult);
+    }
+    if (stanceMods.executeBelow40Mult && mon.maxHp > 0 && (mon.hp / mon.maxHp) < 0.40) {
+      rawDmg *= Number(stanceMods.executeBelow40Mult);
+    }
     if (stanceMods.missingHpScaleMax) {
       const missingPct = Math.max(0, 1 - (player.hp / Math.max(1, player.maxHp)));
       rawDmg *= (1 + missingPct * Number(stanceMods.missingHpScaleMax));
@@ -1242,7 +1257,7 @@ export class CombatSystem {
 
     const formulaUsesDef = /\bb\.(?:def|mdef|mdf|defense)\b/i.test(String(skill.formula || ""));
     const ignoreDef = eff === "pierce_crit" && !formulaUsesDef;
-    let armorPenPct = Number(stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40 }[skill.id] ?? 0);
+    let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40 }[skill.id] ?? 0);
     if (armorPenPct > 1) armorPenPct /= 100;
     const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {

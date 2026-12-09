@@ -39,7 +39,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (!this.textures.exists("treasure_chest_sprite")) {
-      this.load.image("treasure_chest_sprite", "/assets/icons/map/bau.png");
+      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
     }
   }
 
@@ -4141,6 +4141,7 @@ export class GameScene extends Phaser.Scene {
         this.socket.emit("player_move_input", { x: targetX, y: targetY });
       }
 
+      this.isLocalMoving = true;
       this.localPlayerSprite.x = targetX;
       this.localPlayerSprite.y = targetY;
       this.localPlayerNameText.x = targetX;
@@ -4212,6 +4213,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else {
+      this.isLocalMoving = false;
       // Quando parado, a câmera volta suavemente para o centro do herói
       if (this.camLookAhead) {
         this.camLookAhead.x += (0 - this.camLookAhead.x) * 0.05;
@@ -4988,7 +4990,7 @@ export class GameScene extends Phaser.Scene {
     } else {
       // Fallback caso carregue sob demanda
       spriteObj = this.add.rectangle(0, 0, 28, 24, 0x8b5a2b).setStrokeStyle(2, 0xf6e05e);
-      this.load.image("treasure_chest_sprite", "/assets/icons/map/bau.png");
+      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
       this.load.once("filecomplete-image-treasure_chest_sprite", () => {
         if (!container.scene || !container.active) return;
         this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);

@@ -360,12 +360,18 @@ export class UIManager {
       }
     });
 
+    this.socket.on("stance_cooldown", (cd = {}) => {
+      const rem = Number(cd?.remainingMs || 0);
+      if (rem > 0) this._startStanceCooldownTimer?.(rem);
+    });
+
     this.socket.on("player_stance_changed", (stData = {}) => {
       if (!stData || !this.localPlayerState || stData.playerId !== this.localPlayerState.id) return;
       const heroKey = String(this.localPlayerState.heroId || this.localPlayerState.sprite || this.selectedHeroId || "geralt").toLowerCase();
       const mode = stData.stance || stData.mode || "mode_a";
       this.localPlayerState.activeStance = mode;
       this.syncHeroStanceUI(heroKey, mode);
+      this._startStanceCooldownTimer?.(20000);
       if (stData.stanceName) {
         this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, stData.desc || "", stData.color || "#ecc94b");
       }
@@ -1899,12 +1905,16 @@ export class UIManager {
 
     const activateHeroMode = (targetMode, interactive = true) => {
       const now = Date.now();
-      if (interactive && now - this._lastStanceToggleMs < 1500) {
-        const rem = ((1500 - (now - this._lastStanceToggleMs)) / 1000).toFixed(1);
-        this.showGameToast(`⏳ Aguarde ${rem}s para alternar de postura novamente.`, "info");
+      const cdUntil = Number(this._stanceCooldownUntil || 0);
+      if (interactive && now < cdUntil) {
+        const rem = Math.ceil((cdUntil - now) / 1000);
+        this.showGameToast(`⏳ Aguarde ${rem}s para alternar de modo novamente.`, "info");
         return;
       }
-      if (interactive) this._lastStanceToggleMs = now;
+      if (interactive) {
+        this._lastStanceToggleMs = now;
+        this._startStanceCooldownTimer?.(20000);
+      }
 
       const heroKey = String(this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
       const normalized = (targetMode === "mode_b" || targetMode === "silver" || targetMode === "strong") ? "mode_b" : "mode_a";
@@ -1938,6 +1948,36 @@ export class UIManager {
       } else {
         activateHeroMode(desiredMode, true);
       }
+    };
+
+    this._startStanceCooldownTimer = (ms = 20000) => {
+      const dur = Math.max(0, Number(ms) || 0);
+      if (dur <= 0) return;
+      this._stanceCooldownUntil = Date.now() + dur;
+      if (this._stanceCdInterval) clearInterval(this._stanceCdInterval);
+      const btns = ["btn-sword-steel", "btn-sword-silver", "btn-stance-agile", "btn-stance-strong"]
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+      const updateTimerUi = () => {
+        const remMs = Number(this._stanceCooldownUntil || 0) - Date.now();
+        if (remMs <= 0) {
+          clearInterval(this._stanceCdInterval);
+          this._stanceCdInterval = null;
+          this._stanceCooldownUntil = 0;
+          const hk = String(this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
+          this.syncHeroStanceUI(hk, this.currentStanceMode || "mode_a");
+          btns.forEach((b) => { b.style.opacity = ""; });
+          return;
+        }
+        const remSec = Math.ceil(remMs / 1000);
+        btns.forEach((b) => {
+          b.style.opacity = "0.72";
+          const nameEl = b.querySelector(".sword-name");
+          if (nameEl) nameEl.textContent = `${remSec}s`;
+        });
+      };
+      updateTimerUi();
+      this._stanceCdInterval = setInterval(updateTimerUi, 500);
     };
 
     this._toggleSwordStance = () => activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);

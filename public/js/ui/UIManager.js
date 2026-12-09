@@ -1362,8 +1362,23 @@ export class UIManager {
       };
     }
 
-    // Ordena desbloqueados primeiro e bloqueados (Gaunter) depois
-    const sortedHeroes = [...heroes].sort((a, b) => (a.isLocked ? 1 : 0) - (b.isLocked ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    // Ordena: desbloqueados com personagem criado (último usado primeiro) -> novos desbloqueados -> bloqueados (Gaunter)
+    const sortedHeroes = [...heroes].sort((a, b) => {
+      const aLocked = a.isLocked ? 1 : 0;
+      const bLocked = b.isLocked ? 1 : 0;
+      if (aLocked !== bLocked) return aLocked - bLocked;
+
+      const aHas = a.hasCharacter ? 1 : 0;
+      const bHas = b.hasCharacter ? 1 : 0;
+      if (aHas !== bHas) return bHas - aHas;
+
+      if (aHas && bHas) {
+        const ao = Number.isFinite(Number(a.charOrder)) ? Number(a.charOrder) : 999999;
+        const bo = Number.isFinite(Number(b.charOrder)) ? Number(b.charOrder) : 999999;
+        if (ao !== bo) return ao - bo;
+      }
+      return String(a.name).localeCompare(String(b.name));
+    });
     this._heroSelectFilter = this._heroSelectFilter || "all";
 
     const filterBar = document.createElement("div");
@@ -1389,10 +1404,14 @@ export class UIManager {
           btnConfirm.disabled = true;
           btnConfirm.style.opacity = "0.55";
           if (textSpan) textSpan.textContent = "🔒 DESBLOQUEIE COM GAUNTER O'DIMM";
+        } else if (h.hasCharacter) {
+          btnConfirm.disabled = false;
+          btnConfirm.style.opacity = "1";
+          if (textSpan) textSpan.textContent = `Continuar com ${h.name} (Lv. ${Number(h.charLevel || 1)})`;
         } else {
           btnConfirm.disabled = false;
           btnConfirm.style.opacity = "1";
-          if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+          if (textSpan) textSpan.textContent = `Iniciar jornada com ${h.name}`;
         }
       }
     };
@@ -1425,8 +1444,12 @@ export class UIManager {
           <div class="hero-info" style="width:100%;">
             <h3 style="margin:0; font-size:0.84rem; color:#f0e6d2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.name)}</h3>
             <span style="font-size:0.68rem; color:#c89b3c; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.archetype || h.title || "")}</span>
-            <div style="font-size:0.64rem; color:${h.isLocked ? "#f6ad55" : "#48bb78"}; margin-top:2px;">
-              ${h.isLocked ? "Troca com Gaunter O'Dimm" : "Nv. 1 • Disponível"}
+            <div style="font-size:0.64rem; color:${h.isLocked ? "#f6ad55" : (h.hasCharacter ? "#ecc94b" : "#48bb78")}; font-weight:${h.hasCharacter ? "700" : "500"}; margin-top:2px;">
+              ${h.isLocked
+                ? "Troca com Gaunter O'Dimm"
+                : (h.hasCharacter
+                  ? `Lv. ${Number(h.charLevel || 1)} • Último/Criado`
+                  : "Nv. 1 • Novo Herói")}
             </div>
           </div>
         `;
@@ -5665,38 +5688,109 @@ export class UIManager {
     txtEl.style.color = isMissionDialog ? "#ffd54f" : "";
     txtEl.innerText = text;
 
-    // Atualiza portrait grande recortando automaticamente o frame frontal (0,0) quando for spritesheet
+    // Atualiza portrait grande recortando automaticamente o frame frontal (0,0) com foco no rosto
     if (portraitEl) {
+      const renderFallbackPortrait = () => {
+        const initial = escapeHtml((String(speaker || "N").trim()[0] || "N").toUpperCase());
+        portraitEl.innerHTML = `<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle,#2f2418 0%,#140f0b 100%);color:#f3d285;font-weight:800;font-size:1.5rem;line-height:1;"><span>${initial}</span><span style="font-size:0.55rem;color:#c89b3c;margin-top:2px;letter-spacing:0.5px;">NPC</span></div>`;
+      };
+
+      const slugFromSpeaker = String(speaker || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "");
+
       let normAvatar = String(avatar || "").trim();
+      if (!normAvatar && slugFromSpeaker) {
+        normAvatar = `/sprites_padronizados/${slugFromSpeaker}.png`;
+      }
       if (normAvatar && !normAvatar.startsWith("/") && !normAvatar.startsWith("http") && !normAvatar.startsWith("data:") && /\.(png|jpg|jpeg|webp)$/i.test(normAvatar)) {
         normAvatar = "/" + normAvatar;
       }
+
       if (normAvatar && (normAvatar.startsWith("/") || normAvatar.startsWith("http") || normAvatar.startsWith("data:"))) {
         const isSheet = normAvatar.includes("/sprites_padronizados/") || normAvatar.includes("/assets/sprites/");
         if (isSheet) {
-          portraitEl.innerHTML = `<canvas width="96" height="96" style="width:100%;height:100%;display:block;background:#140f0b;border-radius:4px;"></canvas>`;
+          portraitEl.innerHTML = `<canvas width="96" height="96" style="width:96px;height:96px;max-width:100%;max-height:100%;display:block;background:radial-gradient(circle,#2a2016 0%,#140f0b 100%);border-radius:4px;"></canvas>`;
           const cvs = portraitEl.querySelector("canvas");
           const ctx2d = cvs?.getContext("2d");
-          const img = new Image();
-          img.onload = () => {
-            if (!ctx2d || !cvs) return;
-            const cols = (img.width === 96 || img.width === 120) ? 3 : 4;
-            const rows = 4;
-            const fw = Math.max(1, Math.floor(img.width / cols));
-            const fh = Math.max(1, Math.floor(img.height / rows));
-            ctx2d.clearRect(0, 0, cvs.width, cvs.height);
-            ctx2d.imageSmoothingEnabled = fw >= 64;
-            ctx2d.drawImage(img, 0, 0, fw, fh, 0, 0, cvs.width, cvs.height);
+          const drawSheetPortrait = (srcUrl, allowFallback) => {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => {
+              if (!ctx2d || !cvs) return;
+              const cols = (img.width === 96 || img.width === 120) ? 3 : 4;
+              const rows = 4;
+              const fw = Math.max(1, Math.floor(img.width / cols));
+              const fh = Math.max(1, Math.floor(img.height / rows));
+
+              let sx = 0, sy = 0, sw = fw, sh = fh;
+              try {
+                const probe = document.createElement("canvas");
+                probe.width = fw;
+                probe.height = fh;
+                const pctx = probe.getContext("2d");
+                pctx.drawImage(img, 0, 0, fw, fh, 0, 0, fw, fh);
+                const data = pctx.getImageData(0, 0, fw, fh).data;
+                let minX = fw, minY = fh, maxX = -1, maxY = -1;
+                for (let py = 0; py < fh; py++) {
+                  for (let px = 0; px < fw; px++) {
+                    if (data[(py * fw + px) * 4 + 3] > 20) {
+                      if (px < minX) minX = px;
+                      if (px > maxX) maxX = px;
+                      if (py < minY) minY = py;
+                      if (py > maxY) maxY = py;
+                    }
+                  }
+                }
+                if (maxX >= minX && maxY >= minY) {
+                  const bw = maxX - minX + 1;
+                  const bh = maxY - minY + 1;
+                  // Foca nos 68% superiores do personagem (rosto e ombros), centralizado
+                  const cropSize = Math.max(16, Math.ceil(Math.max(bw * 1.15, bh * 0.68)));
+                  const cx = minX + bw / 2;
+                  sx = Math.max(0, Math.min(fw - cropSize, Math.round(cx - cropSize / 2)));
+                  sy = Math.max(0, Math.min(fh - cropSize, Math.max(0, minY - Math.round(cropSize * 0.08))));
+                  sw = Math.min(cropSize, fw - sx);
+                  sh = Math.min(cropSize, fh - sy);
+                }
+              } catch (_) {
+                // Fallback para frame completo se getImageData não estiver disponível
+              }
+
+              ctx2d.clearRect(0, 0, cvs.width, cvs.height);
+              ctx2d.imageSmoothingEnabled = sw >= 48;
+              ctx2d.drawImage(img, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
+            };
+            img.onerror = () => {
+              if (allowFallback && slugFromSpeaker) {
+                const altSrc = `/sprites_padronizados/${slugFromSpeaker}.png`;
+                if (altSrc !== srcUrl) {
+                  drawSheetPortrait(altSrc, false);
+                  return;
+                }
+              }
+              renderFallbackPortrait();
+            };
+            img.src = srcUrl;
           };
-          img.onerror = () => {
-            portraitEl.innerHTML = `📜`;
-          };
-          img.src = normAvatar;
+          drawSheetPortrait(normAvatar, true);
         } else {
-          portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
+          portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width:100%;height:100%;object-fit:cover;object-position:center top;background:#140f0b;display:block;">`;
+          const imgEl = portraitEl.querySelector("img");
+          if (imgEl) {
+            imgEl.onerror = () => {
+              if (slugFromSpeaker) {
+                this.showNpcDialog(speaker, text, options, `/sprites_padronizados/${slugFromSpeaker}.png`, onSelectOption, title);
+              } else {
+                renderFallbackPortrait();
+              }
+            };
+          }
         }
       } else {
-        portraitEl.innerHTML = `📜`;
+        renderFallbackPortrait();
       }
     }
 

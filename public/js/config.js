@@ -5,7 +5,6 @@ export const GAME_CONFIG = {
   height: window.innerHeight,
   pixelArt: false,       // Desativado para renderização suave de texturas 2D HD e mapas ilustrados
   roundPixels: true,
-  resolution: Math.min(window.devicePixelRatio || 1, 2),
   antialias: true,
   antialiasGL: true,
   render: {
@@ -25,7 +24,7 @@ export const GAME_CONFIG = {
   },
   scale: {
     mode: Phaser.Scale.RESIZE,
-    autoCenter: Phaser.Scale.CENTER_BOTH
+    autoCenter: Phaser.Scale.NO_CENTER
   },
   input: {
     keyboard: {

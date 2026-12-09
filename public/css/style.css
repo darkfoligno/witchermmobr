@@ -6813,20 +6813,20 @@ body {
 .top-menu-bar.tw1-top-bar,
 .top-menu-bar {
   position: absolute;
-  top: 8px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(14, 11, 8, 0.88) !important;
-  border: 1px solid rgba(140, 115, 75, 0.35) !important;
-  border-radius: 4px !important;
-  padding: 2px 6px !important;
+  background: rgba(14, 11, 8, 0.9) !important;
+  border: 1px solid rgba(168, 136, 84, 0.45) !important;
+  border-radius: 6px !important;
+  padding: 4px 10px !important;
   outline: none !important;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
   backdrop-filter: blur(6px);
   z-index: 45 !important;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
 }
 
 .menu-corner-ornament {
@@ -6835,21 +6835,21 @@ body {
 
 .top-nav-links {
   display: flex !important;
-  gap: 2px !important;
+  gap: 6px !important;
   align-items: center !important;
 }
 
 .top-nav-btn {
   background: transparent !important;
   border: 1px solid transparent !important;
-  border-radius: 3px !important;
+  border-radius: 4px !important;
   cursor: pointer;
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
-  gap: 3px !important;
-  padding: 3px 6px !important;
-  min-height: unset !important;
+  gap: 6px !important;
+  padding: 5px 10px !important;
+  min-height: 34px !important;
   transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
 }
 
@@ -6858,8 +6858,8 @@ body {
 }
 
 .nav-btn-icon-circle {
-  width: 18px !important;
-  height: 18px !important;
+  width: 28px !important;
+  height: 28px !important;
   border-radius: 0 !important;
   background: transparent !important;
   border: none !important;
@@ -6870,19 +6870,19 @@ body {
 }
 
 .nav-btn-icon-circle img {
-  width: 16px !important;
-  height: 16px !important;
+  width: 22px !important;
+  height: 22px !important;
   object-fit: contain;
-  filter: brightness(0.9) sepia(0.3) drop-shadow(0 1px 2px #000);
+  filter: brightness(0.95) sepia(0.25) drop-shadow(0 1px 2px #000);
   transition: filter 0.2s ease, transform 0.2s ease;
 }
 
 .nav-label {
   font-family: 'Cinzel', serif !important;
-  font-size: 0.58rem !important;
+  font-size: 0.74rem !important;
   font-weight: 700 !important;
-  letter-spacing: 0.5px !important;
-  color: #a89f91 !important;
+  letter-spacing: 0.6px !important;
+  color: #cbbba0 !important;
   text-transform: uppercase !important;
   background: transparent !important;
   border: none !important;
@@ -6895,27 +6895,27 @@ body {
 @media (max-width: 1440px) {
   .top-menu-bar.tw1-top-bar,
   .top-menu-bar {
-    transform: translateX(-50%) scale(0.85) !important;
+    transform: translateX(-50%) scale(0.95) !important;
     transform-origin: top center !important;
-    top: 6px !important;
+    top: 8px !important;
   }
 }
 
 @media (max-width: 1280px) {
   .top-menu-bar.tw1-top-bar,
   .top-menu-bar {
-    transform: translateX(-50%) scale(0.72) !important;
+    transform: translateX(-50%) scale(0.9) !important;
     transform-origin: top center !important;
-    top: 4px !important;
+    top: 6px !important;
   }
 }
 
 @media (max-width: 1024px) {
   .top-menu-bar.tw1-top-bar,
   .top-menu-bar {
-    transform: translateX(-50%) scale(0.60) !important;
+    transform: translateX(-50%) scale(0.84) !important;
     transform-origin: top center !important;
-    top: 3px !important;
+    top: 5px !important;
   }
 }
 
@@ -8704,16 +8704,16 @@ body {
 }
 
 .npc-dialog-col-portrait {
-  flex: 0 0 80px !important;
-  width: 80px !important;
+  flex: 0 0 96px !important;
+  width: 96px !important;
   display: flex !important;
   align-items: flex-start;
   justify-content: center;
 }
 
 .npc-portrait-frame {
-  width: 80px;
-  height: 80px;
+  width: 96px;
+  height: 96px;
   border: 2px solid #b88e49;
   border-radius: 6px;
   background: radial-gradient(circle, #251d14 0%, #0d0a08 100%);

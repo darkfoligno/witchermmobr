@@ -234,7 +234,7 @@ export class AuthManager {
     }
 
     const chars = await db.execute({
-      sql: "SELECT * FROM characters WHERE user_id = ?",
+      sql: "SELECT * FROM characters WHERE user_id = ? ORDER BY updated_at DESC, level DESC",
       args: [user.id]
     });
 

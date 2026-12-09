@@ -254,24 +254,62 @@ export function registerSocketHandlers(io, gameEngine) {
       }).catch(() => {});
     }
 
-    // 1. Obter Lista dos Heróis de The Witcher (com trava dos 13 heróis de Gaunter e stats reais do Nv 1)
+    // 1. Obter Lista dos Heróis de The Witcher (com trava dos 13 heróis de Gaunter, último personagem usado e stats reais do Nv 1)
     socket.on("get_heroes", async () => {
       if (!enforceLimit("get_heroes", 10, 30, 10000)) return;
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
       const uid = authenticatedUser?.userId || currentPlayer?.userId || null;
       const unlockedSet = (!isAdmin && uid) ? await getUnlockedGwentHeroesForUser(uid) : new Set();
 
+      const charByHero = new Map();
+      if (uid) {
+        try {
+          const charRes = await db.execute({
+            sql: "SELECT hero_class_id, level, xp, updated_at FROM characters WHERE user_id = ? ORDER BY updated_at DESC, level DESC",
+            args: [uid]
+          });
+          (charRes.rows || []).forEach((row, idx) => {
+            const hid = String(row.hero_class_id || "").toLowerCase();
+            if (hid && !charByHero.has(hid)) {
+              charByHero.set(hid, {
+                level: Number(row.level || 1),
+                xp: Number(row.xp || 0),
+                updatedAt: row.updated_at || null,
+                order: idx
+              });
+            }
+          });
+        } catch (err) {
+          console.error("[get_heroes] Erro ao carregar personagens do usuário:", err?.message || err);
+        }
+      }
+
       const heroesList = Array.from(gameData.heroes.values()).map((h) => {
         const hid = String(h.id || "").toLowerCase();
         const isLocked = !isAdmin && LOCKED_GWENT_HEROES.has(hid) && !unlockedSet.has(hid);
+        const charInfo = charByHero.get(hid) || null;
         return {
           ...h,
           isLocked,
+          hasCharacter: Boolean(charInfo),
+          charLevel: charInfo ? charInfo.level : null,
+          lastPlayedAt: charInfo ? charInfo.updatedAt : null,
+          charOrder: charInfo ? charInfo.order : 999999,
           unlockSource: LOCKED_GWENT_HEROES.has(hid) ? "Gaunter O'Dimm (Cartas de Gwent)" : null,
           lv1Stats: computeHeroLv1Stats(h),
           skills: gameData.getSkillsForHero(h.id)
         };
       });
+
+      heroesList.sort((a, b) => {
+        if (a.isLocked !== b.isLocked) return a.isLocked ? 1 : -1;
+        if (a.hasCharacter !== b.hasCharacter) return a.hasCharacter ? -1 : 1;
+        if (a.hasCharacter && b.hasCharacter && a.charOrder !== b.charOrder) {
+          return a.charOrder - b.charOrder;
+        }
+        return String(a.name).localeCompare(String(b.name));
+      });
+
       socket.emit("heroes_list", heroesList);
     });
 

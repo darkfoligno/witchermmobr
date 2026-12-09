@@ -4139,6 +4139,160 @@ export class GameScene extends Phaser.Scene {
                   ]
                 );
               }
+            } else if (act === "altair_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_altair_feiticeiras;
+              const inv = uiMgr?.inventoryItems || [];
+              const sorceressTotal = inv
+                .filter((i) => ["gwent_philippa", "gwent_filippa", "gwent_fringilla"].includes(String(i.item_id || "").toLowerCase()))
+                .reduce((s, i) => s + Number(i.quantity || 0), 0);
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_altair") {
+                        this.socket?.emit("quest_accept", { questId: "q_altair_feiticeiras" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_altair") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_altair_feiticeiras", npcId: "altair" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Já concluímos nossa troca. Faça bom uso das 40 cartas de Mephisto Vampiro Superior.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                if (sorceressTotal >= 5) {
+                  showSimple(`Vejo que reuniu ${sorceressTotal}/5 cartas de feiticeiras (Filippa / Fringilla Vigo). Deseja trocar por 40 cartas de Mephisto Vampiro Superior?`, [
+                    { text: "🃏 Entregar 5 cartas de feiticeiras (40x Mephisto Vampiro Superior)", action: "turnin_altair" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Ainda faltam cartas de feiticeiras (Filippa Eilhart / Fringilla Vigo): ${sorceressTotal}/5. Volte quando tiver as 5.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Ok..estou em busca de feiticeiras que possam saber o paradeiro de minha irmã,então me entregue 5 cartas de feiticeiras que trocarei com você por algo que irá te ajudar muito.",
+                  [
+                    { text: "Aceitar missão", action: "accept_altair" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
+            } else if (act === "trevor_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_trevor_wraiths;
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_trevor") {
+                        this.socket?.emit("quest_accept", { questId: "q_trevor_wraiths" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_trevor") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_trevor_wraiths", npcId: "trevor" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Obrigado mais uma vez pela ajuda no cemitério. Cuide bem da Espada Élfica de Varus.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                const prog = Number(cq.progress || 0);
+                if (prog >= 20) {
+                  showSimple("O cemitério finalmente está em paz para que eu possa homenagear Cerlina. Muito obrigado, receba esta lâmina.", [
+                    { text: "🎁 Receber Espada Élfica de Varus", action: "turnin_trevor" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Progresso atual: ${prog}/20 Aparições derrotadas. Assim que limpar o cemitério, retorne até mim.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Claro! derrote 20 aparições para mim,assim terei o cemitério livre para prestar uma homenagem para minha querida Cerlina que infelizmente não está mais entre a gente.",
+                  [
+                    { text: "Aceitar missão", action: "accept_trevor" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
+            } else if (act === "eliah_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_eliah_rubedo;
+              const inv = uiMgr?.inventoryItems || [];
+              const rubedoQty = inv.filter((i) => i.item_id === "mat_rubedo").reduce((s, i) => s + Number(i.quantity || 0), 0);
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_eliah") {
+                        this.socket?.emit("quest_accept", { questId: "q_eliah_rubedo" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_eliah") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_eliah_rubedo", npcId: "eliah" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Os rubedos salvaram minha poção! Espero que o Amuleto da Raposa mantenha você longe de problemas.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                if (rubedoQty >= 10) {
+                  showSimple("Perfeito! Você conseguiu todos os 10 Rubedos. Aqui está o que prometi.", [
+                    { text: "🎁 Entregar 10 Rubedos (Receber Amuleto da Raposa)", action: "turnin_eliah" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Você possui ${rubedoQty}/10 Rubedos. Traga 10 rubedos e eu entrego o Amuleto da Raposa.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Claro!eu estava precisando mesmo de alguns ingredientes para fazer uma poção,não sei se vai ter aqui nessa época..mas se você conseguir 10 rubedos me ajudaria muito.",
+                  [
+                    { text: "Aceitar missão", action: "accept_eliah" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }

@@ -3700,7 +3700,20 @@ export function registerSocketHandlers(io, gameEngine) {
           let invStacksToConsume = [];
           let multiConsumeItems = [];
 
-          if (questId === "q_lucius_trovoada") {
+          if (questId === "q_altair_feiticeiras") {
+            const sorceressIds = new Set(["gwent_philippa", "gwent_filippa", "gwent_fringilla"]);
+            const matchingStacks = (currentPlayer.inventory || []).filter(
+              (i) => sorceressIds.has(String(i.item_id || "").toLowerCase()) && Number(i.quantity || 0) > 0
+            );
+            const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+            if (totalOwned < 5) {
+              return socket.emit("system_event", {
+                category: "system",
+                text: `Cartas de feiticeiras insuficientes (Filippa Eilhart / Fringilla Vigo: ${totalOwned}/5).`
+              });
+            }
+            multiConsumeItems.push({ stacks: matchingStacks, qty: 5 });
+          } else if (questId === "q_lucius_trovoada") {
             const reqMutagens = [
               { id: "alch_mutagenico_azul", label: "Mutagênico Azul", qty: 2 },
               { id: "alch_mutagenico_vermelho", label: "Mutagênico Vermelho", qty: 2 },

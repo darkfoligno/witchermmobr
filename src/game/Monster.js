@@ -578,7 +578,7 @@ export class Monster {
           if (this.ownerPlayerId && player.id !== this.ownerPlayerId) continue;
           if (player.gmInvisible) continue;
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
-          if (player.buffs?.has("stealth")) continue;
+          if (player.buffs?.has("stealth") || player.getEquippedPassives?.().foxStealth) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
           if (player.aggroIsolationUntil && now < player.aggroIsolationUntil) continue;
           if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
@@ -1571,7 +1571,7 @@ export class Monster {
 
   onAcquireAggro(targetPlayer, ctx = {}) {
     if (!this.specialBehaviors.assistNearbyOnAggro || !targetPlayer) return;
-    if (targetPlayer.aggroIsolationUntil && Date.now() < targetPlayer.aggroIsolationUntil) return;
+    if ((targetPlayer.aggroIsolationUntil && Date.now() < targetPlayer.aggroIsolationUntil) || targetPlayer.getEquippedPassives?.().foxStealth) return;
     const eng = ctx?.engine || this.gameEngine;
     if (!eng?.monsters) return;
     const maxAggro = getMaxAggroPerPlayer();

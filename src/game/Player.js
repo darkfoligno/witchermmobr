@@ -401,6 +401,7 @@ export class Player {
       critDmgPlus20NoHeal: ids.has("amu_moiras"),
       blocksHealItems: ids.has("amu_moiras"),
       dagonHitkill1Pct: ids.has("amu_dagon"),
+      foxStealth: ids.has("amu_raposa"),
       tlareg2PctHp: ids.has("sw_silver_tlareg"),
       pvpBonus: ids.has("sw_silver_moonblade") || ids.has("dag_florete_blaviken"),
       bossBonus: ids.has("sw_silver_ami") || ids.has("dag_florete_big_four"),

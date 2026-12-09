@@ -5442,7 +5442,7 @@ export class UIManager {
 
     this.socket.off("quest_accepted");
     this.socket.on("quest_accepted", (payload = {}) => {
-      window.WitcherAudio?.playSfx("ui_confirm", 120);
+      this.playMissionConfirmSfx?.();
       const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
       if (!questId) return;
       this.characterQuestProgress = this.characterQuestProgress || {};
@@ -5503,7 +5503,7 @@ export class UIManager {
 
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
-      window.WitcherAudio?.playSfx("ui_confirm", 120);
+      this.playMissionConfirmSfx?.();
       this.socket?.emit("quest_sync");
       if (!questId) return;
       this.characterQuestProgress = this.characterQuestProgress || {};
@@ -5550,20 +5550,46 @@ export class UIManager {
       const meta = allQ.find((q) => q.id === qid);
       const title = prog.title || meta?.title || qid;
       const done = prog.progress >= prog.target_count;
-      const rawDesc = prog.description || meta?.desc || meta?.description || "";
-      const objectiveText = done
-        ? "✓ Concluído! Volte ao NPC para entregar."
-        : (rawDesc || "Elimine o alvo indicado na missão.");
+      const rawDesc = String(prog.description || meta?.desc || meta?.description || "").trim();
+      const shortObj = done
+        ? "✓ Pronta para entregar"
+        : (rawDesc.length > 58 ? `${rawDesc.slice(0, 55).trim()}...` : (rawDesc || "Conclua o objetivo"));
       return `
-        <div style="width:100%; box-sizing:border-box; padding:6px 8px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#c89b3c"}; display:flex; flex-direction:column; gap:3px;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; width:100%;">
-            <span style="font-size:0.72rem; font-weight:700; color:#f6e05e; flex:1; white-space:normal; word-break:break-word; line-height:1.25;">${escapeHtml(title)}</span>
-            <span style="font-size:0.7rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
+        <div style="width:100%; box-sizing:border-box; padding:5px 7px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#ffca28"}; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; width:100%;">
+            <span style="font-size:0.7rem; font-weight:700; color:#ffd54f; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(title)}</span>
+            <span style="font-size:0.68rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
           </div>
-          <div style="font-size:0.66rem; line-height:1.3; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:normal; word-break:break-word;">• ${escapeHtml(objectiveText)}</div>
+          <div style="font-size:0.63rem; line-height:1.25; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(shortObj)}</div>
         </div>
       `;
     }).join("");
+  }
+
+  playMissionConfirmSfx() {
+    try {
+      window.WitcherAudio?.playSfx?.("ui_confirm", 120);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this._missionAudioCtx) this._missionAudioCtx = new AudioCtx();
+      const ctx = this._missionAudioCtx;
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5 acorde curto medieval
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + i * 0.055);
+        gain.gain.setValueAtTime(0.0001, now + i * 0.055);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.055 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.055 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.055);
+        osc.stop(now + i * 0.055 + 0.24);
+      });
+    } catch {}
   }
 
   showPlayerContextMenu(player, screenX, screenY) {
@@ -5633,9 +5659,13 @@ export class UIManager {
         titleEl.style.display = "none";
       }
     }
+    const isMissionDialog = Array.isArray(options) && options.some((o) =>
+      o && (o.questId || /accept_|turnin_|quest|mission/i.test(String(o.action || "")) || /aceitar miss|entregar|receber/i.test(String(o.text || "")))
+    );
+    txtEl.style.color = isMissionDialog ? "#ffd54f" : "";
     txtEl.innerText = text;
 
-    // Atualiza portrait grande recortando exatamente o frame frontal (0,0) quando for spritesheet 4x4
+    // Atualiza portrait grande recortando automaticamente o frame frontal (0,0) quando for spritesheet
     if (portraitEl) {
       let normAvatar = String(avatar || "").trim();
       if (normAvatar && !normAvatar.startsWith("/") && !normAvatar.startsWith("http") && !normAvatar.startsWith("data:") && /\.(png|jpg|jpeg|webp)$/i.test(normAvatar)) {
@@ -5644,7 +5674,24 @@ export class UIManager {
       if (normAvatar && (normAvatar.startsWith("/") || normAvatar.startsWith("http") || normAvatar.startsWith("data:"))) {
         const isSheet = normAvatar.includes("/sprites_padronizados/") || normAvatar.includes("/assets/sprites/");
         if (isSheet) {
-          portraitEl.innerHTML = `<div role="img" aria-label="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; background-image: url('${escapeHtml(normAvatar)}'); background-size: 400% 400%; background-position: 0% 0%; background-repeat: no-repeat; background-color: #140f0b;"></div>`;
+          portraitEl.innerHTML = `<canvas width="96" height="96" style="width:100%;height:100%;display:block;background:#140f0b;border-radius:4px;"></canvas>`;
+          const cvs = portraitEl.querySelector("canvas");
+          const ctx2d = cvs?.getContext("2d");
+          const img = new Image();
+          img.onload = () => {
+            if (!ctx2d || !cvs) return;
+            const cols = (img.width === 96 || img.width === 120) ? 3 : 4;
+            const rows = 4;
+            const fw = Math.max(1, Math.floor(img.width / cols));
+            const fh = Math.max(1, Math.floor(img.height / rows));
+            ctx2d.clearRect(0, 0, cvs.width, cvs.height);
+            ctx2d.imageSmoothingEnabled = fw >= 64;
+            ctx2d.drawImage(img, 0, 0, fw, fh, 0, 0, cvs.width, cvs.height);
+          };
+          img.onerror = () => {
+            portraitEl.innerHTML = `📜`;
+          };
+          img.src = normAvatar;
         } else {
           portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
         }
@@ -5661,16 +5708,28 @@ export class UIManager {
 
     const choiceButtons = [];
 
-    // Renderiza botões verticais uniformes com numeração [1], [2], [3]
+    // Renderiza botões verticais limpos (sem numeração no texto e com destaque amarelo para missões)
     if (actionsEl) {
       actionsEl.innerHTML = "";
       if (Array.isArray(options) && options.length > 0) {
         options.forEach((opt, idx) => {
           const btn = document.createElement("button");
-          btn.className = "npc-choice-btn";
-          btn.innerHTML = `<span class="choice-num">[${idx + 1}]</span> <span class="choice-text">${escapeHtml(opt.text || opt.label || "Escolher")}</span>`;
+          const rawOptText = String(opt.text || opt.label || "Escolher").replace(/^\s*\d+\s*[-–]\s*/, "").trim();
+          const actStr = String(opt.action || "");
+          const isMissionOpt = Boolean(
+            opt.questId
+            || /quest|mission|arminho_collect|wild_hunt_boss|accept_|turnin_/i.test(actStr)
+            || /miss[aã]o|aceitar|entregar|receber/i.test(rawOptText)
+          );
+          btn.className = isMissionOpt ? "npc-choice-btn npc-choice-quest" : "npc-choice-btn";
+          if (isMissionOpt) {
+            btn.style.cssText = "color:#ffca28;border-color:rgba(255,202,40,0.75);font-weight:700;";
+          }
+          btn.innerHTML = `<span class="choice-text">${escapeHtml(rawOptText)}</span>`;
 
           btn.addEventListener("click", () => {
+            if (btn._clickedOnce) return;
+            btn._clickedOnce = true;
             this.closeNpcDialog();
             if (onSelectOption) {
               onSelectOption(opt, idx);
@@ -5688,7 +5747,7 @@ export class UIManager {
         const btnOk = document.createElement("button");
         btnOk.className = "npc-choice-btn";
         btnOk.id = "btn-npc-dialog-ok";
-        btnOk.innerHTML = `<span class="choice-num">[1]</span> <span class="choice-text">Continuar</span>`;
+        btnOk.innerHTML = `<span class="choice-text">Continuar</span>`;
         btnOk.addEventListener("click", () => {
           this.closeNpcDialog();
         });

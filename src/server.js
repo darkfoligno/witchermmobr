@@ -111,14 +111,15 @@ app.use(helmet({
   contentSecurityPolicy: {
     reportOnly: true,
     directives: {
-      defaultSrc: ["'self'", "https:", "data:", "blob:"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+      defaultSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https:", "data:", "blob:", "ws:", "wss:"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https:", "data:", "blob:"],
       scriptSrcAttr: ["'unsafe-inline'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https:", "data:"],
+      fontSrc: ["'self'", "https:", "data:"],
       imgSrc: ["'self'", "https:", "data:", "blob:"],
       connectSrc: ["'self'", "https:", "ws:", "wss:"],
-      mediaSrc: ["'self'", "blob:", "data:"],
+      mediaSrc: ["'self'", "https:", "blob:", "data:"],
+      workerSrc: ["'self'", "blob:", "data:"],
       objectSrc: ["'none'"],
       upgradeInsecureRequests: null,
       reportUri: ["/api/csp-report"]

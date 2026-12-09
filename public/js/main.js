@@ -25,13 +25,26 @@ const socket = io(window.location.origin, {
   timeout: 20000
 });
 
-// Inicialização imediata da interface DOM respeitando document.readyState (sem corrida com fetch de server-status)
+// Inicialização imediata da interface DOM respeitando document.readyState (isolada antes do Phaser/áudio)
 let uiManager;
+function showBootError(err) {
+  console.error("[Boot UI]", err);
+  const box = document.getElementById("auth-error-box");
+  if (box) {
+    box.textContent = "⚠️ Erro ao iniciar interface: " + (err?.message || err);
+    box.className = "auth-error-banner";
+    box.classList.remove("hidden");
+  }
+}
 function bindAuthAndUI() {
   if (uiManager) return;
-  uiManager = new UIManager(socket);
-  window.uiManager = uiManager;
-  initSessionResume({ socket, uiManager });
+  try {
+    uiManager = new UIManager(socket);
+    window.uiManager = uiManager;
+    initSessionResume({ socket, uiManager });
+  } catch (err) {
+    showBootError(err);
+  }
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", bindAuthAndUI, { once: true });
@@ -81,14 +94,18 @@ try {
   window.ANIMATIONS_MANIFEST = {};
 }
 
-// Configuração e Inicialização do Phaser 3
-const config = {
-  ...GAME_CONFIG,
-  scene: [BootScene, GameScene]
-};
-
-const game = new Phaser.Game(config);
-window.__witcherGame = game;
+// Configuração e Inicialização do Phaser 3 (isolada para nunca bloquear o login)
+let game = null;
+try {
+  const config = {
+    ...GAME_CONFIG,
+    scene: [BootScene, GameScene]
+  };
+  game = new Phaser.Game(config);
+  window.__witcherGame = game;
+} catch (err) {
+  showBootError(err);
+}
 
 // Redimensionamento e rotação suave (retrato <-> paisagem) em dispositivos móveis sem precisar de Modo Desktop
 let _resizeDebounce = null;

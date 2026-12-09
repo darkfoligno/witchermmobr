@@ -659,8 +659,8 @@ export class UIManager {
       }
     });
 
-    authForm?.addEventListener("submit", (e) => {
-      e.preventDefault();
+    const handleAuthSubmit = (e) => {
+      if (e) e.preventDefault();
       clearError();
       if (!this.socket || !this.socket.connected) {
         showError("Conectando ao servidor, aguarde...");
@@ -703,7 +703,9 @@ export class UIManager {
 
         this.socket.emit("auth_login", { username, password });
       }
-    });
+    };
+    authForm?.addEventListener("submit", handleAuthSubmit);
+    btnSubmit?.addEventListener("click", handleAuthSubmit);
 
     // 5. Modal Recuperar Senha (Esqueceu a Senha)
     const modalForgot = document.getElementById("modal-forgot-pwd");
@@ -820,6 +822,13 @@ export class UIManager {
 
     btnCloseConfirm?.addEventListener("click", () => modalConfirm?.classList.add("hidden"));
     btnCancelConfirm?.addEventListener("click", () => modalConfirm?.classList.add("hidden"));
+
+    document.getElementById("btn-submit-confirm-email")?.addEventListener("click", () => {
+      confirmForm?.dispatchEvent(new Event("submit", { cancelable: true }));
+    });
+    document.getElementById("btn-submit-forgot")?.addEventListener("click", () => {
+      forgotForm?.dispatchEvent(new Event("submit", { cancelable: true }));
+    });
 
     confirmForm?.addEventListener("submit", (e) => {
       e.preventDefault();

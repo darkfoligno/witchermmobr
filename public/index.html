@@ -97,7 +97,7 @@
         <div id="auth-error-box" class="auth-error-banner hidden"></div>
 
         <!-- Formulário de Entrada -->
-        <form id="auth-form" class="login-form">
+        <form id="auth-form" class="login-form" onsubmit="event.preventDefault(); return false;">
           <!-- Campo Usuário / E-mail -->
           <div class="input-field-group" id="group-auth-username">
             <label for="auth-username" class="field-label" id="label-auth-username" data-i18n="user_label">USUÁRIO / E-MAIL</label>
@@ -137,7 +137,7 @@
           </div>
 
           <!-- Botão Principal ENTRAR NO CONTINENTE -->
-          <button type="submit" id="btn-login" class="btn-enter-continent">
+          <button type="button" id="btn-login" class="btn-enter-continent">
             <span class="btn-text" data-i18n="btn_enter">ENTRAR NO CONTINENTE</span>
             <span class="btn-shine"></span>
           </button>
@@ -178,7 +178,7 @@
           </div>
           <p class="dialog-desc">A recuperação de senha por e-mail ainda não está ativada. Caso tenha esquecido sua senha, solicite a redefinição diretamente ao administrador do servidor.</p>
           <div id="forgot-msg-box" class="auth-error-banner hidden"></div>
-          <form id="forgot-pwd-form" class="login-form">
+          <form id="forgot-pwd-form" class="login-form" onsubmit="event.preventDefault(); return false;">
             <div class="input-field-group">
               <label for="forgot-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
@@ -202,7 +202,7 @@
                 <button type="button" id="btn-toggle-forgot-confirm-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
               </div>
             </div>
-            <button type="submit" id="btn-submit-forgot" class="btn-enter-continent">
+            <button type="button" id="btn-submit-forgot" class="btn-enter-continent">
               <span class="btn-text">REDEFINIR SENHA</span>
               <span class="btn-shine"></span>
             </button>
@@ -222,7 +222,7 @@
           </div>
           <p class="dialog-desc">Confirme o e-mail da sua conta para validar seu registro e desbloquear benefícios.</p>
           <div id="confirm-email-box" class="auth-error-banner hidden"></div>
-          <form id="confirm-email-form" class="login-form">
+          <form id="confirm-email-form" class="login-form" onsubmit="event.preventDefault(); return false;">
             <div class="input-field-group">
               <label for="confirm-email-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
@@ -237,7 +237,7 @@
                 <input type="text" id="confirm-email-code" placeholder="Código (deixe vazio para confirmar direto)">
               </div>
             </div>
-            <button type="submit" id="btn-submit-confirm-email" class="btn-enter-continent">
+            <button type="button" id="btn-submit-confirm-email" class="btn-enter-continent">
               <span class="btn-text">CONFIRMAR E-MAIL</span>
               <span class="btn-shine"></span>
             </button>

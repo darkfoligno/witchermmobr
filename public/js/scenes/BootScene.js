@@ -20,6 +20,9 @@ export class BootScene extends Phaser.Scene {
     for (const wt of weaponTypes) {
       this.load.image(`weapon_${wt}`, `/assets/weapons/${wt}.png?v=${ASSET_VER}`);
     }
+    this.load.image("vara_pesca", `/assets/items/vara_pesca.png?v=${ASSET_VER}`);
+    this.load.image("picareta", `/assets/items/picareta.png?v=${ASSET_VER}`);
+    this.load.image("mining_rocks_raw", `/assets/d9euoxr-01b195fd-2886-467f-ab12-18f40535bcde.png?v=${ASSET_VER}`);
 
     // 2. Pré-carrega APENAS o núcleo essencial no BootScene (reduz de 47 MB para ~6 MB -> carregamento em ~2s no 4G/túnel!)
     // Demais heróis/monstros carregam sob demanda (lazy-load) automaticamente no GameScene!
@@ -446,6 +449,16 @@ export class BootScene extends Phaser.Scene {
         frameRate: 15,
         repeat: 0
       });
+    }
+
+    // 6. Registra Tilesheet de Rochas de Mineração (grade 13 colunas x 6 linhas)
+    if (this.textures.exists("mining_rocks_raw") && !this.textures.exists("mining_rocks_sheet")) {
+      const rockImg = this.textures.get("mining_rocks_raw").getSourceImage();
+      if (rockImg && rockImg.width && rockImg.height) {
+        const frameWidth = Math.floor(rockImg.width / 13);
+        const frameHeight = Math.floor(rockImg.height / 6);
+        this.textures.addSpriteSheet("mining_rocks_sheet", rockImg, { frameWidth, frameHeight });
+      }
     }
 
     console.log("[BootScene] Spritesheets universais (3x4 e 4x4) e animações carregadas com sucesso.");

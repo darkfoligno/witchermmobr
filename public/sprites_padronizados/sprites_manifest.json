@@ -1807,5 +1807,29 @@
     "scale": 1.15,
     "filter": "linear",
     "category": "effect"
+  },
+  "rei_pescador": {
+    "key": "rei_pescador",
+    "url": "/sprites_padronizados/rei_pescador.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.28,
+    "filter": "linear",
+    "category": "hero"
+  },
+  "hero_rei_pescador": {
+    "key": "hero_rei_pescador",
+    "url": "/sprites_padronizados/hero_rei_pescador.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.28,
+    "filter": "linear",
+    "category": "hero"
   }
 }

@@ -492,6 +492,26 @@ export class GameScene extends Phaser.Scene {
     this.socket.emit("request_world_sync");
     onSock("skill_executed", (data) => this.handleSkillExecuted(data));
     onSock("combat_event", (evt) => this.handleCombatEvent(evt));
+    onSock("player_fishing_start", (data) => {
+      if (!data) return;
+      const isMe = !data.playerId || data.playerId === this.localPlayer?.id;
+      const spr = isMe ? this.localPlayerSprite : this.otherPlayers?.get(data.playerId);
+      if (spr) this.startFishingAnimation(data.playerId || "local", spr, data, data.durationMs || 20000);
+    });
+    onSock("player_fishing_end", (data) => {
+      if (!data) return;
+      this.stopFishingAnimation(data.playerId || "local", data.resultText || data.message || null, data.success !== false);
+    });
+    onSock("player_mining_start", (data) => {
+      if (!data) return;
+      const isMe = !data.playerId || data.playerId === this.localPlayer?.id;
+      const spr = isMe ? this.localPlayerSprite : this.otherPlayers?.get(data.playerId);
+      if (spr) this.startMiningAnimation(data.playerId || "local", spr, data, data.durationMs || 10000);
+    });
+    onSock("player_mining_end", (data) => {
+      if (!data) return;
+      this.stopMiningAnimation(data.playerId || "local", data.resultText || data.message || null, data.success !== false);
+    });
     onSock("player_stance_changed", (stData) => {
       if (!stData || stData.playerId === this.localPlayer?.id) return;
       const other = this.otherPlayers.get(stData.playerId);
@@ -1302,6 +1322,9 @@ export class GameScene extends Phaser.Scene {
     if (this._statusBadgeContainers) {
       this._statusBadgeContainers.forEach((entry) => entry?.container?.destroy?.(true));
       this._statusBadgeContainers.clear();
+    }
+    if (typeof this.clearGatherableNodes === "function") {
+      this.clearGatherableNodes();
     }
     if (this._statusAuras) {
       this._statusAuras.forEach((aura) => { this.tweens?.killTweensOf?.(aura); aura?.destroy?.(); });
@@ -2674,6 +2697,7 @@ export class GameScene extends Phaser.Scene {
     this._lastInSafeZone = null;
     this.currentMapId = map.id;
     this.renderPomarBrancoPortal(map, mapScale);
+    this.renderMapGatherables(map, mapScale);
     this.currentMapScale = mapScale;
     this.currentMapWidth = tileW;
     this.currentMapHeight = tileH;
@@ -7227,5 +7251,471 @@ export class GameScene extends Phaser.Scene {
         `DEBUG COLISÃO HD (F9) | Mapa: ${this.currentMapId || "?"} (${w}x${h}) | Tile: (${Math.floor(me.x / 32)}, ${Math.floor(me.y / 32)}) | Px: (${Math.round(me.x)}, ${Math.round(me.y)})`
       );
     }
+  }
+
+  // =========================================================================
+  // PESCA (20s) E MINERAÇÃO (10s) — NÓS NO MAPA + ANIMAÇÕES OVERLAY NO PHASER 3
+  // =========================================================================
+  clearGatherableNodes() {
+    if (Array.isArray(this._miningNodeEntries)) {
+      this._miningNodeEntries.forEach((n) => {
+        n.glowTween?.stop?.();
+        n.container?.destroy?.(true);
+      });
+    }
+    this._miningNodeEntries = [];
+
+    if (Array.isArray(this._fishingSpotEntries)) {
+      this._fishingSpotEntries.forEach((f) => {
+        f.bubbleTimer?.remove?.(false);
+        f.ringTween?.stop?.();
+        f.container?.destroy?.(true);
+      });
+    }
+    this._fishingSpotEntries = [];
+
+    if (this._fishingOverlays) {
+      for (const k of Array.from(this._fishingOverlays.keys())) {
+        this.stopFishingAnimation(k, null, false);
+      }
+    }
+    if (this._miningOverlays) {
+      for (const k of Array.from(this._miningOverlays.keys())) {
+        this.stopMiningAnimation(k, null, false);
+      }
+    }
+  }
+
+  renderMapGatherables(map, mapScale = 1) {
+    this.clearGatherableNodes();
+    if (!map) return;
+
+    const rawMining = Array.isArray(map.miningNodes)
+      ? map.miningNodes
+      : (Array.isArray(map.data?.miningNodes) ? map.data.miningNodes : []);
+    const eventMining = (Array.isArray(map.events) ? map.events : []).filter(
+      (ev) => ev && (ev.type === "mining" || ev.eventType === "mining" || ev.miningNode)
+    );
+    const allMining = [...rawMining, ...eventMining];
+
+    const rawFishing = Array.isArray(map.fishingSpots)
+      ? map.fishingSpots
+      : (Array.isArray(map.data?.fishingSpots) ? map.data.fishingSpots : []);
+    const eventFishing = (Array.isArray(map.events) ? map.events : []).filter(
+      (ev) => ev && (ev.type === "fishing" || ev.eventType === "fishing" || ev.fishingSpot)
+    );
+    const allFishing = [...rawFishing, ...eventFishing];
+
+    const toPx = (node) => {
+      const rawX = Number(node.px ?? node.pixelX);
+      const rawY = Number(node.py ?? node.pixelY);
+      if (Number.isFinite(rawX) && Number.isFinite(rawY)) {
+        return { x: rawX * mapScale, y: rawY * mapScale };
+      }
+      return {
+        x: (Number(node.x || 0) * 32 + 16) * mapScale,
+        y: (Number(node.y || 0) * 32 + 16) * mapScale
+      };
+    };
+
+    // 1. Rochas de Mineração (Row 3 do tilesheet 13x6: frames 26..37)
+    allMining.forEach((node, idx) => {
+      const pos = toPx(node);
+      const frameIdx = Number.isFinite(Number(node.frame))
+        ? Math.max(26, Math.min(37, Number(node.frame)))
+        : (26 + (idx % 12));
+      const container = this.add.container(pos.x, pos.y).setDepth(Math.max(8, Math.round(pos.y)));
+      const glow = this.add.circle(0, 4, 20, 0x90cdf4, 0.16);
+      const glowTween = this.tweens.add({
+        targets: glow,
+        alpha: { from: 0.12, to: 0.34 },
+        scale: { from: 0.94, to: 1.1 },
+        duration: 1400,
+        yoyo: true,
+        repeat: -1
+      });
+
+      let rockSpr;
+      if (this.textures.exists("mining_rocks_sheet")) {
+        rockSpr = this.add.sprite(0, 0, "mining_rocks_sheet", frameIdx).setDisplaySize(44, 44).setOrigin(0.5);
+      } else {
+        rockSpr = this.add.circle(0, 0, 16, 0x718096).setStrokeStyle(2, 0xcbd5e0);
+      }
+
+      container.add([glow, rockSpr]);
+      container.setSize(44, 44);
+      container.setInteractive({ useHandCursor: true });
+      container.on("pointerdown", (pointer, lx, ly, evt) => {
+        if (evt?.stopPropagation) evt.stopPropagation();
+        const myKey = this.localPlayer?.id || "local";
+        if (this.socket) {
+          this.socket.emit("start_mining", { nodeId: node.id || `mine_${idx}`, x: pos.x, y: pos.y });
+        }
+        if (this.localPlayerSprite && !this._miningOverlays?.has(myKey)) {
+          this.startMiningAnimation(myKey, this.localPlayerSprite, { x: pos.x, y: pos.y, rockContainer: container }, 10000);
+        }
+      });
+
+      this._miningNodeEntries.push({ id: node.id || `mine_${idx}`, x: pos.x, y: pos.y, container, glowTween });
+    });
+
+    // 2. Pontos de Pesca na Beira da Água (sombra/anel sutil + bolhas animadas)
+    allFishing.forEach((spot, idx) => {
+      const pos = toPx(spot);
+      const container = this.add.container(pos.x, pos.y).setDepth(6);
+      const shadow = this.add.ellipse(0, 2, 34, 18, 0x0a2540, 0.28);
+      const ring = this.add.ellipse(0, 2, 26, 14).setStrokeStyle(1.5, 0x90cdf4, 0.55);
+      const ringTween = this.tweens.add({
+        targets: ring,
+        scaleX: { from: 0.85, to: 1.35 },
+        scaleY: { from: 0.85, to: 1.35 },
+        alpha: { from: 0.65, to: 0.1 },
+        duration: 1800,
+        repeat: -1
+      });
+      container.add([shadow, ring]);
+      container.setSize(44, 34);
+      container.setInteractive({ useHandCursor: true });
+
+      const bubbleTimer = this.time.addEvent({
+        delay: 750,
+        loop: true,
+        callback: () => {
+          if (!container.scene || !container.active) return;
+          const bx = Phaser.Math.Between(-9, 9);
+          const by = Phaser.Math.Between(-4, 4);
+          const bubble = this.add.circle(pos.x + bx, pos.y + by, Phaser.Math.Between(2, 3), 0xe6fffa, 0.78).setDepth(7);
+          this.tweens.add({
+            targets: bubble,
+            y: bubble.y - 12,
+            alpha: 0,
+            duration: 650,
+            onComplete: () => bubble.destroy()
+          });
+        }
+      });
+
+      container.on("pointerdown", (pointer, lx, ly, evt) => {
+        if (evt?.stopPropagation) evt.stopPropagation();
+        const myKey = this.localPlayer?.id || "local";
+        if (this.socket) {
+          this.socket.emit("start_fishing", { spotId: spot.id || `fish_${idx}`, x: pos.x, y: pos.y });
+        }
+        if (this.localPlayerSprite && !this._fishingOverlays?.has(myKey)) {
+          this.startFishingAnimation(myKey, this.localPlayerSprite, { x: pos.x, y: pos.y }, 20000);
+        }
+      });
+
+      this._fishingSpotEntries.push({ id: spot.id || `fish_${idx}`, x: pos.x, y: pos.y, container, ringTween, bubbleTimer });
+    });
+  }
+
+  _faceSpriteToward(sprite, targetX, targetY) {
+    if (!sprite || !sprite.texture) return "down";
+    const dx = Number(targetX) - sprite.x;
+    const dy = Number(targetY) - sprite.y;
+    let dir = "down";
+    if (Math.abs(dx) > Math.abs(dy)) {
+      dir = dx < 0 ? "left" : "right";
+    } else if (dy < 0) {
+      dir = "up";
+    }
+    const totalFrames = sprite.texture.frameTotal ? sprite.texture.frameTotal - 1 : 16;
+    const cols = totalFrames === 12 ? 3 : 4;
+    const rowMap = { down: 0, left: 1, right: 2, up: 3 };
+    const idleFrame = (rowMap[dir] || 0) * cols;
+    sprite.anims?.stop?.();
+    if (typeof sprite.setFrame === "function") {
+      sprite.setFrame(idleFrame);
+    }
+    return dir;
+  }
+
+  _spawnGatherFloatText(x, y, text, color = "#f6e05e") {
+    if (!text) return;
+    const lbl = this.add.text(x, y - 42, String(text), {
+      fontSize: "13px",
+      fontFamily: "Cinzel, serif",
+      fontStyle: "bold",
+      color,
+      stroke: "#000000",
+      strokeThickness: 3,
+      resolution: this.textResolution || 1.5
+    }).setOrigin(0.5).setDepth(Math.round(y) + 200);
+    this.tweens.add({
+      targets: lbl,
+      y: lbl.y - 26,
+      alpha: 0,
+      duration: 1500,
+      ease: "Cubic.easeOut",
+      onComplete: () => lbl.destroy()
+    });
+  }
+
+  startFishingAnimation(entityKey, sprite, spotData = {}, durationMs = 20000) {
+    if (!sprite) return;
+    if (!this._fishingOverlays) this._fishingOverlays = new Map();
+    if (this._fishingOverlays.has(entityKey)) {
+      this.stopFishingAnimation(entityKey, null, false);
+    }
+
+    const spotX = Number.isFinite(Number(spotData.x)) ? Number(spotData.x) : sprite.x + 48;
+    const spotY = Number.isFinite(Number(spotData.y)) ? Number(spotData.y) : sprite.y + 18;
+    const dir = this._faceSpriteToward(sprite, spotX, spotY);
+
+    const handOffsetX = dir === "left" ? -10 : (dir === "right" ? 10 : 8);
+    const handOffsetY = -14;
+
+    const rod = this.textures.exists("vara_pesca")
+      ? this.add.image(sprite.x + handOffsetX, sprite.y + handOffsetY, "vara_pesca")
+      : this.add.rectangle(sprite.x + handOffsetX, sprite.y + handOffsetY, 6, 36, 0x8b5a2b);
+    rod.setOrigin(0.15, 0.92).setDepth(Math.round(sprite.y) + 6);
+    if (rod.setScale) rod.setScale(0.36);
+    if (dir === "left" && rod.setFlipX) rod.setFlipX(true);
+
+    const rodTween = this.tweens.add({
+      targets: rod,
+      angle: { from: -4, to: 4 },
+      duration: 1100,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut"
+    });
+
+    // Boia vermelha e branca na água
+    const bobber = this.add.container(spotX, spotY).setDepth(Math.round(spotY) + 4);
+    const bWhite = this.add.circle(0, -2, 4, 0xffffff).setStrokeStyle(1, 0x1a202c);
+    const bRed = this.add.circle(0, 2, 4, 0xe53e3e).setStrokeStyle(1, 0x1a202c);
+    bobber.add([bRed, bWhite]);
+
+    const bobberTween = this.tweens.add({
+      targets: bobber,
+      y: { from: spotY - 2, to: spotY + 3 },
+      duration: 850,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut"
+    });
+
+    const ringTimer = this.time.addEvent({
+      delay: 1400,
+      loop: true,
+      callback: () => {
+        const ring = this.add.ellipse(bobber.x, bobber.y + 2, 10, 5).setStrokeStyle(1.5, 0xbee3f8, 0.75).setDepth(Math.round(spotY) + 2);
+        this.tweens.add({
+          targets: ring,
+          scaleX: 2.6,
+          scaleY: 2.6,
+          alpha: 0,
+          duration: 900,
+          onComplete: () => ring.destroy()
+        });
+      }
+    });
+
+    const lineGfx = this.add.graphics().setDepth(Math.round(Math.max(sprite.y, spotY)) + 5);
+    const barBg = this.add.rectangle(sprite.x, sprite.y - 54, 46, 6, 0x111318, 0.9).setStrokeStyle(1, 0xc89b3c).setDepth(Math.round(sprite.y) + 20);
+    const barFill = this.add.rectangle(sprite.x - 22, sprite.y - 54, 44, 4, 0x4299e1).setOrigin(0, 0.5).setDepth(Math.round(sprite.y) + 21);
+
+    const startedAt = Date.now();
+    const updateEvt = this.time.addEvent({
+      delay: 33,
+      loop: true,
+      callback: () => {
+        if (!sprite.scene || !sprite.active) {
+          this.stopFishingAnimation(entityKey, null, false);
+          return;
+        }
+        rod.setPosition(sprite.x + handOffsetX, sprite.y + handOffsetY);
+        barBg.setPosition(sprite.x, sprite.y - 54);
+        barFill.setPosition(sprite.x - 22, sprite.y - 54);
+        const pct = Math.min(1, (Date.now() - startedAt) / Math.max(1000, durationMs));
+        barFill.width = 44 * pct;
+
+        // Ponta da vara até a boia
+        const rad = Phaser.Math.DegToRad(rod.angle - 45);
+        const rodLen = (rod.displayHeight || 42) * 0.9;
+        const tipX = rod.x + (dir === "left" ? -Math.cos(rad) : Math.cos(rad)) * rodLen * 0.7;
+        const tipY = rod.y - Math.abs(Math.sin(rad)) * rodLen;
+        lineGfx.clear();
+        lineGfx.lineStyle(1, 0xe2e8f0, 0.8);
+        lineGfx.beginPath();
+        lineGfx.moveTo(tipX, tipY);
+        lineGfx.lineTo(bobber.x, bobber.y);
+        lineGfx.strokePath();
+      }
+    });
+
+    const autoTimer = this.time.delayedCall(durationMs, () => {
+      if (this._fishingOverlays?.has(entityKey)) {
+        this.stopFishingAnimation(entityKey, "🐟 Pesca concluída!", true);
+      }
+    });
+
+    this._fishingOverlays.set(entityKey, {
+      rod, rodTween, bobber, bobberTween, ringTimer, lineGfx, barBg, barFill, updateEvt, autoTimer, spotX, spotY
+    });
+  }
+
+  stopFishingAnimation(entityKey, resultText = null, success = true) {
+    const entry = this._fishingOverlays?.get(entityKey);
+    if (!entry) return;
+    entry.autoTimer?.remove?.(false);
+    entry.updateEvt?.remove?.(false);
+    entry.ringTimer?.remove?.(false);
+    entry.rodTween?.stop?.();
+    entry.bobberTween?.stop?.();
+    entry.rod?.destroy?.();
+    entry.bobber?.destroy?.(true);
+    entry.lineGfx?.destroy?.();
+    entry.barBg?.destroy?.();
+    entry.barFill?.destroy?.();
+
+    if (success) {
+      for (let i = 0; i < 6; i++) {
+        const drop = this.add.circle(entry.spotX, entry.spotY, 2.5, 0xbee3f8, 0.9).setDepth(Math.round(entry.spotY) + 10);
+        const ang = (Math.PI * 2 * i) / 6;
+        this.tweens.add({
+          targets: drop,
+          x: entry.spotX + Math.cos(ang) * 16,
+          y: entry.spotY + Math.sin(ang) * 10 - 10,
+          alpha: 0,
+          duration: 420,
+          onComplete: () => drop.destroy()
+        });
+      }
+      if (resultText) {
+        this._spawnGatherFloatText(entry.spotX, entry.spotY, resultText, "#63b3ed");
+      }
+    }
+    this._fishingOverlays.delete(entityKey);
+  }
+
+  _playMiningClinkSfx() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this._miningAudioCtx) this._miningAudioCtx = new AudioCtx();
+      const ctx = this._miningAudioCtx;
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(1180 + Math.random() * 180, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    } catch (_) {}
+  }
+
+  startMiningAnimation(entityKey, sprite, rockData = {}, durationMs = 10000) {
+    if (!sprite) return;
+    if (!this._miningOverlays) this._miningOverlays = new Map();
+    if (this._miningOverlays.has(entityKey)) {
+      this.stopMiningAnimation(entityKey, null, false);
+    }
+
+    const rockX = Number.isFinite(Number(rockData.x)) ? Number(rockData.x) : sprite.x + 36;
+    const rockY = Number.isFinite(Number(rockData.y)) ? Number(rockData.y) : sprite.y;
+    const dir = this._faceSpriteToward(sprite, rockX, rockY);
+
+    const handOffsetX = dir === "left" ? -10 : (dir === "right" ? 10 : 8);
+    const handOffsetY = -14;
+
+    const pick = this.textures.exists("picareta")
+      ? this.add.image(sprite.x + handOffsetX, sprite.y + handOffsetY, "picareta")
+      : this.add.rectangle(sprite.x + handOffsetX, sprite.y + handOffsetY, 8, 28, 0xa0aec0);
+    pick.setOrigin(0.2, 0.9).setDepth(Math.round(sprite.y) + 7);
+    if (pick.setScale) pick.setScale(0.34);
+    if (dir === "left" && pick.setFlipX) pick.setFlipX(true);
+
+    const rockContainer = rockData.rockContainer || null;
+    const rockBaseX = rockContainer ? rockContainer.x : rockX;
+
+    const pickTween = this.tweens.add({
+      targets: pick,
+      angle: { from: -50, to: 55 },
+      duration: 320,
+      yoyo: true,
+      repeat: -1,
+      ease: "Quad.easeInOut",
+      onYoyo: () => {
+        // Impacto do golpe: micro-tremor, faíscas e som metálico leve
+        if (rockContainer && rockContainer.scene && rockContainer.active) {
+          this.tweens.add({
+            targets: rockContainer,
+            x: { from: rockBaseX - 2, to: rockBaseX + 2 },
+            duration: 45,
+            yoyo: true,
+            repeat: 2,
+            onComplete: () => { if (rockContainer.active) rockContainer.x = rockBaseX; }
+          });
+        }
+        for (let i = 0; i < 5; i++) {
+          const spark = this.add.circle(rockX, rockY - 4, 2, i % 2 === 0 ? 0xf6e05e : 0xffffff, 0.95).setDepth(Math.round(rockY) + 12);
+          const ang = Phaser.Math.FloatBetween(-Math.PI, 0);
+          const dist = Phaser.Math.Between(10, 22);
+          this.tweens.add({
+            targets: spark,
+            x: rockX + Math.cos(ang) * dist,
+            y: rockY + Math.sin(ang) * dist - 6,
+            alpha: 0,
+            duration: 280,
+            onComplete: () => spark.destroy()
+          });
+        }
+        this._playMiningClinkSfx();
+      }
+    });
+
+    const barBg = this.add.rectangle(sprite.x, sprite.y - 54, 46, 6, 0x111318, 0.9).setStrokeStyle(1, 0xc89b3c).setDepth(Math.round(sprite.y) + 20);
+    const barFill = this.add.rectangle(sprite.x - 22, sprite.y - 54, 44, 4, 0xed8936).setOrigin(0, 0.5).setDepth(Math.round(sprite.y) + 21);
+
+    const startedAt = Date.now();
+    const updateEvt = this.time.addEvent({
+      delay: 33,
+      loop: true,
+      callback: () => {
+        if (!sprite.scene || !sprite.active) {
+          this.stopMiningAnimation(entityKey, null, false);
+          return;
+        }
+        pick.setPosition(sprite.x + handOffsetX, sprite.y + handOffsetY);
+        barBg.setPosition(sprite.x, sprite.y - 54);
+        barFill.setPosition(sprite.x - 22, sprite.y - 54);
+        const pct = Math.min(1, (Date.now() - startedAt) / Math.max(1000, durationMs));
+        barFill.width = 44 * pct;
+      }
+    });
+
+    const autoTimer = this.time.delayedCall(durationMs, () => {
+      if (this._miningOverlays?.has(entityKey)) {
+        this.stopMiningAnimation(entityKey, "⛏️ Mineração concluída!", true);
+      }
+    });
+
+    this._miningOverlays.set(entityKey, {
+      pick, pickTween, barBg, barFill, updateEvt, autoTimer, rockX, rockY
+    });
+  }
+
+  stopMiningAnimation(entityKey, resultText = null, success = true) {
+    const entry = this._miningOverlays?.get(entityKey);
+    if (!entry) return;
+    entry.autoTimer?.remove?.(false);
+    entry.updateEvt?.remove?.(false);
+    entry.pickTween?.stop?.();
+    entry.pick?.destroy?.();
+    entry.barBg?.destroy?.();
+    entry.barFill?.destroy?.();
+    if (success && resultText) {
+      this._spawnGatherFloatText(entry.rockX, entry.rockY, resultText, "#fbd38d");
+    }
+    this._miningOverlays.delete(entityKey);
   }
 }

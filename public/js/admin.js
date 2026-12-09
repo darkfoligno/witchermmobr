@@ -166,6 +166,7 @@ function initAdminApp() {
         loadSpritesLibrary(),
         loadAnimations(),
         loadMonsters(),
+        loadNpcs(),
         loadWitcherBestiary(),
         loadAdminQuests(),
         loadSkills(),

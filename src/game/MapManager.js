@@ -97,6 +97,45 @@ export class MapManager {
             height: Number(z.height) * mapScale
           }));
 
+        const scaleZonesList = (rawList, prefix) => (Array.isArray(rawList) ? rawList : [])
+          .filter((z) => z && (
+            (Array.isArray(z.points) && z.points.length >= 3) ||
+            (Number.isFinite(Number(z.x)) && Number.isFinite(Number(z.y)) && Number(z.width) > 0 && Number(z.height) > 0)
+          ))
+          .map((z, idx) => {
+            if (Array.isArray(z.points) && z.points.length >= 3) {
+              const pts = z.points.map((pt) => ({ x: Number(pt.x) * mapScale, y: Number(pt.y) * mapScale }));
+              const xs = pts.map((p) => p.x);
+              const ys = pts.map((p) => p.y);
+              const minX = Math.min(...xs);
+              const minY = Math.min(...ys);
+              const maxX = Math.max(...xs);
+              const maxY = Math.max(...ys);
+              return {
+                id: z.id || `${prefix}_${idx}`,
+                name: z.name || prefix,
+                shape: "poly",
+                points: pts,
+                x: minX,
+                y: minY,
+                width: Math.max(8, maxX - minX),
+                height: Math.max(8, maxY - minY)
+              };
+            }
+            return {
+              id: z.id || `${prefix}_${idx}`,
+              name: z.name || prefix,
+              shape: "rect",
+              x: Number(z.x) * mapScale,
+              y: Number(z.y) * mapScale,
+              width: Number(z.width) * mapScale,
+              height: Number(z.height) * mapScale
+            };
+          });
+
+        const scaledRespawnZones = scaleZonesList(parsed?.respawnZones, "rz");
+        const scaledChestZones = scaleZonesList(parsed?.chestZones, "cz");
+
         // Constrói a malha de colisão unificada combinando caixas delineadas e camadas pintadas
         const mapBoxes = parsed?.collisions || [];
         const layerColl = parsed?.layers?.collision || parsed?.collision || [];
@@ -162,6 +201,8 @@ export class MapManager {
           collisionGridWidth: tileW,
           collisionGridHeight: tileH,
           safeZones: scaledSafeZones,
+          respawnZones: scaledRespawnZones,
+          chestZones: scaledChestZones,
           data: parsed
         });
         } catch (mapErr) {
@@ -199,6 +240,8 @@ export class MapManager {
       collisions: Array.isArray(map.data?.collisions) ? map.data.collisions : [],
       layers: map.data?.layers || {},
       safeZones: Array.isArray(map.data?.safeZones) ? map.data.safeZones : [],
+      respawnZones: Array.isArray(map.data?.respawnZones) ? map.data.respawnZones : [],
+      chestZones: Array.isArray(map.data?.chestZones) ? map.data.chestZones : [],
       events: Array.isArray(map.data?.events) ? map.data.events : [],
       spawns: Array.isArray(map.data?.spawns) ? map.data.spawns : [],
       npcs,
@@ -360,6 +403,74 @@ export class MapManager {
       }
     }
     return false;
+  }
+
+  isPointInZone(zone, worldX, worldY) {
+    if (!zone) return false;
+    if (worldX < zone.x || worldX > zone.x + zone.width || worldY < zone.y || worldY > zone.y + zone.height) {
+      return false;
+    }
+    if (zone.shape === "poly" && Array.isArray(zone.points) && zone.points.length >= 3) {
+      let inside = false;
+      const pts = zone.points;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i].x;
+        const yi = pts[i].y;
+        const xj = pts[j].x;
+        const yj = pts[j].y;
+        const intersect = ((yi > worldY) !== (yj > worldY))
+          && (worldX < ((xj - xi) * (worldY - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+    return true;
+  }
+
+  pickRandomPointInZones(mapId, zoneKey, isValidFn = null, nearPos = null) {
+    const map = this.getMap(mapId);
+    const zones = Array.isArray(map?.[zoneKey]) ? map[zoneKey] : [];
+    if (zones.length === 0) return null;
+
+    // Se nearPos for informado, prioriza zonas próximas a essa coordenada
+    let pool = zones;
+    if (nearPos && Number.isFinite(nearPos.x) && Number.isFinite(nearPos.y) && zones.length > 1) {
+      const sorted = [...zones].sort((a, b) => {
+        const da = Math.hypot((a.x + a.width / 2) - nearPos.x, (a.y + a.height / 2) - nearPos.y);
+        const db = Math.hypot((b.x + b.width / 2) - nearPos.x, (b.y + b.height / 2) - nearPos.y);
+        return da - db;
+      });
+      pool = sorted.slice(0, Math.min(2, sorted.length));
+    }
+
+    const weights = pool.map((z) => Math.max(100, Number(z.width || 32) * Number(z.height || 32)));
+    const totalW = weights.reduce((s, w) => s + w, 0);
+
+    for (let attempt = 0; attempt < 50; attempt++) {
+      let r = Math.random() * totalW;
+      let z = pool[0];
+      for (let i = 0; i < pool.length; i++) {
+        r -= weights[i];
+        if (r <= 0) { z = pool[i]; break; }
+      }
+      const rx = Math.round(z.x + Math.random() * Math.max(4, z.width));
+      const ry = Math.round(z.y + Math.random() * Math.max(4, z.height));
+      if (!this.isPointInZone(z, rx, ry)) continue;
+      if (this.isBlocked(mapId, rx, ry)) continue;
+      if (typeof isValidFn === "function" && !isValidFn(rx, ry)) continue;
+      return { x: rx, y: ry };
+    }
+
+    // Fallback determinístico no centro de uma zona do pool
+    for (const z of pool) {
+      const cx = Math.round(z.x + z.width / 2);
+      const cy = Math.round(z.y + z.height / 2);
+      const pos = this.findNearestWalkable(mapId, cx, cy, 8);
+      if (pos && !this.isBlocked(mapId, pos.x, pos.y) && (!isValidFn || isValidFn(pos.x, pos.y))) {
+        return pos;
+      }
+    }
+    return null;
   }
 
   findNearestWalkableTile(mapId, x, y, maxRadiusPx = 512) {

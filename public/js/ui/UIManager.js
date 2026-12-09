@@ -207,6 +207,7 @@ export class UIManager {
     });
 
     window.addEventListener("player_level_up", (e) => {
+      window.WitcherAudio?.playSfx("level_up", 300);
       if (this.currentSkills) {
         this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState?.heroId);
       }
@@ -510,15 +511,10 @@ export class UIManager {
     };
     window.addEventListener("keydown", this._globalKeyHandler);
 
-    // Garante criação única do botão Destravar na inicialização da HUD
-    const initCoordsEl = document.getElementById("minimap-coords");
-    if (initCoordsEl?.parentElement && !document.getElementById("btn-hud-unstuck")) {
-      const btnUnstuck = document.createElement("button");
-      btnUnstuck.type = "button";
-      btnUnstuck.id = "btn-hud-unstuck";
-      btnUnstuck.title = "Destravar personagem";
-      btnUnstuck.textContent = "🧭 Destravar";
-      btnUnstuck.style.cssText = "margin-top:4px;padding:3px 8px;font-size:0.68rem;font-weight:700;background:#231a12;color:#ecc94b;border:1px solid #c89b3c;border-radius:4px;cursor:pointer;width:100%;";
+    // Liga o botão Destravar posicionado próximo às teclas de atalho + medição de Ping (ms)
+    const btnUnstuck = document.getElementById("btn-hud-unstuck");
+    if (btnUnstuck && !btnUnstuck.dataset.bound) {
+      btnUnstuck.dataset.bound = "1";
       btnUnstuck.addEventListener("click", () => {
         const now = Date.now();
         if (this._unstuckCdUntil && now < this._unstuckCdUntil) {
@@ -535,7 +531,23 @@ export class UIManager {
           btnUnstuck.style.opacity = "1";
         }, 10000);
       });
-      initCoordsEl.parentElement.appendChild(btnUnstuck);
+    }
+    if (!this._pingInterval) {
+      const updatePing = async () => {
+        const pingEl = document.getElementById("hud-ping-ms");
+        if (!pingEl) return;
+        const t0 = performance.now();
+        try {
+          await fetch("/api/health", { method: "GET", cache: "no-store" });
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          pingEl.textContent = `${ms} ms`;
+          pingEl.style.color = ms <= 120 ? "#68d391" : (ms <= 260 ? "#ecc94b" : "#fc8181");
+        } catch {
+          pingEl.textContent = "-- ms";
+        }
+      };
+      updatePing();
+      this._pingInterval = setInterval(updatePing, 4500);
     }
 
     // Eventos disparados pelo GameScene
@@ -2258,12 +2270,6 @@ export class UIManager {
           </div>
         </div>
       </div>
-
-      <div class="skill-detail-actions" style="margin-top: 14px;">
-        <button type="button" class="witcher-btn primary-btn btn-test-animation" id="btn-test-skill-anim">
-          🎬 TESTAR ANIMAÇÃO (VFX)
-        </button>
-      </div>
     `;
 
     pane.querySelectorAll(".slot-pill-btn[data-slot]").forEach(btn => {
@@ -2277,10 +2283,6 @@ export class UIManager {
     pane.querySelector(".btn-remove-binding")?.addEventListener("click", () => {
       this.unbindSkill(sk);
       this.renderSkillsModal(this.currentSkills);
-    });
-
-    pane.querySelector("#btn-test-skill-anim")?.addEventListener("click", () => {
-      this.playSkillPreviewGame(sk);
     });
   }
 
@@ -2565,17 +2567,49 @@ export class UIManager {
     }
     const list = (Array.isArray(effects) ? effects : []).filter((e) => Number(e?.remainingMs ?? 1) > 0);
     if (list.length === 0) {
-      if (container.innerHTML) container.innerHTML = "";
+      if (container.childElementCount > 0) container.innerHTML = "";
       return;
     }
-    container.innerHTML = list.map((ef) => {
+
+    const activeKeys = new Set();
+    for (const ef of list) {
       const cls = ef.isDebuff ? "is-debuff" : "is-buff";
-      const label = escapeHtml(ef.label || ef.name || ef.key || "Efeito");
+      const label = ef.label || ef.name || ef.key || "Efeito";
       const keySlug = String(ef.key || "shield").replace(/[^a-z0-9_]/gi, "");
-      const iconUrl = escapeHtml(ef.iconUrl || `/assets/icons/status/${keySlug}.svg`);
+      const iconUrl = ef.iconUrl || `/assets/icons/status/${keySlug}.svg`;
       const sec = Math.max(1, Math.ceil(Number(ef.remainingMs || 0) / 1000));
-      return `<span class="hud-effect-badge ${cls}" title="${label} (${sec}s)"><img src="${iconUrl}" alt="${label}" style="width:20px;height:20px;object-fit:contain;display:block;"><span class="hud-effect-time">${sec}s</span></span>`;
-    }).join("");
+      activeKeys.add(keySlug);
+
+      let badge = container.querySelector(`.hud-effect-badge[data-effect-key="${keySlug}"]`);
+      if (badge) {
+        badge.className = `hud-effect-badge ${cls}`;
+        badge.title = `${label} (${sec}s)`;
+        const timeEl = badge.querySelector(".hud-effect-time");
+        if (timeEl) timeEl.textContent = `${sec}s`;
+        const imgEl = badge.querySelector("img");
+        if (imgEl && imgEl.getAttribute("src") !== iconUrl) {
+          imgEl.setAttribute("src", iconUrl);
+        }
+      } else {
+        badge = document.createElement("span");
+        badge.className = `hud-effect-badge ${cls}`;
+        badge.dataset.effectKey = keySlug;
+        badge.title = `${label} (${sec}s)`;
+        const img = document.createElement("img");
+        img.src = iconUrl;
+        img.alt = label;
+        img.style.cssText = "width:20px;height:20px;object-fit:contain;display:block;";
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "hud-effect-time";
+        timeSpan.textContent = `${sec}s`;
+        badge.appendChild(img);
+        badge.appendChild(timeSpan);
+        container.appendChild(badge);
+      }
+    }
+    container.querySelectorAll(".hud-effect-badge").forEach((el) => {
+      if (!activeKeys.has(el.dataset.effectKey)) el.remove();
+    });
   }
 
   updatePlayerHUD(player) {
@@ -2963,7 +2997,7 @@ export class UIManager {
       ctx.restore();
     }
 
-    // 2.5 NPCs com missão disponível (!) ou entrega (?)
+    // 2.5 NPCs completos no Minimapa (Missões !/?, Fast Travel, Leilão Vivaldi, Heróis Crach, Comerciantes)
     const npcSprites = activeScene?.npcSprites;
     const npcIndicators = activeScene?.npcQuestIndicators || {};
     if (npcSprites && typeof npcSprites.entries === "function") {
@@ -2971,8 +3005,31 @@ export class UIManager {
         if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
         const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
         const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
-        const qState = npcIndicators[npcKey] || npcIndicators[sprKey] || "none";
-        if (qState !== "available" && qState !== "turn_in") continue;
+        const roleType = String(npc.data?.role_type || "").toLowerCase();
+        const qStateRaw = npcIndicators[npcKey] || npcIndicators[sprKey] || "none";
+        let qState = qStateRaw;
+        if (qState !== "turn_in" && this.characterQuestProgress) {
+          const hasTurnIn = Object.values(this.characterQuestProgress).some((cq) => {
+            if (!cq || cq.status !== "active") return false;
+            const targetNpc = String(cq.turn_in_npc_id || cq.npc_id || "").toLowerCase();
+            return (targetNpc === npcKey || targetNpc === sprKey) && Number(cq.progress || 0) >= Number(cq.target_count || 1);
+          });
+          if (hasTurnIn) qState = "turn_in";
+        }
+        const isTravel = /johnny|trololo|sarah|damadolago/.test(npcKey);
+        const isVivaldi = /vivaldi/.test(npcKey);
+        const isCrach = /crach/.test(npcKey);
+        const isShop = roleType === "shop" || roleType === "merchant" || /tomira|hathori/.test(npcKey);
+
+        let sym = null;
+        let fillCol = "#ffd700";
+        if (qState === "turn_in") { sym = "?"; fillCol = "#ffd700"; }
+        else if (qState === "available") { sym = "!"; fillCol = "#ffd700"; }
+        else if (isTravel) { sym = "🌀"; fillCol = "#63b3ed"; }
+        else if (isVivaldi) { sym = "⚖️"; fillCol = "#ecc94b"; }
+        else if (isCrach) { sym = "⚔️"; fillCol = "#90cdf4"; }
+        else if (isShop) { sym = "🛒"; fillCol = "#68d391"; }
+        if (!sym) continue;
 
         const dx = (npc.sprite.x - player.x) * worldScale;
         const dy = (npc.sprite.y - player.y) * worldScale;
@@ -2985,16 +3042,14 @@ export class UIManager {
           ny = cy + Math.sin(ang) * (radarR - 7);
         }
         ctx.save();
-        ctx.fillStyle = "#ffd700";
+        ctx.fillStyle = fillCol;
         ctx.strokeStyle = "#000000";
-        ctx.lineWidth = 2.5;
-        ctx.font = "bold 12px 'Cinzel', Georgia, serif";
+        ctx.lineWidth = 2.4;
+        ctx.font = (sym === "!" || sym === "?") ? "bold 12px 'Cinzel', Georgia, serif" : "10px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const sym = qState === "turn_in" ? "?" : "!";
         ctx.strokeText(sym, nx, ny);
         ctx.fillText(sym, nx, ny);
-        // Seta direcional dourada na borda do radar para NPC de entrega fora do raio imediato
         if (qState === "turn_in" && dist > radarR - 7) {
           const ang = Math.atan2(dy, dx);
           const pulse = 0.7 + 0.3 * Math.sin(Date.now() / 220);
@@ -3276,8 +3331,12 @@ export class UIManager {
       });
     });
 
+    const isTechnicalNoise = (txt) => /\/assets\/|\/sprites_padronizados\/|\.(svg|png|ogg|wav)\b|\[DEBUG\]|\{"|TypeError:/i.test(String(txt || ""));
+    this.isTechnicalNoise = isTechnicalNoise;
+
     this.socket.off("chat_broadcast");
     this.socket.on("chat_broadcast", (data) => {
+      if (isTechnicalNoise(data?.text)) return;
       const msg = document.createElement("div");
       msg.className = `chat-msg ${data.channel || "general"}`;
       msg.dataset.channel = data.channel || "general";
@@ -3289,6 +3348,7 @@ export class UIManager {
 
     this.socket.off("system_event");
     this.socket.on("system_event", (data) => {
+      if (isTechnicalNoise(data?.text)) return;
       const msg = document.createElement("div");
       msg.className = `chat-msg ${data.category || "events"}`;
       msg.dataset.channel = "events";
@@ -3431,6 +3491,14 @@ export class UIManager {
     this.socket.off("hattori_result");
     this.socket.on("hattori_result", (res = {}) => {
       this.showGameToast(res.text || "Ação concluída.", res.ok ? "success" : "warning");
+      window.WitcherAudio?.playSfx(res.ok ? "forge" : "ui_denied", 80);
+      const panel = document.querySelector("#modal-hattori-forge > div");
+      if (panel) {
+        const glow = res.ok ? "0 0 28px rgba(72,187,120,0.75)" : "0 0 28px rgba(245,101,101,0.75)";
+        panel.style.transition = "box-shadow 0.2s ease";
+        panel.style.boxShadow = glow;
+        setTimeout(() => { if (panel) panel.style.boxShadow = ""; }, 450);
+      }
     });
     this.socket.off("hattori_data");
     this.socket.on("hattori_data", (data = {}) => {
@@ -3513,8 +3581,9 @@ export class UIManager {
               </div>
               <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                 <button type="button" class="hattori-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">-</button>
-                <span style="min-width:20px;text-align:center;font-size:0.75rem;font-weight:800;color:#f6e05e;">${curQ}</span>
+                <input type="number" min="0" max="${owned}" value="${curQ}" class="hattori-mat-input" data-mat="${escapeHtml(m.itemId)}" ${!compat || owned <= 0 ? "disabled" : ""} style="width:42px;height:24px;text-align:center;font-size:0.74rem;font-weight:800;color:#f6e05e;background:#120d08;border:1px solid #5a4228;border-radius:4px;" />
                 <button type="button" class="hattori-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">+</button>
+                <button type="button" class="hattori-mat-plus10" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="height:24px;padding:0 5px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-size:0.68rem;font-weight:800;">+10</button>
               </div>
             </div>
           `;
@@ -3557,7 +3626,7 @@ export class UIManager {
               ` : `<div style="color:#68d391;font-weight:700;margin-top:4px;">✨ Equipamento no nível máximo (+10)!</div>`}
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#b7791f;color:#fff;border:1px solid #f6e05e;border-radius:5px;cursor:pointer;opacity:${activeMatsList.length > 0 ? 1 : 0.45};">🔥 Aprimorar (${totalChance}%)</button>` : `<button type="button" disabled style="padding:8px 10px;font-size:0.78rem;background:#2d3748;color:#a0aec0;border:none;border-radius:5px;">✨ Máximo</button>`}
+              ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 || !hasGold ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#b7791f;color:#fff;border:1px solid #f6e05e;border-radius:5px;cursor:pointer;opacity:${activeMatsList.length > 0 && hasGold ? 1 : 0.45};">🔥 Aprimorar (${totalChance}% · ${nu.gold.toLocaleString()} Coroas)</button>` : `<button type="button" disabled style="padding:8px 10px;font-size:0.78rem;background:#2d3748;color:#a0aec0;border:none;border-radius:5px;">✨ Máximo</button>`}
               <button type="button" class="hattori-act" data-act="repair" data-id="${escapeHtml(sel.inventoryId)}" ${sel.repairCost <= 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#2b6cb0;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.repairCost > 0 ? 1 : 0.45};">🛠️ Reparar (${sel.repairCost}g)</button>
               <button type="button" class="hattori-act" data-act="dismantle" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#744210;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">⚒️ Desmontar</button>
               <button type="button" class="hattori-act" data-act="sell" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#9b2c2c;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">Vender (10%: <span class="tw-coin-dot"></span> ${sel.sellPrice}g)</button>
@@ -3610,10 +3679,34 @@ export class UIManager {
             renderHattori();
           });
         });
+        overlay.querySelectorAll(".hattori-mat-plus10").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mid = btn.dataset.mat;
+            const mat = allMats.find((x) => x.itemId === mid);
+            const maxOwned = Number(mat?.qty || 0);
+            this._hattoriSelectedMats[mid] = Math.min(maxOwned, Number(this._hattoriSelectedMats[mid] || 0) + 10);
+            renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-mat-input").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            const mid = inp.dataset.mat;
+            const mat = allMats.find((x) => x.itemId === mid);
+            const maxOwned = Number(mat?.qty || 0);
+            const val = Math.max(0, Math.min(maxOwned, Math.floor(Number(inp.value) || 0)));
+            this._hattoriSelectedMats[mid] = val;
+            renderHattori();
+          });
+        });
         overlay.querySelectorAll(".hattori-act").forEach((btn) => {
           btn.addEventListener("click", () => {
             const act = btn.dataset.act;
             const inventoryId = btn.dataset.id;
+            if (act === "repair" || act === "upgrade" || act === "dismantle") {
+              window.WitcherAudio?.playSfx("forge", 150);
+            } else if (act === "sell") {
+              window.WitcherAudio?.playSfx("ui_buy_sell", 100);
+            }
             if (act === "repair") this.socket.emit("hattori_repair_weapon", { inventoryId });
             else if (act === "upgrade") {
               const materials = Object.entries(this._hattoriSelectedMats || {})
@@ -3637,6 +3730,14 @@ export class UIManager {
     this.socket.off("arminho_lab_result");
     this.socket.on("arminho_lab_result", (res = {}) => {
       this.showGameToast(res.text || "Síntese concluída.", res.ok ? "success" : "warning");
+      window.WitcherAudio?.playSfx(res.ok ? "heal" : "ui_denied", 80);
+      const panel = document.querySelector("#modal-arminho-lab > div");
+      if (panel) {
+        const glow = res.ok ? "0 0 28px rgba(72,187,120,0.75)" : "0 0 28px rgba(245,101,101,0.75)";
+        panel.style.transition = "box-shadow 0.2s ease";
+        panel.style.boxShadow = glow;
+        setTimeout(() => { if (panel) panel.style.boxShadow = ""; }, 450);
+      }
     });
     this.socket.off("arminho_lab_data");
     this.socket.on("arminho_lab_data", (data = {}) => {
@@ -3681,8 +3782,9 @@ export class UIManager {
               </div>
               <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                 <button type="button" class="arminho-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">-</button>
-                <span style="min-width:20px;text-align:center;font-size:0.74rem;font-weight:800;color:#f6e05e;">${curQ}</span>
+                <input type="number" min="0" max="${owned}" value="${curQ}" class="arminho-mat-input" data-mat="${escapeHtml(m.itemId)}" ${owned <= 0 ? "disabled" : ""} style="width:42px;height:24px;text-align:center;font-size:0.74rem;font-weight:800;color:#f6e05e;background:#120d08;border:1px solid #5a4228;border-radius:4px;" />
                 <button type="button" class="arminho-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">+</button>
+                <button type="button" class="arminho-mat-plus10" data-mat="${escapeHtml(m.itemId)}" ${curQ >= owned ? "disabled" : ""} style="height:24px;padding:0 5px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-size:0.68rem;font-weight:800;">+10</button>
               </div>
             </div>
           `;
@@ -3738,7 +3840,11 @@ export class UIManager {
                     <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
                       <div style="width:${chancePct}%;height:100%;background:${barCol};transition:width 0.15s ease;"></div>
                     </div>
-                    <button type="button" id="btn-arminho-craft" class="witcher-btn primary-btn" ${somaPct <= 0 ? "disabled" : ""} style="width:100%;margin-top:8px;padding:8px;font-size:0.8rem;font-weight:800;">🧪 Sintetizar (${chancePct}%)</button>
+                    <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#cbd5e0;margin-top:6px;">
+                      <span>Custo da Síntese: <b style="color:${Number(data.gold || 0) >= Number(selRec.goldCost || 0) ? "#f6e05e" : "#fc8181"};">${Number(selRec.goldCost || 0).toLocaleString()} Coroas</b></span>
+                      <span>Saldo: <b style="color:#f6e05e;">${Number(data.gold || 0).toLocaleString()} Coroas</b></span>
+                    </div>
+                    <button type="button" id="btn-arminho-craft" class="witcher-btn primary-btn" ${somaPct <= 0 || Number(data.gold || 0) < Number(selRec.goldCost || 0) ? "disabled" : ""} style="width:100%;margin-top:8px;padding:8px;font-size:0.8rem;font-weight:800;">🧪 Sintetizar (${chancePct}% · ${Number(selRec.goldCost || 0)} Coroas)</button>
                   </div>
                 ` : ""}
               </div>
@@ -3764,6 +3870,25 @@ export class UIManager {
             renderLab();
           });
         });
+        overlay.querySelectorAll(".arminho-mat-plus10").forEach((b) => {
+          b.addEventListener("click", () => {
+            const mid = b.dataset.mat;
+            const mat = mats.find((x) => x.itemId === mid);
+            const maxOwned = Number(mat?.qty || 0);
+            this._arminhoSelectedMats[mid] = Math.min(maxOwned, Number(this._arminhoSelectedMats[mid] || 0) + 10);
+            renderLab();
+          });
+        });
+        overlay.querySelectorAll(".arminho-mat-input").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            const mid = inp.dataset.mat;
+            const mat = mats.find((x) => x.itemId === mid);
+            const maxOwned = Number(mat?.qty || 0);
+            const val = Math.max(0, Math.min(maxOwned, Math.floor(Number(inp.value) || 0)));
+            this._arminhoSelectedMats[mid] = val;
+            renderLab();
+          });
+        });
         overlay.querySelectorAll(".arminho-rec-btn").forEach((b) => {
           b.addEventListener("click", () => {
             this._arminhoSelectedRecipeId = b.dataset.rec;
@@ -3772,6 +3897,7 @@ export class UIManager {
         });
         overlay.querySelector("#btn-arminho-craft")?.addEventListener("click", () => {
           if (!selRec) return;
+          window.WitcherAudio?.playSfx("ui_buy_sell", 80);
           const materials = Object.entries(this._arminhoSelectedMats || {})
             .filter(([, q]) => Number(q) > 0)
             .map(([itemId, qty]) => ({ itemId, qty: Number(qty) }));
@@ -3783,6 +3909,7 @@ export class UIManager {
 
     this.socket.off("shop_buy_success");
     this.socket.on("shop_buy_success", (bought) => {
+      window.WitcherAudio?.playSfx("ui_buy_sell", 80);
       if (!bought) return;
       const shopModal = document.getElementById("modal-npc-shop");
       if (shopModal && !shopModal.classList.contains("hidden")) {
@@ -3838,21 +3965,26 @@ export class UIManager {
     });
 
     this.socket.on("loot_collected", (data) => {
-      const msg = document.createElement("div");
-      msg.className = "chat-msg loot";
-      msg.dataset.channel = "loot";
-      msg.innerText = `[Saque] Você obteve: ${data.item.quantity}x ${data.item.name}!`;
-      container.appendChild(msg);
-      this.filterChatMessages();
-      container.scrollTop = container.scrollHeight;
+      const txt = `[Saque] Você obteve: ${data.item.quantity}x ${data.item.name}!`;
+      if (!this.isTechnicalNoise?.(txt)) {
+        const msg = document.createElement("div");
+        msg.className = "chat-msg loot";
+        msg.dataset.channel = "loot";
+        msg.innerText = txt;
+        container.appendChild(msg);
+        this.filterChatMessages();
+        container.scrollTop = container.scrollHeight;
+      }
       this.socket.emit("get_inventory");
     });
 
     this.socket.on("gold_gained", (data) => {
+      const txt = `[Ouro] ${data.amount >= 0 ? `+${data.amount}` : data.amount} Coroas Temerianas.`;
+      if (this.isTechnicalNoise?.(txt)) return;
       const msg = document.createElement("div");
       msg.className = "chat-msg loot";
       msg.dataset.channel = "loot";
-      msg.innerText = `[Ouro] ${data.amount >= 0 ? `+${data.amount}` : data.amount} Coroas Temerianas.`;
+      msg.innerText = txt;
       container.appendChild(msg);
       this.filterChatMessages();
       container.scrollTop = container.scrollHeight;
@@ -4390,7 +4522,9 @@ export class UIManager {
 
       creatures.forEach((creature, idx) => {
         const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
-        const unlocked = kills >= 1;
+        const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
+        const encountered = Boolean(playerFlags[`encountered_${creature.id}`]);
+        const unlocked = kills >= 1 || deaths >= 1 || encountered;
         const itemEl = document.createElement("div");
         itemEl.className = `bestiary-entry-item ${creature.id === (this.activeBestiaryCreature?.id || "afogador") ? "active" : ""}`;
         itemEl.dataset.creatureId = creature.id;
@@ -4426,7 +4560,8 @@ export class UIManager {
     const playerFlags = this.localPlayerState?.flags || {};
     const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
     const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
-    const unlocked = kills >= 1;
+    const encountered = Boolean(playerFlags[`encountered_${creature.id}`]);
+    const unlocked = kills >= 1 || deaths >= 1 || encountered;
 
     const spriteEl = document.getElementById("bestiary-creature-sprite");
     const dangerEl = document.getElementById("bestiary-creature-danger");
@@ -4448,21 +4583,31 @@ export class UIManager {
     }
     if (catEl) catEl.textContent = creature.category.toUpperCase();
     if (nameEl) nameEl.textContent = unlocked ? creature.name : "???";
-    if (quoteEl) quoteEl.textContent = unlocked ? `"${creature.quote}"` : `"??? (Derrote esta criatura para desbloquear)"`;
-    if (descEl) descEl.textContent = unlocked ? creature.lore : "Registro bloqueado. Derrote esta criatura ao menos uma vez com este personagem para revelar sua história e fraquezas.";
+    if (quoteEl) quoteEl.textContent = unlocked ? `"${creature.quote}"` : `"??? (Enfrente esta criatura para desbloquear)"`;
+    if (descEl) descEl.textContent = unlocked ? creature.lore : "Registro bloqueado. Enfrente esta criatura ao menos uma vez com este personagem para revelar sua história, fraquezas e espólios.";
 
     if (weakListEl) {
       if (!unlocked) {
-        weakListEl.innerHTML = `<div style="font-size:0.78rem; color:#9e8d70; font-style:italic;">??? (Derrote esta criatura para desbloquear fraquezas)</div>`;
+        weakListEl.innerHTML = `<div style="font-size:0.78rem; color:#9e8d70; font-style:italic;">??? (Enfrente esta criatura para desbloquear fraquezas e drops)</div>`;
       } else {
-        weakListEl.innerHTML = (creature.weaknesses || []).map(w => `
+        const weakHtml = (creature.weaknesses || []).map(w => `
           <div class="weakness-item-card" title="${escapeHtml(w.name)}">
             <div class="weakness-icon-box">
-              <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" />
+              <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" onerror="this.src='/assets/icons/sk_sword.png'" />
             </div>
             <span class="weakness-label">${escapeHtml(w.name)}</span>
           </div>
         `).join('');
+        const drops = Array.isArray(creature.drops) ? creature.drops : [];
+        const dropsHtml = drops.length > 0
+          ? `<div style="width:100%;margin-top:10px;padding-top:8px;border-top:1px solid rgba(212,175,55,0.25);">
+              <div style="font-size:0.74rem;font-weight:800;color:#d4af37;margin-bottom:5px;">ESPÓLIOS (DROPS REAIS):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${drops.map(d => `<span style="font-size:0.72rem;padding:3px 7px;border-radius:4px;background:rgba(20,16,12,0.88);border:1px solid #4a3828;color:#f5ebd6;">${escapeHtml(d.name)} <b style="color:#68d391;">(${d.chancePct}%)</b></span>`).join("")}
+              </div>
+            </div>`
+          : `<div style="width:100%;margin-top:8px;font-size:0.72rem;color:#9e8d70;">Nenhum espólio cadastrado na tabela de loot.</div>`;
+        weakListEl.innerHTML = weakHtml + dropsHtml;
       }
     }
   }
@@ -4991,6 +5136,7 @@ export class UIManager {
 
     this.socket.off("quest_accepted");
     this.socket.on("quest_accepted", (payload = {}) => {
+      window.WitcherAudio?.playSfx("ui_confirm", 120);
       const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
       if (!questId) return;
       this.characterQuestProgress = this.characterQuestProgress || {};
@@ -5051,6 +5197,7 @@ export class UIManager {
 
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
+      window.WitcherAudio?.playSfx("ui_confirm", 120);
       this.socket?.emit("quest_sync");
       if (!questId) return;
       this.characterQuestProgress = this.characterQuestProgress || {};
@@ -6964,6 +7111,7 @@ export class UIManager {
       if (!selSell) return;
       const maxQ = Math.max(1, Number(selSell.quantity || 1));
       const qty = Math.max(1, Math.min(maxQ, Number(this._shopSellQty || 1)));
+      window.WitcherAudio?.playSfx("ui_buy_sell", 80);
       this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: selSell.id, qty });
       if (qty >= maxQ) this._selectedSellInvId = null;
       this._shopSellQty = 1;

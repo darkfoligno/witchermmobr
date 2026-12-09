@@ -25,10 +25,11 @@ const PERSISTENT_SWITCH_DEBUFFS = new Set([
 ]);
 
 export class Player {
-  constructor({ id, socketId, userId, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, inventory, preloadedInventory, gameEngine }) {
+  constructor({ id, socketId, userId, username, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, inventory, preloadedInventory, gameEngine }) {
     this.id = id;
     this.socketId = socketId;
     this.userId = userId;
+    this.username = username || name;
     this.name = name;
     this.heroId = heroId;
     this.hero = HEROES_DATA[heroId] || HEROES_DATA.geralt;
@@ -1322,7 +1323,8 @@ export class Player {
   toPublicSnapshot() {
     const snap = {
       id: this.id,
-      name: this.name,
+      name: this.username || this.name,
+      username: this.username || this.name,
       heroId: this.heroId,
       sprite: this.transformedSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
       transformSpriteKey: this.transformedSprite || null,
@@ -1349,7 +1351,8 @@ export class Player {
       isAdmin: !!this.isAdmin,
       gmGodMode: !!this.gmGodMode,
       gmInvisible: !!this.gmInvisible,
-      name: this.name,
+      name: this.username || this.name,
+      username: this.username || this.name,
       heroName: this.hero?.name || this.name,
       heroId: this.heroId,
       mapId: this.mapId,

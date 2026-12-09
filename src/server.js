@@ -431,10 +431,36 @@ app.get("/api/bestiary", async (req, res) => {
   try {
     const { db } = await import("./db/client.js");
     const rs = await db.execute("SELECT * FROM bestiary ORDER BY category ASC, name ASC");
-    const list = rs.rows.map(r => ({
-      ...r,
-      weaknesses: typeof r.weaknesses === "string" ? JSON.parse(r.weaknesses || "[]") : (r.weaknesses || [])
-    }));
+    const lootRs = await db.execute(`
+      SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+      FROM loot_tables lt
+      LEFT JOIN items i ON i.id = lt.item_id
+      ORDER BY lt.drop_chance_percent DESC
+    `).catch(() => ({ rows: [] }));
+    const dropsByMonster = new Map();
+    for (const lr of (lootRs.rows || [])) {
+      const mid = String(lr.monster_id || "").toLowerCase();
+      if (!mid) continue;
+      if (!dropsByMonster.has(mid)) dropsByMonster.set(mid, []);
+      dropsByMonster.get(mid).push({
+        itemId: lr.item_id,
+        name: lr.item_name || lr.item_id,
+        chancePct: Number(lr.drop_chance_percent || 0),
+        rarity: lr.rarity || "common"
+      });
+    }
+    const list = rs.rows.map(r => {
+      const ws = typeof r.weaknesses === "string" ? JSON.parse(r.weaknesses || "[]") : (r.weaknesses || []);
+      const fixedWs = ws.map(w => ({
+        ...w,
+        icon: String(w.icon || "").includes("icon_tw3_espada_002") ? "/assets/icons/sk_sword.png" : w.icon
+      }));
+      return {
+        ...r,
+        weaknesses: fixedWs,
+        drops: dropsByMonster.get(String(r.id || "").toLowerCase()) || []
+      };
+    });
     res.json(list);
   } catch (err) {
     console.error("[API Bestiary Error]", err);
@@ -651,7 +677,11 @@ app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
   }
   next();
 }, createAdminRouter(gameEngine));
-app.get("/favicon.ico", (_req, res) => res.status(204).end());
+app.get("/favicon.ico", (_req, res) => {
+  const favPath = path.join(publicDir, "assets", "favicon.png");
+  if (fs.existsSync(favPath)) return res.sendFile(favPath);
+  return res.status(204).end();
+});
 
 app.get("/admin", (req, res) => {
   res.sendFile(path.join(rootDir, "public", "admin.html"));

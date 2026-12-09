@@ -7,14 +7,14 @@ export class LoadingScreen {
     this.subtitleEl = null;
     this.tipEl = null;
     this.tips = [
-      "DICA: O sinal de Igni é altamente eficaz contra monstros vulneráveis ao fogo.",
-      "DICA: Lembre-se de aplicar óleos em suas espadas antes de enfrentar feras poderosas.",
-      "DICA: O sinal de Quen absorve dano vital e pode salvar sua vida em momentos críticos.",
-      "DICA: Monstros comuns são neutros e só atacam quando agredidos. Evite puxar muitos ao mesmo tempo.",
-      "DICA: O Leiloeiro na vila permite comprar e vender itens raros entre jogadores.",
-      "DICA: Verifique seu Correio na caixa vermelha para resgatar vendas do mercado e recompensas.",
-      "DICA: Meditar restaura completamente sua vida e energia quando você estiver fora de combate.",
-      "DICA: Ciri possui o Lampejo, permitindo atravessar obstáculos e surpreender inimigos."
+      "DICA: Escolha entre 23 heróis únicos! Os 14 heróis bloqueados são desbloqueados com 50 cartas de Gwent em Gaunter O'Dimm (Pomar Branco).",
+      "DICA: Em Pomar Branco, Éibhear Hattori repara e aprimora armas na Forja, e Arminho cria poções e óleos no Laboratório Alquímico.",
+      "DICA: Os 5 Sinais (Igni, Aard, Quen, Yrden e Axii) aplicam queimadura, repulsão, escudo, enraizamento e atordoamento.",
+      "DICA: Zonas Seguras protegem você contra ataques de monstros, mas bloqueiam combates fora da Arena Drakkar.",
+      "DICA: Consulte o Bestiário para conferir fraquezas, resistências e os drops exatos de cada monstro e Boss.",
+      "DICA: Procure os Baús de Tesouro dourados nos mapas e participe de Expedições e World Bosses anunciados no chat.",
+      "DICA: Use a Meditação fora de combate para restaurar HP e Energia sem gastar itens.",
+      "DICA: No máximo 3 monstros comuns atacam o mesmo jogador ao mesmo tempo; posicione-se bem e use os buffs da sua equipe!"
     ];
     this.tipIndex = 0;
     this.tipTimer = null;
@@ -77,10 +77,42 @@ export class LoadingScreen {
         align-items: center;
       }
       .loading-wolf-medallion {
-        font-size: 2.4rem;
-        margin-bottom: 8px;
-        filter: drop-shadow(0 0 10px rgba(236, 201, 75, 0.5));
+        width: 68px;
+        height: 68px;
+        margin-bottom: 10px;
+        border-radius: 50%;
+        overflow: hidden;
+        border: 2px solid #ecc94b;
+        background: #120e0a;
+        box-shadow: 0 0 14px rgba(236, 201, 75, 0.45);
         animation: wolfPulse 2s infinite alternate;
+      }
+      .loading-wolf-medallion img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 50% 16%;
+        transform: scale(1.35);
+      }
+      .loading-ciri-footer {
+        margin-top: 22px;
+        width: 100%;
+        height: 54px;
+        position: relative;
+        overflow: hidden;
+        border-bottom: 1px solid rgba(200, 155, 60, 0.28);
+      }
+      .loading-ciri-runner {
+        position: absolute;
+        bottom: 2px;
+        width: 48px;
+        height: 48px;
+        image-rendering: pixelated;
+        animation: ciriRunAcross 7.5s linear infinite;
+      }
+      @keyframes ciriRunAcross {
+        0% { left: -56px; }
+        100% { left: calc(100% + 16px); }
       }
       @keyframes wolfPulse {
         0% { transform: scale(1); filter: drop-shadow(0 0 6px rgba(236,201,75,0.4)); }
@@ -171,7 +203,9 @@ export class LoadingScreen {
         <div class="loading-bg-backdrop"></div>
         <div class="loading-content-box">
           <div class="loading-box-frame medieval-panel">
-            <div class="loading-wolf-medallion">🐺</div>
+            <div class="loading-wolf-medallion">
+              <img src="/assets/sprites/gaunter.png" alt="Gaunter O'Dimm" onerror="this.src='/sprites_padronizados/gaunter.png'" />
+            </div>
             <h2 id="loading-title" class="loading-main-title">Entrando em Novigrad...</h2>
             <p id="loading-subtitle" class="loading-sub-title">Carregando o mundo e sincronizando entidades...</p>
 
@@ -192,6 +226,10 @@ export class LoadingScreen {
             <span class="tip-icon">📜</span>
             <span id="loading-tip-text" class="tip-text">${this.tips[0]}</span>
           </div>
+
+          <div class="loading-ciri-footer" aria-hidden="true">
+            <canvas id="loading-ciri-canvas" class="loading-ciri-runner" width="48" height="48"></canvas>
+          </div>
         </div>
       `;
       document.body.appendChild(el);
@@ -206,6 +244,31 @@ export class LoadingScreen {
     this.progressWrapEl = el.querySelector(".sword-progress-container");
     this.tipsBoxEl = el.querySelector(".loading-tips-box");
     this.retryBtnEl = el.querySelector("#loading-retry-btn");
+    this._startCiriRunnerAnimation(el.querySelector("#loading-ciri-canvas"));
+  }
+
+  _startCiriRunnerAnimation(canvas) {
+    if (!canvas || this._ciriAnimStarted) return;
+    this._ciriAnimStarted = true;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    const img = new Image();
+    img.src = "/sprites_padronizados/ciri.png";
+    let frame = 0;
+    const drawFrame = () => {
+      if (!img.complete || !img.naturalWidth || !img.naturalHeight) return;
+      const fw = Math.floor(img.naturalWidth / 4);
+      const fh = Math.floor(img.naturalHeight / 4);
+      const col = frame % 4;
+      const row = 2; // Linha 2 = caminhando para a direita na spritesheet 4x4
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, col * fw, row * fh, fw, fh, 0, 0, canvas.width, canvas.height);
+      frame = (frame + 1) % 4;
+    };
+    img.onload = drawFrame;
+    if (this._ciriFrameTimer) clearInterval(this._ciriFrameTimer);
+    this._ciriFrameTimer = setInterval(drawFrame, 140);
   }
 
   _armFailsafe(token = this._showToken) {

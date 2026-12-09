@@ -39,7 +39,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (!this.textures.exists("treasure_chest_sprite")) {
-      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
+      this.load.image("treasure_chest_sprite", "/assets/icons/map/bau.png");
     }
   }
 
@@ -238,14 +238,14 @@ export class GameScene extends Phaser.Scene {
     }, { signal: winSig });
     window.addEventListener("set_game_zoom", (e) => {
       if (e.detail?.zoom !== undefined) {
-        this.setGameZoom(e.detail.zoom, true);
+        this.setGameZoom?.(e.detail.zoom, true);
       } else if (e.detail?.delta !== undefined) {
-        this.setGameZoom(this.currentZoom + e.detail.delta, true);
+        this.setGameZoom?.((this.currentZoom || 1.35) + e.detail.delta, true);
       }
     }, { signal: winSig });
     this.input.on("wheel", (pointer, gameObjects, deltaX, deltaY) => {
       const delta = deltaY < 0 ? 0.15 : -0.15;
-      this.setGameZoom(this.currentZoom + delta, true);
+      this.setGameZoom?.((this.currentZoom || 1.35) + delta, true);
     });
     this.input.addPointer(1);
     this.input.on("pointermove", (pointer) => {
@@ -367,13 +367,15 @@ export class GameScene extends Phaser.Scene {
     this.localPlayerShadow.setDepth(initLocalDepth - 1);
 
     this.localPlayerSprite = this.add.sprite(localPlayerData.x, localPlayerData.y, initialSprite, 0);
+    this.localPlayerSprite.body?.setImmovable?.(true);
+    this.localPlayerSprite.body?.setPushable?.(false);
     this.applyHeroAppearance(this.localPlayerSprite, initialSprite, localPlayerData.facing || "down");
     this.localPlayerSprite.setDepth(initLocalDepth);
     if (this.cameras?.main) {
       this.cameras.main.startFollow(this.localPlayerSprite, true, 0.12, 0.12);
     }
 
-    this.localPlayerNameText = this.add.text(localPlayerData.x, localPlayerData.y - this.localPlayerSprite.displayHeight - 6, localPlayerData.name, {
+    this.localPlayerNameText = this.add.text(localPlayerData.x, localPlayerData.y - this.localPlayerSprite.displayHeight - 6, localPlayerData.username || localPlayerData.name, {
       fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
       fontSize: "11px",
       fontStyle: "bold",
@@ -395,17 +397,6 @@ export class GameScene extends Phaser.Scene {
     const defaultInitialZoom = isMobile ? 1.25 : 1.35;
     this.currentZoom = defaultInitialZoom;
     this.cameras.main.setZoom(defaultInitialZoom);
-    this.setGameZoom = (targetZoom, animate = true) => {
-      const minZ = this.calculateMinZoom();
-      const maxZ = 2.5;
-      this.currentZoom = Phaser.Math.Clamp(Math.round(targetZoom * 100) / 100, minZ, maxZ);
-      if (animate) {
-        this.cameras.main.zoomTo(this.currentZoom, 280, 'Cubic.easeOut');
-      } else {
-        this.cameras.main.setZoom(this.currentZoom);
-      }
-      window.dispatchEvent(new CustomEvent("game_zoom_updated", { detail: { zoom: this.currentZoom, minZoom: minZ, maxZoom: maxZ } }));
-    };
     this.setGameZoom(defaultInitialZoom, false);
 
     // 3. Remove TODOS os ouvintes anteriores para evitar duplicação
@@ -476,7 +467,12 @@ export class GameScene extends Phaser.Scene {
     });
     onSock("event_actions", (data) => this.handleEventActions(data));
     onSock("correct_position", (pos) => {
+      if (this.isDead) return;
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
+        this.clickMoveTarget = null;
+        this.autoWalkTarget = null;
+        this.isLocalMoving = false;
+        this.localPlayerSprite.body?.setVelocity?.(0, 0);
         this.localPlayerSprite.x = Number(pos.x);
         this.localPlayerSprite.y = Number(pos.y);
         if (this.localPlayerShadow) this.localPlayerShadow.setPosition(pos.x, pos.y);
@@ -491,13 +487,18 @@ export class GameScene extends Phaser.Scene {
       this.mobileMove = { normX: 0, normY: 0 };
       this.autoWalkTarget = null;
       this.followTargetId = null;
+      this.autoAttackTargetId = null;
       this.isLocalMoving = false;
+      this.isAttacking = false;
       this.isDead = true;
+      window.WitcherAudio?.playSfx("death", 250);
       if (this.localPlayerSprite) {
         const origKey = this.localPlayer?.sprite || "geralt";
         if (this.textures?.exists(origKey) && this.localPlayerSprite.texture?.key !== origKey) {
           this.localPlayerSprite.setTexture(origKey);
         }
+        this.localPlayerSprite.body?.setVelocity?.(0, 0);
+        this.localPlayerSprite.body?.setEnable?.(false);
         this.resetSpriteTransform(this.localPlayerSprite);
         this.localPlayerSprite.anims.stop();
         this.localPlayerSprite.setVisible(false);
@@ -542,6 +543,12 @@ export class GameScene extends Phaser.Scene {
 
     onSock("player_respawned", (data) => {
       this.isDead = false;
+      this.mobileMove = { normX: 0, normY: 0 };
+      this.autoWalkTarget = null;
+      this.clickMoveTarget = null;
+      this.followTargetId = null;
+      this.autoAttackTargetId = null;
+      this.isLocalMoving = false;
       const rx = Number(data.x ?? this.localPlayerSprite?.x ?? 464);
       const ry = Number(data.y ?? this.localPlayerSprite?.y ?? 144);
       if (this.localPlayer) {
@@ -557,18 +564,18 @@ export class GameScene extends Phaser.Scene {
       }
       if (this.localPlayerSprite) {
         const origKey = this.localPlayer?.sprite || "geralt";
-        if (this.textures?.exists(origKey) && this.localPlayerSprite.texture?.key !== origKey) {
-          this.localPlayerSprite.setTexture(origKey);
-        }
         this.resetSpriteTransform(this.localPlayerSprite);
+        this.localPlayerSprite.body?.setEnable?.(true);
+        this.localPlayerSprite.body?.setImmovable?.(true);
+        this.localPlayerSprite.body?.setPushable?.(false);
+        this.localPlayerSprite.body?.setVelocity?.(0, 0);
+        this.isAttacking = false;
+        this.applyHeroAppearance(this.localPlayerSprite, origKey, "down");
         this.localPlayerSprite.clearTint();
         this.localPlayerSprite.setAlpha(1);
         this.localPlayerSprite.setVisible(true);
         this.localPlayerSprite.anims.stop();
-        const sprKey = this.localPlayerSprite.texture?.key || this.localPlayer?.heroId || "geralt";
-        this.localPlayerSprite.setFrame(this.getNeutralFrame(sprKey, "down"));
-        this.localPlayerSprite.x = rx;
-        this.localPlayerSprite.y = ry;
+        this.localPlayerSprite.setPosition(rx, ry);
         this.localPlayerSprite.setDepth(100 + Math.floor(ry));
         if (this.localPlayerShadow) {
           this.localPlayerShadow.setPosition(rx, ry);
@@ -843,13 +850,14 @@ export class GameScene extends Phaser.Scene {
         this.localPlayer.id = data.id;
         this.localPlayer.heroId = data.heroId;
         this.localPlayer.sprite = data.spriteKey;
-        this.localPlayer.name = data.name;
+        this.localPlayer.username = data.username || this.localPlayer.username || data.name;
+        this.localPlayer.name = this.localPlayer.username;
         this.localPlayer.level = data.level;
 
         if (this.localPlayerSprite) {
           this.applyHeroAppearance(this.localPlayerSprite, data.spriteKey, this.localPlayer.facing || data.facing || "down");
           if (this.localPlayerNameText) {
-            this.localPlayerNameText.setText(`${data.name} [Nv.${data.level}]`);
+            this.localPlayerNameText.setText(this.localPlayer.username);
             this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
           }
         }
@@ -874,7 +882,7 @@ export class GameScene extends Phaser.Scene {
           otherSprite.heroKey = data.spriteKey;
           this.applyHeroAppearance(otherSprite, data.spriteKey, data.facing || "down");
           if (otherSprite.nameTag) {
-            otherSprite.nameTag.setText(data.name || otherSprite.playerName || "");
+            otherSprite.nameTag.setText(data.username || data.name || otherSprite.playerName || "");
             otherSprite.nameTag.y = otherSprite.y - otherSprite.displayHeight - 6;
           }
         }
@@ -1062,31 +1070,7 @@ export class GameScene extends Phaser.Scene {
   showRespawnProtectionEffect(sprite, durationSec = 5) {
     if (!sprite) return;
     this.removeRespawnProtectionEffect(sprite);
-
-    const txt = this.add.text(sprite.x, sprite.y - 55, `🛡️ Protegido (${durationSec}s)`, {
-      fontFamily: "Inter, sans-serif",
-      fontSize: "12px",
-      fontStyle: "bold",
-      fill: "#f6e05e",
-      stroke: "#000000",
-      strokeThickness: 3
-    }).setOrigin(0.5).setDepth(200);
-
-    const aura = this.add.circle(sprite.x, sprite.y - 16, 24, 0xffd700, 0.25).setDepth(sprite.depth - 1);
-    this.tweens.add({
-      targets: aura,
-      scaleX: 1.3,
-      scaleY: 1.3,
-      alpha: 0.1,
-      duration: 600,
-      yoyo: true,
-      repeat: Math.floor((durationSec * 1000) / 1200)
-    });
-
-    sprite._protectionFx = { txt, aura };
-    this.time.delayedCall(durationSec * 1000, () => {
-      this.removeRespawnProtectionEffect(sprite);
-    });
+    // Sem ícone de escudo amarelo flutuando quando não há buff/escudo real ativo
   }
 
   removeRespawnProtectionEffect(sprite) {
@@ -1725,6 +1709,20 @@ export class GameScene extends Phaser.Scene {
     sprite.setFrame(neutralFrame);
   }
 
+  setGameZoom(targetZoom, animate = true) {
+    const cam = this.cameras?.main;
+    if (!cam) return;
+    const minZ = this.calculateMinZoom();
+    const maxZ = 2.5;
+    this.currentZoom = Phaser.Math.Clamp(Math.round(Number(targetZoom || 1.35) * 100) / 100, minZ, maxZ);
+    if (animate && typeof cam.zoomTo === "function") {
+      cam.zoomTo(this.currentZoom, 280, "Cubic.easeOut");
+    } else {
+      cam.setZoom(this.currentZoom);
+    }
+    window.dispatchEvent(new CustomEvent("game_zoom_updated", { detail: { zoom: this.currentZoom, minZoom: minZ, maxZoom: maxZ } }));
+  }
+
   calculateMinZoom() {
     if (!this.mapWidthPx || !this.mapHeightPx || this.mapWidthPx <= 0 || this.mapHeightPx <= 0) {
       return 0.6;
@@ -2025,6 +2023,7 @@ export class GameScene extends Phaser.Scene {
     const inSafe = this.isPointInSafeZone(worldX, worldY);
     if (this._lastInSafeZone === inSafe) return;
     this._lastInSafeZone = inSafe;
+    this.isAttacking = false;
     const badge = document.getElementById("hud-safezone-badge");
     if (badge) {
       badge.classList.toggle("hidden", !inSafe);
@@ -2422,9 +2421,13 @@ export class GameScene extends Phaser.Scene {
     this.collisionGridWidth = tileW;
     this.collisionGridHeight = tileH;
 
-    // 0. Música Ambiente (BGM) do Mapa
-    const bgmTrack = map.bgm_url || map.bgm || map.data?.bgm_url || map.data?.bgm;
-    this.playBgm(bgmTrack);
+    // 0. Música Ambiente (BGM) do Mapa: Pomar Branco -> vilarejoprincipal.ogg, demais -> battle.ogg
+    if (window.WitcherAudio) {
+      window.WitcherAudio.playMapBgm(map.id);
+    } else {
+      const bgmTrack = map.bgm_url || map.bgm || map.data?.bgm_url || map.data?.bgm;
+      this.playBgm(bgmTrack);
+    }
 
     this.mapWidthPx = initWPx;
     this.mapHeightPx = initHPx;
@@ -2883,69 +2886,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   playBgm(bgmUrl) {
-    if (!bgmUrl) {
-      this.stopBgm();
-      return;
-    }
-
-    let resolvedUrl = bgmUrl;
-    if (!resolvedUrl.startsWith("http") && !resolvedUrl.startsWith("/")) {
-      resolvedUrl = "/assets/audio/bgm/" + resolvedUrl;
-    }
-
-    if (this.currentBgmUrl === resolvedUrl && this.currentBgmAudio && !this.currentBgmAudio.paused) {
-      return;
-    }
-
-    this.stopBgm();
-    this.currentBgmUrl = resolvedUrl;
-
-    try {
-      const audio = new Audio(resolvedUrl);
-      audio.loop = true;
-      const savedVol = localStorage.getItem("witcher_bgm_volume");
-      audio.volume = savedVol !== null ? parseFloat(savedVol) : 0.45;
-      if (localStorage.getItem("witcher_bgm_muted") === "true") {
-        audio.muted = true;
+    if (window.WitcherAudio) {
+      if (!bgmUrl) {
+        window.WitcherAudio.stopBgm();
+        return;
       }
-
-      this.currentBgmAudio = audio;
-      const playPromise = audio.play();
-      if (playPromise !== undefined) {
-        playPromise.catch((err) => {
-          const onUserGesture = () => {
-            if (this.currentBgmAudio && this.currentBgmAudio.paused) {
-              this.currentBgmAudio.play().catch(() => {});
-            }
-            window.removeEventListener("pointerdown", onUserGesture);
-            window.removeEventListener("keydown", onUserGesture);
-          };
-          window.addEventListener("pointerdown", onUserGesture, { once: true });
-          window.addEventListener("keydown", onUserGesture, { once: true });
-        });
-      }
-
-      window.witcherBgm = {
-        audio: this.currentBgmAudio,
-        toggleMute: () => {
-          if (!this.currentBgmAudio) return false;
-          this.currentBgmAudio.muted = !this.currentBgmAudio.muted;
-          localStorage.setItem("witcher_bgm_muted", this.currentBgmAudio.muted ? "true" : "false");
-          return this.currentBgmAudio.muted;
-        },
-        setVolume: (v) => {
-          const vol = Math.max(0, Math.min(1, parseFloat(v)));
-          if (this.currentBgmAudio) this.currentBgmAudio.volume = vol;
-          localStorage.setItem("witcher_bgm_volume", String(vol));
-        },
-        isMuted: () => this.currentBgmAudio ? this.currentBgmAudio.muted : (localStorage.getItem("witcher_bgm_muted") === "true")
-      };
-    } catch (err) {
-      console.warn("[BGM] Erro ao iniciar música ambiente:", err);
+      window.WitcherAudio.playBgmUrl(bgmUrl);
+      return;
     }
   }
 
   stopBgm() {
+    window.WitcherAudio?.stopBgm?.();
     if (this.currentBgmAudio) {
       try {
         this.currentBgmAudio.pause();
@@ -4183,6 +4135,7 @@ export class GameScene extends Phaser.Scene {
       const targetY = nextY;
 
       const now = Date.now();
+      window.WitcherAudio?.playSfx("step", 360);
       if (now - this.lastInputTime > 45) {
         this.lastInputTime = now;
         this.socket.emit("player_move_input", { x: targetX, y: targetY });
@@ -5035,7 +4988,7 @@ export class GameScene extends Phaser.Scene {
     } else {
       // Fallback caso carregue sob demanda
       spriteObj = this.add.rectangle(0, 0, 28, 24, 0x8b5a2b).setStrokeStyle(2, 0xf6e05e);
-      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
+      this.load.image("treasure_chest_sprite", "/assets/icons/map/bau.png");
       this.load.once("filecomplete-image-treasure_chest_sprite", () => {
         if (!container.scene || !container.active) return;
         this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);
@@ -5422,8 +5375,11 @@ export class GameScene extends Phaser.Scene {
       const atkKey = `${spriteKey}_atk_${this.localPlayer.facing}`;
       if (this.anims.exists(atkKey)) {
         this.isAttacking = true;
+        clearTimeout(this._atkResetTimer);
+        this._atkResetTimer = setTimeout(() => { this.isAttacking = false; }, 700);
         this.localPlayerSprite.anims.play(atkKey, true);
         this.localPlayerSprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+          clearTimeout(this._atkResetTimer);
           this.isAttacking = false;
           if (!this.localPlayer?.isMoving && this.localPlayerSprite) {
             if (this.localPlayerSprite.anims.isPlaying) {
@@ -5605,6 +5561,28 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 2.1 Executa a Animação RPG Maker usando vfx_key do servidor (com fallback seguro, Slot 1 rápido e Slot 8 grandioso)
+    if (data.playerId === this.localPlayer?.id) {
+      const sfxTxt = `${lowerSkillId} ${data.skillName || ""} ${data.vfx_key || ""}`;
+      if (/heal|cura|regen|bencao|milagre|curativo|tenda|sutura/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("heal", 120);
+      } else if (/shield|quen|escudo|aparar|parry|frenzy|buff|adrenalina|concentracao/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("shield", 120);
+      } else if (/igni|fire|fogo|chama|meteor/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("attack_fire", 90);
+      } else if (/ice|gelo|freeze|glacial/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("attack_ice", 90);
+      } else if (/thunder|raio|relampago|lightning|aard/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("attack_thunder", 90);
+      } else if (/poison|venen|toxina/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("attack_poison", 90);
+      } else if (/blink|dash|teleport|piscar|passo|recuo|salto/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("dash", 100);
+      } else if (/yennefer|keira|triss|filippa|fringilla|magic|arcan/.test(sfxTxt)) {
+        window.WitcherAudio?.playSfx("attack_magic", 90);
+      } else {
+        window.WitcherAudio?.playSfx("attack_sword", 80);
+      }
+    }
     const rawAnimKey = data.vfx_key || data.animationId || "anim_slash";
     const resolvedAnimKey = this.anims.exists(rawAnimKey)
       ? rawAnimKey
@@ -5915,10 +5893,13 @@ export class GameScene extends Phaser.Scene {
         }
         if (this.localPlayerSprite) {
           if (evt.missed) {
+            window.WitcherAudio?.playSfx("evade", 120);
             this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ESQUIVA!", "#63b3ed", false);
           } else if (evt.absorbed && (!evt.damage || evt.damage <= 0)) {
+            window.WitcherAudio?.playSfx("shield", 120);
             this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ABSORVIDO!", "#ecc94b", false);
           } else {
+            window.WitcherAudio?.playSfx("damage_taken", 110);
             // Dano tomado pelo jogador: texto flutuante em vermelho vivo com pop
             this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, `-${evt.damage}`, "#ff3333", false);
             // Flash vermelho tátil no próprio herói

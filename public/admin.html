@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
   <link rel="stylesheet" href="/css/admin.css?v=2.5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -93,6 +94,12 @@
       <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo Colisão</button>
       <button id="btn-erase-collision-tool" class="tb-btn" style="background: #3b2626; border-color: #f6ad55; color: #feebc8;" title="Apagar blocos de colisão clicando sobre eles no mapa (ou selecione um bloco e aperte Delete)">🧹 Apagar Colisão</button>
       <button id="btn-safe-zone-tool" class="tb-btn" style="background: #1a4731; border-color: #48bb78; color: #c6f6d5; font-weight: bold;" title="Desenhar Zona Segura (Safe Zone): monstros não entram, perdem aggro e não causam dano">🛡️ Safe Zone</button>
+      <button id="btn-respawn-zone-tool" class="tb-btn" style="background: #1a365d; border-color: #63b3ed; color: #bee3f8; font-weight: bold;" title="Desenhar Áreas Válidas de Respawn (jogadores e monstros)">🔄 Zona Respawn</button>
+      <button id="btn-chest-zone-tool" class="tb-btn" style="background: #5f370e; border-color: #f6ad55; color: #feebc8; font-weight: bold;" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
+      <select id="zone-draw-shape" class="tb-btn" style="background: #1a1510; border-color: #5a4228; color: #f6e05e; font-size: 0.72rem; padding: 3px 5px;" title="Formato do desenho de Zona de Respawn / Baús">
+        <option value="rect">▭ Retângulo</option>
+        <option value="free">〰️ Traço Livre</option>
+      </select>
       <button id="btn-clone-patch-tool" class="tb-btn" style="background: #1d4044; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Carimbo / Retoque de Mapa HD: copie grama ou terra limpa (Alt+Clique) e carimbe sobre cercas ou obstáculos">🩹 Retocar Mapa</button>
       <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
       <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
@@ -284,6 +291,24 @@
                 <span class="xray-count" id="xray-count-safezones">0</span>
               </summary>
               <div class="xray-list" id="xray-list-safezones"></div>
+            </details>
+
+            <!-- Acordeão 6: Zonas de Respawn -->
+            <details class="xray-group" open id="xray-group-respawnzones">
+              <summary class="xray-group-title">
+                <span>🔄 Zonas de Respawn</span>
+                <span class="xray-count" id="xray-count-respawnzones">0</span>
+              </summary>
+              <div class="xray-list" id="xray-list-respawnzones"></div>
+            </details>
+
+            <!-- Acordeão 7: Zonas de Drop de Baús -->
+            <details class="xray-group" open id="xray-group-chestzones">
+              <summary class="xray-group-title">
+                <span>🧰 Zonas de Baús</span>
+                <span class="xray-count" id="xray-count-chestzones">0</span>
+              </summary>
+              <div class="xray-list" id="xray-list-chestzones"></div>
             </details>
           </div>
         </aside>

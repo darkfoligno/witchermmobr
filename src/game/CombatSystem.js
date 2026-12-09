@@ -348,64 +348,6 @@ export class CombatSystem {
     const baseDur = Number(skill.duration_ms) || 3000;
     const buffDur = Math.round(baseDur * (Number(stanceMods.buffDurationMult) || 1.0));
 
-    // Caso especial Eskel Slot 1 ("Quen: Égide do Lobo"): ergue escudo curto E golpeia se houver inimigo próximo
-    if (skill.id === "eskel_1") {
-      const shVal = Math.max(35, Math.round(this.computeSupportPower(skill, player, stanceMods) * 0.65));
-      const eskelShieldMs = Math.min(2500, buffDur || 2200);
-      const curSh = player.buffs.get("shield");
-      const curShAmt = (curSh && curSh.expiresAt > Date.now()) ? Number(curSh.amount || 0) : 0;
-      if (shVal >= curShAmt) {
-        player.buffs.set("shield", { expiresAt: Math.max(curSh?.expiresAt || 0, Date.now() + eskelShieldMs), amount: shVal });
-      }
-      events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: Math.max(shVal, curShAmt) });
-      const nearTargets = lockedTarget && Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y) <= 135
-        ? [lockedTarget]
-        : this.findMonstersInRange(player, 105).slice(0, 1);
-      let eskelDmg = 0;
-      for (const mon of nearTargets) {
-        eskelDmg += this.dealSkillDamageToMonster(player, mon, skill, stanceMods, events);
-      }
-      if (eskelDmg > 0) {
-        player.lastCombatTime = Date.now();
-        let lsRatio = Number(stanceMods.lifestealPct) || 0;
-        if (player.buffs.has("lifesteal_buff")) lsRatio += 0.25;
-        if (lsRatio > 0) {
-          const vHeal = Math.max(1, Math.round(eskelDmg * lsRatio));
-          player.heal(vHeal);
-          this.engine?.onGaunterPlayerHeal?.(player);
-          events.push({ type: "heal", playerId: player.id, amount: vHeal });
-        }
-      }
-      if (eff === "fear" || skill.state_id === "fear") {
-      player.aggroIsolationUntil = Date.now() + 7000;
-      if (player.socketId) {
-        this.engine?.io?.to(player.socketId).emit("system_event", {
-          category: "combat",
-          text: "👁️ Intimidação: nenhum outro inimigo entrará na luta por 7s!"
-        });
-      }
-    }
-    if (skill.id === "lambert_5") {
-      const zRad = Number(skill.radius) || 105;
-      const zDur = Number(skill.duration_ms) || 9000;
-      const zx = Math.round(impactX);
-      const zy = Math.round(impactY);
-      this.engine?.spawnGroundZone?.({
-        type: "yrden",
-        mapId: player.mapId,
-        x: zx,
-        y: zy,
-        radius: zRad,
-        durationMs: zDur,
-        ownerId: player.id
-      });
-      events.push({ type: "ground_zone_spawn", zoneType: "yrden", x: zx, y: zy, radius: zRad, durationMs: zDur });
-    }
-
-    this.applyCustomStateIfAny(skill, player, events);
-      return this.buildSkillResult(skill, effectiveCd, impactX, impactY, aimAngle, player, resolvedTargetId, events, fromX, fromY, false);
-    }
-
     // Caso especial Ciri Slot 7 / Syanna Slot 3 / Vlodimir Slot 7 quando em "self" ou "line"
     const isLineInvulnDash = (eff === "invulnerable" && targetMode === "line");
 
@@ -1310,6 +1252,21 @@ export class CombatSystem {
       isFire,
       levelScaled: true
     });
+
+    // Registra encontro no Bestiário imediatamente ao enfrentar a criatura pela primeira vez
+    const monCode = String(mon.template?.code || mon.code || "").toLowerCase();
+    if (monCode && player.flags && !player.flags[`encountered_${monCode}`]) {
+      player.flags[`encountered_${monCode}`] = true;
+      player.markDirty?.("flags");
+      if (player.socketId) {
+        this.engine?.io?.to(player.socketId).emit("bestiary_updated", {
+          creatureId: monCode,
+          encountered: true,
+          kills: Number(player.flags[`kills_${monCode}`] || 0),
+          deaths: Number(player.flags[`deaths_by_${monCode}`] || 0)
+        });
+      }
+    }
 
     // Garantia de morte definitiva: clone errado nunca dispara handleMonsterDeath nem entrega XP/loot
     const diedNow = !res.wrongClone && Boolean(res.isDead || (mon.hp <= 0 && mon.state === "DEAD"));

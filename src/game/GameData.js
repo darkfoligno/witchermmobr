@@ -151,7 +151,11 @@ export const STATUS_ALIASES = {
   shield_cc_immune: "cc_immune",
   dwarf_fury: "atk_up",
   bard_damage_boost: "fury",
-  chaos_channeling: "int_up"
+  chaos_channeling: "int_up",
+  aura_vitalidade: "hp_regen",
+  aura_imunidade: "cc_immune",
+  aura_mana: "mp_regen",
+  aura_necromancia: "transform"
 };
 
 export const gameData = new GameData();

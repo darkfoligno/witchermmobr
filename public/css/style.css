@@ -6713,17 +6713,17 @@ body {
 #quest-tracker.tw3-floating-quest-tracker {
   position: static !important;
   margin-top: 8px !important;
-  width: 224px !important;
-  max-width: 224px !important;
+  width: 244px !important;
+  max-width: 244px !important;
   box-sizing: border-box !important;
   overflow: hidden !important;
-  background: linear-gradient(90deg, rgba(10,10,12,0.55) 0%, rgba(10,10,12,0.82) 25%, rgba(10,10,12,0.9) 100%) !important;
+  background: linear-gradient(90deg, rgba(10,10,12,0.65) 0%, rgba(10,10,12,0.88) 35%, rgba(10,10,12,0.94) 100%) !important;
   border: 1px solid rgba(140, 115, 75, 0.35) !important;
   border-right: 2px solid #8c734b !important;
   border-radius: 5px !important;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65) !important;
   clip-path: none !important;
-  padding: 7px 9px !important;
+  padding: 8px 10px !important;
   pointer-events: auto !important;
   display: flex !important;
   flex-direction: column !important;
@@ -6736,8 +6736,8 @@ body {
 .tw3-floating-quest-content {
   display: flex !important;
   flex-direction: column !important;
-  align-items: flex-end !important;
-  gap: 3px !important;
+  align-items: flex-start !important;
+  gap: 5px !important;
   width: 100% !important;
   background: transparent !important;
   border: none !important;
@@ -6747,7 +6747,12 @@ body {
 .tw3-quest-active-item {
   display: flex !important;
   flex-direction: column !important;
-  align-items: flex-end !important;
+  align-items: flex-start !important;
+  text-align: left !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  line-height: 1.32 !important;
+  width: 100% !important;
   width: 100% !important;
 }
 
@@ -8239,9 +8244,24 @@ body {
   .tw3-skills-wheel-frame,
   #mobile-skills-pad,
   .tw3-consumables-strip,
-  .tw3-utility-strip,
   .tw3-active-skill-label {
     display: none !important;
+  }
+  .tw3-utility-strip {
+    display: flex !important;
+    position: fixed !important;
+    bottom: 12px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 4200 !important;
+    gap: 6px !important;
+    padding: 4px 7px !important;
+    pointer-events: auto !important;
+  }
+  .tw3-utility-strip .tw3-consumable-slot {
+    width: 34px !important;
+    height: 34px !important;
+    pointer-events: auto !important;
   }
   .tw3-skills-wheel-center {
     width: 204px !important;

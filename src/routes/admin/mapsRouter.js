@@ -849,7 +849,9 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
           mapScale: updatedMap.mapScale || 1.0,
           nativeWidth: updatedMap.nativeWidth,
           nativeHeight: updatedMap.nativeHeight,
-          safeZones: updatedMap.data?.safeZones || []
+          safeZones: updatedMap.data?.safeZones || [],
+          respawnZones: updatedMap.data?.respawnZones || [],
+          chestZones: updatedMap.data?.chestZones || []
         });
       }
       res.json({

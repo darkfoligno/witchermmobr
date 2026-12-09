@@ -548,11 +548,28 @@ export class GameEngine {
         return true;
       };
 
+      const hasChestZones = Array.isArray(map.chestZones) && map.chestZones.length > 0;
       for (let i = 0; i < needed; i++) {
         let chosenX = null;
         let chosenY = null;
 
-        for (let attempt = 0; attempt < 60; attempt++) {
+        if (hasChestZones) {
+          const picked = this.mapManager.pickRandomPointInZones(
+            mapId,
+            "chestZones",
+            (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
+          ) || this.mapManager.pickRandomPointInZones(
+            mapId,
+            "chestZones",
+            (rx, ry) => isClearArea(rx, ry)
+          );
+          if (picked) {
+            chosenX = picked.x;
+            chosenY = picked.y;
+          }
+        }
+
+        for (let attempt = 0; attempt < 60 && chosenX === null; attempt++) {
           let rx;
           let ry;
           if (anchors.length > 0 && attempt < 45) {
@@ -1093,6 +1110,8 @@ export class GameEngine {
     if (killerMonCode) {
       const deathKey = `deaths_by_${killerMonCode}`;
       player.flags[deathKey] = Number(player.flags[deathKey] || 0) + 1;
+      player.flags[`encountered_${killerMonCode}`] = true;
+      this.io.to(player.socketId).emit("bestiary_updated", { code: killerMonCode, deaths: player.flags[deathKey] });
     }
     player.markDirty?.("flags");
     PersistenceManager.savePlayer(player);
@@ -1136,7 +1155,16 @@ export class GameEngine {
     const fbY = map?.spawnY || 620;
     let freePos = null;
     try {
-      freePos = this.findFreeSpawnPoint(player.mapId, fbX, fbY, player.id);
+      if (Array.isArray(map?.respawnZones) && map.respawnZones.length > 0) {
+        freePos = this.mapManager.pickRandomPointInZones(
+          player.mapId,
+          "respawnZones",
+          (rx, ry) => !this.mapManager.isPositionBlocked?.(player.mapId, rx, ry)
+        );
+      }
+      if (!freePos) {
+        freePos = this.findFreeSpawnPoint(player.mapId, fbX, fbY, player.id);
+      }
     } catch {
       freePos = null;
     }
@@ -1599,8 +1627,9 @@ export class GameEngine {
               this.io.to(recipient.socketId).emit("loot_collected", { item: drop });
             }
           }
-          // Drop global independente de 20% para 1x Chave de Baú (key_bau) em todos os monstros
-          if (Math.random() < 0.20) {
+          // Drop global raro de 1x Chave de Baú (key_bau) — 1.5% em monstros comuns, 6% em bosses/mini-bosses
+          const keyDropChance = (monster.isBoss || monster.isMiniBoss || monster.isWorldBoss) ? 0.06 : 0.015;
+          if (Math.random() < keyDropChance) {
             const keyDef = gameData.items?.get("key_bau");
             if (keyDef) {
               const addKey = await PersistenceManager.addItemToInventory(recipient.id, "key_bau", 1, recipient.maxInventorySlots || 60);

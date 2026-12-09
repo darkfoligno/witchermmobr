@@ -7,6 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>The Witcher MMO 2D - Retrô Pixel Art</title>
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
@@ -70,24 +71,8 @@
             <button type="button" class="lang-btn" data-lang="ja" title="日本語 (ウィッチャー)">🇯🇵 JA</button>
           </div>
 
-          <div class="wolf-medallion-wrap">
-            <svg class="wolf-medallion-svg" viewBox="0 0 100 100">
-              <defs>
-                <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stop-color="#5a6275" />
-                  <stop offset="50%" stop-color="#2a2e38" />
-                  <stop offset="100%" stop-color="#14171f" />
-                </linearGradient>
-              </defs>
-              <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(200, 155, 60, 0.4)" stroke-width="1.5" stroke-dasharray="4,2" />
-              <polygon points="50,15 32,28 18,22 25,42 14,56 34,60 50,92 66,60 86,56 75,42 82,22 68,28" fill="url(#metalGrad)" stroke="#c89b3c" stroke-width="1.5" />
-              <polygon points="50,42 42,65 50,82 58,65" fill="#181a20" stroke="#755a1e" stroke-width="1" />
-              <line x1="50" y1="42" x2="50" y2="80" stroke="#c89b3c" stroke-width="1" />
-              <polygon points="40,66 43,76 46,67" fill="#f0e6d2" />
-              <polygon points="60,66 57,76 54,67" fill="#f0e6d2" />
-              <polygon points="36,44 44,46 38,50" class="wolf-eye left-eye" fill="#ff3b00" />
-              <polygon points="64,44 56,46 62,50" class="wolf-eye right-eye" fill="#ff3b00" />
-            </svg>
+          <div class="wolf-medallion-wrap" style="width:82px;height:82px;margin:0 auto 10px;border-radius:50%;overflow:hidden;border:2px solid #c89b3c;box-shadow:0 0 16px rgba(200,155,60,0.45);background:#120e0a;">
+            <img src="/assets/sprites/gaunter.png" alt="Gaunter O'Dimm" style="width:100%;height:100%;object-fit:cover;object-position:50% 16%;transform:scale(1.35);" onerror="this.src='/sprites_padronizados/gaunter.png'" />
           </div>
           <h1 class="card-title-main" data-i18n="game_title">THE WITCHER</h1>
           <p class="card-subtitle-game" data-i18n="game_subtitle">O CONTINENTE • MMORPG</p>
@@ -596,9 +581,9 @@
           </div>
         </div>
 
-        <!-- Coordenadas Flutuantes Sutis Abaixo do Círculo -->
+        <!-- Coordenadas e Ping em Tempo Real Abaixo do Minimapa -->
         <div class="minimap-coords-text" id="minimap-coords">X: 512, Y: 448</div>
-      <div style="font-size:0.62rem; color:#a89f91; opacity:0.85; text-align:center; margin-top:2px; letter-spacing:0.3px;">[J] Salto p/ Destravar</div>
+        <div id="hud-ping-ms" style="font-size:0.66rem; color:#68d391; font-weight:700; text-align:center; margin-top:2px; letter-spacing:0.3px;">-- ms</div>
 
         <!-- Controles de Zoom de Câmera The Witcher MMO -->
         <div class="hud-zoom-controls" id="hud-zoom-controls">
@@ -688,14 +673,30 @@
           </div>
         </div>
 
-        <!-- Slot Minimalista de Alforje à Direita (Tecla 0 / I) -->
-        <div class="tw3-utility-strip" id="hud-hotbar-utility">
+        <!-- 3 Slots de Atalho Rápido de Consumíveis + Alforje + Destravar (PC & Mobile, fora da roda de 8 skills) -->
+        <div class="tw3-utility-strip" id="hud-hotbar-utility" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div class="tw3-consumable-slot" id="slot-r" data-slot="7" title="Atalho Rápido 1 [R]">
+            <div class="consumable-icon-circle"><img src="/assets/icons/witcher3/icon_tw3_pocion_001.png" alt="Atalho 1" onerror="this.style.opacity='0.35'"></div>
+            <span class="consumable-qty-badge" id="consumable-qty-r"></span>
+            <span class="consumable-key-tag">R</span>
+          </div>
+          <div class="tw3-consumable-slot" id="slot-f" data-slot="8" title="Atalho Rápido 2 [F]">
+            <div class="consumable-icon-circle"><img src="/assets/icons/witcher3/icon_tw3_aceite_001.png" alt="Atalho 2" onerror="this.style.opacity='0.35'"></div>
+            <span class="consumable-qty-badge" id="consumable-qty-f"></span>
+            <span class="consumable-key-tag">F</span>
+          </div>
+          <div class="tw3-consumable-slot" id="slot-t" data-slot="9" title="Atalho Rápido 3 [T]">
+            <div class="consumable-icon-circle"><img src="/assets/icons/witcher3/icon_tw3_pocion_001.png" alt="Atalho 3" onerror="this.style.opacity='0.35'"></div>
+            <span class="consumable-qty-badge" id="consumable-qty-t"></span>
+            <span class="consumable-key-tag">T</span>
+          </div>
           <div class="tw3-consumable-slot" id="slot-bag" data-slot="10" title="Alforje & Inventário [Tecla I / 0]">
             <div class="consumable-icon-circle">
               <img src="/assets/icons/menu_inventory.png" alt="Alforje">
             </div>
             <span class="consumable-key-tag">I</span>
           </div>
+          <button type="button" id="btn-hud-unstuck" title="Destravar personagem [J]" style="padding:5px 9px;font-size:0.7rem;font-weight:700;background:#231a12;color:#ecc94b;border:1px solid #c89b3c;border-radius:6px;cursor:pointer;">🧭 Destravar</button>
         </div>
 
         <!-- Elementos de compatibilidade com scripts existentes -->
@@ -1608,7 +1609,6 @@
             </button>
             <button class="witcher-btn" id="btn-cfg-switch-hero">🔄 Trocar de Personagem</button>
             <button class="witcher-btn" id="btn-cfg-reset-ui">🖥️ Redefinir Interface e Posição dos Menus</button>
-            <a href="/admin" target="_blank" style="text-decoration:none;"><button type="button" class="witcher-btn primary-btn" style="width:100%;">🐺 Abrir Painel de Administração RPG Maker</button></a>
             <button class="witcher-btn" id="btn-cfg-logout" style="border-color: #8c2a2a; color: #ff8888;">🚪 Encerrar Sessão (Logout)</button>
           </div>
         </div>

@@ -14,6 +14,7 @@ import { GameScene } from "./scenes/GameScene.js";
 import { UIManager } from "./ui/UIManager.js";
 import { initSessionResume } from "./ui/SessionResume.js";
 import "./ui/LoadingScreen.js";
+import "./audio/AudioManager.js";
 
 // Conexão com o servidor Socket.io (origem dinâmica + fallback polling para Render / Cloudflare Tunnel / 4G)
 const socket = io(window.location.origin, {
@@ -42,6 +43,7 @@ function bindAuthAndUI() {
     uiManager = new UIManager(socket);
     window.uiManager = uiManager;
     initSessionResume({ socket, uiManager });
+    window.WitcherAudio?.playIntroBgm();
   } catch (err) {
     showBootError(err);
   }

@@ -377,11 +377,27 @@ function initAdminApp() {
         e.preventDefault();
         switchTab("tab-monsters");
       }
-      // Delete ou Backspace - Excluir bloco de colisão ou entidade selecionada no mapa
+      // Delete ou Backspace - Excluir bloco de colisão, zona ou entidade selecionada no mapa
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedCollisionIdx >= 0 && currentMap?.data?.collisions?.[selectedCollisionIdx]) {
           e.preventDefault();
           deleteCollisionAt(selectedCollisionIdx);
+        } else if (selectedRespawnZoneIdx >= 0 && currentMap?.data?.respawnZones?.[selectedRespawnZoneIdx]) {
+          e.preventDefault();
+          pushUndoState();
+          currentMap.data.respawnZones.splice(selectedRespawnZoneIdx, 1);
+          selectedRespawnZoneIdx = -1;
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+          saveMapDraft();
+        } else if (selectedChestZoneIdx >= 0 && currentMap?.data?.chestZones?.[selectedChestZoneIdx]) {
+          e.preventDefault();
+          pushUndoState();
+          currentMap.data.chestZones.splice(selectedChestZoneIdx, 1);
+          selectedChestZoneIdx = -1;
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+          saveMapDraft();
         } else if (selectedMapEntity) {
           e.preventDefault();
           deleteSelectedMapEntity();
@@ -518,6 +534,14 @@ function initAdminApp() {
       setEditorMode("safezone");
       showToast("🛡️ Modo Safe Zone ativo: arraste no mapa para delimitar uma Zona Segura (monstros não entram nem atacam).", "info");
     });
+    document.getElementById("btn-respawn-zone-tool")?.addEventListener("click", () => {
+      setEditorMode("respawnzone");
+      showToast("🔄 Modo Zona de Respawn ativo: desenhe por Retângulo ou Traço Livre onde jogadores e monstros podem renascer.", "info");
+    });
+    document.getElementById("btn-chest-zone-tool")?.addEventListener("click", () => {
+      setEditorMode("chestzone");
+      showToast("🧰 Modo Zona de Baús ativo: desenhe por Retângulo ou Traço Livre onde baús podem surgir.", "info");
+    });
     document.getElementById("btn-test-reachability")?.addEventListener("click", async () => {
       if (!currentMap) return showToast("Nenhum mapa carregado.", "warning");
       try {
@@ -552,6 +576,8 @@ function initAdminApp() {
     const rectCollBtn = document.getElementById("btn-rect-collision-tool");
     const eraseCollBtn = document.getElementById("btn-erase-collision-tool");
     const safeZoneBtn = document.getElementById("btn-safe-zone-tool");
+    const respawnZoneBtn = document.getElementById("btn-respawn-zone-tool");
+    const chestZoneBtn = document.getElementById("btn-chest-zone-tool");
     const menuEvents = document.getElementById("menu-mode-events");
     const statusMode = document.getElementById("status-editor-mode");
 
@@ -560,6 +586,8 @@ function initAdminApp() {
     rectCollBtn?.classList.toggle("active", editorMode === "collision");
     eraseCollBtn?.classList.toggle("active", editorMode === "collision-erase");
     safeZoneBtn?.classList.toggle("active", editorMode === "safezone");
+    respawnZoneBtn?.classList.toggle("active", editorMode === "respawnzone");
+    chestZoneBtn?.classList.toggle("active", editorMode === "chestzone");
 
     if (editorMode === "collision") {
       menuEvents?.classList.remove("active-mode");
@@ -570,6 +598,12 @@ function initAdminApp() {
     } else if (editorMode === "safezone") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🛡️ Safe Zone (Arrastar retângulo)";
+    } else if (editorMode === "respawnzone") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🔄 Zona de Respawn (Retângulo / Traço Livre)";
+    } else if (editorMode === "chestzone") {
+      menuEvents?.classList.remove("active-mode");
+      if (statusMode) statusMode.innerText = "Modo: 🧰 Zona de Drop de Baús (Retângulo / Traço Livre)";
     } else if (editorMode === "clone-patch") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🩹 Retocar Mapa (Carimbo)";
@@ -1303,6 +1337,9 @@ function initAdminApp() {
   let collisionDragState = null;
   let selectedSafeZoneIdx = -1;
   let safeZoneDragState = null;
+  let selectedRespawnZoneIdx = -1;
+  let selectedChestZoneIdx = -1;
+  let customZoneDragState = null;
   let pendingAutoCollisionRects = [];
   let clonePatchTool = null;
 
@@ -1427,7 +1464,7 @@ function initAdminApp() {
       if (tileX >= 0 && tileX < currentMap.width && tileY >= 0 && tileY < currentMap.height) {
         currentHoverTile = { x: tileX, y: tileY };
         if (reticle) {
-          if (editorMode === "collision" || editorMode === "collision-erase" || editorMode === "safezone") {
+          if (editorMode === "collision" || editorMode === "collision-erase" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") {
             reticle.style.display = "none";
           } else {
             reticle.style.display = "block";
@@ -1477,6 +1514,64 @@ function initAdminApp() {
             ovCtx.fillStyle = "#c6f6d5";
             ovCtx.font = "bold 12px Inter, sans-serif";
             ovCtx.fillText(`🛡️ ${w}×${h}px`, x + 4, Math.max(14, y - 4));
+            ovCtx.restore();
+          }
+          return;
+        }
+        if ((editorMode === "respawnzone" || editorMode === "chestzone") && customZoneDragState) {
+          const st = customZoneDragState;
+          const isResp = editorMode === "respawnzone";
+          const arrKey = isResp ? "respawnZones" : "chestZones";
+          const zonesArr = currentMap?.data?.[arrKey];
+          if (st.mode === "move" && zonesArr?.[st.rectIdx]) {
+            const z = zonesArr[st.rectIdx];
+            const dx = Math.round(px - st.startPx);
+            const dy = Math.round(py - st.startPy);
+            z.x = Math.max(0, Math.round(st.origRect.x + dx));
+            z.y = Math.max(0, Math.round(st.origRect.y + dy));
+            if (Array.isArray(st.origPoints)) {
+              z.points = st.origPoints.map((pt) => ({ x: Math.max(0, Math.round(pt.x + dx)), y: Math.max(0, Math.round(pt.y + dy)) }));
+            }
+            renderMapEventsOverlay();
+            return;
+          }
+          if (st.mode === "resize" && zonesArr?.[st.rectIdx]) {
+            const z = zonesArr[st.rectIdx];
+            z.width = Math.max(24, Math.round(st.origRect.width + (px - st.startPx)));
+            z.height = Math.max(24, Math.round(st.origRect.height + (py - st.startPy)));
+            renderMapEventsOverlay();
+            return;
+          }
+          if (st.mode === "free") {
+            const lastPt = st.points[st.points.length - 1];
+            if (!lastPt || Math.hypot(px - lastPt.x, py - lastPt.y) >= 8) {
+              st.points.push({ x: Math.round(px), y: Math.round(py) });
+            }
+          }
+          renderMapEventsOverlay();
+          const ovCanvas = document.getElementById("map-events-overlay-canvas");
+          if (ovCanvas) {
+            const ovCtx = ovCanvas.getContext("2d");
+            ovCtx.save();
+            ovCtx.fillStyle = isResp ? "rgba(56, 189, 248, 0.28)" : "rgba(246, 173, 85, 0.28)";
+            ovCtx.strokeStyle = isResp ? "#38bdf8" : "#f6ad55";
+            ovCtx.lineWidth = 2.5;
+            ovCtx.setLineDash([6, 4]);
+            if (st.mode === "free" && st.points.length >= 2) {
+              ovCtx.beginPath();
+              ovCtx.moveTo(st.points[0].x, st.points[0].y);
+              for (let i = 1; i < st.points.length; i++) ovCtx.lineTo(st.points[i].x, st.points[i].y);
+              ovCtx.closePath();
+              ovCtx.fill();
+              ovCtx.stroke();
+            } else {
+              const x = Math.min(st.startPx, px);
+              const y = Math.min(st.startPy, py);
+              const w = Math.max(8, Math.abs(px - st.startPx));
+              const h = Math.max(8, Math.abs(py - st.startPy));
+              ovCtx.fillRect(x, y, w, h);
+              ovCtx.strokeRect(x, y, w, h);
+            }
             ovCtx.restore();
           }
           return;
@@ -1623,6 +1718,51 @@ function initAdminApp() {
         // 3. Clique em área vazia: CRIAR nova Safe Zone
         selectedSafeZoneIdx = -1;
         safeZoneDragState = { mode: "create", startPx: px, startPy: py };
+        renderFullMapCanvas();
+        return;
+      }
+      if (editorMode === "respawnzone" || editorMode === "chestzone") {
+        const isResp = editorMode === "respawnzone";
+        const arrKey = isResp ? "respawnZones" : "chestZones";
+        if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
+        const zonesArr = currentMap.data[arrKey];
+        const shapeMode = document.getElementById("zone-draw-shape")?.value || "rect";
+
+        for (let i = zonesArr.length - 1; i >= 0; i--) {
+          const z = zonesArr[i];
+          if (z.shape !== "poly") {
+            const rx = Number(z.x || 0) + Number(z.width || 0);
+            const ry = Number(z.y || 0) + Number(z.height || 0);
+            if (Math.hypot(px - rx, py - ry) <= 14) {
+              if (isResp) selectedRespawnZoneIdx = i; else selectedChestZoneIdx = i;
+              pushUndoState();
+              customZoneDragState = { mode: "resize", rectIdx: i, startPx: px, startPy: py, origRect: { x: z.x, y: z.y, width: z.width, height: z.height } };
+              renderFullMapCanvas();
+              return;
+            }
+          }
+        }
+        for (let i = zonesArr.length - 1; i >= 0; i--) {
+          const z = zonesArr[i];
+          if (px >= z.x && px <= z.x + z.width && py >= z.y && py <= z.y + z.height) {
+            if (isResp) selectedRespawnZoneIdx = i; else selectedChestZoneIdx = i;
+            pushUndoState();
+            customZoneDragState = {
+              mode: "move",
+              rectIdx: i,
+              startPx: px,
+              startPy: py,
+              origRect: { x: z.x, y: z.y, width: z.width, height: z.height },
+              origPoints: Array.isArray(z.points) ? z.points.map((pt) => ({ ...pt })) : null
+            };
+            renderFullMapCanvas();
+            return;
+          }
+        }
+        if (isResp) selectedRespawnZoneIdx = -1; else selectedChestZoneIdx = -1;
+        customZoneDragState = shapeMode === "free"
+          ? { mode: "free", points: [{ x: Math.round(px), y: Math.round(py) }] }
+          : { mode: "create", startPx: px, startPy: py };
         renderFullMapCanvas();
         return;
       }
@@ -1852,6 +1992,86 @@ function initAdminApp() {
           renderMapXRaySidebar();
           saveMapDraft();
           showToast(`🛡️ Safe Zone #${szIdx} criada (${Math.round(width)}×${Math.round(height)}px)!`, "success");
+        } else {
+          renderMapEventsOverlay();
+        }
+        return;
+      }
+      if ((editorMode === "respawnzone" || editorMode === "chestzone") && customZoneDragState && currentMap) {
+        const st = customZoneDragState;
+        customZoneDragState = null;
+        const isResp = editorMode === "respawnzone";
+        const arrKey = isResp ? "respawnZones" : "chestZones";
+        if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
+        const zonesArr = currentMap.data[arrKey];
+        const prefix = isResp ? "rz" : "cz";
+        const labelBase = isResp ? "Zona Respawn" : "Zona Baús";
+
+        if (st.mode === "move" || st.mode === "resize") {
+          renderFullMapCanvas();
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          saveMapDraft();
+          showToast(isResp ? "🔄 Zona de Respawn atualizada!" : "🧰 Zona de Baús atualizada!", "success");
+          return;
+        }
+        if (st.mode === "free") {
+          const pts = st.points || [];
+          if (pts.length >= 3) {
+            const xs = pts.map((p) => p.x);
+            const ys = pts.map((p) => p.y);
+            const minX = Math.min(...xs);
+            const minY = Math.min(...ys);
+            const maxX = Math.max(...xs);
+            const maxY = Math.max(...ys);
+            if ((maxX - minX) >= 16 && (maxY - minY) >= 16) {
+              pushUndoState();
+              const idx = zonesArr.length + 1;
+              zonesArr.push({
+                id: `${prefix}_${Date.now()}_${idx}`,
+                name: `${labelBase} #${idx}`,
+                shape: "poly",
+                points: pts,
+                x: Math.round(minX),
+                y: Math.round(minY),
+                width: Math.round(maxX - minX),
+                height: Math.round(maxY - minY)
+              });
+              if (isResp) selectedRespawnZoneIdx = zonesArr.length - 1; else selectedChestZoneIdx = zonesArr.length - 1;
+              renderFullMapCanvas();
+              renderMapEventsOverlay();
+              renderMapXRaySidebar();
+              saveMapDraft();
+              showToast(`${isResp ? "🔄" : "🧰"} ${labelBase} #${idx} criada (traço livre)!`, "success");
+              return;
+            }
+          }
+          renderMapEventsOverlay();
+          return;
+        }
+        const { px, py } = getCanvasPointerCoords(canvas, e);
+        const x = Math.min(st.startPx, px);
+        const y = Math.min(st.startPy, py);
+        const width = Math.abs(px - st.startPx);
+        const height = Math.abs(py - st.startPy);
+        if (width >= 16 && height >= 16) {
+          pushUndoState();
+          const idx = zonesArr.length + 1;
+          zonesArr.push({
+            id: `${prefix}_${Date.now()}_${idx}`,
+            name: `${labelBase} #${idx}`,
+            shape: "rect",
+            x: Math.round(x),
+            y: Math.round(y),
+            width: Math.round(width),
+            height: Math.round(height)
+          });
+          if (isResp) selectedRespawnZoneIdx = zonesArr.length - 1; else selectedChestZoneIdx = zonesArr.length - 1;
+          renderFullMapCanvas();
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          saveMapDraft();
+          showToast(`${isResp ? "🔄" : "🧰"} ${labelBase} #${idx} criada (${Math.round(width)}×${Math.round(height)}px)!`, "success");
         } else {
           renderMapEventsOverlay();
         }
@@ -2152,6 +2372,8 @@ function initAdminApp() {
     const snap = {
       collisions: Array.isArray(currentMap.data.collisions) ? currentMap.data.collisions : [],
       safeZones: Array.isArray(currentMap.data.safeZones) ? currentMap.data.safeZones : [],
+      respawnZones: Array.isArray(currentMap.data.respawnZones) ? currentMap.data.respawnZones : [],
+      chestZones: Array.isArray(currentMap.data.chestZones) ? currentMap.data.chestZones : [],
       spawns: Array.isArray(currentMap.data.spawns) ? currentMap.data.spawns : [],
       events: Array.isArray(currentMap.data.events) ? currentMap.data.events : []
     };
@@ -2162,10 +2384,14 @@ function initAdminApp() {
     if (!currentMap || !currentMap.data || !snap) return;
     currentMap.data.collisions = Array.isArray(snap.collisions) ? snap.collisions : [];
     currentMap.data.safeZones = Array.isArray(snap.safeZones) ? snap.safeZones : [];
+    currentMap.data.respawnZones = Array.isArray(snap.respawnZones) ? snap.respawnZones : [];
+    currentMap.data.chestZones = Array.isArray(snap.chestZones) ? snap.chestZones : [];
     currentMap.data.spawns = Array.isArray(snap.spawns) ? snap.spawns : [];
     currentMap.data.events = Array.isArray(snap.events) ? snap.events : [];
     selectedCollisionIdx = -1;
     selectedSafeZoneIdx = -1;
+    selectedRespawnZoneIdx = -1;
+    selectedChestZoneIdx = -1;
     renderFullMapCanvas();
     renderMapEventsOverlay();
     renderMapXRaySidebar();
@@ -2311,6 +2537,39 @@ function initAdminApp() {
       });
       ctx.restore();
     }
+    const drawCustomZones = (zones, selIdx, fillRgba, selFillRgba, strokeCol, icon, fallbackName) => {
+      if (!Array.isArray(zones) || zones.length === 0 || clonePatchTool?.shouldHideOverlays()) return;
+      ctx.save();
+      zones.forEach((z, idx) => {
+        const isSel = idx === selIdx;
+        ctx.fillStyle = isSel ? selFillRgba : fillRgba;
+        ctx.strokeStyle = isSel ? "#f6e05e" : strokeCol;
+        ctx.lineWidth = isSel ? 2.5 : 2;
+        ctx.setLineDash(isSel ? [] : [6, 3]);
+        if (z.shape === "poly" && Array.isArray(z.points) && z.points.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(z.points[0].x, z.points[0].y);
+          for (let i = 1; i < z.points.length; i++) ctx.lineTo(z.points[i].x, z.points[i].y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillRect(z.x, z.y, z.width, z.height);
+          ctx.strokeRect(z.x + 0.5, z.y + 0.5, z.width - 1, z.height - 1);
+        }
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(12, 18, 28, 0.85)";
+        ctx.fillRect(z.x + 4, z.y + 4, Math.min(Math.max(40, z.width - 8), 128), 18);
+        ctx.fillStyle = "#f7fafc";
+        ctx.font = "bold 10px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${icon} ${z.name || fallbackName}`, z.x + 8, z.y + 13);
+      });
+      ctx.restore();
+    };
+    drawCustomZones(currentMap.data?.respawnZones, selectedRespawnZoneIdx, "rgba(56, 189, 248, 0.22)", "rgba(56, 189, 248, 0.34)", "#38bdf8", "🔄", "Respawn");
+    drawCustomZones(currentMap.data?.chestZones, selectedChestZoneIdx, "rgba(246, 173, 85, 0.22)", "rgba(246, 173, 85, 0.34)", "#f6ad55", "🧰", "Baús");
     const legacyCol = currentMap.data?.layers?.collision || [];
     if (legacyCol.length > 0) {
       ctx.fillStyle = "rgba(230, 80, 80, 0.45)";
@@ -2932,6 +3191,51 @@ function initAdminApp() {
         });
       }
     }
+
+    const renderCustomZoneXRay = (listId, countId, arrKey, selIdx, setSelIdx, modeName, icon, borderColor, textColor, emptyLabel) => {
+      const listEl = document.getElementById(listId);
+      const countEl = document.getElementById(countId);
+      const arr = Array.isArray(currentMap.data[arrKey]) ? currentMap.data[arrKey] : [];
+      if (countEl) countEl.textContent = String(arr.length);
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      if (arr.length === 0) {
+        listEl.innerHTML = `<div style="color:#718096; font-size:0.72rem; padding:4px;">${emptyLabel}</div>`;
+        return;
+      }
+      arr.forEach((z, idx) => {
+        const itemEl = document.createElement("div");
+        itemEl.className = "xray-item" + (idx === selIdx ? " active" : "");
+        itemEl.style.borderLeft = idx === selIdx ? "3px solid #f6e05e" : `3px solid ${borderColor}`;
+        itemEl.innerHTML = `
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.74rem; color:${textColor}; font-weight:bold;">${icon} ${escapeHtml(z.name || `#${idx + 1}`)}</div>
+            <div style="font-size:0.68rem; color:#a0aec0;">${z.shape === "poly" ? "Traço Livre" : "Retângulo"} (${Math.round(z.x)}, ${Math.round(z.y)}) ${Math.round(z.width)}×${Math.round(z.height)}px</div>
+          </div>
+          <button type="button" class="btn-micro btn-xray-del-cz" title="Excluir Zona" style="background:#5c1d1d; color:#fed7d7; padding:2px 6px;">🗑️</button>
+        `;
+        itemEl.addEventListener("click", () => {
+          setSelIdx(idx);
+          setEditorMode(modeName);
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+        });
+        itemEl.querySelector(".btn-xray-del-cz").addEventListener("click", (e) => {
+          e.stopPropagation();
+          pushUndoState();
+          currentMap.data[arrKey].splice(idx, 1);
+          const cur = selIdx;
+          if (cur === idx) setSelIdx(-1);
+          else if (cur > idx) setSelIdx(cur - 1);
+          renderFullMapCanvas();
+          renderMapXRaySidebar();
+          saveMapDraft();
+        });
+        listEl.appendChild(itemEl);
+      });
+    };
+    renderCustomZoneXRay("xray-list-respawnzones", "xray-count-respawnzones", "respawnZones", selectedRespawnZoneIdx, (v) => { selectedRespawnZoneIdx = v; }, "respawnzone", "🔄", "#38bdf8", "#bee3f8", "Nenhuma Zona de Respawn");
+    renderCustomZoneXRay("xray-list-chestzones", "xray-count-chestzones", "chestZones", selectedChestZoneIdx, (v) => { selectedChestZoneIdx = v; }, "chestzone", "🧰", "#f6ad55", "#feebc8", "Nenhuma Zona de Baús");
   }
 
   // Toggle do Painel Raio-X

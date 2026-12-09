@@ -838,10 +838,25 @@ export class Monster {
         if (this.ccEffects.has("slow")) currentSpeed *= 0.5;
 
         const step = currentSpeed * dtSec;
+        const prevUx = this.x;
+        const prevUy = this.y;
         this.moveWithSliding(dx, dy, step);
         this.isMoving = true;
+        if (Math.hypot(this.x - prevUx, this.y - prevUy) < 0.8) {
+          this._stuckTimerMs = (this._stuckTimerMs || 0) + dt;
+          if (this._stuckTimerMs >= 4500) {
+            const safeSp = this.mapManager?.findNearestWalkableTile?.(this.mapId, this.spawnX, this.spawnY, 96);
+            this.x = safeSp ? safeSp.x : this.spawnX;
+            this.y = safeSp ? safeSp.y : this.spawnY;
+            this._stuckTimerMs = 0;
+            this.isMoving = false;
+          }
+        } else {
+          this._stuckTimerMs = 0;
+        }
       } else {
         this.isMoving = false;
+        this._stuckTimerMs = 0;
       }
     } else if (this.state === "RETURNING") {
       // Retorna ao ninho com regeneração gradual (apenas se não estiver em combate ativo nos últimos 3.5 segundos)
@@ -1707,14 +1722,26 @@ export class Monster {
    * NUNCA respawna na exata mesma coordenada anterior (mínimo 1 tile / 32px de diferença).
    */
   respawn() {
-    const angle = Math.random() * Math.PI * 2;
-    const offset = 35 + Math.random() * 45; // Entre 35px e 80px do centro
+    let freePos = null;
+    const map = this.mapManager?.getMap?.(this.mapId);
+    if (map && Array.isArray(map.respawnZones) && map.respawnZones.length > 0) {
+      freePos = this.mapManager.pickRandomPointInZones(
+        this.mapId,
+        "respawnZones",
+        (rx, ry) => !this.mapManager.isInSafeZone?.(this.mapId, rx, ry),
+        { x: this.spawnX, y: this.spawnY }
+      );
+    }
+    if (!freePos) {
+      const angle = Math.random() * Math.PI * 2;
+      const offset = 35 + Math.random() * 45; // Entre 35px e 80px do centro
 
-    const rawX = Math.round(this.spawnX + Math.cos(angle) * offset);
-    const rawY = Math.round(this.spawnY + Math.sin(angle) * offset);
-    const freePos = this.mapManager
-      ? this.mapManager.findNearestWalkable(this.mapId, rawX, rawY, 10)
-      : { x: rawX, y: rawY };
+      const rawX = Math.round(this.spawnX + Math.cos(angle) * offset);
+      const rawY = Math.round(this.spawnY + Math.sin(angle) * offset);
+      freePos = this.mapManager
+        ? this.mapManager.findNearestWalkable(this.mapId, rawX, rawY, 10)
+        : { x: rawX, y: rawY };
+    }
 
     this.x = freePos.x;
     this.y = freePos.y;

@@ -676,6 +676,7 @@ export function registerSocketHandlers(io, gameEngine) {
           id: charRow.id,
           socketId: socket.id,
           userId: finalUserId,
+          username: authPayload.username || authenticatedUser?.username || charRow.name,
           name: charRow.name,
           heroId: heroId,
           x: finalPosX,
@@ -1151,6 +1152,7 @@ export function registerSocketHandlers(io, gameEngine) {
 
           // 3. Somente após todos os awaits: aplica estado do novo herói de forma síncrona
           currentPlayer.id = charRow.id;
+          currentPlayer.username = currentPlayer.username || authenticatedUser?.username || charRow.name;
           currentPlayer.name = charRow.name || hero.name;
           currentPlayer.switchHero(heroId, charRow);
           currentPlayer.inventory = newInventory;
@@ -1221,7 +1223,8 @@ export function registerSocketHandlers(io, gameEngine) {
           heroId: currentPlayer.heroId,
           heroName: currentPlayer.hero?.name || hero.name,
           spriteKey: hero.sprite_key || heroId,
-          name: currentPlayer.name,
+          name: currentPlayer.username || currentPlayer.name,
+          username: currentPlayer.username || currentPlayer.name,
           level: currentPlayer.level,
           x: currentPlayer.x,
           y: currentPlayer.y,
@@ -4878,8 +4881,16 @@ export function registerSocketHandlers(io, gameEngine) {
 
     socket.on("arminho_collect_list", async () => {
       if (!currentPlayer) return;
+      const discovered = new Set(
+        Array.isArray(currentPlayer.flags?.discovered_maps) && currentPlayer.flags.discovered_maps.length > 0
+          ? currentPlayer.flags.discovered_maps
+          : ["pomarbranco", "encruzilhadadopomar"]
+      );
+      discovered.add("encruzilhadadopomar");
+      if (currentPlayer.mapId) discovered.add(currentPlayer.mapId);
       const rs = await db.execute("SELECT id, title, description, map_id FROM game_quests WHERE id LIKE 'q_arminho_%' ORDER BY min_level ASC");
-      socket.emit("arminho_collect_data", { quests: rs.rows || [] });
+      const filtered = (rs.rows || []).filter((q) => !q.map_id || discovered.has(q.map_id));
+      socket.emit("arminho_collect_data", { quests: filtered });
     });
 
     // 6. CRACH AN CRAITE: Treino Offline (2, 4, 8, 12h) + Resgatar + Drakkar 3v3
@@ -5441,11 +5452,11 @@ export function registerSocketHandlers(io, gameEngine) {
       alch_mutagenico_verde: 15
     };
     const ARMINHO_RECIPES = [
-      { id: "aura_vitalidade", name: "Aura de Vitalidade", color: "#22c55e", colorName: "Verde", costPct: 150, durationSec: 360, effect: "+50% HP Máximo por 360s" },
-      { id: "aura_imunidade", name: "Aura de Imunidade", color: "#3b82f6", colorName: "Azul", costPct: 100, durationSec: 240, effect: "Imune a todos os debuffs por 240s" },
-      { id: "aura_mana", name: "Aura de Mana", color: "#a855f7", colorName: "Lilás", costPct: 150, durationSec: 360, effect: "+50% Energia Máxima por 360s" },
-      { id: "aura_necromancia", name: "Aura de Necromancia", color: "#111111", colorName: "Preta", costPct: 200, durationSec: 360, effect: "Invoca mascote monstro aliado (< seu nível) por 360s" },
-      { id: "elixir_elfico", name: "Elixir Élfico", color: "#f59e0b", colorName: "Lendário", costPct: 200, durationSec: 0, effect: "Entrega 1x Elixir Élfico (45% chance de +1 LV UP)" }
+      { id: "aura_vitalidade", name: "Aura de Vitalidade", color: "#22c55e", colorName: "Verde", costPct: 150, goldCost: 200, durationSec: 360, effect: "+50% HP Máximo por 360s" },
+      { id: "aura_imunidade", name: "Aura de Imunidade", color: "#3b82f6", colorName: "Azul", costPct: 100, goldCost: 150, durationSec: 240, effect: "Imune a todos os debuffs por 240s" },
+      { id: "aura_mana", name: "Aura de Mana", color: "#a855f7", colorName: "Lilás", costPct: 150, goldCost: 200, durationSec: 360, effect: "+50% Energia Máxima por 360s" },
+      { id: "aura_necromancia", name: "Aura de Necromancia", color: "#111111", colorName: "Preta", costPct: 200, goldCost: 350, durationSec: 360, effect: "Invoca mascote monstro aliado (< seu nível) por 360s" },
+      { id: "elixir_elfico", name: "Elixir Élfico", color: "#f59e0b", colorName: "Lendário", costPct: 200, goldCost: 450, durationSec: 0, effect: "Entrega 1x Elixir Élfico (45% chance de +1 LV UP)" }
     ];
     const buildArminhoPayload = (player) => {
       const inv = player.inventory || [];
@@ -5460,7 +5471,7 @@ export function registerSocketHandlers(io, gameEngine) {
           qty
         };
       });
-      return { materials, recipes: ARMINHO_RECIPES };
+      return { materials, recipes: ARMINHO_RECIPES, gold: Number(player.gold || 0) };
     };
 
     socket.on("arminho_lab_open", () => {
@@ -5492,6 +5503,15 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("arminho_lab_result", { ok: false, text: `Material insuficiente: ${gameData.items.get(mid)?.name || mid} (${owned}/${reqQty}).` });
           }
           somaPct += reqQty * ARMINHO_MAT_PCT[mid];
+        }
+
+        const goldCost = Number(recipe.goldCost || 150);
+        if (Number(currentPlayer.gold || 0) < goldCost) {
+          return socket.emit("arminho_lab_result", { ok: false, text: `Coroas insuficientes! Necessário: ${goldCost} Coroas.` });
+        }
+        const goldSpend = await PersistenceManager.spendGold(currentPlayer, goldCost, "arminho_lab_craft", { skipLock: true });
+        if (!goldSpend?.success) {
+          return socket.emit("arminho_lab_result", { ok: false, text: `Coroas insuficientes (${goldCost}g).` });
         }
 
         // Consome materiais selecionados atomicamente validando rowsAffected === 1

@@ -41,6 +41,9 @@ export class GameScene extends Phaser.Scene {
     if (!this.textures.exists("treasure_chest_sprite")) {
       this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
     }
+    if (!this.textures.exists("pomar_portal_sheet")) {
+      this.load.spritesheet("pomar_portal_sheet", "/sprites_padronizados/portal.png", { frameWidth: 80, frameHeight: 80 });
+    }
   }
 
   create() {
@@ -1200,6 +1203,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   clearOtherEntities() {
+    this.clearPomarBrancoEffects?.();
     this.selectedTargetId = null;
     this.autoAttackTargetId = null;
     this.combatTargetId = null;
@@ -1980,6 +1984,212 @@ export class GameScene extends Phaser.Scene {
     this.renderSafeZonesOverlay();
   }
 
+  clearPomarBrancoEffects() {
+    if (this._pomarTimers) {
+      for (const t of this._pomarTimers) {
+        try { t.remove?.(false); } catch {}
+        try { clearInterval(t); } catch {}
+      }
+      this._pomarTimers = [];
+    }
+    if (this._pomarVisuals) {
+      for (const obj of this._pomarVisuals) {
+        try { obj.destroy?.(); } catch {}
+      }
+      this._pomarVisuals = [];
+    }
+    this._pomarPortalPos = null;
+  }
+
+  renderPomarBrancoPortal(map, mapScale = 1.0) {
+    this.clearPomarBrancoEffects();
+    if (!map || map.id !== "pomarbranco" || !this.add) return;
+
+    this._pomarVisuals = [];
+    this._pomarTimers = [];
+
+    // Localiza evento "portal" caso exista; fallback obrigatório (37, 11) no início da ponte
+    const ev = (Array.isArray(map.events) ? map.events : []).find((e) => {
+      const n = String(e?.name || e?.id || "").trim().toLowerCase();
+      return n === "portal";
+    });
+    const tileX = Number.isFinite(Number(ev?.x)) ? Number(ev.x) : 37;
+    const tileY = Number.isFinite(Number(ev?.y)) ? Number(ev.y) : 11;
+    const px = Math.round((tileX * 32 + 16) * mapScale);
+    const py = Math.round((tileY * 32 + 16) * mapScale);
+    this._pomarPortalPos = { x: px, y: py };
+
+    const spawnPortalSprite = () => {
+      if (!this.add || this.currentMapId !== "pomarbranco") return;
+      if (!this.anims.exists("anim_pomar_portal") && this.textures.exists("pomar_portal_sheet")) {
+        this.anims.create({
+          key: "anim_pomar_portal",
+          frames: this.anims.generateFrameNumbers("pomar_portal_sheet", { start: 0, end: 11 }),
+          frameRate: 12,
+          repeat: -1
+        });
+      }
+      const depth = 100 + Math.floor(py);
+      const glowOuter = this.add.ellipse(px, py - 4, 72, 42, 0x7c3aed, 0.28).setDepth(depth - 2);
+      const glowInner = this.add.ellipse(px, py - 6, 46, 26, 0x38bdf8, 0.25).setDepth(depth - 1);
+      this.tweens.add({
+        targets: [glowOuter, glowInner],
+        alpha: { from: 0.20, to: 0.48 },
+        scaleX: { from: 0.92, to: 1.12 },
+        scaleY: { from: 0.92, to: 1.12 },
+        duration: 1100,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+      this._pomarVisuals.push(glowOuter, glowInner);
+
+      if (this.textures.exists("pomar_portal_sheet")) {
+        const portalSpr = this.add.sprite(px, py, "pomar_portal_sheet", 0)
+          .setOrigin(0.5, 0.72)
+          .setScale(1.18)
+          .setDepth(depth);
+        if (this.anims.exists("anim_pomar_portal")) {
+          portalSpr.play("anim_pomar_portal");
+        }
+        this.tweens.add({
+          targets: portalSpr,
+          scaleX: { from: 1.14, to: 1.24 },
+          scaleY: { from: 1.14, to: 1.24 },
+          duration: 1400,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut"
+        });
+        this._pomarVisuals.push(portalSpr);
+      }
+    };
+
+    if (this.textures.exists("pomar_portal_sheet")) {
+      spawnPortalSprite();
+    } else {
+      this.load.spritesheet("pomar_portal_sheet", "/sprites_padronizados/portal.png", { frameWidth: 80, frameHeight: 80 });
+      this.load.once("filecomplete-spritesheet-pomar_portal_sheet", spawnPortalSprite);
+      this.load.start();
+    }
+  }
+
+  _attachPomarNpcSpecialFx(npcKey, spr, nx, ny) {
+    if (this.currentMapId !== "pomarbranco" || !spr || !this.add) return;
+    const key = String(npcKey || "").toLowerCase();
+    const portal = this._pomarPortalPos || { x: Math.round((37 * 32 + 16) * (this.currentMapScale || 1.35)), y: Math.round((11 * 32 + 16) * (this.currentMapScale || 1.35)) };
+    const baseDepth = 100 + Math.floor(ny);
+
+    if (key === "lysandro" || key === "lisandro" || key === "darko" || key === "nargor") {
+      if (portal.x < nx) spr.setFlipX(true);
+      const baseScaleX = spr.scaleX;
+      const baseScaleY = spr.scaleY;
+      this.tweens.add({
+        targets: spr,
+        scaleY: baseScaleY * 1.045,
+        scaleX: baseScaleX * 0.98,
+        duration: 680,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+    }
+
+    if (key === "lysandro" || key === "lisandro") {
+      const auraBack = this.add.ellipse(nx, ny - 18, 52, 56, 0x9333ea, 0.28).setDepth(baseDepth - 1);
+      const auraRing = this.add.ellipse(nx, ny - 2, 46, 18, 0xc084fc, 0.42).setStrokeStyle(1.5, 0xe9d5ff, 0.85).setDepth(baseDepth - 1);
+      this.tweens.add({
+        targets: [auraBack, auraRing],
+        alpha: { from: 0.25, to: 0.65 },
+        scaleX: { from: 0.90, to: 1.16 },
+        scaleY: { from: 0.90, to: 1.16 },
+        duration: 950,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+      this._pomarVisuals.push(auraBack, auraRing);
+    }
+
+    if (key === "darko") {
+      const orbX = nx + (portal.x < nx ? -16 : 16);
+      const orbY = ny - 28;
+      const darkOrb = this.add.circle(orbX, orbY, 9, 0x1e1b4b, 0.92).setStrokeStyle(2, 0x9333ea, 0.95).setDepth(baseDepth + 3);
+      this.tweens.add({
+        targets: darkOrb,
+        scale: { from: 0.82, to: 1.25 },
+        alpha: { from: 0.75, to: 1 },
+        duration: 500,
+        yoyo: true,
+        repeat: -1
+      });
+      this._pomarVisuals.push(darkOrb);
+
+      const crowTimer = this.time.addEvent({
+        delay: 1400,
+        loop: true,
+        callback: () => {
+          if (this.currentMapId !== "pomarbranco" || !spr.active) return;
+          const crow = this.add.graphics({ x: orbX, y: orbY }).setDepth(baseDepth + 6);
+          crow.fillStyle(0x0f0a1a, 0.95);
+          crow.lineStyle(1.5, 0x9333ea, 0.9);
+          crow.beginPath();
+          crow.moveTo(-10, 2);
+          crow.lineTo(-3, -5);
+          crow.lineTo(0, 0);
+          crow.lineTo(3, -5);
+          crow.lineTo(10, 2);
+          crow.lineTo(0, 4);
+          crow.closePath();
+          crow.fillPath();
+          crow.strokePath();
+
+          this.tweens.add({
+            targets: crow,
+            x: portal.x,
+            y: portal.y - 18 + (Math.random() * 18 - 9),
+            scaleX: { from: 0.9, to: 1.2 },
+            scaleY: { from: 0.9, to: 0.75 },
+            alpha: { from: 1, to: 0.2 },
+            duration: 900,
+            ease: "Quad.easeIn",
+            onComplete: () => crow.destroy()
+          });
+        }
+      });
+      this._pomarTimers.push(crowTimer);
+    }
+
+    if (key === "nargor") {
+      const cracks = this.add.graphics({ x: nx, y: ny + 2 }).setDepth(baseDepth - 2);
+      cracks.lineStyle(2, 0x38bdf8, 0.85);
+      const rays = [
+        [0, 0, -22, -8, -32, -2],
+        [0, 0, 20, -6, 30, 3],
+        [0, 0, -14, 10, -26, 15],
+        [0, 0, 16, 9, 28, 13],
+        [0, 0, 2, -13, -5, -20]
+      ];
+      for (const [x0, y0, x1, y1, x2, y2] of rays) {
+        cracks.beginPath();
+        cracks.moveTo(x0, y0);
+        cracks.lineTo(x1, y1);
+        cracks.lineTo(x2, y2);
+        cracks.strokePath();
+      }
+      cracks.lineStyle(1, 0xe0f2fe, 0.7);
+      cracks.strokeEllipse(0, 0, 48, 18);
+      this.tweens.add({
+        targets: cracks,
+        alpha: { from: 0.65, to: 1 },
+        duration: 1200,
+        yoyo: true,
+        repeat: -1
+      });
+      this._pomarVisuals.push(cracks);
+    }
+  }
+
   renderSafeZonesOverlay() {
     if (this._safeZoneVisuals) {
       for (const obj of this._safeZoneVisuals) {
@@ -2415,6 +2625,7 @@ export class GameScene extends Phaser.Scene {
     this._syncSafeZonesFromMap(map, mapScale);
     this._lastInSafeZone = null;
     this.currentMapId = map.id;
+    this.renderPomarBrancoPortal(map, mapScale);
     this.currentMapScale = mapScale;
     this.currentMapWidth = tileW;
     this.currentMapHeight = tileH;
@@ -2793,6 +3004,7 @@ export class GameScene extends Phaser.Scene {
       }
 
       const npcId = n.id || n.npcId;
+      this._attachPomarNpcSpecialFx(n.sprite || npcId, spr, nx, ny);
       const npcEntry = {
         sprite: spr,
         shadow: shadow,
@@ -4646,6 +4858,62 @@ export class GameScene extends Phaser.Scene {
           this._entityClickHandledAt = performance.now();
           this.handleWorldClick(mSprite.x, mSprite.y - (mSprite.displayHeight * 0.4), pointer?.x || 0, pointer?.y || 0);
         });
+        const mcLower = String(mSprite.monsterCode || "").toLowerCase();
+        if (this.currentMapId === "pomarbranco" && mcLower === "verdum") {
+          const baseSx = mSprite.scaleX;
+          const baseSy = mSprite.scaleY;
+          this.tweens.add({
+            targets: mSprite,
+            scaleX: baseSx * 1.07,
+            scaleY: baseSy * 1.07,
+            duration: 380,
+            yoyo: true,
+            repeat: -1,
+            ease: "Sine.easeInOut"
+          });
+          const vibTimer = this.time.addEvent({
+            delay: 95,
+            loop: true,
+            callback: () => {
+              if (!mSprite.active || mSprite.isDying) return;
+              mSprite.setOrigin(0.5 + (Math.random() * 0.04 - 0.02), 0.96 + (Math.random() * 0.02 - 0.01));
+            }
+          });
+          this._pomarTimers = this._pomarTimers || [];
+          this._pomarTimers.push(vibTimer);
+        } else if (this.currentMapId === "pomarbranco" && mcLower === "lugubre") {
+          const mistOuter = this.add.ellipse(mSprite.x, mSprite.y - 12, 74, 34, 0x93c5fd, 0.28).setDepth(initialMDepth - 1);
+          const mistInner = this.add.ellipse(mSprite.x, mSprite.y - 22, 54, 46, 0xe0f2fe, 0.22).setDepth(initialMDepth + 1);
+          mSprite._iceMistOuter = mistOuter;
+          mSprite._iceMistInner = mistInner;
+          this.tweens.add({
+            targets: [mistOuter, mistInner],
+            alpha: { from: 0.16, to: 0.42 },
+            scaleX: { from: 0.90, to: 1.18 },
+            scaleY: { from: 0.90, to: 1.14 },
+            duration: 1100,
+            yoyo: true,
+            repeat: -1,
+            ease: "Sine.easeInOut"
+          });
+          const followMistTimer = this.time.addEvent({
+            delay: 60,
+            loop: true,
+            callback: () => {
+              if (!mSprite.active || mSprite.isDying) {
+                mistOuter.setVisible(false);
+                mistInner.setVisible(false);
+                return;
+              }
+              mistOuter.setVisible(true).setPosition(mSprite.x, mSprite.y - 12).setDepth((mSprite.depth || 100) - 1);
+              mistInner.setVisible(true).setPosition(mSprite.x, mSprite.y - 22).setDepth((mSprite.depth || 100) + 1);
+            }
+          });
+          this._pomarVisuals = this._pomarVisuals || [];
+          this._pomarTimers = this._pomarTimers || [];
+          this._pomarVisuals.push(mistOuter, mistInner);
+          this._pomarTimers.push(followMistTimer);
+        }
         this.monsters.set(m.instanceId, mSprite);
       }
 

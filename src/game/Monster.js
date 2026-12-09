@@ -257,7 +257,13 @@ export class Monster {
     this.targetWanderY = this.spawnY;
   }
 
+  isUnstuckDisabled() {
+    const code = String(this.code || this.template?.code || "").toLowerCase();
+    return code === "verdum" || code === "lugubre";
+  }
+
   checkAntiStuck(dt) {
+    if (this.isUnstuckDisabled()) return;
     if (!this.isMoving) {
       this._stuckTimer = 0;
       this._stuckCheckX = this.x;
@@ -842,7 +848,7 @@ export class Monster {
         const prevUy = this.y;
         this.moveWithSliding(dx, dy, step);
         this.isMoving = true;
-        if (Math.hypot(this.x - prevUx, this.y - prevUy) < 0.8) {
+        if (!this.isUnstuckDisabled() && Math.hypot(this.x - prevUx, this.y - prevUy) < 0.8) {
           this._stuckTimerMs = (this._stuckTimerMs || 0) + dt;
           if (this._stuckTimerMs >= 4500) {
             const safeSp = this.mapManager?.findNearestWalkableTile?.(this.mapId, this.spawnX, this.spawnY, 96);

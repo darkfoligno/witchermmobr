@@ -1795,5 +1795,17 @@
     "scale": 0.34,
     "filter": "linear",
     "category": "monster"
+  },
+  "portal": {
+    "key": "portal",
+    "url": "/sprites_padronizados/portal.png",
+    "cols": 3,
+    "rows": 4,
+    "frameWidth": 80,
+    "frameHeight": 80,
+    "pattern": "3x4",
+    "scale": 1.15,
+    "filter": "linear",
+    "category": "effect"
   }
 }

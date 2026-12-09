@@ -8,7 +8,7 @@ const MINING_DURATION_MS = 10000;
 const MAX_GATHER_RANGE_PX = 145;
 
 const MINING_TIER1 = ["mat_prata_meteorica", "mat_rubedo", "mat_vitriol"];
-const MINING_TIER2 = ["mat_lingote_meteorito", "mat_eter", "mat_vermilion"];
+const MINING_TIER2 = ["mat_lingote_meteorito", "mat_eter", "mat_vermillion"];
 const MINING_TIER3 = ["mat_lingote_dimeritio", "item_fragmento_elfico"];
 
 /**

@@ -2160,7 +2160,7 @@ export class UIManager {
             <span style="color:#68d391;"><b>${escapeHtml(sPro)}</b></span>${sContra ? ` <span style="color:#9ca3af;">/</span> <span style="color:#fc8181;"><b>${escapeHtml(sContra)}</b></span>` : ""}
           </div>
         `;
-        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Modo Ativo (20s)" : "Clique ou [Z] para alternar (20s)", bodyHtml);
+        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Modo Ativo (20s)" : "Clique ou [Z] para alternar (20s)", bodyHtml, { html: true });
       };
       btn.onmousemove = (e) => this.positionFloatingTooltip(e);
       btn.onmouseleave = () => this.hideFloatingTooltip();
@@ -6848,7 +6848,7 @@ export class UIManager {
     });
   }
 
-  showFloatingTooltip(e, title, subtitle, desc) {
+  showFloatingTooltip(e, title, subtitle, desc, opts = {}) {
     // Nunca abre tooltip flutuante ao tocar em habilidades/HUD no celular (atrapalha o combate!)
     if (window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 920 || ("ontouchstart" in window)) {
       return;
@@ -6860,10 +6860,11 @@ export class UIManager {
       tip.className = "tw3-floating-tooltip";
       document.body.appendChild(tip);
     }
+    const descHtml = opts?.html ? String(desc || "") : escapeHtml(desc);
     tip.innerHTML = `
       <div class="tw3-tip-title">${escapeHtml(title)}</div>
       ${subtitle ? `<div class="tw3-tip-subtitle">${escapeHtml(subtitle)}</div>` : ""}
-      ${desc ? `<div class="tw3-tip-desc">${escapeHtml(desc)}</div>` : ""}
+      ${desc ? `<div class="tw3-tip-desc">${descHtml}</div>` : ""}
     `;
     tip.style.display = "block";
     this.positionFloatingTooltip(e);

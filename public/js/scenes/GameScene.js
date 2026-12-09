@@ -1062,14 +1062,18 @@ export class GameScene extends Phaser.Scene {
 
         this.renderSafeZonesOverlay();
 
-        // Posiciona o jogador local no novo mapa
+        // Posiciona o jogador local no novo mapa e centraliza a câmera imediatamente
         if (this.localPlayerSprite && data.player) {
           this.localPlayerSprite.x = data.player.x;
           this.localPlayerSprite.y = data.player.y;
           const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
           const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
           this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
-          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+          const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
+          const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+          this.scale?.resize?.(vw, vh);
+          this.cameras.main.setViewport(0, 0, vw, vh);
+          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
           this.cameras.main.setFollowOffset(0, -35);
           this.cameras.main.setDeadzone(30, 24);
           this.cameras.main.centerOn(data.player.x, data.player.y);
@@ -1082,6 +1086,9 @@ export class GameScene extends Phaser.Scene {
 
         await new Promise((r) => requestAnimationFrame(r));
         if (isStale()) return;
+        if (this.localPlayerSprite && data.player) {
+          this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
+        }
         this.socket?.emit("request_map_chests");
         this.socket?.emit("request_world_sync");
       } finally {

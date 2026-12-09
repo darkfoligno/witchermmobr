@@ -1145,6 +1145,7 @@ export class CombatSystem {
     const arenaCritAdd = Math.min(0.50, Number(player._arenaMods?.critPct || 0) / 100);
     const monCritResPct = Number(mon.critResistance || mon.template?.crit_resistance || 0);
     const monCritImmune = monCritResPct >= 100 || (Array.isArray(mon.specialBehaviors?.immunities) && mon.specialBehaviors.immunities.includes("crit"));
+    const isBasic = Number(skill?.slot || skill?.slot_index || 0) === 1;
     const blockCritByStance = Boolean(stanceMods.noCrit || (isBasic && stanceMods.noBasicCrit));
     if (stanceMods.rogueLowBlow && mon.ccEffects?.size > 0) forceCrit = true;
     const isCrit = !blockCritByStance && !monCritImmune && (forceCrit || this.rollCritical(player, extraCrit + arenaCritAdd, mon));

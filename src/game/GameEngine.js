@@ -549,53 +549,20 @@ export class GameEngine {
       };
 
       const hasChestZones = Array.isArray(map.chestZones) && map.chestZones.length > 0;
+      if (!hasChestZones) continue;
       for (let i = 0; i < needed; i++) {
-        let chosenX = null;
-        let chosenY = null;
-
-        if (hasChestZones) {
-          const picked = this.mapManager.pickRandomPointInZones(
-            mapId,
-            "chestZones",
-            (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
-          ) || this.mapManager.pickRandomPointInZones(
-            mapId,
-            "chestZones",
-            (rx, ry) => isClearArea(rx, ry)
-          );
-          if (picked) {
-            chosenX = picked.x;
-            chosenY = picked.y;
-          }
-        }
-
-        for (let attempt = 0; attempt < 60 && chosenX === null; attempt++) {
-          let rx;
-          let ry;
-          if (anchors.length > 0 && attempt < 45) {
-            const anc = anchors[Math.floor(Math.random() * anchors.length)];
-            const ang = Math.random() * Math.PI * 2;
-            const rad = 55 + Math.random() * 145;
-            rx = Math.round(anc.x + Math.cos(ang) * rad);
-            ry = Math.round(anc.y + Math.sin(ang) * rad);
-          } else {
-            rx = Math.round(margin + Math.random() * Math.max(100, worldW - margin * 2));
-            ry = Math.round(margin + Math.random() * Math.max(100, worldH - margin * 2));
-          }
-          if (!isClearArea(rx, ry)) continue;
-          if (attempt < 40 && this.mapManager.isInSafeZone?.(mapId, rx, ry)) continue;
-          const tooClose = existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120);
-          if (tooClose) continue;
-          chosenX = rx;
-          chosenY = ry;
-          break;
-        }
-
-        if (chosenX === null || chosenY === null) {
-          const fallbackAnc = anchors[i % Math.max(1, anchors.length)] || { x: map.spawnX || 400, y: map.spawnY || 400 };
-          chosenX = Math.round(fallbackAnc.x);
-          chosenY = Math.round(fallbackAnc.y);
-        }
+        const picked = this.mapManager.pickRandomPointInZones(
+          mapId,
+          "chestZones",
+          (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
+        ) || this.mapManager.pickRandomPointInZones(
+          mapId,
+          "chestZones",
+          (rx, ry) => isClearArea(rx, ry)
+        );
+        if (!picked) continue;
+        const chosenX = picked.x;
+        const chosenY = picked.y;
 
         const chestId = `chest_${mapId}_${Date.now()}_${this._chestSeq++}`;
         const chest = { id: chestId, mapId, x: chosenX, y: chosenY, spawnedAt: Date.now(), opening: false };

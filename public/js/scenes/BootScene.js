@@ -72,6 +72,16 @@ export class BootScene extends Phaser.Scene {
     }
 
     // 3. Carrega Sprites de Monstros e Criaturas do Continente
+    const ANIMAL_FRAME_METRICS = {
+      canoleta: { fw: 32, fh: 48 },
+      rato: { fw: 71, fh: 58 },
+      porco: { fw: 32, fh: 32 },
+      galinha: { fw: 32, fh: 32 },
+      ovelha: { fw: 32, fh: 32 },
+      gato: { fw: 32, fh: 32 },
+      vaca: { fw: 40, fh: 40 },
+      cachorro: { fw: 32, fh: 32 }
+    };
     const defaultMonsterKeys = [
       "endriuga", "canoleta", "liche", "aparicao", "damadapeste",
       "afogador", "lobo", "bruxaquatica", "urso", "grifo",
@@ -80,8 +90,9 @@ export class BootScene extends Phaser.Scene {
     for (const mKey of defaultMonsterKeys) {
       if (!loadedKeys.has(mKey)) {
         const meta = manifest[mKey];
-        const fw = meta?.frameWidth || 256;
-        const fh = meta?.frameHeight || 256;
+        const fallbackDim = ANIMAL_FRAME_METRICS[mKey];
+        const fw = meta?.frameWidth || fallbackDim?.fw || 256;
+        const fh = meta?.frameHeight || fallbackDim?.fh || 256;
         this.load.spritesheet(mKey, `/sprites_padronizados/${mKey}.png?v=${ASSET_VER}`, {
           frameWidth: fw,
           frameHeight: fh

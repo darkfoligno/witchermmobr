@@ -290,7 +290,7 @@ export class Player {
     }
   }
 
-  applyCC(effectType, durationMs = null) {
+  applyCC(effectType, durationMs = null, extra = {}) {
     const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
     const canonId = resolved.id || effectType;
     const seDef = resolved.def;
@@ -1083,6 +1083,7 @@ export class Player {
   }
 
   takeDamage(amount, isMagic = false, options = {}) {
+    const damageType = options?.damageType || (isMagic ? "magic" : "physical");
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       return { damageTaken: 0, absorbed: true, isDead: false };
     }

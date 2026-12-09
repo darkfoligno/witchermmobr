@@ -6644,8 +6644,23 @@ export class UIManager {
           if (btnDrop) { btnDrop.disabled = isProtectedDrop(itemRow); }
 
           const allies = (this.partyMembers || []).filter(m => m.id !== this.localPlayerState?.id);
+          const itType = String(itemRow.type || "").toLowerCase();
+          const itSlot = String(itemRow.equip_slot || "").toLowerCase();
+          const itId = String(itemRow.item_id || itemRow.code || "").toLowerCase();
+          const itName = String(itemRow.name || "").toLowerCase();
+          const blockedPartySend = Number(itemRow.tradeable ?? 1) === 0
+            || ["quest", "mission", "card", "gwent_card", "gwent", "carta", "material", "materials", "craft", "ore", "minerio"].includes(itType)
+            || itSlot === "quest"
+            || itId.startsWith("gwent_")
+            || itId.startsWith("card_")
+            || itId.startsWith("mat_")
+            || itId.startsWith("alch_")
+            || itId === "perola"
+            || itId === "perola_negra"
+            || itId === "key_bau"
+            || itName.includes("carta de gwent");
           if (btnSendParty) {
-            if (allies.length > 0 && itemRow.equipped !== 1) {
+            if (allies.length > 0 && itemRow.equipped !== 1 && !blockedPartySend) {
               btnSendParty.classList.remove("hidden");
               btnSendParty.disabled = false;
             } else {

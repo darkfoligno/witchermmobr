@@ -144,6 +144,9 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
       });
 
       await gameData.loadAll();
+      if (gameEngine?.io) {
+        gameEngine.io.emit("world_data_updated", { type: "items", itemId });
+      }
       res.json({ ok: true, id: itemId, status: itemStatus });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

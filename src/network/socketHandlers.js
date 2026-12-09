@@ -1741,7 +1741,24 @@ export function registerSocketHandlers(io, gameEngine) {
           const transferDef = gameData.items?.get(transferItemId) || itemRow;
           const isTradeable = Number(itemRow.tradeable ?? transferDef?.tradeable ?? 1) !== 0;
           const itemTypeLower = String(itemRow.type || transferDef?.type || "").toLowerCase();
-          if (!isTradeable || itemTypeLower === "quest" || String(itemRow.equip_slot || "").toLowerCase() === "quest") {
+          const itemSlotLower = String(itemRow.equip_slot || transferDef?.equip_slot || "").toLowerCase();
+          const itemIdLower = String(transferItemId || "").toLowerCase();
+          const itemNameLower = String(itemName || "").toLowerCase();
+          const isQuestOrCard = ["quest", "mission", "card", "gwent_card", "gwent", "carta"].includes(itemTypeLower)
+            || itemSlotLower === "quest"
+            || itemIdLower.startsWith("gwent_")
+            || itemIdLower.startsWith("card_")
+            || itemIdLower === "key_bau"
+            || itemNameLower.includes("carta de gwent");
+          const isMaterialItem = ["material", "materials", "craft", "ore", "minerio"].includes(itemTypeLower)
+            || itemIdLower.startsWith("mat_")
+            || itemIdLower.startsWith("alch_")
+            || itemIdLower === "perola"
+            || itemIdLower === "perola_negra";
+          if (isQuestOrCard || isMaterialItem) {
+            return socket.emit("system_event", { category: "system", text: "Itens de Missão/Cartas e Materiais não podem ser enviados para o grupo." });
+          }
+          if (!isTradeable) {
             return socket.emit("system_event", { category: "system", text: "Este item está vinculado e não pode ser transferido." });
           }
           const isEquipment = ["weapon", "armor", "boots", "accessory", "gloves", "helm", "amulet", "ring", "equipment"].includes(itemTypeLower);

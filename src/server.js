@@ -188,17 +188,28 @@ const extractAdminCookieToken = (req) => {
 // Proteção total de /admin, /adm e /admin.html via sessão ADM logada ou HTTP Basic Auth
 const ADMIN_PAGE_KEY = process.env.ADMIN_KEY || "witcher_mmo_dev_admin_key_123";
 const requireAdminPageAuth = async (req, res, next) => {
+  const auth = String(req.headers.authorization || "");
+  const bearerJwt = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const queryJwt = typeof req.query?.token === "string" ? req.query.token.trim() : "";
   const cookieToken = extractAdminCookieToken(req);
-  if (cookieToken) {
+  const jwtToken = cookieToken || bearerJwt || queryJwt;
+
+  if (jwtToken) {
     try {
-      const user = await AuthManager.verifySession(cookieToken);
+      const user = await AuthManager.verifySession(jwtToken);
       if (user && user.isAdmin) {
+        if (!cookieToken) {
+          res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(jwtToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+        }
         req.adminUser = user;
         return next();
       }
+      if (user && !user.isAdmin) {
+        return res.status(403).send("Acesso Negado (403): restrito a administradores.");
+      }
     } catch {}
   }
-  const auth = String(req.headers.authorization || "");
+
   if (auth.startsWith("Basic ")) {
     try {
       const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
@@ -211,8 +222,12 @@ const requireAdminPageAuth = async (req, res, next) => {
       }
     } catch {}
   }
-  res.setHeader("WWW-Authenticate", 'Basic realm="Witcher MMO Admin Studio"');
-  return res.status(401).send("Acesso Negado");
+
+  if (req.query?.basic === "1") {
+    res.setHeader("WWW-Authenticate", 'Basic realm="Witcher MMO Admin Studio"');
+    return res.status(401).send("Acesso Negado");
+  }
+  return res.status(403).send("Acesso Negado (403): faça login com a conta ADM no jogo para acessar o painel.");
 };
 app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
 app.get("/adm", (_req, res) => res.redirect("/admin"));

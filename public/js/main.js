@@ -25,10 +25,19 @@ const socket = io(window.location.origin, {
   timeout: 20000
 });
 
-// Inicialização imediata da interface DOM (sem corrida com fetch de server-status)
-const uiManager = new UIManager(socket);
-window.uiManager = uiManager;
-initSessionResume({ socket, uiManager });
+// Inicialização imediata da interface DOM respeitando document.readyState (sem corrida com fetch de server-status)
+let uiManager;
+function bindAuthAndUI() {
+  if (uiManager) return;
+  uiManager = new UIManager(socket);
+  window.uiManager = uiManager;
+  initSessionResume({ socket, uiManager });
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bindAuthAndUI, { once: true });
+} else {
+  bindAuthAndUI();
+}
 
 // Verificação assíncrona de Modo Manutenção
 (async function checkInitialMaintenance() {

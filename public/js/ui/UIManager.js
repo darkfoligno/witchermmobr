@@ -899,6 +899,13 @@ export class UIManager {
       showError(msg);
     });
 
+    this.socket.on("connect_error", () => {
+      const authScreen = document.getElementById("auth-screen");
+      if (authScreen && !authScreen.classList.contains("hidden")) {
+        showError("Servidor iniciando ou indisponível no momento. Tentando reconectar...");
+      }
+    });
+
     this.socket.on("register_success", (msg) => {
       clearError();
       if (errorBox) {

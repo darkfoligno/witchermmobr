@@ -41,9 +41,10 @@ export class LoadingScreen {
         opacity: 1;
       }
       .loading-screen-overlay.hidden {
-        opacity: 0;
-        pointer-events: none;
-        display: none;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        display: none !important;
+        z-index: -1 !important;
       }
       .loading-bg-backdrop {
         position: absolute;
@@ -234,6 +235,7 @@ export class LoadingScreen {
     if (this.subtitleEl) this.subtitleEl.innerText = subtitle;
     this.progress(0);
     if (this.container) {
+      this.container.style.zIndex = "9999999";
       this.container.style.display = "flex";
       this.container.style.pointerEvents = "auto";
       this.container.classList.remove("hidden");
@@ -283,6 +285,7 @@ export class LoadingScreen {
     document.getElementById("auth-screen")?.classList.add("hidden");
     document.getElementById("character-screen")?.classList.add("hidden");
     if (this.container) {
+      this.container.style.zIndex = "9999999";
       this.container.style.display = "flex";
       this.container.style.pointerEvents = "auto";
       this.container.classList.remove("hidden");
@@ -299,6 +302,7 @@ export class LoadingScreen {
       this.container.classList.add("hidden");
       this.container.style.display = "none";
       this.container.style.pointerEvents = "none";
+      this.container.style.zIndex = "-1";
     }
   }
 
@@ -326,6 +330,7 @@ export class LoadingScreen {
         this.container.classList.add("hidden");
         this.container.style.display = "none";
         this.container.style.pointerEvents = "none";
+        this.container.style.zIndex = "-1";
       }
       if (this.tipTimer) {
         clearInterval(this.tipTimer);

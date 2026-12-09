@@ -488,10 +488,9 @@
           <span id="boss-level" class="boss-level-label">CHEFÃO • NV. 15</span>
         </div>
         <div class="boss-bar-wrap">
-          <div class="boss-hp-cavity">
+          <div class="boss-hp-cavity" style="border: 1px solid #c89b3c; border-radius: 4px; box-shadow: inset 0 0 8px rgba(0,0,0,0.8);">
             <div id="boss-hp-fill" class="boss-hp-fill-bar" style="width: 100%;"></div>
           </div>
-          <img src="/assets/ui/bossbar_frame.png" class="boss-frame-img" alt="Boss Bar Frame" onerror="this.style.display='none'" />
           <span id="boss-hp-text" class="boss-hp-text-overlay">100% (25.000 / 25.000 HP)</span>
         </div>
       </div>
@@ -650,9 +649,8 @@
       <nav class="tw3-hotbar-arc-container" id="tw3-hotbar">
         <button type="button" class="hotbar-toggle-btn" id="btn-toggle-hotbar" title="Recolher / Expandir Roda de Habilidades [Tecla H]">▼</button>
         <!-- Roda Central de Sinais & Habilidades The Witcher (8 Slots: 1 a 6 Sinais + 7 Andorinha + 8 Óleo) -->
-        <div class="tw3-skills-wheel-center" id="tw3-skills-wheel">
-          <!-- Moldura Medieval Real da Roda HUD -->
-          <img src="/assets/ui/wheel_skills_frame.png" class="tw3-skills-wheel-frame" alt="Roda de Habilidades" onerror="this.style.display='none'" />
+        <div class="tw3-skills-wheel-center" id="tw3-skills-wheel" style="border: 2px solid rgba(200,155,60,0.45); border-radius: 50%; background: radial-gradient(circle, rgba(20,23,31,0.88), rgba(10,12,16,0.94));">
+          <!-- Moldura Medieval CSS da Roda HUD -->
 
           <!-- 6 Slots Circulares Gerados Dinamicamente nos Nós da Roda -->
           <div class="tw3-skills-wheel-nodes" id="hud-hotbar-signs">

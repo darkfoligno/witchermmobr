@@ -87,15 +87,21 @@ const allowedCorsOrigins = new Set(
     .map((s) => s.trim())
     .filter(Boolean)
 );
-app.use(cors({
-  origin: (origin, cb) => {
-    if (!origin) return cb(null, true);
-    if (allowedCorsOrigins.has(origin)) return cb(null, true);
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
-    return cb(new Error("Origem não permitida pelo CORS"), false);
-  },
-  credentials: true
-}));
+app.use((req, res, next) => {
+  const reqHost = String(req.get("x-forwarded-host") || req.get("host") || "").toLowerCase();
+  return cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (allowedCorsOrigins.size === 0 || allowedCorsOrigins.has(origin)) return cb(null, true);
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+      try {
+        if (new URL(origin).host.toLowerCase() === reqHost) return cb(null, true);
+      } catch {}
+      return cb(null, false);
+    },
+    credentials: true
+  })(req, res, next);
+});
 app.use(cookieParser());
 
 // Fase 1.6 (Item E.4): Helmet com CSP em modo report-only + compatibilidade com HTTPS/WSS externos
@@ -177,6 +183,9 @@ app.use(express.static(path.join(rootDir, "public"), {
       res.setHeader("Expires", "0");
     } else if (!norm.includes("/lib/") && (norm.endsWith(".html") || norm.endsWith(".js") || norm.endsWith(".css"))) {
       res.setHeader("Cache-Control", "no-cache");
+      if (norm.endsWith(".js")) {
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      }
     }
   }
 }));
@@ -642,8 +651,16 @@ app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
   }
   next();
 }, createAdminRouter(gameEngine));
+app.get("/favicon.ico", (_req, res) => res.status(204).end());
+
 app.get("/admin", (req, res) => {
   res.sendFile(path.join(rootDir, "public", "admin.html"));
+});
+
+app.use((err, req, res, _next) => {
+  console.error("[Express Error]", req.method, req.originalUrl, err);
+  if (res.headersSent) return;
+  res.status(err?.status || 500).json({ ok: false, error: err?.message || "Erro interno do servidor" });
 });
 
 // Fase 2 (Item 2.5b/c & 2.7): Flush periódico de security_logs (60s), retenção diária e backup JSON automático (6h)

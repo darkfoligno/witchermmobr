@@ -50,6 +50,7 @@ const tursoUrl = String(process.env.TURSO_DATABASE_URL || "").trim();
 const tursoToken = String(process.env.TURSO_AUTH_TOKEN || "").trim();
 
 if (tursoUrl && tursoToken) {
+  runStep(process.execPath, [path.join(rootDir, "scripts", "pull_turso_newer_maps.mjs")], "Preservar Mapas Mais Novos do Turso");
   runStep(process.execPath, [path.join(rootDir, "scripts", "push_local_to_turso.mjs")], "Sync Turso");
 } else {
   console.log("[Deploy] TURSO_DATABASE_URL ou TURSO_AUTH_TOKEN ausentes no .env — pulando sync Turso.");

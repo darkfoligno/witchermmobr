@@ -382,13 +382,15 @@ export const MapDataSchema = z.object({
     width: z.number().finite().gt(0).max(20000),
     height: z.number().finite().gt(0).max(20000)
   }).strict()).max(100).optional(),
+  respawnZones: z.array(BoundedRecord).max(200).optional(),
+  chestZones: z.array(BoundedRecord).max(200).optional(),
   layers: z.object({
     ground: MapLayerArraySchema.optional(),
     decor: MapLayerArraySchema.optional(),
     over: MapLayerArraySchema.optional(),
     collision: MapLayerArraySchema.optional()
   }).optional()
-});
+}).passthrough();
 
 export function validateWithSchema(schema, raw, maxBytes = 256 * 1024) {
   const parsed = parseJsonSafe(raw, maxBytes);

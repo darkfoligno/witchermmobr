@@ -1,0 +1,578 @@
+/* ============================================================================
+   THE WITCHER MMO 2D — HUD MOBILE DEDICADA (LANDSCAPE DARK FANTASY)
+   Ativada exclusivamente quando body.is-mobile-ui está presente.
+   Desktop permanece 100% intacto.
+   ============================================================================ */
+
+body.is-mobile-ui,
+body.is-mobile-ui html {
+  width: 100vw !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: #0b0b0e !important;
+}
+
+/* 1. Canvas Phaser sempre visível em tela cheia e UI transparente por cima */
+body.is-mobile-ui #game-container {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  z-index: 1 !important;
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  overflow: hidden !important;
+}
+
+body.is-mobile-ui #game-container > canvas {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  z-index: 1 !important;
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+body.is-mobile-ui #hud-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  background: transparent !important;
+  pointer-events: none !important;
+  z-index: 40 !important;
+}
+
+body.is-mobile-ui #witcher-vignette-overlay {
+  background: radial-gradient(circle, transparent 64%, rgba(0, 0, 0, 0.32) 100%) !important;
+  pointer-events: none !important;
+}
+
+/* Oculta elementos exclusivos do desktop */
+body.is-mobile-ui .tw1-top-bar,
+body.is-mobile-ui .player-hud-frame.fantasy-pixel-hud,
+body.is-mobile-ui .quick-shortcuts-panel,
+body.is-mobile-ui #btn-toggle-hotbar,
+body.is-mobile-ui .tw3-skills-wheel-frame,
+body.is-mobile-ui .tw3-wheel-center-hub,
+body.is-mobile-ui .tw3-active-skill-label,
+body.is-mobile-ui #mobile-skills-pad,
+body.is-mobile-ui .mobile-hud-toggles {
+  display: none !important;
+}
+
+/* 2. Topo Esquerdo — Card de Personagem Mobile (Retrato + Lv + Barras HP/MP) */
+body.is-mobile-ui #mobile-char-hud {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  position: fixed !important;
+  top: calc(6px + env(safe-area-inset-top)) !important;
+  left: calc(8px + env(safe-area-inset-left)) !important;
+  padding: 5px 10px 5px 6px !important;
+  background: rgba(14, 14, 18, 0.84) !important;
+  border: 1.5px solid #c8a253 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.78), inset 0 0 8px rgba(200, 162, 83, 0.16) !important;
+  z-index: 60 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui .mob-portrait-wrap {
+  position: relative !important;
+  width: clamp(42px, 10vh, 52px) !important;
+  height: clamp(42px, 10vh, 52px) !important;
+  flex-shrink: 0 !important;
+}
+
+body.is-mobile-ui .mob-portrait-circle {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 50% !important;
+  border: 2px solid #c8a253 !important;
+  background-color: #141210 !important;
+  background-size: cover !important;
+  background-position: center top !important;
+  box-shadow: 0 0 8px rgba(200, 162, 83, 0.45) !important;
+}
+
+body.is-mobile-ui .mob-level-badge {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: -6px !important;
+  transform: translateX(-50%) !important;
+  padding: 1px 6px !important;
+  font-family: "Cinzel", Georgia, serif !important;
+  font-size: 0.62rem !important;
+  font-weight: 800 !important;
+  color: #f6e05e !important;
+  background: #14120e !important;
+  border: 1px solid #c8a253 !important;
+  border-radius: 999px !important;
+  white-space: nowrap !important;
+}
+
+body.is-mobile-ui .mob-bars-col {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  min-width: clamp(112px, 20vw, 152px) !important;
+}
+
+body.is-mobile-ui .mob-char-name-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+}
+
+body.is-mobile-ui .mob-char-name {
+  font-family: "Cinzel", Georgia, serif !important;
+  font-size: 0.68rem !important;
+  font-weight: 700 !important;
+  color: #f5e6c8 !important;
+  max-width: 96px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+body.is-mobile-ui .mob-switch-btn {
+  padding: 1px 5px !important;
+  font-size: 0.56rem !important;
+  font-weight: 700 !important;
+  color: #f6e05e !important;
+  background: rgba(36, 26, 16, 0.92) !important;
+  border: 1px solid #8f6f32 !important;
+  border-radius: 6px !important;
+  cursor: pointer !important;
+}
+
+body.is-mobile-ui .mob-stat-bar {
+  position: relative !important;
+  width: 100% !important;
+  height: 13px !important;
+  background: rgba(8, 8, 12, 0.92) !important;
+  border: 1px solid #6b5324 !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
+}
+
+body.is-mobile-ui .mob-stat-fill {
+  height: 100% !important;
+  transition: width 0.16s ease !important;
+}
+
+body.is-mobile-ui .mob-stat-fill.hp {
+  background: linear-gradient(90deg, #7a0606 0%, #c51414 55%, #ef4444 100%) !important;
+}
+
+body.is-mobile-ui .mob-stat-fill.mp {
+  background: linear-gradient(90deg, #102a5c 0%, #2563eb 60%, #60a5fa 100%) !important;
+}
+
+body.is-mobile-ui .mob-stat-text {
+  position: absolute !important;
+  inset: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 0.58rem !important;
+  font-weight: 800 !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 2px #000000 !important;
+}
+
+/* 3. Topo Central — Nome da Região */
+body.is-mobile-ui #mobile-region-banner {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  position: fixed !important;
+  top: calc(6px + env(safe-area-inset-top)) !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  padding: 2px 14px !important;
+  pointer-events: none !important;
+  z-index: 50 !important;
+}
+
+body.is-mobile-ui .mob-region-ornament {
+  font-size: 0.58rem !important;
+  color: #c8a253 !important;
+  letter-spacing: 3px !important;
+  line-height: 1 !important;
+}
+
+body.is-mobile-ui .mob-region-title {
+  font-family: "Cinzel", Georgia, serif !important;
+  font-size: clamp(0.68rem, 1.8vw, 0.84rem) !important;
+  font-weight: 800 !important;
+  color: #f6e05e !important;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95) !important;
+  letter-spacing: 0.8px !important;
+  white-space: nowrap !important;
+}
+
+body.is-mobile-ui .mob-region-line {
+  width: 82% !important;
+  height: 1px !important;
+  margin-top: 2px !important;
+  background: linear-gradient(90deg, transparent, #c8a253, transparent) !important;
+}
+
+/* 4. Topo Direito (à esquerda do minimapa) — Barra de Navegação em Linha Única */
+body.is-mobile-ui #mobile-top-nav {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start !important;
+  gap: clamp(5px, 1vw, 9px) !important;
+  position: fixed !important;
+  top: calc(8px + env(safe-area-inset-top)) !important;
+  right: calc(clamp(108px, 21vh, 136px) + env(safe-area-inset-right)) !important;
+  z-index: 60 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui .mob-nav-btn {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 2px !important;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  cursor: pointer !important;
+}
+
+body.is-mobile-ui .mob-nav-circle {
+  width: clamp(30px, 7vh, 36px) !important;
+  height: clamp(30px, 7vh, 36px) !important;
+  border-radius: 50% !important;
+  background: rgba(14, 14, 18, 0.88) !important;
+  border: 1.5px solid #c8a253 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.78) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 0.95rem !important;
+  color: #f6e05e !important;
+}
+
+body.is-mobile-ui .mob-nav-circle img {
+  width: 62% !important;
+  height: 62% !important;
+  object-fit: contain !important;
+}
+
+body.is-mobile-ui .mob-nav-label {
+  font-size: 0.54rem !important;
+  font-weight: 700 !important;
+  color: #e8dcc4 !important;
+  text-shadow: 0 1px 3px #000000 !important;
+  line-height: 1 !important;
+}
+
+/* 5. Canto Superior Direito — Minimapa Circular + Zoom + Missões Ativas */
+body.is-mobile-ui .minimap-container,
+body.is-mobile-ui .minimap-container.tw1-minimap-container {
+  position: fixed !important;
+  top: calc(6px + env(safe-area-inset-top)) !important;
+  right: calc(10px + env(safe-area-inset-right)) !important;
+  width: auto !important;
+  max-width: 148px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-end !important;
+  transform: none !important;
+  z-index: 60 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui .minimap-banner-ribbon,
+body.is-mobile-ui .minimap-weather-orb,
+body.is-mobile-ui #minimap-coords {
+  display: none !important;
+}
+
+body.is-mobile-ui .minimap-circular-radar,
+body.is-mobile-ui .minimap-circular-radar.tw1-minimap-radar {
+  width: clamp(84px, 18vh, 112px) !important;
+  height: clamp(84px, 18vh, 112px) !important;
+  min-width: 84px !important;
+  min-height: 84px !important;
+  border-radius: 50% !important;
+  position: relative !important;
+}
+
+body.is-mobile-ui .minimap-astrolabe-svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+body.is-mobile-ui .minimap-radar-ring {
+  width: 86% !important;
+  height: 86% !important;
+  top: 7% !important;
+  left: 7% !important;
+}
+
+body.is-mobile-ui #minimap-canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+body.is-mobile-ui #hud-ping-ms {
+  display: block !important;
+  font-size: 0.6rem !important;
+  color: #68d391 !important;
+  text-shadow: 0 1px 2px #000 !important;
+  margin-top: 2px !important;
+}
+
+body.is-mobile-ui #hud-zoom-controls {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  margin-top: 2px !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui #hud-zoom-controls .zoom-btn,
+body.is-mobile-ui #hud-zoom-controls .zoom-indicator-btn {
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 2px 6px !important;
+  border-radius: 999px !important;
+  font-size: 0.66rem !important;
+  background: rgba(14, 14, 18, 0.88) !important;
+  border: 1px solid #c8a253 !important;
+  color: #f6e05e !important;
+}
+
+body.is-mobile-ui .tw3-floating-quest-tracker {
+  margin-top: 4px !important;
+  max-width: 146px !important;
+  padding: 4px 7px !important;
+  background: rgba(14, 14, 18, 0.82) !important;
+  border: 1px solid #8f6f32 !important;
+  border-radius: 8px !important;
+  pointer-events: auto !important;
+}
+
+/* 6. Canto Inferior Esquerdo — Joystick + Botão de Chat Acima */
+body.is-mobile-ui #mobile-controls {
+  display: block !important;
+  pointer-events: none !important;
+}
+
+body.is-mobile-ui #joystick-zone,
+body.is-mobile-ui .joystick-zone {
+  position: fixed !important;
+  left: calc(12px + env(safe-area-inset-left)) !important;
+  bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  width: clamp(108px, 26vh, 134px) !important;
+  height: clamp(108px, 26vh, 134px) !important;
+  z-index: 65 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui #joystick-base,
+body.is-mobile-ui .joystick-base {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 50% !important;
+  background: rgba(14, 14, 18, 0.68) !important;
+  border: 2px solid #c8a253 !important;
+  box-shadow: inset 0 0 0 4px rgba(143, 111, 50, 0.35), 0 4px 14px rgba(0, 0, 0, 0.78) !important;
+}
+
+body.is-mobile-ui .mobile-chat-fab-btn {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: fixed !important;
+  left: calc(16px + env(safe-area-inset-left)) !important;
+  bottom: calc(clamp(108px, 26vh, 134px) + 22px + env(safe-area-inset-bottom)) !important;
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 50% !important;
+  background: rgba(14, 14, 18, 0.88) !important;
+  border: 1.5px solid #c8a253 !important;
+  color: #f6e05e !important;
+  font-size: 1.05rem !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.82) !important;
+  z-index: 70 !important;
+  pointer-events: auto !important;
+}
+
+/* 7. Base Central — Barra Horizontal Fixa de 8 Habilidades (1 a 8) */
+body.is-mobile-ui .tw3-hotbar-arc-container {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+  z-index: 62 !important;
+  transform: none !important;
+}
+
+body.is-mobile-ui #tw3-skills-wheel {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+  transform: translateX(-50%) !important;
+  width: auto !important;
+  height: auto !important;
+  padding: 5px 8px !important;
+  background: rgba(14, 14, 18, 0.86) !important;
+  border: 1.5px solid #c8a253 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.85), inset 0 0 10px rgba(200, 162, 83, 0.14) !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui #hud-hotbar-signs {
+  position: static !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  width: auto !important;
+  height: auto !important;
+}
+
+body.is-mobile-ui #tw3-skills-wheel .skill-slot.tw3-wheel-slot {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  transform: none !important;
+  width: clamp(36px, 9.5vh, 46px) !important;
+  height: clamp(36px, 9.5vh, 46px) !important;
+  min-width: 36px !important;
+  min-height: 36px !important;
+  border-radius: 8px !important;
+  background: radial-gradient(circle, #252017 0%, #100e0b 100%) !important;
+  border: 1.5px solid #c8a253 !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+}
+
+body.is-mobile-ui #tw3-skills-wheel .skill-slot.tw3-wheel-slot .skill-icon-img img {
+  width: 76% !important;
+  height: 76% !important;
+  object-fit: contain !important;
+}
+
+body.is-mobile-ui #tw3-skills-wheel .skill-slot.tw3-wheel-slot .skill-key-badge {
+  position: absolute !important;
+  top: 1px !important;
+  left: 2px !important;
+  right: auto !important;
+  bottom: auto !important;
+  font-size: 0.56rem !important;
+  font-weight: 800 !important;
+  color: #f6e05e !important;
+  background: rgba(10, 10, 14, 0.88) !important;
+  border: none !important;
+  padding: 0 3px !important;
+  border-radius: 4px !important;
+  line-height: 1.1 !important;
+}
+
+/* 8. Canto Inferior Direito — Consumíveis (à esquerda) + Combate AUTO/Ataque (à direita) */
+body.is-mobile-ui .tw3-utility-strip {
+  position: fixed !important;
+  right: calc(92px + env(safe-area-inset-right)) !important;
+  bottom: calc(64px + env(safe-area-inset-bottom)) !important;
+  left: auto !important;
+  transform: none !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 4px 6px !important;
+  background: rgba(14, 14, 18, 0.84) !important;
+  border: 1px solid #8f6f32 !important;
+  border-radius: 10px !important;
+  z-index: 64 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui .tw3-utility-strip .tw3-consumable-slot {
+  width: 34px !important;
+  height: 34px !important;
+}
+
+body.is-mobile-ui #btn-hud-unstuck {
+  padding: 4px 7px !important;
+  font-size: 0.62rem !important;
+}
+
+body.is-mobile-ui #mobile-combat-cluster {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 8px !important;
+  position: fixed !important;
+  right: calc(12px + env(safe-area-inset-right)) !important;
+  bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  z-index: 66 !important;
+  pointer-events: auto !important;
+}
+
+body.is-mobile-ui #btn-mobile-auto-combat {
+  width: clamp(46px, 11vh, 56px) !important;
+  height: clamp(46px, 11vh, 56px) !important;
+  border-radius: 50% !important;
+  background: rgba(14, 14, 18, 0.88) !important;
+  border: 2px solid #8f6f32 !important;
+  color: #f5e6c8 !important;
+  font-family: "Cinzel", Georgia, serif !important;
+  font-size: 0.68rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.6px !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.85) !important;
+  cursor: pointer !important;
+}
+
+body.is-mobile-ui #btn-mobile-auto-combat.active {
+  border-color: #68d391 !important;
+  color: #68d391 !important;
+  box-shadow: 0 0 12px rgba(104, 211, 145, 0.55) !important;
+}
+
+body.is-mobile-ui #btn-mobile-basic-attack {
+  width: clamp(62px, 15vh, 76px) !important;
+  height: clamp(62px, 15vh, 76px) !important;
+  border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 30%, #3a2b16 0%, #14100b 100%) !important;
+  border: 2.5px solid #f6e05e !important;
+  color: #f6e05e !important;
+  font-size: 1.75rem !important;
+  box-shadow: 0 0 16px rgba(200, 162, 83, 0.45), 0 4px 14px rgba(0, 0, 0, 0.85) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+}
+
+body.is-mobile-ui #btn-mobile-basic-attack:active {
+  transform: scale(0.92) !important;
+}

@@ -11,7 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=4.1">
+  <link rel="stylesheet" href="/css/style.css?v=20261209_mobile2">
+  <link rel="stylesheet" href="/css/mobile-hud.css?v=20261209_mobile2">
   <script src="/js/i18n.js"></script>
 </head>
 <body>
@@ -345,6 +346,66 @@
     <div id="hud-overlay" class="hidden">
       <!-- Camada de Vinheta Suave e Atmosférica The Witcher 3 -->
       <div id="witcher-vignette-overlay" class="witcher-vignette-overlay"></div>
+
+      <!-- HUD MOBILE DEDICADA (ativada exclusivamente por body.is-mobile-ui em mobile-hud.css) -->
+      <div id="mobile-char-hud" style="display:none;">
+        <div class="mob-portrait-wrap">
+          <div id="mob-hud-portrait" class="mob-portrait-circle" style="background-image: url('/assets/portraits/geralt_bust.png');"></div>
+          <span id="mob-hud-level" class="mob-level-badge">Lv.1</span>
+        </div>
+        <div class="mob-bars-col">
+          <div class="mob-char-name-row">
+            <span id="mob-hud-name" class="mob-char-name">Bruxo</span>
+            <button type="button" id="mob-btn-switch-hero" class="mob-switch-btn">🔄 Trocar</button>
+          </div>
+          <div class="mob-stat-bar">
+            <div id="mob-hp-fill" class="mob-stat-fill hp" style="width:100%;"></div>
+            <span id="mob-hp-text" class="mob-stat-text">100 / 100</span>
+          </div>
+          <div class="mob-stat-bar">
+            <div id="mob-mp-fill" class="mob-stat-fill mp" style="width:100%;"></div>
+            <span id="mob-mp-text" class="mob-stat-text">100 / 100</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="mobile-region-banner" style="display:none;">
+        <span class="mob-region-ornament">◆ ✦ ◆</span>
+        <span id="mob-region-title" class="mob-region-title">POMAR BRANCO</span>
+        <span class="mob-region-line"></span>
+      </div>
+
+      <nav id="mobile-top-nav" style="display:none;">
+        <button type="button" id="mob-nav-menu" class="mob-nav-btn" title="Menus">
+          <span class="mob-nav-circle">☰</span>
+          <span class="mob-nav-label">Menu</span>
+        </button>
+        <button type="button" id="mob-nav-inv" class="mob-nav-btn" title="Inventário">
+          <span class="mob-nav-circle"><img src="/assets/icons/menu_inventory.png" alt="Inv"></span>
+          <span class="mob-nav-label">Bolsa</span>
+        </button>
+        <button type="button" id="mob-nav-quests" class="mob-nav-btn" title="Missões">
+          <span class="mob-nav-circle"><img src="/assets/icons/menu_quests.png" alt="Missões"></span>
+          <span class="mob-nav-label">Missões</span>
+        </button>
+        <button type="button" id="mob-nav-chat" class="mob-nav-btn" title="Chat">
+          <span class="mob-nav-circle">💬</span>
+          <span class="mob-nav-label">Chat</span>
+        </button>
+        <button type="button" id="mob-nav-map" class="mob-nav-btn" title="Mapa">
+          <span class="mob-nav-circle">🗺️</span>
+          <span class="mob-nav-label">Mapa</span>
+        </button>
+        <button type="button" id="mob-nav-config" class="mob-nav-btn" title="Configurações">
+          <span class="mob-nav-circle">⚙️</span>
+          <span class="mob-nav-label">Config</span>
+        </button>
+      </nav>
+
+      <div id="mobile-combat-cluster" style="display:none;">
+        <button type="button" id="btn-mobile-auto-combat" title="Combate Automático">AUTO</button>
+        <button type="button" id="btn-mobile-basic-attack" title="Ataque Básico">⚔️</button>
+      </div>
 
       <!-- HUD DO PERSONAGEM (NOVA HUD PRINCIPAL FANTASIA PIXEL ART) -->
       <div class="player-hud-frame fantasy-pixel-hud">
@@ -1777,7 +1838,7 @@
   <script src="/socket.io/socket.io.js"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script type="module" src="/js/main.js?v=3.0"></script>
+  <script type="module" src="/js/main.js?v=20261209_mobile2"></script>
 
 </body>
 </html>

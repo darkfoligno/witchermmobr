@@ -37,7 +37,32 @@ function showBootError(err) {
     box.classList.remove("hidden");
   }
 }
+function syncMobileBodyClass() {
+  try {
+    const isMob = Boolean(
+      window.matchMedia?.("(pointer: coarse)")?.matches
+      || window.innerWidth <= 960
+      || window.innerHeight <= 520
+    );
+    document.body.classList.toggle("is-mobile-ui", isMob);
+    if (isMob) {
+      const wheel = document.getElementById("tw3-skills-wheel");
+      const util = document.getElementById("hud-hotbar-utility");
+      const hotbar = document.getElementById("tw3-hotbar");
+      [wheel, util, hotbar].forEach((el) => {
+        if (!el) return;
+        ["left", "top", "right", "bottom", "transform"].forEach((prop) => { el.style[prop] = ""; });
+      });
+      document.querySelectorAll(".skill-slot.tw3-wheel-slot").forEach((slotEl) => {
+        ["left", "top", "right", "bottom", "transform"].forEach((prop) => { slotEl.style[prop] = ""; });
+      });
+    }
+  } catch {}
+}
+window.syncMobileBodyClass = syncMobileBodyClass;
+
 function bindAuthAndUI() {
+  syncMobileBodyClass();
   if (uiManager) return;
   try {
     uiManager = new UIManager(socket);
@@ -102,8 +127,10 @@ try {
 // Redimensionamento e rotação suave (retrato <-> paisagem) em dispositivos móveis sem precisar de Modo Desktop
 let _resizeDebounce = null;
 const handleViewportResize = () => {
+  syncMobileBodyClass();
   if (_resizeDebounce) clearTimeout(_resizeDebounce);
   _resizeDebounce = setTimeout(() => {
+    syncMobileBodyClass();
     const w = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
     const h = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
     if (game?.scale?.resize) {
@@ -136,7 +163,9 @@ socket.on("join_success", (data) => {
   }
 
   // Configura a Hotbar de Habilidades da Classe Escolhida
+  syncMobileBodyClass();
   uiManager.setupHotbar(data.skills, data.player.heroId);
+  syncMobileBodyClass();
 
   // Tenta travar orientação paisagem no mobile de forma segura
   try {

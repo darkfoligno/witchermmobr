@@ -1763,6 +1763,42 @@ export class UIManager {
         document.getElementById("btn-menu-config")?.click();
       });
     }
+    const bindMobProxy = (mobId, targetId) => {
+      const el = document.getElementById(mobId);
+      if (el && !el._boundMob) {
+        el._boundMob = true;
+        el.addEventListener("click", () => document.getElementById(targetId)?.click());
+      }
+    };
+    bindMobProxy("mob-nav-menu", "btn-mobile-toggle-menus");
+    bindMobProxy("mob-nav-inv", "btn-menu-inv");
+    bindMobProxy("mob-nav-quests", "btn-menu-quests");
+    bindMobProxy("mob-nav-chat", "btn-mobile-chat-open");
+    bindMobProxy("mob-nav-map", "btn-menu-map");
+    bindMobProxy("mob-nav-config", "btn-menu-config");
+    bindMobProxy("mob-btn-switch-hero", "btn-switch-hero");
+
+    const btnMobAuto = document.getElementById("btn-mobile-auto-combat");
+    if (btnMobAuto && !btnMobAuto._boundMob) {
+      btnMobAuto._boundMob = true;
+      btnMobAuto.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("toggle_mobile_auto_combat"));
+      });
+      window.addEventListener("mobile_auto_combat_state", (ev) => {
+        btnMobAuto.classList.toggle("active", Boolean(ev.detail?.active));
+      });
+    }
+
+    const btnMobBasicAtk = document.getElementById("btn-mobile-basic-attack");
+    if (btnMobBasicAtk && !btnMobBasicAtk._boundMob) {
+      btnMobBasicAtk._boundMob = true;
+      const fireBasic = (e) => {
+        if (e.type === "touchstart") e.preventDefault();
+        window.dispatchEvent(new CustomEvent("cast_skill_intent", { detail: { slot: 1, targetSlot: 1 } }));
+      };
+      btnMobBasicAtk.addEventListener("touchstart", fireBasic, { passive: false });
+      btnMobBasicAtk.addEventListener("click", fireBasic);
+    }
     const slotBag = document.getElementById("slot-bag");
     const slotUrsulla = document.getElementById("slot-ursulla-charm");
     if (slotUrsulla) {
@@ -2755,6 +2791,28 @@ export class UIManager {
     const legacyHpFill = document.getElementById("hud-hp-fill");
     if (legacyHpFill) legacyHpFill.style.width = `${hpPercent}%`;
     document.getElementById("hud-hp-text").innerText = `${player.hp} / ${player.maxHp}`;
+
+    // Espelha dados na HUD Mobile dedicada (se presente)
+    const mobPort = document.getElementById("mob-hud-portrait");
+    if (mobPort && player.sprite) mobPort.style.backgroundImage = `url('/assets/portraits/${player.sprite}_bust.png')`;
+    const mobName = document.getElementById("mob-hud-name");
+    if (mobName) mobName.innerText = player.username || displayName;
+    const mobLvl = document.getElementById("mob-hud-level");
+    if (mobLvl) mobLvl.innerText = `Lv.${player.level || 1}`;
+    const mobHpFill = document.getElementById("mob-hp-fill");
+    if (mobHpFill) mobHpFill.style.width = `${hpPercent}%`;
+    const mobHpTxt = document.getElementById("mob-hp-text");
+    if (mobHpTxt) mobHpTxt.innerText = `${Math.round(player.hp)} / ${Math.round(player.maxHp)}`;
+    const enMax = Math.max(1, Number(player.maxEnergy || 100));
+    const enCur = Math.max(0, Number(player.energy ?? enMax));
+    const enPct = Math.max(0, Math.min(100, (enCur / enMax) * 100));
+    const mobMpFill = document.getElementById("mob-mp-fill");
+    if (mobMpFill) mobMpFill.style.width = `${enPct}%`;
+    const mobMpTxt = document.getElementById("mob-mp-text");
+    if (mobMpTxt) mobMpTxt.innerText = `${Math.round(enCur)} / ${Math.round(enMax)}`;
+    const mobReg = document.getElementById("mob-region-title");
+    const deskReg = document.getElementById("minimap-region");
+    if (mobReg && deskReg) mobReg.innerText = deskReg.textContent || "POMAR BRANCO";
     this.renderHudStatusEffects(player.activeEffects || player.buffs || []);
 
     // Recurso Secundário Dinâmico por Classe / Herói (The Witcher 1)

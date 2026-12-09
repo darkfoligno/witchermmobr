@@ -211,6 +211,26 @@ export class GameScene extends Phaser.Scene {
       this.handleInteractIntent();
     }, { signal: winSig });
 
+    window.addEventListener("toggle_mobile_auto_combat", () => {
+      this._mobileAutoCombat = !this._mobileAutoCombat;
+      if (!this._mobileAutoCombat) {
+        this.autoAttackTargetId = null;
+      } else if (this.localPlayerSprite && this.monsters) {
+        let bestId = null;
+        let bestDist = 420;
+        for (const [mid, m] of this.monsters.entries()) {
+          if (!m?.sprite || m.hp <= 0 || m.isDead || m.isAlliedSummon) continue;
+          const d = Phaser.Math.Distance.Between(this.localPlayerSprite.x, this.localPlayerSprite.y, m.sprite.x, m.sprite.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = mid;
+          }
+        }
+        if (bestId) this.autoAttackTargetId = bestId;
+      }
+      window.dispatchEvent(new CustomEvent("mobile_auto_combat_state", { detail: { active: this._mobileAutoCombat } }));
+    }, { signal: winSig });
+
     window.addEventListener("player_level_up", (e) => {
       this.showLevelUpAnimation(e.detail.level);
     }, { signal: winSig });
@@ -333,6 +353,10 @@ export class GameScene extends Phaser.Scene {
     this.scale?.resize?.(vw, vh);
     if (this.cameras?.main) {
       this.cameras.main.setViewport(0, 0, vw, vh);
+      if (this.localPlayerSprite) {
+        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
+        this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
+      }
     }
     if (Array.isArray(initialChests) && initialChests.length > 0) {
       this.syncMapChests?.(initialChests);

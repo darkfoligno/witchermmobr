@@ -1613,7 +1613,8 @@ export class Player {
       activeDebuffs: buffsArr.filter((b) => b.isDebuff),
       cooldowns: cooldownsObj,
       hasUrsullaCharm: Boolean(this.getEquippedPassives()?.ursullaCharm),
-      ursullaCharmCdMs: Math.max(0, Number(this.ursullaCharmCooldownUntil || 0) - Date.now())
+      ursullaCharmCdMs: Math.max(0, Number(this.ursullaCharmCooldownUntil || 0) - Date.now()),
+      isAdmin: Boolean(this.isAdmin)
     };
     if (sendFlags) {
       payload.flags = this.flags || {};

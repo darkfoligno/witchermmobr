@@ -509,8 +509,8 @@ export function registerSocketHandlers(io, gameEngine) {
           }
         }
 
-        const defaultMap = gameEngine.mapManager.getDefaultMap ? gameEngine.mapManager.getDefaultMap() : gameEngine.mapManager.getMapStrict("pomarbranco");
-        const defaultMapId = defaultMap?.id || "pomarbranco";
+        const defaultMap = gameEngine.mapManager.getMapStrict("pomarbranco") || (gameEngine.mapManager.getDefaultMap ? gameEngine.mapManager.getDefaultMap() : null);
+        const defaultMapId = "pomarbranco";
         // Fase 3.6 (Item C): Carrega personagem + inventário em 1 único db.batch (1 round-trip)
         const loadedBundle = await AuthManager.loadCharacterWithInventory(charId, finalUserId);
         let charRow = loadedBundle.charRow;
@@ -526,8 +526,8 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const mapInfo = gameEngine.mapManager.getMapStrict(targetMapId) || defaultMap;
 
-        // Ponto de spawn inicial sem sobreposição (apenas para criação ou mapa inválido/testMap)
-        const freeStart = gameEngine.findFreeSpawnPoint(targetMapId, mapInfo.spawnX, mapInfo.spawnY, charId);
+        // Ponto de spawn inicial seguro dentro de Safe Zone / área válida do mapa
+        const freeStart = resolveSafeSpawn(gameEngine.mapManager, mapInfo);
         let startPosX = freeStart.x;
         let startPosY = freeStart.y;
 
@@ -739,6 +739,91 @@ export function registerSocketHandlers(io, gameEngine) {
             clientIp
           );
         }
+      }
+    });
+
+    // Ferramentas GM/Admin Blindadas (Validação estrita de sessão + banco role/is_admin = 1)
+    const verifyStrictAdminInDb = async (actionName) => {
+      const uid = authenticatedUser?.userId || currentPlayer?.userId;
+      const ip = socket.handshake?.headers?.["x-forwarded-for"] || socket.handshake?.address || "unknown";
+      if (!uid || !authenticatedUser?.isAdmin || !currentPlayer?.isAdmin) {
+        await db.execute({
+          sql: "INSERT INTO security_logs (id, user_id, event_type, details, ip_address) VALUES (?, ?, 'admin_forbidden_attempt', ?, ?)",
+          args: [`sec_${crypto.randomUUID()}`, uid || null, `403 Blocked: ${actionName}`, String(ip).slice(0, 80)]
+        }).catch(() => {});
+        socket.emit("gm_action_error", { status: 403, error: "403 Forbidden: Acesso restrito ao Administrador." });
+        return false;
+      }
+      const r = await db.execute({ sql: "SELECT id, is_admin FROM users WHERE id = ? LIMIT 1", args: [uid] });
+      if (!r.rows?.length || Number(r.rows[0].is_admin) !== 1) {
+        await db.execute({
+          sql: "INSERT INTO security_logs (id, user_id, event_type, details, ip_address) VALUES (?, ?, 'admin_forbidden_attempt', ?, ?)",
+          args: [`sec_${crypto.randomUUID()}`, uid, `403 DB mismatch: ${actionName}`, String(ip).slice(0, 80)]
+        }).catch(() => {});
+        socket.emit("gm_action_error", { status: 403, error: "403 Forbidden: Conta não autorizada no banco." });
+        return false;
+      }
+      return true;
+    };
+
+    safeOn("gm_adjust_level", async ({ targetPlayerId, delta } = {}) => {
+      if (!(await verifyStrictAdminInDb("gm_adjust_level"))) return;
+      const d = Number(delta) >= 0 ? 1 : -1;
+      let target = null;
+      if (targetPlayerId) {
+        for (const p of gameEngine.players.values()) {
+          if (p.id === targetPlayerId) { target = p; break; }
+        }
+      }
+      if (!target) target = currentPlayer;
+      if (!target) return;
+      const nextLvl = Math.max(1, Math.min(99, Number(target.level || 1) + d));
+      target.level = nextLvl;
+      target.exp = 0;
+      target.recalculateStats?.();
+      target.hp = target.maxHp;
+      target.energy = target.maxEnergy;
+      target.markDirty?.("level");
+      await db.execute({
+        sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ? WHERE id = ?",
+        args: [nextLvl, target.hp, target.maxHp, target.energy, target.maxEnergy, target.id]
+      });
+      if (target.socketId) {
+        gameEngine.io.to(target.socketId).emit("self_stats", target.toSelfStats());
+        gameEngine.io.to(target.socketId).emit("system_event", { category: "system", text: `👑 GM ajustou o nível de ${target.username || target.name} para Lv.${nextLvl}.` });
+      }
+      if (target !== currentPlayer) {
+        socket.emit("system_event", { category: "system", text: `👑 Nível de ${target.username || target.name} atualizado para Lv.${nextLvl}.` });
+      }
+    });
+
+    safeOn("gm_set_gold", async ({ targetPlayerId, gold } = {}) => {
+      if (!(await verifyStrictAdminInDb("gm_set_gold"))) return;
+      const parsedGold = Math.floor(Number(gold));
+      if (!Number.isFinite(parsedGold) || parsedGold < 0 || parsedGold > 999999999) {
+        return socket.emit("gm_action_error", { status: 400, error: "Valor de Coroas inválido." });
+      }
+      let target = null;
+      if (targetPlayerId) {
+        for (const p of gameEngine.players.values()) {
+          if (p.id === targetPlayerId) { target = p; break; }
+        }
+      }
+      if (!target) target = currentPlayer;
+      if (!target) return;
+      target.gold = parsedGold;
+      target.markDirty?.("gold");
+      await db.execute({
+        sql: "UPDATE characters SET gold = ? WHERE id = ?",
+        args: [parsedGold, target.id]
+      });
+      if (target.socketId) {
+        gameEngine.io.to(target.socketId).emit("inventory_data", { items: target.inventory, gold: target.gold });
+        gameEngine.io.to(target.socketId).emit("self_stats", target.toSelfStats());
+        gameEngine.io.to(target.socketId).emit("system_event", { category: "system", text: `👑 GM definiu o saldo de ${target.username || target.name} para ${parsedGold} Coroas.` });
+      }
+      if (target !== currentPlayer) {
+        socket.emit("system_event", { category: "system", text: `👑 Saldo de ${target.username || target.name} definido para ${parsedGold} Coroas.` });
       }
     });
 

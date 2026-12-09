@@ -331,6 +331,7 @@ export class UIManager {
       if (this.localPlayerState) {
         Object.assign(this.localPlayerState, stats);
         this.updatePlayerHUD(this.localPlayerState);
+        this.syncGmHudButton(Boolean(this.localPlayerState.isAdmin));
       }
       const ursullaSlot = document.getElementById("slot-ursulla-charm");
       if (ursullaSlot) {
@@ -1732,8 +1733,17 @@ export class UIManager {
     bindHudCollapse("btn-toggle-minimap", "minimap-collapse-body");
     bindHudCollapse("btn-toggle-quest-tracker", "mini-quest-scroll-list");
     bindHudCollapse("btn-toggle-quick-shortcuts", "quick-shortcuts-body");
-    // No mobile, inicia Missões Ativas recolhida por padrão (expande ao tocar)
-    if (window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 960) {
+    // No mobile, inicia Missões Ativas recolhida por padrão (expande ao tocar no botão ou cabeçalho)
+    const qtHeader = document.getElementById("btn-toggle-quest-tracker")?.parentElement;
+    if (qtHeader && !qtHeader._boundHeaderToggle) {
+      qtHeader._boundHeaderToggle = true;
+      qtHeader.style.cursor = "pointer";
+      qtHeader.addEventListener("click", (e) => {
+        if (e.target?.id === "btn-toggle-quest-tracker") return;
+        document.getElementById("btn-toggle-quest-tracker")?.click();
+      });
+    }
+    if (document.body.classList.contains("is-mobile-ui") || window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 960) {
       const qList = document.getElementById("mini-quest-scroll-list");
       const qBtn = document.getElementById("btn-toggle-quest-tracker");
       if (qList && !qList.classList.contains("hud-collapsed-hidden")) {
@@ -2769,6 +2779,78 @@ export class UIManager {
     });
   }
 
+  syncGmHudButton(isAdmin) {
+    const existing = document.getElementById("btn-gm-hud");
+    if (!isAdmin) {
+      if (existing) existing.remove();
+      const panel = document.getElementById("gm-quick-panel");
+      if (panel) panel.remove();
+      return;
+    }
+    const lvlEl = document.getElementById("gm-cur-lvl");
+    if (lvlEl) lvlEl.textContent = String(this.localPlayerState?.level || 1);
+    if (existing) return;
+    const hudOverlay = document.getElementById("hud-overlay");
+    if (!hudOverlay) return;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "btn-gm-hud";
+    btn.textContent = "👑 GM";
+    btn.title = "Painel Rápido GM (Level / Coroas)";
+    btn.style.cssText = "position:fixed;top:calc(74px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:85;padding:4px 9px;font-size:0.7rem;font-weight:800;background:#2b1d0e;color:#ffd700;border:1.5px solid #ffd700;border-radius:8px;cursor:pointer;pointer-events:auto;box-shadow:0 3px 10px rgba(0,0,0,0.8);";
+    hudOverlay.appendChild(btn);
+
+    const panel = document.createElement("div");
+    panel.id = "gm-quick-panel";
+    panel.className = "hidden";
+    panel.style.cssText = "position:fixed;top:calc(108px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:86;width:220px;padding:10px;background:rgba(14,14,18,0.94);border:1.5px solid #c8a253;border-radius:10px;color:#f5e6c8;font-size:0.75rem;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.9);";
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(200,162,83,0.35);padding-bottom:4px;">
+        <b style="color:#ffd700;">👑 Controle GM</b>
+        <button type="button" id="gm-panel-close" style="background:none;border:none;color:#ecc94b;cursor:pointer;font-weight:900;">✕</button>
+      </div>
+      <div style="margin-bottom:8px;">
+        <div style="margin-bottom:4px;color:#cbd5e1;">Level: <b id="gm-cur-lvl" style="color:#ffd700;">1</b></div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="gm-lvl-minus" style="flex:1;padding:5px;background:#3a1818;color:#feb2b2;border:1px solid #f56565;border-radius:6px;cursor:pointer;font-weight:800;">-1 Lv</button>
+          <button type="button" id="gm-lvl-plus" style="flex:1;padding:5px;background:#1c4532;color:#9ae6b4;border:1px solid #48bb78;border-radius:6px;cursor:pointer;font-weight:800;">+1 Lv</button>
+        </div>
+      </div>
+      <div>
+        <div style="margin-bottom:4px;color:#cbd5e1;">Coroas (Dinheiro):</div>
+        <div style="display:flex;gap:6px;">
+          <input type="number" id="gm-gold-input" min="0" max="999999999" value="50" style="width:110px;padding:4px 6px;background:#101014;color:#ffd700;border:1px solid #8f6f32;border-radius:6px;font-weight:700;" />
+          <button type="button" id="gm-gold-apply" style="flex:1;padding:4px 8px;background:#2d2215;color:#ffd700;border:1px solid #c8a253;border-radius:6px;cursor:pointer;font-weight:800;">Aplicar</button>
+        </div>
+      </div>
+    `;
+    hudOverlay.appendChild(panel);
+
+    btn.addEventListener("click", () => {
+      panel.classList.toggle("hidden");
+      const curL = document.getElementById("gm-cur-lvl");
+      const goldIn = document.getElementById("gm-gold-input");
+      if (curL) curL.textContent = String(this.localPlayerState?.level || 1);
+      if (goldIn) goldIn.value = String(this.localPlayerState?.gold ?? 0);
+    });
+    document.getElementById("gm-panel-close")?.addEventListener("click", () => panel.classList.add("hidden"));
+    document.getElementById("gm-lvl-minus")?.addEventListener("click", () => {
+      this.socket?.emit("gm_adjust_level", { targetPlayerId: this.localPlayerState?.id, delta: -1 });
+    });
+    document.getElementById("gm-lvl-plus")?.addEventListener("click", () => {
+      this.socket?.emit("gm_adjust_level", { targetPlayerId: this.localPlayerState?.id, delta: 1 });
+    });
+    document.getElementById("gm-gold-apply")?.addEventListener("click", () => {
+      const val = Number(document.getElementById("gm-gold-input")?.value || 0);
+      this.socket?.emit("gm_set_gold", { targetPlayerId: this.localPlayerState?.id, gold: val });
+    });
+    this.socket?.off("gm_action_error");
+    this.socket?.on("gm_action_error", (err) => {
+      this.showGameToast?.(err?.error || "403 Forbidden", "error");
+    });
+  }
+
   updatePlayerHUD(player) {
     const portraitEl = document.getElementById("hud-portrait");
     if (portraitEl && player.sprite) {
@@ -2813,6 +2895,7 @@ export class UIManager {
     const mobReg = document.getElementById("mob-region-title");
     const deskReg = document.getElementById("minimap-region");
     if (mobReg && deskReg) mobReg.innerText = deskReg.textContent || "POMAR BRANCO";
+    this.syncGmHudButton(Boolean(player.isAdmin));
     this.renderHudStatusEffects(player.activeEffects || player.buffs || []);
 
     // Recurso Secundário Dinâmico por Classe / Herói (The Witcher 1)

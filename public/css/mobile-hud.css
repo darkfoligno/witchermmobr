@@ -30,8 +30,8 @@ body.is-mobile-ui #game-container {
 body.is-mobile-ui #game-container > canvas {
   position: fixed !important;
   inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
+  width: 100% !important;
+  height: 100% !important;
   z-index: 1 !important;
   display: block !important;
   visibility: visible !important;
@@ -231,11 +231,11 @@ body.is-mobile-ui #mobile-top-nav {
   display: flex !important;
   flex-direction: row !important;
   align-items: flex-start !important;
-  gap: clamp(5px, 1vw, 9px) !important;
+  gap: clamp(3px, 0.8vw, 7px) !important;
   position: fixed !important;
   top: calc(8px + env(safe-area-inset-top)) !important;
-  right: calc(clamp(108px, 21vh, 136px) + env(safe-area-inset-right)) !important;
-  z-index: 60 !important;
+  right: calc(clamp(100px, 20vh, 126px) + 14px + env(safe-area-inset-right)) !important;
+  z-index: 65 !important;
   pointer-events: auto !important;
 }
 
@@ -376,8 +376,8 @@ body.is-mobile-ui .joystick-zone {
   position: fixed !important;
   left: calc(12px + env(safe-area-inset-left)) !important;
   bottom: calc(12px + env(safe-area-inset-bottom)) !important;
-  width: clamp(108px, 26vh, 134px) !important;
-  height: clamp(108px, 26vh, 134px) !important;
+  width: clamp(124px, 30vh, 152px) !important;
+  height: clamp(124px, 30vh, 152px) !important;
   z-index: 65 !important;
   pointer-events: auto !important;
 }
@@ -398,7 +398,7 @@ body.is-mobile-ui .mobile-chat-fab-btn {
   justify-content: center !important;
   position: fixed !important;
   left: calc(16px + env(safe-area-inset-left)) !important;
-  bottom: calc(clamp(108px, 26vh, 134px) + 22px + env(safe-area-inset-bottom)) !important;
+  bottom: calc(clamp(124px, 30vh, 152px) + 22px + env(safe-area-inset-bottom)) !important;
   width: 40px !important;
   height: 40px !important;
   border-radius: 50% !important;

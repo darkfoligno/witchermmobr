@@ -294,6 +294,13 @@ export class Player {
     const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
     const canonId = resolved.id || effectType;
     const seDef = resolved.def;
+    const stanceMods = this.getStanceMods();
+    if (stanceMods.ccImmuneLight && ["slow", "root", "knockback"].includes(canonId)) {
+      return false;
+    }
+    if (stanceMods.below35CcImmune && this.maxHp > 0 && (this.hp / this.maxHp) < 0.35 && ["stun", "slow"].includes(canonId)) {
+      return false;
+    }
     if (canonId === "cleanse") {
       this.cleanseDebuffs();
       return true;
@@ -564,8 +571,13 @@ export class Player {
     this.debuffResistance = Math.min(90, Math.max(0, (baseStats.debuffResistance ?? 0) + bonusResDebuff + stanceDebuffRes));
     this.critDamageResistance = Math.min(90, Math.max(0, (baseStats.critDamageResistance ?? 0) + bonusResCrit));
     this.critResistance = this.critDamageResistance;
-    this.critChance = Math.min(95, Math.max(1, (baseStats.critChance ?? 15) + bonusCritChance + stanceCritBonus));
+    this.critChance = stanceMods.noCrit ? 0 : Math.min(95, Math.max(1, (baseStats.critChance ?? 15) + bonusCritChance + stanceCritBonus));
     this.critDamage = Math.min(350, Math.max(125, (baseStats.critDamage ?? 165) + bonusCritDamage + stanceCritDmgAdd));
+    if (this._trissOverheatUntil && this._trissOverheatUntil > Date.now()) {
+      this.defense = Math.round(this.defense * 0.80);
+      this.physDef = this.defense;
+      this.magicDef = Math.round(this.magicDef * 0.80);
+    }
     this.evasion = Math.min(65, Math.max(0, (baseStats.evasion ?? 8) + bonusEvasion + stanceDodgeBonus + (lodgeBuff ? Number(lodgeBuff.evasionBonus || 15) : 0)));
     this.hpRegen = Math.max(1, Math.round(((baseStats.hpRegen ?? 6) + bonusHpRegen) * stanceHpRegenMult));
     this.energyRegen = Math.max(2, Math.round(((baseStats.energyRegen ?? 8) + bonusEnergyRegen) * stanceEnRegenMult));
@@ -777,6 +789,30 @@ export class Player {
     if (stanceMods.combatRegenPctPerSec && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
       this.heal(this.maxHp * stanceMods.combatRegenPctPerSec * dtSec);
     }
+    if (stanceMods.combatRegenBelow50Pct && this.hp > 0 && this.hp < this.maxHp * 0.50 && !this.isDead) {
+      this.heal(this.maxHp * Number(stanceMods.combatRegenBelow50Pct) * dtSec);
+    }
+    if (stanceMods.idleCombatDecayPct && !this.isDead && (now - this.lastCombatTime) < 6000) {
+      const idleAfter = Number(stanceMods.idleCombatDecayAfterMs || 3000);
+      if (now - (this._lastAttackAt || this.lastCombatTime || 0) > idleAfter) {
+        this.hp = Math.max(1, Math.round(this.hp - this.maxHp * Number(stanceMods.idleCombatDecayPct) * dtSec));
+      }
+    }
+    if (stanceMods.periodicCleanseMs && !this.isDead && (now - (this._lastPeriodicCleanseAt || 0)) >= Number(stanceMods.periodicCleanseMs)) {
+      this._lastPeriodicCleanseAt = now;
+      this.cleanseDebuffs();
+      if (this.gameEngine?.players) {
+        for (const p of this.gameEngine.players.values()) {
+          if (p && p.id !== this.id && !p.isDead && p.mapId === this.mapId && Math.hypot(p.x - this.x, p.y - this.y) <= 220) {
+            p.cleanseDebuffs();
+          }
+        }
+      }
+    }
+    if (stanceMods.fableVeilInvis && !this.isDead && this.hp > 0 && (this.hp / Math.max(1, this.maxHp)) < 0.40 && (now - (this._fableVeilCdUntil || 0)) > 0) {
+      this._fableVeilCdUntil = now + 12000;
+      this.buffs.set("invisibility", { expiresAt: now + 2000 });
+    }
     if (this.heroId === "dettlaff" && this.buffs.has("transformation") && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
       this.heal(this.maxHp * 0.03 * dtSec);
     }
@@ -794,7 +830,7 @@ export class Player {
       this.energy = Math.min(this.maxEnergy, this.energy + enRate * dtSec);
     }
 
-    if (!this.isMeditating && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
+    if (!this.isMeditating && !stanceMods.noCombatHpRegen && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
       const hpMult = Number(this.buffs.get("hp_regen_mult")?.mult || 1);
       const aretuzaPen = this.buffs.has("aretuza_glass") ? 0.5 : 1.0;
       const hpRate = Math.max(1, Number(this.hpRegen || 6) * hpMult * aretuzaPen);
@@ -1065,12 +1101,28 @@ export class Player {
       return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
     }
     const baseDodgePct = Math.max(0, Number(this.evasion ?? this.hero?.evasion ?? HERO_BASE_DODGE[String(this.heroId || "").toLowerCase()] ?? 0)) / 100;
+    const postSkillDodge = (this._postSkillDodgeUntil && now < this._postSkillDodgeUntil) ? 0.25 : 0;
     const dodgeChance = options.ignoreDodge
       ? 0
-      : Math.min(0.65, baseDodgePct + (Number(stanceMods.dodgeChance) || 0) + (this.buffs.has("stealth") ? 0.35 : 0));
+      : Math.min(0.65, Math.max(0, baseDodgePct + (Number(stanceMods.dodgeChance) || 0) + postSkillDodge + (this.buffs.has("stealth") ? 0.35 : 0)));
     if (dodgeChance > 0 && Math.random() < dodgeChance) {
       if (passives.teshamDodgeHeal) this.heal(Math.round(this.maxHp * 0.06));
-      return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
+      if (stanceMods.ciriBlinkStrike) {
+        for (const sl of ["2", "4", "7"]) {
+          const curCd = this.cooldowns.get(sl);
+          if (curCd && curCd > now) this.cooldowns.set(sl, Math.max(now, curCd - 1500));
+        }
+      }
+      if (stanceMods.dodgeCounterFlee) {
+        counterDamage = Math.max(8, Math.round(this.attack * 0.80));
+        this.buffs.set("speed_boost", { expiresAt: now + 3000 });
+      }
+      if (stanceMods.mistIntangibleDrain) {
+        this.buffs.set("invulnerable", { expiresAt: now + 700 });
+        this.heal(Math.round(this.maxHp * 0.04));
+        this.energy = Math.min(this.maxEnergy, this.energy + 8);
+      }
+      return { damageTaken: 0, absorbed: true, dodged: true, counterDamage, isDead: false };
     }
 
     let effectiveDefense = isMagic ? (this.magicDef || this.defense) : (this.physDef || this.defense);
@@ -1114,6 +1166,72 @@ export class Player {
     if (damageType === "magic" && stanceMods.magicDamageTakenMult) {
       netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.magicDamageTakenMult)));
     }
+    if (damageType !== "magic" && stanceMods.physDamageTakenMult) {
+      netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.physDamageTakenMult)));
+    }
+    if (stanceMods.secondaryDamageTakenMult && options?.attackerId && this._duelMarkedTargetId && String(options.attackerId) !== String(this._duelMarkedTargetId)) {
+      netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.secondaryDamageTakenMult)));
+    }
+    if (stanceMods.surroundedDamageTakenMult && this.gameEngine?.monsters) {
+      let nearCnt = 0;
+      for (const m of this.gameEngine.monsters.values()) {
+        if (m && m.mapId === this.mapId && m.state !== "DEAD" && !m.isAlliedSummon && Math.hypot(m.x - this.x, m.y - this.y) <= 150) {
+          nearCnt++;
+          if (nearCnt >= 2) break;
+        }
+      }
+      if (nearCnt >= 2) netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.surroundedDamageTakenMult)));
+    }
+    if (stanceMods.soloDamageTakenMult && this.gameEngine?.players) {
+      let allyNear = false;
+      for (const p of this.gameEngine.players.values()) {
+        if (p && p.id !== this.id && !p.isDead && p.mapId === this.mapId && Math.hypot(p.x - this.x, p.y - this.y) <= 240) {
+          allyNear = true;
+          break;
+        }
+      }
+      if (!allyNear) netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.soloDamageTakenMult)));
+    }
+    if (options?.isAoe && (stanceMods.illusionDecoyShield || stanceMods.fableVeilInvis)) {
+      this.buffs.delete("invisibility");
+      this.buffs.delete("stealth");
+    }
+    if (stanceMods.parryEvery4Hits) {
+      this._parryHitCounter = (this._parryHitCounter || 0) + 1;
+      if (this._parryHitCounter >= 4) {
+        this._parryHitCounter = 0;
+        netDamage = Math.max(1, Math.round(netDamage * 0.20));
+        counterDamage = Math.max(10, Math.round(this.attack * 1.1));
+      }
+    }
+    if (stanceMods.ironPostureTank) {
+      this._ironPostureStacks = (this._ironPostureStacks || 0) + 1;
+      if (this._ironPostureStacks >= 5) {
+        this._ironPostureStacks = 0;
+        const shAmt = Math.max(30, Math.round(this.maxHp * 0.14));
+        this.buffs.set("shield", { amount: shAmt, expiresAt: now + 6000 });
+        if (this.gameEngine?.monsters) {
+          for (const m of this.gameEngine.monsters.values()) {
+            if (m && m.mapId === this.mapId && m.state !== "DEAD" && !m.isAlliedSummon && Math.hypot(m.x - this.x, m.y - this.y) <= 180) {
+              m.applyCC?.("taunt", 3500, { tauntedByPlayerId: this.id });
+            }
+          }
+        }
+      }
+    }
+    if (stanceMods.stoneShieldEvery3Hits) {
+      this._stoneHitCounter = (this._stoneHitCounter || 0) + 1;
+      if (this._stoneHitCounter >= 3) {
+        this._stoneHitCounter = 0;
+        const shAmt = Math.max(25, Math.round(this.maxHp * 0.10));
+        this.buffs.set("shield", { amount: shAmt, expiresAt: now + 5000 });
+      }
+    }
+    if (stanceMods.owlPolyEscape && netDamage > this.maxHp * 0.15 && (now - (this._owlPolyCdUntil || 0)) > 0) {
+      this._owlPolyCdUntil = now + 15000;
+      this.buffs.set("speed_boost", { expiresAt: now + 1500 });
+      this.buffs.set("invulnerable", { expiresAt: now + 1500 });
+    }
     if (this.buffs.has("sleep")) this.buffs.delete("sleep");
     if (this.buffs.has("vulnerability")) {
       const vPct = Number(gameData?.getStatusEffect?.("vulnerability")?.potency_pct || 20);
@@ -1147,7 +1265,7 @@ export class Player {
       netDamage = Math.round(netDamage * (1 - reflectRatio));
     }
 
-    if (this.buffs.has("shield")) {
+    if (this.buffs.has("shield") && !stanceMods.noShieldMitigation) {
       const shield = this.buffs.get("shield");
       if (shield.amount >= netDamage) {
         shield.amount -= netDamage;
@@ -1175,6 +1293,13 @@ export class Player {
       this.hp = 1;
     }
     if (this.hp <= 0) {
+      if (stanceMods.immortalSave && (this._immortalCdUntil || 0) <= now) {
+        this._immortalCdUntil = now + 45000;
+        this.hp = 1;
+        this.isDead = false;
+        this.buffs.set("invulnerable", { expiresAt: now + 2000 });
+        return { damageTaken: netDamage, absorbed: false, isDead: false, immortalSaved: true, reflectedDamage, counterDamage };
+      }
       this.hp = 0;
       this.isDead = true;
       this.isMoving = false;

@@ -373,7 +373,13 @@ export class UIManager {
       this.syncHeroStanceUI(heroKey, mode);
       this._startStanceCooldownTimer?.(20000);
       if (stData.stanceName) {
-        this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, stData.desc || "", stData.color || "#ecc94b");
+        const cfg = getHeroStanceConfig(heroKey, mode);
+        const proTxt = stData.pro || cfg?.pro || "";
+        const contraTxt = stData.contra || cfg?.contra || "";
+        const noticeHtml = proTxt || contraTxt
+          ? `PRÓ: ${proTxt} | CONTRA: ${contraTxt}`
+          : (stData.desc || "");
+        this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, noticeHtml, stData.color || "#ecc94b");
       }
     });
 
@@ -1878,9 +1884,17 @@ export class UIManager {
       const nameEl = btn.querySelector(".sword-name");
       if (iconEl) iconEl.textContent = cfg.icon;
       if (nameEl) nameEl.textContent = cfg.shortLabel;
-      btn.title = `${cfg.name} [Tecla Z]\n${cfg.desc}`;
+      const proLine = cfg.pro ? `PRÓ: ${cfg.pro}` : (cfg.desc || "");
+      const contraLine = cfg.contra ? `CONTRA: ${cfg.contra}` : "";
+      btn.title = `${cfg.name} [Tecla Z]\n${proLine}${contraLine ? `\n${contraLine}` : ""}`;
       btn.onmouseenter = (e) => {
-        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Postura Ativa" : "Clique ou pressione [Z] para alternar", cfg.desc);
+        const bodyHtml = `
+          <div style="margin-top:4px;line-height:1.35;">
+            <div style="color:#68d391;"><b>✅ PRÓ:</b> ${escapeHtml(cfg.pro || cfg.desc || "")}</div>
+            ${cfg.contra ? `<div style="color:#fc8181;margin-top:4px;"><b>⚠️ CONTRA:</b> ${escapeHtml(cfg.contra)}</div>` : ""}
+          </div>
+        `;
+        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Modo Ativo (Cooldown de troca: 20s)" : "Clique ou pressione [Z] para alternar (20s CD)", bodyHtml);
       };
       btn.onmousemove = (e) => this.positionFloatingTooltip(e);
       btn.onmouseleave = () => this.hideFloatingTooltip();

@@ -157,12 +157,26 @@ export class CombatSystem {
 
     const stanceMods = typeof player.getStanceMods === "function" ? player.getStanceMods() : {};
     const isBasicAttack = (slotNum === 1);
-    const cost = isBasicAttack ? 0 : (Number(skill.energy_cost) || 0);
+    const nowCast = Date.now();
+    player._lastAttackAt = nowCast;
+    const isFreeChaosEcho = Boolean(player._chaosFreeCast);
+    if (isFreeChaosEcho) player._chaosFreeCast = false;
+    const baseCost = isBasicAttack ? 0 : (Number(skill.energy_cost) || 0);
+    const cost = isFreeChaosEcho ? 0 : Math.round(baseCost * (Number(stanceMods.costMult) || 1));
+    if (!isBasicAttack && cost > 0 && player.energy < cost) {
+      return { success: false, reason: "Energia insuficiente." };
+    }
     player.energy = Math.max(0, player.energy - cost);
+    if (!isBasicAttack && stanceMods.hpCostPctPerSkill && player.hp > 1) {
+      player.hp = Math.max(1, Math.round(player.hp * (1 - Number(stanceMods.hpCostPctPerSkill))));
+    }
 
     // Cálculo autoritativo de Cooldown com modificadores de Postura e Buffs
     let effectiveCd = Number(skill.cooldown_ms) || 1000;
     if (stanceMods.cdMult) effectiveCd *= Number(stanceMods.cdMult);
+    if (!isBasicAttack && stanceMods.offCdMult && !PURE_SUPPORT_EFFECTS.has(skill.effect_type)) {
+      effectiveCd *= Number(stanceMods.offCdMult);
+    }
     if (stanceMods.mobilityCdMult && (MOBILITY_EFFECTS.has(skill.effect_type) || (skill.effect_type === "invulnerable" && skill.target_mode === "line"))) {
       effectiveCd *= Number(stanceMods.mobilityCdMult);
     }
@@ -171,6 +185,9 @@ export class CombatSystem {
     }
     if (stanceMods.healCdMult && (String(skill.effect_type || "").includes("heal") || skill.effect_type === "cleanse_and_heal")) {
       effectiveCd *= Number(stanceMods.healCdMult);
+    }
+    if (stanceMods.triageLowHpDoubleHeal && (String(skill.effect_type || "").includes("heal") || skill.effect_type === "cleanse_and_heal")) {
+      effectiveCd = Math.max(500, effectiveCd - 2000);
     }
     if (stanceMods.missingHpScaleMax) {
       const missingPct = Math.max(0, 1 - (player.hp / Math.max(1, player.maxHp)));
@@ -221,6 +238,72 @@ export class CombatSystem {
 
     // Passivas de conjuração de Postura (Keira Lâmpada Mágica / Priscilla Canção do Lobo)
     if (!isBasicAttack) {
+      if (stanceMods.postSkillDodgeMs) {
+        player._postSkillDodgeUntil = nowCast + Number(stanceMods.postSkillDodgeMs);
+      }
+      if (stanceMods.signImbueMs && [2, 3, 4, 5, 8].includes(slotNum)) {
+        player._eskelImbueUntil = nowCast + Number(stanceMods.signImbueMs);
+        player._eskelImbueSlot = slotNum;
+        if (stanceMods.signCdReduceSec) {
+          for (const sIdx of ["2", "3", "4", "5", "8"]) {
+            if (Number(sIdx) === slotNum) continue;
+            const cEnd = player.cooldowns.get(sIdx);
+            if (cEnd && cEnd > nowCast) player.cooldowns.set(sIdx, Math.max(nowCast, cEnd - Number(stanceMods.signCdReduceSec) * 1000));
+          }
+        }
+      }
+      if (stanceMods.musicalWaveHeal) {
+        this.healAlliesInRadius(player, 220, Math.max(15, Math.round(player.maxHp * 0.06)), false, events);
+      }
+      if (stanceMods.bardAuraRegenAllies) {
+        this.healAlliesInRadius(player, 220, Math.max(12, Math.round(player.maxHp * 0.05)), true, events);
+      }
+      if (stanceMods.overheat4Skills) {
+        player._trissSkillSeq = (player._trissSkillSeq || 0) + 1;
+        if (player._trissSkillSeq >= 4) {
+          player._trissSkillSeq = 0;
+          player._trissOverheatUntil = nowCast + 5000;
+          player.recalculateStats();
+          player.applyDot?.("burn", 3000, Math.max(5, Math.round(player.maxHp * 0.015)));
+        }
+      }
+      if (stanceMods.stormEvery3Skills) {
+        player._keiraCastSeq = (player._keiraCastSeq || 0) + 1;
+        if (player._keiraCastSeq >= 3) {
+          player._keiraCastSeq = 0;
+          const nearM = this.findMonstersInRange(player, 240)[0];
+          if (nearM) {
+            nearM.takeDamage?.(Math.max(20, Math.round(player.magicAtk * 0.85)), player, true, "magic");
+            nearM.applyCC?.("stun", 800);
+          }
+        }
+      }
+      if (stanceMods.chaosEchoEvery3Skills) {
+        player._yenCastSeq = (player._yenCastSeq || 0) + 1;
+        if (player._yenCastSeq >= 3) {
+          player._yenCastSeq = 0;
+          player._chaosFreeCast = true;
+          const nearM = this.findMonstersInRange(player, 240)[0];
+          if (nearM) {
+            nearM.takeDamage?.(Math.max(20, Math.round(player.magicAtk * 0.75)), player, true, "magic", { armorPenPct: 1.0 });
+          }
+        }
+      }
+      if (stanceMods.owlSkillBarrage) {
+        const nearM = this.findMonstersInRange(player, 240)[0];
+        if (nearM) {
+          nearM.takeDamage?.(Math.max(12, Math.round(player.magicAtk * 0.45)), player, true, "magic");
+          nearM.applyCC?.("blind", 2500);
+        }
+      }
+      if (stanceMods.illusionDecoyShield) {
+        const curSh = player.buffs.get("shield");
+        player.buffs.set("shield", { amount: Math.max(curSh?.amount || 0, Math.round(player.maxHp * 0.12)), expiresAt: nowCast + 4500 });
+        player.buffs.set("invisibility", { expiresAt: nowCast + 1200 });
+      }
+      if (stanceMods.fableVeilInvis && (MOBILITY_EFFECTS.has(skill.effect_type) || skill.target_mode === "line")) {
+        player.buffs.set("invisibility", { expiresAt: nowCast + 2000 });
+      }
       if (stanceMods.castShieldPct) {
         const shAmt = Math.max(20, Math.round(player.maxHp * Number(stanceMods.castShieldPct)));
         const curSh = player.buffs.get("shield");
@@ -1035,7 +1118,9 @@ export class CombatSystem {
     const arenaCritAdd = Math.min(0.50, Number(player._arenaMods?.critPct || 0) / 100);
     const monCritResPct = Number(mon.critResistance || mon.template?.crit_resistance || 0);
     const monCritImmune = monCritResPct >= 100 || (Array.isArray(mon.specialBehaviors?.immunities) && mon.specialBehaviors.immunities.includes("crit"));
-    const isCrit = !monCritImmune && (forceCrit || this.rollCritical(player, extraCrit + arenaCritAdd, mon));
+    const blockCritByStance = Boolean(stanceMods.noCrit || (isBasic && stanceMods.noBasicCrit));
+    if (stanceMods.rogueLowBlow && mon.ccEffects?.size > 0) forceCrit = true;
+    const isCrit = !blockCritByStance && !monCritImmune && (forceCrit || this.rollCritical(player, extraCrit + arenaCritAdd, mon));
 
     // Cegueira no jogador (50% de chance de errar ataque por 20s)
     if (player.buffs.has("blind") && Math.random() < 0.50) {
@@ -1114,6 +1199,36 @@ export class CombatSystem {
     }
     if (stanceMods.vsMarkedDmgMult && mon.ccEffects?.has?.("mark")) {
       rawDmg *= Number(stanceMods.vsMarkedDmgMult);
+    }
+    if (stanceMods.isolatedDmgMult && (targetCount === 1 || mon.isBoss || mon.template?.is_boss)) {
+      rawDmg *= Number(stanceMods.isolatedDmgMult);
+    }
+    if (stanceMods.smallerEnemyDmgMult && !mon.isBoss && !mon.template?.is_boss && mon.maxHp <= player.maxHp) {
+      rawDmg *= Number(stanceMods.smallerEnemyDmgMult);
+    }
+    if (stanceMods.vsBlindDmgMult && mon.ccEffects?.has?.("blind")) {
+      rawDmg *= Number(stanceMods.vsBlindDmgMult);
+    }
+    if (stanceMods.vsSilencedDmgMult && mon.ccEffects?.has?.("silence")) {
+      rawDmg *= Number(stanceMods.vsSilencedDmgMult);
+    }
+    if (stanceMods.vsFearDmgMult && mon.ccEffects?.has?.("fear")) {
+      rawDmg *= Number(stanceMods.vsFearDmgMult);
+    }
+    if (stanceMods.meleePenaltyDistPx && Math.hypot(mon.x - player.x, mon.y - player.y) < Number(stanceMods.meleePenaltyDistPx)) {
+      rawDmg *= Number(stanceMods.meleePenaltyDmgMult || 0.75);
+    }
+    if (stanceMods.duelBlaviken) {
+      if (player._duelMarkedTargetId !== mon.instanceId) {
+        player._duelMarkedTargetId = mon.instanceId;
+        player._duelStacks = 1;
+      } else {
+        player._duelStacks = Math.min(5, (player._duelStacks || 0) + 1);
+      }
+      rawDmg *= (1 + player._duelStacks * 0.05);
+    }
+    if (stanceMods.beastExecuteBelow50 && mon.maxHp > 0 && (mon.hp / mon.maxHp) < 0.50) {
+      rawDmg *= 1.35;
     }
     if (stanceMods.executeBelow40Mult && mon.maxHp > 0 && (mon.hp / mon.maxHp) < 0.40) {
       rawDmg *= Number(stanceMods.executeBelow40Mult);
@@ -1285,6 +1400,68 @@ export class CombatSystem {
 
     // Garantia de morte definitiva: clone errado nunca dispara handleMonsterDeath nem entrega XP/loot
     const diedNow = !res.wrongClone && Boolean(res.isDead || (mon.hp <= 0 && mon.state === "DEAD"));
+
+    // Hooks pós-abate (onKill) dos modos
+    if (diedNow) {
+      if (stanceMods.killHealPct) {
+        player.heal(Math.round(player.maxHp * Number(stanceMods.killHealPct)));
+        player.energy = Math.min(player.maxEnergy, player.energy + Math.round(player.maxEnergy * 0.08));
+      }
+      if (stanceMods.killMagicCdPct) {
+        const nowK = Date.now();
+        for (const [sKey, cdEnd] of player.cooldowns.entries()) {
+          if (cdEnd > nowK) player.cooldowns.set(sKey, nowK + Math.round((cdEnd - nowK) * (1 - Number(stanceMods.killMagicCdPct))));
+        }
+      }
+      if (stanceMods.invisOnKillOrCcMs) {
+        player.buffs.set("invisibility", { expiresAt: Date.now() + Number(stanceMods.invisOnKillOrCcMs) });
+      }
+      if (stanceMods.spyMarkAndBounty && mon.ccEffects?.has?.("mark")) {
+        const shAmt = Math.max(25, Math.round(player.maxHp * 0.12));
+        player.buffs.set("shield", { amount: shAmt, expiresAt: Date.now() + 6000 });
+        player.gold = Number(player.gold || 0) + 25;
+      }
+    }
+
+    // Hooks pós-dano em monstro vivo (onHit / onBasicAttack)
+    if (!diedNow && !res.immune && !res.dodged && res.damageTaken > 0) {
+      if (stanceMods.freyaDamageHealAllies) {
+        this.healAlliesInRadius(player, 180, Math.max(6, Math.round(res.damageTaken * Number(stanceMods.freyaDamageHealAllies))), true, events);
+      }
+      if (Number(skill.slot) === 1 && stanceMods.ciriBlinkStrike) {
+        player._ciriHitSeq = (player._ciriHitSeq || 0) + 1;
+        if (player._ciriHitSeq >= 3) {
+          player._ciriHitSeq = 0;
+          mon.takeDamage?.(Math.max(10, Math.round(player.attack * 0.55)), player, false, "physical");
+          const nowB = Date.now();
+          for (const sl of ["2", "4", "7"]) {
+            const cEnd = player.cooldowns.get(sl);
+            if (cEnd && cEnd > nowB) player.cooldowns.set(sl, Math.max(nowB, cEnd - 1500));
+          }
+        }
+      }
+      if (Number(skill.slot) === 1 && stanceMods.irisEvery3Slash) {
+        player._olgierdHitSeq = (player._olgierdHitSeq || 0) + 1;
+        if (player._olgierdHitSeq >= 3) {
+          player._olgierdHitSeq = 0;
+          mon.takeDamage?.(Math.max(15, Math.round(player.attack * 0.85)), player, false, "physical", { armorPenPct: 1.0 });
+          mon.applyCC?.("bleed", 4000, { dps: Math.max(8, Math.round(player.attack * 0.18)) });
+        }
+      }
+      if (Number(skill.slot) === 1 && stanceMods.basicCleaveRadius) {
+        for (const extraM of this.findMonstersInRange(player, Number(stanceMods.basicCleaveRadius))) {
+          if (extraM.instanceId !== mon.instanceId && extraM.state !== "DEAD") {
+            extraM.takeDamage?.(Math.max(8, Math.round(res.damageTaken * 0.65)), player, false, "physical");
+            if (stanceMods.monsterOilDot) {
+              extraM.applyCC?.("poison", 3500, { dps: Math.max(6, Math.round(player.attack * 0.12)) });
+            }
+          }
+        }
+      }
+      if (Number(skill.slot) === 1 && stanceMods.signImbueMs && player._eskelImbueUntil > Date.now()) {
+        mon.applyCC?.(player._eskelImbueSlot === 2 ? "burn" : (player._eskelImbueSlot === 3 ? "slow" : "stun"), 1800, { dps: Math.max(8, Math.round(player.magicAtk * 0.2)) });
+      }
+    }
 
     // Aplicação de CCs, DoTs, Shreds, Empurrões e Puxões
     if (applySecondary && !res.immune && !diedNow && mon.state !== "DEAD") {
@@ -1531,6 +1708,59 @@ export class CombatSystem {
       const dps = Math.round(baseDotDps * 0.85 * (Number(stanceMods.bleedDmgMult) || 1.0));
       applyMonCC("bleed", 3000, { dps });
     }
+    if (stanceMods.hitDebuffedBlindMs && (mon.ccEffects?.size > 0 || mon.dotEffects?.size > 0)) {
+      applyMonCC("blind", Number(stanceMods.hitDebuffedBlindMs));
+      player.energy = Math.min(player.maxEnergy, player.energy + 6);
+    }
+    if (stanceMods.laraBurstAoe) {
+      applyMonCC("vulnerability", 5000);
+    }
+    if (stanceMods.hitDispelAndManaDrain) {
+      player.energy = Math.min(player.maxEnergy, player.energy + Number(stanceMods.hitDispelAndManaDrain));
+    }
+    if (stanceMods.sihilShredAndBleed) {
+      applyMonCC("armor_shred", 4000);
+      applyMonCC("bleed", 4500, { dps: Math.max(10, Math.round(player.attack * 0.18)) });
+      if (mon.ccEffects?.has?.("bleed")) player.buffs.set("buff_atk_speed", { expiresAt: Date.now() + 2500 });
+    }
+    if (stanceMods.trovadoraSilenceSlow) {
+      applyMonCC("silence", 1500);
+      applyMonCC("slow", 2500);
+    }
+    if (stanceMods.dimeritiumSilence) {
+      applyMonCC("silence", 2000);
+    }
+    if (stanceMods.poltergeistFearAoe) {
+      applyMonCC("fear", 1500);
+    }
+    if (stanceMods.spyMarkAndBounty || stanceMods.queenMarkCommand) {
+      applyMonCC("mark", 6000);
+    }
+    if (stanceMods.surgeonWeakenEnemies) {
+      applyMonCC("weaken", 4500);
+    }
+    if (stanceMods.toxicAnatomyCombo && !stanceMods.noPoisonBleed) {
+      const mDps = Math.max(10, Math.round(player.magicAtk * 0.22));
+      applyMonCC("poison", 5000, { dps: mDps });
+      applyMonCC("bleed", 5000, { dps: mDps });
+    }
+    if (stanceMods.syannaDualDot) {
+      const sDps = Math.max(8, Math.round(player.attack * 0.18));
+      applyMonCC("poison", 4000, { dps: sDps });
+      applyMonCC("bleed", 4000, { dps: sDps });
+    }
+    if (stanceMods.burn3StackExplode && mon.ccEffects?.has?.("burn")) {
+      mon._trissBurnStacks = (mon._trissBurnStacks || 0) + 1;
+      if (mon._trissBurnStacks >= 3) {
+        mon._trissBurnStacks = 0;
+        for (const nearM of this.findMonstersInRange({ mapId: mon.mapId, x: mon.x, y: mon.y }, 110)) {
+          if (nearM.state !== "DEAD") {
+            nearM.takeDamage?.(Math.max(15, Math.round(player.magicAtk * 0.7)), player, true, "magic", { isFire: true });
+            nearM.applyCC?.("burn", 4000, { dps: baseDotDps });
+          }
+        }
+      }
+    }
     if (stanceMods.onHitSlowMs) {
       applyMonCC("slow", Number(stanceMods.onHitSlowMs));
     }
@@ -1544,9 +1774,10 @@ export class CombatSystem {
 
   resolveTargetsForSkill(player, skill, lockedTarget, impactX, impactY, baseRange) {
     const isSlot1 = Number(skill.slot) === 1;
-    const mode = isSlot1 ? "single" : (skill.target_mode || "nearest");
+    const stanceMods = typeof player.getStanceMods === "function" ? player.getStanceMods() : {};
+    const mode = (isSlot1 || stanceMods.singleTargetOnly) ? "single" : (skill.target_mode || "nearest");
     const effectiveRange = Math.max(baseRange, 75);
-    const maxTargets = isSlot1 ? 1 : Math.max(
+    const maxTargets = (isSlot1 || stanceMods.singleTargetOnly) ? 1 : Math.max(
       1,
       Number(skill.max_targets || (mode === "single" || mode === "nearest" || mode === "self" ? 1 : (mode === "line" ? 3 : 4)))
     );
@@ -1704,15 +1935,25 @@ export class CombatSystem {
   }
 
   healAlliesInRadius(player, radius, amount, includeSelf = false, events = [], extra = {}) {
+    const stanceMods = typeof player.getStanceMods === "function" ? player.getStanceMods() : {};
+    const effRadius = stanceMods.auraRangeMult ? Math.max(40, Math.round(radius * Number(stanceMods.auraRangeMult))) : radius;
     if (includeSelf) {
       player.heal(amount);
       this.engine?.onGaunterPlayerHeal?.(player);
       events.push({ type: "heal", playerId: player.id, amount });
     }
+    if (stanceMods.noAllyHeal) return;
     for (const ally of this.engine.players.values()) {
       if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
         if (!this.isFriendlyTarget(player, ally)) continue;
-        if (Math.hypot(ally.x - player.x, ally.y - player.y) <= radius) {
+        const aMods = typeof ally.getStanceMods === "function" ? ally.getStanceMods() : {};
+        if (aMods.disableExternalHeal) continue;
+        if (Math.hypot(ally.x - player.x, ally.y - player.y) <= effRadius) {
+          let allyAmt = amount;
+          if (stanceMods.triageLowHpDoubleHeal && ally.maxHp > 0 && (ally.hp / ally.maxHp) < 0.40) {
+            allyAmt = Math.round(allyAmt * 2);
+            ally.buffs.set("shield", { amount: Math.max(25, Math.round(ally.maxHp * 0.12)), expiresAt: Date.now() + 5000 });
+          }
           if (extra.cleanse && typeof ally.cleanseDebuffs === "function") {
             ally.cleanseDebuffs();
           }

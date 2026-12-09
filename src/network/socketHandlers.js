@@ -1306,6 +1306,9 @@ export function registerSocketHandlers(io, gameEngine) {
         heroId: currentPlayer.heroId,
         stance: nextStance,
         stanceName: cfg.name,
+        pro: cfg.pro || "",
+        contra: cfg.contra || "",
+        desc: cfg.desc || "",
         tint: cfg.tint,
         color: cfg.color,
         icon: cfg.icon

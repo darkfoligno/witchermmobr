@@ -173,9 +173,31 @@ function computeClientBuildId(pubDir) {
 
 const CLIENT_BUILD_ID = computeClientBuildId(path.join(rootDir, "public"));
 
-// Proteção total de /admin e /admin.html via HTTP Basic Auth antes de servir arquivos estáticos
+const extractAdminCookieToken = (req) => {
+  const raw = String(req.headers.cookie || "");
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === "witcher_admin_session") {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return "";
+};
+
+// Proteção total de /admin, /adm e /admin.html via sessão ADM logada ou HTTP Basic Auth
 const ADMIN_PAGE_KEY = process.env.ADMIN_KEY || "witcher_mmo_dev_admin_key_123";
-const requireAdminPageAuth = (req, res, next) => {
+const requireAdminPageAuth = async (req, res, next) => {
+  const cookieToken = extractAdminCookieToken(req);
+  if (cookieToken) {
+    try {
+      const user = await AuthManager.verifySession(cookieToken);
+      if (user && user.isAdmin) {
+        req.adminUser = user;
+        return next();
+      }
+    } catch {}
+  }
   const auth = String(req.headers.authorization || "");
   if (auth.startsWith("Basic ")) {
     try {
@@ -192,7 +214,8 @@ const requireAdminPageAuth = (req, res, next) => {
   res.setHeader("WWW-Authenticate", 'Basic realm="Witcher MMO Admin Studio"');
   return res.status(401).send("Acesso Negado");
 };
-app.use(["/admin", "/admin.html"], requireAdminPageAuth);
+app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
+app.get("/adm", (_req, res) => res.redirect("/admin"));
 
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
 // Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para auto-relogin
@@ -260,10 +283,27 @@ app.post("/api/auth/login", async (req, res) => {
     const { username, password } = req.body || {};
     const out = await AuthManager.login(username, password);
     if (!out.success) return res.status(401).json({ ok: false, error: out.reason });
+    if (out.user?.isAdmin && out.token) {
+      res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(out.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+    }
     return res.json({ ok: true, token: out.token, user: out.user, characters: out.characters });
   } catch (err) {
     console.error("[HTTP Auth Login]", err);
     return res.status(500).json({ ok: false, error: "Erro interno ao autenticar: " + (err?.message || "falha no banco") });
+  }
+});
+
+app.post("/api/auth/session-cookie", async (req, res) => {
+  try {
+    const auth = String(req.headers.authorization || "");
+    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    if (!token) return res.status(401).json({ ok: false });
+    const user = await AuthManager.verifySession(token);
+    if (!user || !user.isAdmin) return res.status(403).json({ ok: false });
+    res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+    return res.json({ ok: true });
+  } catch {
+    return res.status(401).json({ ok: false });
   }
 });
 

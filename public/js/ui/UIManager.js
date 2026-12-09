@@ -974,7 +974,15 @@ export class UIManager {
       this.userId = data.userId;
       this.username = data.username;
       this.token = data.token;
-      if (data.token) localStorage.setItem("witcher_token", data.token);
+      if (data.token) {
+        localStorage.setItem("witcher_token", data.token);
+        if (data.user?.isAdmin) {
+          fetch("/api/auth/session-cookie", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${data.token}` }
+          }).catch(() => {});
+        }
+      }
       localStorage.setItem("witcher_cached_user", data.username);
       localStorage.removeItem("witcher_cached_pwd");
 

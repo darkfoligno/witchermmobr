@@ -94,10 +94,20 @@ export function createAdminAuthMiddleware(ADMIN_KEY) {
         }
       } catch {}
     }
-    if (authHeader && authHeader.startsWith("Bearer ")) {
+    const cookieRaw = String(req.headers.cookie || "");
+    let cookieJwt = "";
+    for (const part of cookieRaw.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0 && part.slice(0, idx).trim() === "witcher_admin_session") {
+        cookieJwt = decodeURIComponent(part.slice(idx + 1).trim());
+        break;
+      }
+    }
+    const bearerJwt = (authHeader && authHeader.startsWith("Bearer ")) ? authHeader.slice(7) : "";
+    const jwtToken = bearerJwt || cookieJwt;
+    if (jwtToken) {
       try {
-        const token = authHeader.slice(7);
-        const user = await AuthManager.verifySession(token);
+        const user = await AuthManager.verifySession(jwtToken);
         if (user && user.isAdmin) {
           adminAuthFailures.delete(ip);
           req.adminUser = user;

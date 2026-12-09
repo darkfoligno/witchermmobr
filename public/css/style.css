@@ -10030,18 +10030,39 @@ body {
 
 /* Garantia de isolamento Desktop: menus superiores originais em telas >= 961px */
 @media (min-width: 961px) {
-  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar {
-    display: flex;
-    padding: 4px 12px;
-    gap: 10px;
-    max-width: none;
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar,
+  body:not(.is-mobile-ui) .top-menu-bar {
+    display: flex !important;
+    top: 10px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    padding: 6px 14px !important;
+    gap: 10px !important;
+    max-width: none !important;
   }
-  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-btn {
-    min-width: 58px;
-    min-height: 50px;
-    padding: 4px 8px;
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-btn,
+  body:not(.is-mobile-ui) .top-menu-bar .top-nav-btn {
+    min-width: 64px !important;
+    min-height: 46px !important;
+    padding: 6px 12px !important;
+    gap: 8px !important;
+    flex-direction: row !important;
+    align-items: center !important;
   }
-  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-label {
-    display: block;
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle,
+  body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle {
+    width: 28px !important;
+    height: 28px !important;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle img,
+  body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle img {
+    width: 26px !important;
+    height: 26px !important;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-label,
+  body:not(.is-mobile-ui) .top-menu-bar .nav-label {
+    display: block !important;
+    font-size: 0.78rem !important;
+    letter-spacing: 0.7px !important;
   }
 }

@@ -265,15 +265,15 @@ export function registerSocketHandlers(io, gameEngine) {
       if (uid) {
         try {
           const charRes = await db.execute({
-            sql: "SELECT hero_class_id, level, xp, updated_at FROM characters WHERE user_id = ? ORDER BY updated_at DESC, level DESC",
+            sql: "SELECT hero_id, level, experience, updated_at FROM characters WHERE user_id = ? ORDER BY updated_at DESC, level DESC",
             args: [uid]
           });
           (charRes.rows || []).forEach((row, idx) => {
-            const hid = String(row.hero_class_id || "").toLowerCase();
+            const hid = String(row.hero_id || "").toLowerCase();
             if (hid && !charByHero.has(hid)) {
               charByHero.set(hid, {
                 level: Number(row.level || 1),
-                xp: Number(row.xp || 0),
+                xp: Number(row.experience || 0),
                 updatedAt: row.updated_at || null,
                 order: idx
               });

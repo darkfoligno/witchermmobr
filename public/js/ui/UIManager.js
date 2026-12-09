@@ -5712,58 +5712,23 @@ export class UIManager {
       if (normAvatar && (normAvatar.startsWith("/") || normAvatar.startsWith("http") || normAvatar.startsWith("data:"))) {
         const isSheet = normAvatar.includes("/sprites_padronizados/") || normAvatar.includes("/assets/sprites/");
         if (isSheet) {
-          portraitEl.innerHTML = `<canvas width="96" height="96" style="width:96px;height:96px;max-width:100%;max-height:100%;display:block;background:radial-gradient(circle,#2a2016 0%,#140f0b 100%);border-radius:4px;"></canvas>`;
+          portraitEl.innerHTML = `<canvas width="96" height="96" style="display:block !important;width:96px !important;height:96px !important;opacity:1 !important;visibility:visible !important;background:radial-gradient(circle,#2a2016 0%,#140f0b 100%);border-radius:4px;"></canvas>`;
           const cvs = portraitEl.querySelector("canvas");
           const ctx2d = cvs?.getContext("2d");
           const drawSheetPortrait = (srcUrl, allowFallback) => {
             const img = new Image();
-            img.crossOrigin = "anonymous";
             img.onload = () => {
               if (!ctx2d || !cvs) return;
               const cols = (img.width === 96 || img.width === 120) ? 3 : 4;
               const rows = 4;
               const fw = Math.max(1, Math.floor(img.width / cols));
               const fh = Math.max(1, Math.floor(img.height / rows));
-
-              let sx = 0, sy = 0, sw = fw, sh = fh;
-              try {
-                const probe = document.createElement("canvas");
-                probe.width = fw;
-                probe.height = fh;
-                const pctx = probe.getContext("2d");
-                pctx.drawImage(img, 0, 0, fw, fh, 0, 0, fw, fh);
-                const data = pctx.getImageData(0, 0, fw, fh).data;
-                let minX = fw, minY = fh, maxX = -1, maxY = -1;
-                for (let py = 0; py < fh; py++) {
-                  for (let px = 0; px < fw; px++) {
-                    if (data[(py * fw + px) * 4 + 3] > 20) {
-                      if (px < minX) minX = px;
-                      if (px > maxX) maxX = px;
-                      if (py < minY) minY = py;
-                      if (py > maxY) maxY = py;
-                    }
-                  }
-                }
-                if (maxX >= minX && maxY >= minY) {
-                  const bw = maxX - minX + 1;
-                  const bh = maxY - minY + 1;
-                  // Foca nos 68% superiores do personagem (rosto e ombros), centralizado
-                  const cropSize = Math.max(16, Math.ceil(Math.max(bw * 1.15, bh * 0.68)));
-                  const cx = minX + bw / 2;
-                  sx = Math.max(0, Math.min(fw - cropSize, Math.round(cx - cropSize / 2)));
-                  sy = Math.max(0, Math.min(fh - cropSize, Math.max(0, minY - Math.round(cropSize * 0.08))));
-                  sw = Math.min(cropSize, fw - sx);
-                  sh = Math.min(cropSize, fh - sy);
-                }
-              } catch (_) {
-                // Fallback para frame completo se getImageData não estiver disponível
-              }
-
               ctx2d.clearRect(0, 0, cvs.width, cvs.height);
-              ctx2d.imageSmoothingEnabled = sw >= 48;
-              ctx2d.drawImage(img, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
+              ctx2d.imageSmoothingEnabled = fw >= 48;
+              ctx2d.drawImage(img, 0, 0, fw, fh, 0, 0, cvs.width, cvs.height);
             };
-            img.onerror = () => {
+            img.onerror = (err) => {
+              console.warn("[NPC Portrait] Falha ao carregar sprite:", srcUrl, err);
               if (allowFallback && slugFromSpeaker) {
                 const altSrc = `/sprites_padronizados/${slugFromSpeaker}.png`;
                 if (altSrc !== srcUrl) {
@@ -5777,10 +5742,11 @@ export class UIManager {
           };
           drawSheetPortrait(normAvatar, true);
         } else {
-          portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width:100%;height:100%;object-fit:cover;object-position:center top;background:#140f0b;display:block;">`;
+          portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="display:block !important;width:96px !important;height:96px !important;opacity:1 !important;visibility:visible !important;object-fit:cover;object-position:top center;background:#140f0b;border-radius:4px;">`;
           const imgEl = portraitEl.querySelector("img");
           if (imgEl) {
-            imgEl.onerror = () => {
+            imgEl.onerror = (err) => {
+              console.warn("[NPC Portrait] Falha ao carregar imagem:", normAvatar, err);
               if (slugFromSpeaker) {
                 this.showNpcDialog(speaker, text, options, `/sprites_padronizados/${slugFromSpeaker}.png`, onSelectOption, title);
               } else {

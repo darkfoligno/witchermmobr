@@ -402,6 +402,8 @@ export class Player {
       blocksHealItems: ids.has("amu_moiras"),
       dagonHitkill1Pct: ids.has("amu_dagon"),
       foxStealth: ids.has("amu_raposa"),
+      ursullaCharm: ids.has("amu_ursulla"),
+      meliteleSword: ids.has("sw_prata_melitele"),
       tlareg2PctHp: ids.has("sw_silver_tlareg"),
       pvpBonus: ids.has("sw_silver_moonblade") || ids.has("dag_florete_blaviken"),
       bossBonus: ids.has("sw_silver_ami") || ids.has("dag_florete_big_four"),
@@ -502,6 +504,10 @@ export class Player {
       const upgMult = 1 + upgLvl * (isDirgon ? 0.05 : 0.12);
 
       if (!brokenWeapon) {
+        if ((item.item_id || item.id) === "sw_prata_melitele") {
+          const melKills = Math.max(0, Number(this.flags?.melitele_kills || 0));
+          if (melKills > 0) bonusAtk += Math.round(baseStats.attack * (melKills * 0.01));
+        }
         const rawAtk = Number(stats.attack || stats.atk || stats.physAtk || stats.phys_atk || 0);
         const rawMag = Number(stats.magic_atk || stats.magicAtk || stats.matk || 0);
         if (rawAtk) bonusAtk += Math.round(rawAtk * upgMult);
@@ -1605,7 +1611,9 @@ export class Player {
       buffs: buffsArr,
       activeEffects: buffsArr,
       activeDebuffs: buffsArr.filter((b) => b.isDebuff),
-      cooldowns: cooldownsObj
+      cooldowns: cooldownsObj,
+      hasUrsullaCharm: Boolean(this.getEquippedPassives()?.ursullaCharm),
+      ursullaCharmCdMs: Math.max(0, Number(this.ursullaCharmCooldownUntil || 0) - Date.now())
     };
     if (sendFlags) {
       payload.flags = this.flags || {};

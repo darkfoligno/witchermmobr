@@ -4293,6 +4293,155 @@ export class GameScene extends Phaser.Scene {
                   ]
                 );
               }
+            } else if (act === "sigrith_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_sigrith_poder;
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_sigrith") {
+                        this.socket?.emit("quest_accept", { questId: "q_sigrith_poder" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_sigrith") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_sigrith_poder", npcId: "sigrith" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Cuide bem da Bola de Cristal. Ela só responde uma vez por dia no horário de Brasília.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                if (Number(cq.progress || 0) >= 1) {
+                  showSimple("Senti toda essa energia mágica me restaurar! Muito obrigada, fique com minha Bola de Cristal.", [
+                    { text: "🔮 Receber Bola de Cristal", action: "turnin_sigrith" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple("Use uma habilidade de buff, cura ou suporte de custo alto de energia bem perto de mim para restaurar meu poder.", [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Ah sim porfavor,eu estou precisando de um pouco de poder magico,minha magia por algum motivo só esta enfraquecendo,voce pode me ajudar?",
+                  [
+                    { text: "Aceitar missão", action: "accept_sigrith" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
+            } else if (act === "diana_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_diana_espada;
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_diana") {
+                        this.socket?.emit("quest_accept", { questId: "q_diana_espada" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_diana") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_diana_espada", npcId: "diana" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Haha, sabia que a Espada de Prata de Melitele ia cair bem em você! Continue ficando mais forte com ela.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                const prog = Number(cq.progress || 0);
+                if (prog >= 20) {
+                  showSimple("Uau, 20 monstros derrotados com a Espada de Prata de Melitele! Pode ficar com ela e tome mais 400 moedas!", [
+                    { text: "🎁 Receber 400 moedas (e manter a espada)", action: "turnin_diana" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Progresso: ${prog}/20 monstros derrotados com a Espada de Prata de Melitele equipada.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Pra já!toma essa espada,derrota 20 monstros com ela e depois volta até mim,quero ver se ela é boa hehe.",
+                  [
+                    { text: "Aceitar missão (Receber Espada de Prata de Melitele)", action: "accept_diana" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
+            } else if (act === "ursulla_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_ursulla_300;
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_ursulla") {
+                        this.socket?.emit("quest_accept", { questId: "q_ursulla_300" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_ursulla") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_ursulla_300", npcId: "ursulla" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Você provou seu valor. Use o Amuleto de Ursulla quando precisar de um monstro ao seu lado.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                const prog = Number(cq.progress || 0);
+                if (prog >= 300) {
+                  showSimple("300 monstros derrotados... Impressionante. Você é digno do Amuleto de Ursulla.", [
+                    { text: "🎁 Receber Amuleto de Ursulla", action: "turnin_ursulla" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Progresso: ${prog}/300 monstros derrotados. Só retorne até mim após derrotar os 300.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Claro,se for digno de meu tempo,só retorne até mim após derrotar 300 monstros...",
+                  [
+                    { text: "Aceitar missão", action: "accept_ursulla" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }

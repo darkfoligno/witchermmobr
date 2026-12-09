@@ -1998,6 +1998,51 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("system_event", { category: "system", text: "Este item ainda não está disponível para uso." });
         }
 
+        // Bola de Cristal (Sigrith): ativável 1x por dia no horário de Brasília, concede 1 item aleatório do banco sem consumir a relíquia
+        if (itemRow.item_id === "item_bola_cristal") {
+          const todayBrt = getBrtResetKey();
+          currentPlayer.flags = currentPlayer.flags || {};
+          if (currentPlayer.flags.bola_cristal_last_date === todayBrt) {
+            return socket.emit("system_event", {
+              category: "system",
+              text: "🔮 A Bola de Cristal já foi ativada hoje (Horário de Brasília). Aguarde até 00:00 BRT!"
+            });
+          }
+          const randRes = await db.execute(
+            "SELECT id, name FROM items WHERE id != 'item_bola_cristal' AND COALESCE(status, 'active') != 'unimplemented' ORDER BY RANDOM() LIMIT 1"
+          );
+          const picked = randRes.rows?.[0];
+          if (!picked) {
+            return socket.emit("system_event", { category: "system", text: "🔮 A Bola de Cristal brilhou, mas nenhum item pôde ser conjurado." });
+          }
+          currentPlayer.flags.bola_cristal_last_date = todayBrt;
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+          const addRand = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            picked.id,
+            1,
+            currentPlayer.maxInventorySlots || 60,
+            { skipLock: true }
+          );
+          if (!addRand?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Bola de Cristal', 'Item Conjurado', 'Seu alforje estava cheio ao ativar a Bola de Cristal.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: picked.id, qty: 1 }])]
+            }).catch(() => {});
+            socket.emit("system_event", { category: "system", text: `🔮 A Bola de Cristal conjurou "${picked.name}" e enviou ao seu Correio!` });
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("system_event", { category: "system", text: `🔮 A Bola de Cristal concedeu: ${picked.name}!` });
+          }
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          return;
+        }
+
         // Validação rigorosa de allowed_heroes para consumíveis de Bruxo, Amaldiçoados, Elixires e Tônicos
         const rawUseAllowed = itemDef?.allowed_heroes ?? itemRow?.allowed_heroes ?? "all";
         if (rawUseAllowed && String(rawUseAllowed).trim().toLowerCase() !== "all" && String(rawUseAllowed).trim() !== "*") {
@@ -3645,6 +3690,26 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: "Você já possui ou concluiu esta missão." });
           }
         }
+        if (questId === "q_diana_espada") {
+          const addSword = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            "sw_prata_melitele",
+            1,
+            currentPlayer.maxInventorySlots || 60
+          );
+          if (!addSword?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
+            }).catch(() => {});
+            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
+          }
+        }
         socket.emit("quest_accepted", {
           questId,
           targetCount,
@@ -3885,6 +3950,45 @@ export function registerSocketHandlers(io, gameEngine) {
       if (shouldPostSave && currentPlayer) {
         await PersistenceManager.savePlayer(currentPlayer).catch(() => {});
       }
+    });
+
+    // Amuleto de Ursulla: encanta o monstro mais próximo por 30s (cooldown longo de 120s)
+    socket.on("ursulla_charm_monster", () => {
+      if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
+      if (!currentPlayer.getEquippedPassives?.().ursullaCharm) {
+        return socket.emit("system_event", { category: "combat", text: "Equipe o Amuleto de Ursulla para usar esta habilidade." });
+      }
+      const now = Date.now();
+      if (currentPlayer.ursullaCharmCooldownUntil && now < currentPlayer.ursullaCharmCooldownUntil) {
+        const sec = Math.ceil((currentPlayer.ursullaCharmCooldownUntil - now) / 1000);
+        return socket.emit("system_event", { category: "combat", text: `⏳ Amuleto de Ursulla em recarga (${sec}s).` });
+      }
+      let nearest = null;
+      let bestDist = 340;
+      for (const mon of gameEngine.monsters.values()) {
+        if (!mon || mon.mapId !== currentPlayer.mapId || mon.state === "DEAD" || mon.hp <= 0) continue;
+        if (mon.isBoss || mon.template?.is_boss || mon.isAlliedSummon || mon.isAllyPet || mon.ownerPlayerId) continue;
+        const d = Math.hypot(mon.x - currentPlayer.x, mon.y - currentPlayer.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = mon;
+        }
+      }
+      if (!nearest) {
+        return socket.emit("system_event", { category: "combat", text: "Nenhum monstro comum próximo o suficiente para encantar." });
+      }
+      nearest.isAlliedSummon = true;
+      nearest.isAllyPet = true;
+      nearest.ownerPlayerId = currentPlayer.id;
+      nearest.ursullaCharmExpiresAt = now + 30000;
+      nearest.targetPlayerId = null;
+      nearest.state = "FOLLOW";
+      currentPlayer.ursullaCharmCooldownUntil = now + 120000;
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("system_event", {
+        category: "combat",
+        text: `🟣 Amuleto de Ursulla: "${nearest.name || "Monstro"}" tornou-se seu aliado por 30s!`
+      });
     });
 
     // Morvim -> Gaunter O'Dimm: registra conversa sobre Zurbarán e avança q_morvim_zurbaran
@@ -4197,6 +4301,26 @@ export function registerSocketHandlers(io, gameEngine) {
         currentPlayer.flags.roche_daily_date = today;
         currentPlayer.flags.roche_daily_done = false;
         currentPlayer.markDirty?.("flags");
+        if (questId === "q_diana_espada") {
+          const addSword = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            "sw_prata_melitele",
+            1,
+            currentPlayer.maxInventorySlots || 60
+          );
+          if (!addSword?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
+            }).catch(() => {});
+            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
+          }
+        }
         socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0, title: q.title || q.id, description: q.description || "" });
         socket.emit("roche_daily_result", {
           ok: true,
@@ -4270,6 +4394,26 @@ export function registerSocketHandlers(io, gameEngine) {
         currentPlayer.flags.ves_daily_date = today;
         currentPlayer.flags.ves_daily_done = false;
         currentPlayer.markDirty?.("flags");
+        if (questId === "q_diana_espada") {
+          const addSword = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            "sw_prata_melitele",
+            1,
+            currentPlayer.maxInventorySlots || 60
+          );
+          if (!addSword?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
+            }).catch(() => {});
+            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
+          }
+        }
         socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0, title: `Treino em ${mapName}`, description: `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.` });
         socket.emit("ves_daily_result", {
           ok: true,
@@ -4944,6 +5088,26 @@ export function registerSocketHandlers(io, gameEngine) {
           sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 1, CURRENT_TIMESTAMP)",
           args: [`cq_${currentPlayer.id}_${qId}_${today}`, currentPlayer.id, qId]
         });
+        if (questId === "q_diana_espada") {
+          const addSword = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            "sw_prata_melitele",
+            1,
+            currentPlayer.maxInventorySlots || 60
+          );
+          if (!addSword?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
+            }).catch(() => {});
+            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
+          }
+        }
         socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0, title: "Cerco ao World Boss", description: "Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário." });
         socket.emit("barao_world_boss_result", {
           ok: true,

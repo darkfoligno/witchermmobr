@@ -1509,6 +1509,7 @@ export class GameEngine {
                       AND quest_id IN (
                         SELECT id FROM game_quests
                         WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?)
+                           OR target_type = 'kill_any_monster'
                            OR (target_type = 'kill_any_in_map' AND map_id = ?)
                       )
                     RETURNING quest_id, progress, target_count`,
@@ -1520,6 +1521,27 @@ export class GameEngine {
                 progress: Number(qr.progress || 0),
                 targetCount: Number(qr.target_count || 1)
               });
+            }
+            if (p.getEquippedPassives?.().meliteleSword) {
+              if (!p.flags || typeof p.flags !== "object") p.flags = {};
+              p.flags.melitele_kills = Number(p.flags.melitele_kills || 0) + 1;
+              p.recalculateStats?.();
+              await db.execute({
+                sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                args: [JSON.stringify(p.flags), p.id]
+              });
+              const dRes = await db.execute({
+                sql: "UPDATE character_quests SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_diana_espada' AND status = 'active' AND progress < target_count RETURNING quest_id, progress, target_count",
+                args: [p.id]
+              });
+              for (const dr of dRes.rows || []) {
+                this.io.to(p.socketId).emit("quest_progress", {
+                  questId: dr.quest_id,
+                  progress: Number(dr.progress || 0),
+                  targetCount: Number(dr.target_count || 20)
+                });
+              }
+              this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
             }
             const isBossKill = Boolean(monster.isBoss || monster.template?.is_boss || monster.template?.isBoss);
             if (isBossKill) {

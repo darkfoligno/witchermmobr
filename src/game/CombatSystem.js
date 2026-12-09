@@ -205,6 +205,33 @@ export class CombatSystem {
     effectiveCd = Math.max(350, Math.round(effectiveCd));
     player.triggerCooldown(String(slotNum), effectiveCd);
 
+    // Missão Sigrith: habilidade de buff, cura ou suporte de custo alto de energia (>= 25) próxima a Sigrith em Pomar Branco
+    if (!isBasicAttack && baseCost >= 25 && player.mapId === "pomarbranco") {
+      const effLow = String(skill.effect_type || "").toLowerCase();
+      const tmLow = String(skill.target_mode || "").toLowerCase();
+      const isSupportSkill = PURE_SUPPORT_EFFECTS.has(skill.effect_type)
+        || ["self", "ally", "party", "area_ally"].includes(tmLow)
+        || effLow.includes("heal") || effLow.includes("shield") || effLow.includes("buff")
+        || effLow.includes("regen") || effLow.includes("cleanse");
+      if (isSupportSkill) {
+        const pomar = this.engine?.mapManager?.getMap("pomarbranco");
+        const sigEv = (pomar?.events || []).find((e) => String(e.npcId || e.npc_id || e.id || "").toLowerCase().includes("sigrith"));
+        const nearSigrith = !sigEv || Math.hypot(player.x - Number(sigEv.x || 0), player.y - Number(sigEv.y || 0)) <= 260;
+        if (nearSigrith) {
+          import("../db/client.js").then(async ({ db }) => {
+            const up = await db.execute({
+              sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_sigrith_poder' AND status = 'active' AND progress < 1 RETURNING quest_id",
+              args: [player.id]
+            });
+            if (up.rows?.length) {
+              this.engine?.io?.to(player.socketId).emit("quest_progress", { questId: "q_sigrith_poder", progress: 1, targetCount: 1 });
+              this.engine?.io?.to(player.socketId).emit("system_event", { category: "system", text: "✨ Sigrith sentiu o seu poder mágico! Fale com ela para receber a Bola de Cristal." });
+            }
+          }).catch(() => {});
+        }
+      }
+    }
+
     const events = [];
     // Desgaste suave de durabilidade da arma equipada ao atacar (25% de chance por uso; sem destruir o item)
     if (!PURE_SUPPORT_EFFECTS.has(skill.effect_type) && Math.random() < 0.25) {

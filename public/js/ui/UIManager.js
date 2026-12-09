@@ -332,6 +332,17 @@ export class UIManager {
         Object.assign(this.localPlayerState, stats);
         this.updatePlayerHUD(this.localPlayerState);
       }
+      const ursullaSlot = document.getElementById("slot-ursulla-charm");
+      if (ursullaSlot) {
+        if (stats?.hasUrsullaCharm) {
+          ursullaSlot.classList.remove("hidden");
+          const cdEl = document.getElementById("ursulla-charm-cd");
+          const cdSec = Math.ceil(Number(stats?.ursullaCharmCdMs || 0) / 1000);
+          if (cdEl) cdEl.textContent = cdSec > 0 ? `${cdSec}s` : "";
+        } else {
+          ursullaSlot.classList.add("hidden");
+        }
+      }
       window.dispatchEvent(new CustomEvent("local_player_effects_updated", {
         detail: { effects: stats?.activeEffects || stats?.buffs || [] }
       }));
@@ -1702,6 +1713,12 @@ export class UIManager {
     const slotF = document.getElementById("slot-f");
     const slotT = document.getElementById("slot-t");
     const slotBag = document.getElementById("slot-bag");
+    const slotUrsulla = document.getElementById("slot-ursulla-charm");
+    if (slotUrsulla) {
+      slotUrsulla.onclick = () => {
+        this.socket?.emit("ursulla_charm_monster");
+      };
+    }
 
     bindDrop(slotR, 7);
     bindDrop(slotF, 8);

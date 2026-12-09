@@ -458,6 +458,15 @@ export class Monster {
 
     // 2.5 IA de Mascote Aliado (Aura de Necromancia — Arminho / Invocações Temporárias): acompanha o dono e ataca inimigos dele, nunca jogadores
     if ((this.isAllyPet || this.isAlliedSummon) && this.ownerPlayerId) {
+      if (this.ursullaCharmExpiresAt && now >= this.ursullaCharmExpiresAt) {
+        this.isAllyPet = false;
+        this.isAlliedSummon = false;
+        this.ownerPlayerId = null;
+        this.ursullaCharmExpiresAt = 0;
+        this.targetPlayerId = null;
+        this.state = "IDLE";
+        return;
+      }
       if (this.isTemporarySummon && this.expiresAt && now >= this.expiresAt) {
         this.state = "DEAD";
         spatialCtx?.engine?.monsters?.delete(this.instanceId);

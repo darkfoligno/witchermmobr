@@ -39,11 +39,10 @@ function showBootError(err) {
 }
 function syncMobileBodyClass() {
   try {
-    const isMob = Boolean(
-      window.matchMedia?.("(pointer: coarse)")?.matches
-      || window.innerWidth <= 960
-      || window.innerHeight <= 520
-    );
+    const isTouch = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0) || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+    const isMobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || "");
+    const isSmallViewport = window.innerWidth <= 960 || (window.innerHeight <= 520 && window.innerWidth <= 1024);
+    const isMob = Boolean(isMobileUa || (isTouch && isSmallViewport));
     document.body.classList.toggle("is-mobile-ui", isMob);
     if (isMob) {
       const wheel = document.getElementById("tw3-skills-wheel");

@@ -25,8 +25,7 @@ export const GAME_CONFIG = {
   },
   scale: {
     mode: Phaser.Scale.RESIZE,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-    autoRound: true
+    autoCenter: Phaser.Scale.CENTER_BOTH
   },
   input: {
     keyboard: {

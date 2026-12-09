@@ -1817,6 +1817,21 @@ export class UIManager {
       btnMobBasicAtk.addEventListener("touchstart", fireBasic, { passive: false });
       btnMobBasicAtk.addEventListener("click", fireBasic);
     }
+    // Impede que cliques/toques em botões, painéis e modais da HUD vazem para o canvas do mapa
+    const hudRoot = document.getElementById("hud-overlay");
+    if (hudRoot && !hudRoot._boundStopLeak) {
+      hudRoot._boundStopLeak = true;
+      const stopUiLeak = (ev) => {
+        const t = ev.target;
+        if (!t || t === hudRoot || t.id === "witcher-vignette-overlay") return;
+        if (t.tagName !== "CANVAS") {
+          ev.stopPropagation();
+        }
+      };
+      ["pointerdown", "mousedown", "touchstart"].forEach((evName) => {
+        hudRoot.addEventListener(evName, stopUiLeak, false);
+      });
+    }
     const slotBag = document.getElementById("slot-bag");
     const slotUrsulla = document.getElementById("slot-ursulla-charm");
     if (slotUrsulla) {

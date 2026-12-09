@@ -10026,3 +10026,22 @@ body {
   border-radius: 3px;
   color: #fff;
 }
+
+
+/* Garantia de isolamento Desktop: menus superiores originais em telas >= 961px */
+@media (min-width: 961px) {
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar {
+    display: flex;
+    padding: 4px 12px;
+    gap: 10px;
+    max-width: none;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-btn {
+    min-width: 58px;
+    min-height: 50px;
+    padding: 4px 8px;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-label {
+    display: block;
+  }
+}

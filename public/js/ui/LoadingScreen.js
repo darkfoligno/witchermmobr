@@ -287,24 +287,40 @@ export class LoadingScreen {
     }, ms);
   }
 
-  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 60000 } = {}) {
+  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 4000 } = {}) {
     this._showToken = (this._showToken || 0) + 1;
     const token = this._showToken;
-    this._failsafeMs = failsafeMs;
+    this._failsafeMs = Math.min(4000, Math.max(1500, Number(failsafeMs) || 4000));
     if (this._hideTimer) {
       clearTimeout(this._hideTimer);
       this._hideTimer = null;
     }
+    if (this._progressTimer) {
+      clearInterval(this._progressTimer);
+      this._progressTimer = null;
+    }
     this._shownAt = Date.now();
+    this._currentProgress = 12;
     if (this.titleEl) this.titleEl.innerText = title;
     if (this.subtitleEl) this.subtitleEl.innerText = subtitle;
-    this.progress(0);
+    this.progress(12);
     if (this.container) {
       this.container.style.zIndex = "9999999";
       this.container.style.display = "flex";
       this.container.style.pointerEvents = "auto";
       this.container.classList.remove("hidden");
     }
+
+    this._progressTimer = setInterval(() => {
+      if (this._showToken !== token || this._maintenanceActive) {
+        clearInterval(this._progressTimer);
+        this._progressTimer = null;
+        return;
+      }
+      if ((this._currentProgress || 0) < 88) {
+        this.progress(Math.min(88, (this._currentProgress || 12) + 14));
+      }
+    }, 450);
 
     if (this.tipTimer) clearInterval(this.tipTimer);
     this.tipTimer = setInterval(() => {
@@ -318,6 +334,7 @@ export class LoadingScreen {
 
   progress(percent) {
     const p = Math.max(0, Math.min(100, Math.round(percent)));
+    this._currentProgress = p;
     if (this.progressBarFill) this.progressBarFill.style.width = `${p}%`;
     if (this.progressPercent) this.progressPercent.innerText = `${p}%`;
     if (p > 0 && p < 100 && this.container && !this.container.classList.contains("hidden")) {
@@ -381,13 +398,15 @@ export class LoadingScreen {
       clearTimeout(this._hideTimer);
       this._hideTimer = null;
     }
+    if (this._progressTimer) {
+      clearInterval(this._progressTimer);
+      this._progressTimer = null;
+    }
     if (this.failsafeTimer) {
       clearTimeout(this.failsafeTimer);
       this.failsafeTimer = null;
     }
     this.progress(100);
-    const elapsed = Date.now() - (this._shownAt || 0);
-    const waitMs = force ? 0 : Math.max(0, 600 - elapsed);
     const finishHide = () => {
       this._hideTimer = null;
       if (!force && hideToken !== this._showToken) return;
@@ -402,10 +421,10 @@ export class LoadingScreen {
         this.tipTimer = null;
       }
     };
-    if (waitMs > 0) {
-      this._hideTimer = setTimeout(finishHide, waitMs);
-    } else {
+    if (force) {
       finishHide();
+    } else {
+      this._hideTimer = setTimeout(finishHide, 120);
     }
   }
 }

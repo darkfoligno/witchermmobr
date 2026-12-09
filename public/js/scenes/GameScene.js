@@ -295,13 +295,19 @@ export class GameScene extends Phaser.Scene {
     this.input.keyboard?.on("keydown-ESC", () => this.cancelBombAimMode());
 
     // 5. Clique no Mundo (Seleção de Alvo, Interação com Jogadores e Tiles)
+    this.isPointerOverUi = (pointer) => {
+      const tgt = pointer?.event?.target;
+      if (tgt && tgt.tagName !== "CANVAS") return true;
+      if (this._hasOpenHtmlModal?.()) return true;
+      return false;
+    };
+
     this.input.on("pointerdown", (pointer) => {
       if (this._entityClickHandledAt && (performance.now() - this._entityClickHandledAt) < 80) return;
-      if (pointer?.event?.target && pointer.event.target !== this.game.canvas) return;
-      if (this._hasOpenHtmlModal()) return;
+      if (this.isPointerOverUi(pointer)) return;
       // Proteção mobile: se o toque ocorreu na área do joystick virtual (canto inferior esquerdo), ignora
       const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-      const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+      const isMobile = document.body.classList.contains("is-mobile-ui") || window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
       const cvsH = this.scale.height || window.innerHeight;
       if (isMobile && pointer.x < 180 && pointer.y > cvsH - 180) {
         return;
@@ -339,11 +345,13 @@ export class GameScene extends Phaser.Scene {
       });
     }
     try {
+      window.WitcherLoading?.progress?.(45);
       if (mapData) {
         await this.loadAndRenderMap(mapData);
       } else {
         this.buildFallbackMap();
       }
+      window.WitcherLoading?.progress?.(85);
     } catch (err) {
       console.error("[GameScene] Falha ao carregar mapa inicial, usando fallback:", err);
       this.buildFallbackMap();

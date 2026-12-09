@@ -277,7 +277,7 @@ function asArray(data) {
 
 async function apiFetch(url, options = {}) {
   const headers = options.headers || (typeof getHeaders === "function" ? getHeaders() : {});
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { credentials: "same-origin", ...options, headers });
   let payload = null;
   try {
     payload = await res.json();

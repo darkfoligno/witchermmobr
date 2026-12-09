@@ -6713,10 +6713,10 @@ body {
 #quest-tracker.tw3-floating-quest-tracker {
   position: static !important;
   margin-top: 8px !important;
-  width: 244px !important;
-  max-width: 244px !important;
+  width: 280px !important;
+  max-width: 280px !important;
   box-sizing: border-box !important;
-  overflow: hidden !important;
+  overflow: visible !important;
   background: linear-gradient(90deg, rgba(10,10,12,0.65) 0%, rgba(10,10,12,0.88) 35%, rgba(10,10,12,0.94) 100%) !important;
   border: 1px solid rgba(140, 115, 75, 0.35) !important;
   border-right: 2px solid #8c734b !important;
@@ -7155,7 +7155,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.95));
+  background: transparent;
+  border: none;
   pointer-events: none; /* Apenas os nós e botões capturam cliques */
 }
 

@@ -1,4 +1,5 @@
 import fs from "fs";
+import crypto from "crypto";
 import express from "express";
 import http from "http";
 import { Server } from "socket.io";
@@ -171,6 +172,27 @@ function computeClientBuildId(pubDir) {
 }
 
 const CLIENT_BUILD_ID = computeClientBuildId(path.join(rootDir, "public"));
+
+// Proteção total de /admin e /admin.html via HTTP Basic Auth antes de servir arquivos estáticos
+const ADMIN_PAGE_KEY = process.env.ADMIN_KEY || "witcher_mmo_dev_admin_key_123";
+const requireAdminPageAuth = (req, res, next) => {
+  const auth = String(req.headers.authorization || "");
+  if (auth.startsWith("Basic ")) {
+    try {
+      const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
+      const colonIdx = decoded.indexOf(":");
+      const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
+      const bufA = Buffer.from(pass);
+      const bufB = Buffer.from(String(ADMIN_PAGE_KEY));
+      if (bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB)) {
+        return next();
+      }
+    } catch {}
+  }
+  res.setHeader("WWW-Authenticate", 'Basic realm="Witcher MMO Admin Studio"');
+  return res.status(401).send("Acesso Negado");
+};
+app.use(["/admin", "/admin.html"], requireAdminPageAuth);
 
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
 // Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para auto-relogin

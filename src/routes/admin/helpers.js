@@ -82,6 +82,18 @@ export function createAdminAuthMiddleware(ADMIN_KEY) {
     const rec = adminAuthFailures.get(ip);
 
     const authHeader = req.headers["authorization"];
+    if (authHeader && authHeader.startsWith("Basic ")) {
+      try {
+        const decoded = Buffer.from(authHeader.slice(6), "base64").toString("utf8");
+        const colonIdx = decoded.indexOf(":");
+        const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
+        if (pass && timingSafeKeyEqual(String(pass), String(ADMIN_KEY))) {
+          adminAuthFailures.delete(ip);
+          req.adminUser = { username: "admin_basic", userId: "admin_basic", isAdmin: true };
+          return next();
+        }
+      } catch {}
+    }
     if (authHeader && authHeader.startsWith("Bearer ")) {
       try {
         const token = authHeader.slice(7);

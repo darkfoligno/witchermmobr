@@ -3042,24 +3042,29 @@ export class UIManager {
     const npcIndicators = activeScene?.npcQuestIndicators || {};
     if (npcSprites && typeof npcSprites.entries === "function") {
       for (const [id, npc] of npcSprites.entries()) {
-        if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
+        if (!npc || npc.localHidden || !npc.sprite || npc.sprite.visible === false) continue;
+        const npcX = Number(npc.sprite.x ?? npc.data?.x ?? 0);
+        const npcY = Number(npc.sprite.y ?? npc.data?.y ?? 0);
         const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
-        const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
+        const shortKey = npcKey.replace(/^npc_/, "");
+        const sprKey = String(npc.data?.sprite || shortKey).toLowerCase();
         const roleType = String(npc.data?.role_type || "").toLowerCase();
-        const qStateRaw = npcIndicators[npcKey] || npcIndicators[sprKey] || "none";
+        const qStateRaw = npcIndicators[npcKey] || npcIndicators[shortKey] || npcIndicators[sprKey] || "none";
         let qState = qStateRaw;
         if (qState !== "turn_in" && this.characterQuestProgress) {
           const hasTurnIn = Object.values(this.characterQuestProgress).some((cq) => {
             if (!cq || cq.status !== "active") return false;
-            const targetNpc = String(cq.turn_in_npc_id || cq.npc_id || "").toLowerCase();
-            return (targetNpc === npcKey || targetNpc === sprKey) && Number(cq.progress || 0) >= Number(cq.target_count || 1);
+            const targetNpc = String(cq.turn_in_npc_id || cq.npc_id || "").toLowerCase().replace(/^npc_/, "");
+            return (targetNpc === npcKey || targetNpc === shortKey || targetNpc === sprKey) && Number(cq.progress || 0) >= Number(cq.target_count || 1);
           });
           if (hasTurnIn) qState = "turn_in";
         }
-        const isTravel = /johnny|trololo|sarah|damadolago/.test(npcKey);
-        const isVivaldi = /vivaldi/.test(npcKey);
-        const isCrach = /crach/.test(npcKey);
-        const isShop = roleType === "shop" || roleType === "merchant" || /tomira|hathori/.test(npcKey);
+        const isTravel = /johnny|trololo|sarah|damadolago/.test(npcKey) || roleType === "travel";
+        const isVivaldi = /vivaldi/.test(npcKey) || roleType === "auction";
+        const isCrach = /crach/.test(npcKey) || roleType === "expedition";
+        const isForge = /hathori|hattori|ferreiro/.test(npcKey) || roleType === "forge";
+        const isAlchemy = /arminho|alquimista/.test(npcKey) || roleType === "alchemy";
+        const isShop = roleType === "shop" || roleType === "merchant" || /tomira|mercador|lojista/.test(npcKey);
 
         let sym = null;
         let fillCol = "#ffd700";
@@ -3068,11 +3073,13 @@ export class UIManager {
         else if (isTravel) { sym = "🌀"; fillCol = "#63b3ed"; }
         else if (isVivaldi) { sym = "⚖️"; fillCol = "#ecc94b"; }
         else if (isCrach) { sym = "⚔️"; fillCol = "#90cdf4"; }
+        else if (isForge) { sym = "⚒️"; fillCol = "#f6ad55"; }
+        else if (isAlchemy) { sym = "⚗️"; fillCol = "#68d391"; }
         else if (isShop) { sym = "🛒"; fillCol = "#68d391"; }
         if (!sym) continue;
 
-        const dx = (npc.sprite.x - player.x) * worldScale;
-        const dy = (npc.sprite.y - player.y) * worldScale;
+        const dx = (npcX - player.x) * worldScale;
+        const dy = (npcY - player.y) * worldScale;
         const dist = Math.hypot(dx, dy);
         let nx = cx + dx;
         let ny = cy + dy;
@@ -3082,6 +3089,13 @@ export class UIManager {
           ny = cy + Math.sin(ang) * (radarR - 7);
         }
         ctx.save();
+        ctx.fillStyle = "rgba(10, 12, 16, 0.82)";
+        ctx.strokeStyle = fillCol;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
         ctx.fillStyle = fillCol;
         ctx.strokeStyle = "#000000";
         ctx.lineWidth = 2.4;
@@ -3119,10 +3133,16 @@ export class UIManager {
       }
     }
 
-    // 3. Monstros Próximos (Caveira pequena p/ comuns, Caveira vermelha gigante p/ Boss, Dourado pulsante p/ Alvo de Missão)
-    if (this.lastWorldEntities?.monsters) {
+    // 3. Monstros Próximos (Pontos vermelhos p/ comuns, Caveira vermelha gigante p/ Boss, Dourado pulsante p/ Alvo de Missão)
+    const minimapMonsters = (Array.isArray(this.lastWorldEntities?.monsters) && this.lastWorldEntities.monsters.length > 0)
+      ? this.lastWorldEntities.monsters
+      : Array.from(activeScene?.monsters?.values?.() || []).map((ms) => ({
+          x: ms.x, y: ms.y, state: ms.isDying ? "DEAD" : "ALIVE",
+          isBoss: Boolean(ms.isBoss || ms.data?.isBoss), code: ms.data?.code || ms.code || ""
+        }));
+    if (minimapMonsters.length > 0) {
       const questPulse = 0.65 + 0.35 * Math.sin(Date.now() / 240);
-      for (const m of this.lastWorldEntities.monsters) {
+      for (const m of minimapMonsters) {
         if (m.state === "DEAD") continue;
         const mCode = String(m.code || m.templateId || "").toLowerCase();
         const isQuestTarget = activeQuestMonTargets.has(mCode);
@@ -3183,18 +3203,14 @@ export class UIManager {
           ctx.fill();
           ctx.fillRect(-0.8, 0.8, 1.6, 1.5);
         } else {
-          // Monstro comum: Caveira pequena
-          ctx.fillStyle = isClamped ? "#cbd5e0" : "#f7fafc";
-          ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 1.1;
+          // Monstro comum: Ponto vermelho nítido com borda contrastante
+          ctx.fillStyle = "#ef4444";
+          ctx.strokeStyle = "#1a0000";
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.arc(0, -0.5, 3.3, 0, Math.PI * 2);
+          ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          ctx.fillRect(-1.8, 1.8, 3.6, 1.8);
-          ctx.fillStyle = "#000000";
-          ctx.fillRect(-1.7, -1.3, 1.1, 1.1);
-          ctx.fillRect(0.6, -1.3, 1.1, 1.1);
         }
 
         ctx.restore();
@@ -4130,13 +4146,13 @@ export class UIManager {
       const ch = node.dataset.channel || "general";
 
       if (tab === "general") {
-        node.style.display = "";
+        node.style.display = (ch === "general" || ch === "global" || ch === "local") ? "" : "none";
       } else if (tab === "party") {
         node.style.display = (ch === "party") ? "" : "none";
       } else if (tab === "guild") {
         node.style.display = (ch === "guild") ? "" : "none";
-      } else if (tab === "events") {
-        node.style.display = (ch === "events" || ch === "system") ? "" : "none";
+      } else if (tab === "events" || tab === "system") {
+        node.style.display = (ch === "events" || ch === "system" || ch === "loot" || ch === "exp") ? "" : "none";
       } else if (tab === "loot") {
         node.style.display = (ch === "loot" || ch === "exp") ? "" : "none";
       }
@@ -5273,10 +5289,10 @@ export class UIManager {
       const hdr = tracker.firstElementChild;
       if (hdr) hdr.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
     }
-    listEl.style.cssText = "width:100%; max-width:100%; box-sizing:border-box; max-height:118px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:4px; margin-top:4px; padding-right:2px; text-align:left;";
+    listEl.style.cssText = "width:100%; max-width:100%; box-sizing:border-box; max-height:220px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:6px; margin-top:6px; padding-right:3px; text-align:left;";
 
     if (activeEntries.length === 0) {
-      listEl.innerHTML = `<div style="font-size:0.62rem; color:#a0998b; font-style:italic; white-space:normal;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>`;
+      listEl.innerHTML = `<div style="font-size:0.68rem; color:#a0998b; font-style:italic; white-space:normal;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>`;
       return;
     }
 
@@ -5289,12 +5305,12 @@ export class UIManager {
         ? "✓ Concluído! Volte ao NPC para entregar."
         : (rawDesc || "Elimine o alvo indicado na missão.");
       return `
-        <div style="width:100%; box-sizing:border-box; overflow:hidden; padding:4px 6px; border-radius:4px; background:rgba(16,12,8,0.88); border-left:2px solid ${done ? "#48bb78" : "#c89b3c"}; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; width:100%; min-width:0;">
-            <span style="font-size:0.65rem; font-weight:700; color:#f6e05e; min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(title)}</span>
-            <span style="font-size:0.63rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
+        <div style="width:100%; box-sizing:border-box; padding:6px 8px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#c89b3c"}; display:flex; flex-direction:column; gap:3px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; width:100%;">
+            <span style="font-size:0.72rem; font-weight:700; color:#f6e05e; flex:1; white-space:normal; word-break:break-word; line-height:1.25;">${escapeHtml(title)}</span>
+            <span style="font-size:0.7rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
           </div>
-          <div style="font-size:0.6rem; line-height:1.22; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:normal; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">• ${escapeHtml(objectiveText)}</div>
+          <div style="font-size:0.66rem; line-height:1.3; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:normal; word-break:break-word;">• ${escapeHtml(objectiveText)}</div>
         </div>
       `;
     }).join("");

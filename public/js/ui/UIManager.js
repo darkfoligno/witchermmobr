@@ -2112,21 +2112,9 @@ export class UIManager {
   setupHotbarCollapse() {
     const hotbar = document.getElementById("tw3-hotbar");
     const toggleBtn = document.getElementById("btn-toggle-hotbar");
-    if (!hotbar || !toggleBtn) return;
-
-    let isCollapsed = false;
-    const toggle = () => {
-      isCollapsed = !isCollapsed;
-      hotbar.classList.toggle("collapsed", isCollapsed);
-      toggleBtn.innerText = isCollapsed ? "▲" : "▼";
-      toggleBtn.title = isCollapsed ? "Expandir Roda de Habilidades [Tecla H]" : "Recolher Roda de Habilidades [Tecla H]";
-    };
-
-    this._toggleHotbarCollapse = toggle;
-    toggleBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggle();
-    });
+    if (toggleBtn) toggleBtn.remove();
+    if (!hotbar) return;
+    hotbar.classList.remove("collapsed");
 
     window.addEventListener("player_entered_combat", () => {
       hotbar.classList.add("in-combat");
@@ -5690,16 +5678,26 @@ export class UIManager {
     listEl.innerHTML = activeEntries.map(([qid, prog]) => {
       const meta = allQ.find((q) => q.id === qid);
       const title = prog.title || meta?.title || qid;
-      const done = prog.progress >= prog.target_count;
-      const rawDesc = String(prog.description || meta?.desc || meta?.description || "").trim();
-      const shortObj = done
-        ? "✓ Pronta para entregar"
-        : (rawDesc.length > 58 ? `${rawDesc.slice(0, 55).trim()}...` : (rawDesc || "Conclua o objetivo"));
+      const count = Number(prog.progress || 0);
+      const target = Math.max(1, Number(prog.target_count || 1));
+      const done = count >= target;
+      const tType = String(prog.target_type || meta?.target_type || "").toLowerCase();
+      const tName = String(prog.target_name || meta?.target_name || "").trim();
+      let shortObj;
+      if (done) {
+        shortObj = "✓ Pronta para entregar";
+      } else if (tType === "kill" || tType === "monster" || tType === "boss") {
+        shortObj = `Derrotar${tName ? ` ${tName}` : " monstros"}: ${count}/${target}`;
+      } else if (tType === "collect" || tType === "item") {
+        shortObj = `Coletar${tName ? ` ${tName}` : ""}: ${count}/${target}`;
+      } else {
+        shortObj = `Objetivo: ${count}/${target}`;
+      }
       return `
         <div style="width:100%; box-sizing:border-box; padding:5px 7px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#ffca28"}; display:flex; flex-direction:column; gap:2px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; width:100%;">
             <span style="font-size:0.7rem; font-weight:700; color:#ffd54f; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(title)}</span>
-            <span style="font-size:0.68rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
+            <span style="font-size:0.68rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${count}/${target}</span>
           </div>
           <div style="font-size:0.63rem; line-height:1.25; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(shortObj)}</div>
         </div>
@@ -5837,8 +5835,10 @@ export class UIManager {
             const img = new Image();
             img.onload = () => {
               if (!ctx2d || !cvs) return;
-              const cols = (img.width === 96 || img.width === 120) ? 3 : 4;
-              const rows = 4;
+              // NPCs 256x256 são retratos/sprites únicos (1x1); 1024x1024 são folhas 4x4; 96/120 são 3x4
+              const isSingle256 = (img.width === 256 && img.height === 256);
+              const cols = isSingle256 ? 1 : ((img.width === 96 || img.width === 120) ? 3 : 4);
+              const rows = isSingle256 ? 1 : 4;
               const fw = Math.max(1, Math.floor(img.width / cols));
               const fh = Math.max(1, Math.floor(img.height / rows));
               ctx2d.clearRect(0, 0, cvs.width, cvs.height);

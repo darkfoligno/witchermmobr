@@ -10028,41 +10028,51 @@ body {
 }
 
 
-/* Garantia de isolamento Desktop: menus superiores originais em telas >= 961px */
+/* Garantia de isolamento Desktop: menus superiores compactos e centralizados sem sobrepor HP ou Minimapa */
 @media (min-width: 961px) {
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar,
   body:not(.is-mobile-ui) .top-menu-bar {
     display: flex !important;
-    top: 10px !important;
+    top: 8px !important;
     left: 50% !important;
     transform: translateX(-50%) !important;
-    padding: 6px 14px !important;
-    gap: 10px !important;
-    max-width: none !important;
+    width: fit-content !important;
+    max-width: calc(100vw - 560px) !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    padding: 4px 8px !important;
+    gap: 4px !important;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-links,
+  body:not(.is-mobile-ui) .top-menu-bar .top-nav-links {
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-btn,
   body:not(.is-mobile-ui) .top-menu-bar .top-nav-btn {
-    min-width: 64px !important;
-    min-height: 46px !important;
-    padding: 6px 12px !important;
-    gap: 8px !important;
+    min-width: unset !important;
+    min-height: 36px !important;
+    padding: 4px 7px !important;
+    gap: 5px !important;
     flex-direction: row !important;
     align-items: center !important;
+    flex-shrink: 0 !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle,
   body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle {
-    width: 28px !important;
-    height: 28px !important;
+    width: 22px !important;
+    height: 22px !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle img,
   body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle img {
-    width: 26px !important;
-    height: 26px !important;
+    width: 20px !important;
+    height: 20px !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-label,
   body:not(.is-mobile-ui) .top-menu-bar .nav-label {
     display: block !important;
-    font-size: 0.78rem !important;
-    letter-spacing: 0.7px !important;
+    font-size: 0.68rem !important;
+    letter-spacing: 0.4px !important;
+    white-space: nowrap !important;
   }
 }

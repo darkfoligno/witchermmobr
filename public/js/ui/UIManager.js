@@ -1094,9 +1094,10 @@ export class UIManager {
       this.token = data.token;
       if (data.token) {
         localStorage.setItem("witcher_token", data.token);
-        if (data.user?.isAdmin) {
+        if (data.isAdmin || data.user?.isAdmin) {
           fetch("/api/auth/session-cookie", {
             method: "POST",
+            credentials: "same-origin",
             headers: { Authorization: `Bearer ${data.token}` }
           }).catch(() => {});
         }

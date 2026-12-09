@@ -551,20 +551,41 @@ export class GameEngine {
       };
 
       const hasChestZones = Array.isArray(map.chestZones) && map.chestZones.length > 0;
-      if (!hasChestZones) continue;
+      const monsterAnchors = anchors.filter((a, idx) => idx < anchors.length - (Number.isFinite(map.spawnX) ? 1 : 0));
+      if (!hasChestZones && monsterAnchors.length === 0) continue;
+
       for (let i = 0; i < needed; i++) {
-        const picked = this.mapManager.pickRandomPointInZones(
-          mapId,
-          "chestZones",
-          (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
-        ) || this.mapManager.pickRandomPointInZones(
-          mapId,
-          "chestZones",
-          (rx, ry) => isClearArea(rx, ry)
-        );
-        if (!picked) continue;
-        const chosenX = picked.x;
-        const chosenY = picked.y;
+        let chosenX = null;
+        let chosenY = null;
+
+        if (hasChestZones) {
+          const picked = this.mapManager.pickRandomPointInZones(
+            mapId,
+            "chestZones",
+            (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
+          ) || this.mapManager.pickRandomPointInZones(
+            mapId,
+            "chestZones",
+            (rx, ry) => isClearArea(rx, ry)
+          );
+          if (!picked) continue;
+          chosenX = picked.x;
+          chosenY = picked.y;
+        } else {
+          for (let attempt = 0; attempt < 25; attempt++) {
+            const base = monsterAnchors[Math.floor(Math.random() * monsterAnchors.length)];
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 48 + Math.random() * 140;
+            const rx = Math.round(base.x + Math.cos(ang) * dist);
+            const ry = Math.round(base.y + Math.sin(ang) * dist);
+            if (isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)) {
+              chosenX = rx;
+              chosenY = ry;
+              break;
+            }
+          }
+          if (chosenX === null || chosenY === null) continue;
+        }
 
         const chestId = `chest_${mapId}_${Date.now()}_${this._chestSeq++}`;
         const chest = { id: chestId, mapId, x: chosenX, y: chosenY, spawnedAt: Date.now(), opening: false };

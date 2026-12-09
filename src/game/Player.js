@@ -165,6 +165,14 @@ export class Player {
     return dirty;
   }
 
+  markDirty(field) {
+    if (!this._lastSaved || !field) return;
+    const key = field === "experience" ? "exp" : field;
+    if (Object.prototype.hasOwnProperty.call(this._lastSaved, key)) {
+      this._lastSaved[key] = Symbol("dirty");
+    }
+  }
+
   isDirty() {
     return this.getDirtyFields().length > 0;
   }
@@ -217,7 +225,7 @@ export class Player {
     this._flagsDirty = true;
     const maxUnlocked = Number(this.flags.max_unlocked_level || 1);
     this.level = Math.max(Number(charRow.level || 1), maxUnlocked);
-    this.exp = charRow.experience || 0;
+    this.exp = Math.max(0, Number(charRow.experience || 0));
     this.gold = charRow.gold !== undefined && charRow.gold !== null ? Number(charRow.gold) : this.gold;
     this.activeStance = "mode_a";
     if (!this.heroCooldowns.has(heroId)) {

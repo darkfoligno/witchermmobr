@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=20261209_fix9">
-  <link rel="stylesheet" href="/css/mobile-hud.css?v=20261209_fix9">
-  <script src="/js/i18n.js?v=20261209_fix9"></script>
+  <link rel="stylesheet" href="/css/style.css?v=20261209_fix10">
+  <link rel="stylesheet" href="/css/mobile-hud.css?v=20261209_fix10">
+  <script src="/js/i18n.js?v=20261209_fix10"></script>
 </head>
 <body>
 
@@ -1003,8 +1003,11 @@
             </div>
 
             <!-- Barra de Ações Rápidas do Item Selecionado -->
-            <div class="item-actions-toolbar" id="item-actions-toolbar">
+            <div class="item-actions-toolbar" id="item-actions-toolbar" style="flex-wrap:wrap;gap:5px;">
               <button type="button" id="btn-equip-selected-item" class="witcher-btn primary-btn btn-sm" disabled>Equipar / Usar</button>
+              <button type="button" id="btn-bind-quick-r" class="witcher-btn secondary-btn btn-sm hidden" title="Vincular ao atalho R">Vincular [R]</button>
+              <button type="button" id="btn-bind-quick-f" class="witcher-btn secondary-btn btn-sm hidden" title="Vincular ao atalho F">Vincular [F]</button>
+              <button type="button" id="btn-bind-quick-t" class="witcher-btn secondary-btn btn-sm hidden" title="Vincular ao atalho T">Vincular [T]</button>
               <button type="button" id="btn-send-party-item" class="witcher-btn secondary-btn btn-sm hidden" disabled title="Enviar para aliado do grupo">🎁 Enviar p/ Aliado</button>
               <button type="button" id="btn-drop-selected-item" class="witcher-btn danger-btn btn-sm" disabled>Largar no Chão</button>
             </div>
@@ -1148,6 +1151,19 @@
               <div class="stat-item-row">
                 <span class="stat-label">Experiência Atual:</span>
                 <b class="stat-val" id="stat-exp">0 / 100 EXP</b>
+              </div>
+              <div id="char-adm-controls" class="hidden" style="margin-top:10px;padding:8px;border:1px solid #c89b3c;border-radius:6px;background:rgba(200,155,60,0.08);display:flex;flex-direction:column;gap:6px;">
+                <div style="font-size:0.72rem;font-weight:800;color:#ecc94b;letter-spacing:0.5px;">👑 CONTROLES ADM</div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span style="font-size:0.74rem;color:#cbd5e0;min-width:48px;">Nível:</span>
+                  <button type="button" id="btn-char-adm-lvl-down" class="witcher-btn secondary-btn btn-sm" style="padding:4px 10px;">-1 Nível</button>
+                  <button type="button" id="btn-char-adm-lvl-up" class="witcher-btn primary-btn btn-sm" style="padding:4px 10px;">+1 Nível</button>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span style="font-size:0.74rem;color:#cbd5e0;min-width:48px;">Coroas:</span>
+                  <input type="number" id="char-adm-gold-input" min="0" max="999999999" value="1000" style="width:92px;padding:4px 6px;background:#0d0a08;border:1px solid #8c6d3f;border-radius:4px;color:#ffd54f;font-size:0.78rem;">
+                  <button type="button" id="btn-char-adm-set-gold" class="witcher-btn primary-btn btn-sm" style="padding:4px 10px;">Definir Coroas</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1833,11 +1849,11 @@
   <div id="tw3-floating-tooltip" class="tw3-floating-tooltip"></div>
 
   <!-- Bibliotecas Frontend -->
-  <script src="/js/lib/phaser.min.js?v=20261209_fix9"></script>
-  <script src="/socket.io/socket.io.js?v=20261209_fix9"></script>
+  <script src="/js/lib/phaser.min.js?v=20261209_fix10"></script>
+  <script src="/socket.io/socket.io.js?v=20261209_fix10"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script type="module" src="/js/main.js?v=20261209_fix9"></script>
+  <script type="module" src="/js/main.js?v=20261209_fix10"></script>
 
 </body>
 </html>

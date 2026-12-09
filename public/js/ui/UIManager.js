@@ -1092,6 +1092,7 @@ export class UIManager {
       this.userId = data.userId;
       this.username = data.username;
       this.token = data.token;
+      this.isAdminAccount = Boolean(data.isAdmin || data.user?.isAdmin);
       if (data.token) {
         localStorage.setItem("witcher_token", data.token);
         if (data.isAdmin || data.user?.isAdmin) {
@@ -1668,6 +1669,12 @@ export class UIManager {
 
   setupHotbar(skills, heroId) {
     this.currentSkills = skills;
+    if (!this.hotbarItemBindings || Object.keys(this.hotbarItemBindings).length === 0) {
+      try {
+        const saved = JSON.parse(localStorage.getItem("witcher_quickbar_bindings") || "{}");
+        if (saved && typeof saved === "object") this.hotbarItemBindings = saved;
+      } catch {}
+    }
     this.hotbarItemBindings = this.hotbarItemBindings || {};
     const signsBox = document.getElementById("hud-hotbar-signs");
     if (signsBox) signsBox.innerHTML = "";
@@ -2060,6 +2067,7 @@ export class UIManager {
           .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
         if (totalBoundQty <= 0) {
           delete this.hotbarItemBindings[sl];
+          try { localStorage.setItem("witcher_quickbar_bindings", JSON.stringify(this.hotbarItemBindings)); } catch {}
           formatQuickSlotEmpty(slotEl, qtyEl, meta.title);
         } else {
           bound.quantity = totalBoundQty;
@@ -2269,8 +2277,13 @@ export class UIManager {
   }
 
   bindItemToHotbar(slot, itemData) {
+    this.hotbarItemBindings = this.hotbarItemBindings || {};
     this.hotbarItemBindings[slot] = itemData;
+    try { localStorage.setItem("witcher_quickbar_bindings", JSON.stringify(this.hotbarItemBindings)); } catch {}
     this.setupHotbar(this.currentSkills, this.selectedHeroId);
+    this.updateConsumableQuantities?.();
+    const keyChar = slot === 7 ? "R" : (slot === 8 ? "F" : "T");
+    this.showGameToast?.(`🧪 ${itemData?.name || "Item"} vinculado ao atalho [${keyChar}]!`, "success");
   }
 
   isBombItem(item) {
@@ -3131,10 +3144,10 @@ export class UIManager {
 
     // Atualiza Barra de Experiência (EXP Padrão Ouro MMO: base 100 * lvl^1.6)
     const lvl = player.level || 1;
-    if (player.exp !== undefined && player.exp !== null) {
-      this.lastKnownExp = Number(player.exp);
-    }
-    const curExp = this.lastKnownExp !== undefined ? this.lastKnownExp : (Number(player.exp) || 0);
+    const curExp = (player.exp !== undefined && player.exp !== null)
+      ? Math.max(0, Number(player.exp))
+      : (this.lastKnownExp !== undefined ? this.lastKnownExp : 0);
+    this.lastKnownExp = curExp;
     const maxExp = Math.max(1, Number(player.expToNext || this.lastKnownExpToNext || 100));
     if (player.expToNext) this.lastKnownExpToNext = Number(player.expToNext);
     const expPercent = Math.max(0, Math.min(100, (curExp / maxExp) * 100));
@@ -3306,8 +3319,51 @@ export class UIManager {
     if (spdEl) spdEl.innerText = `${player.speed ?? 0} px/s`;
 
     const expEl = document.getElementById("stat-exp");
+    const charCurExp = (player.exp !== undefined && player.exp !== null)
+      ? Math.max(0, Number(player.exp))
+      : (this.lastKnownExp ?? 0);
     const charMaxExp = Math.max(1, Number(player.expToNext || this.lastKnownExpToNext || 100));
-    if (expEl) expEl.innerText = `${player.exp || 0} / ${charMaxExp} EXP`;
+    if (expEl) expEl.innerText = `${charCurExp} / ${charMaxExp} EXP`;
+
+    // Controles diretos de ADM dentro da Ficha do Personagem
+    const admBox = document.getElementById("char-adm-controls");
+    const isAdm = Boolean(this.isAdminAccount || player.isAdmin || this.localPlayerState?.isAdmin);
+    if (admBox) {
+      admBox.classList.toggle("hidden", !isAdm);
+      admBox.style.display = isAdm ? "flex" : "none";
+      if (isAdm) {
+        const goldInput = document.getElementById("char-adm-gold-input");
+        if (goldInput && document.activeElement !== goldInput && player.gold !== undefined) {
+          goldInput.value = String(Math.max(0, Math.floor(Number(player.gold) || 0)));
+        }
+        const btnLvlDown = document.getElementById("btn-char-adm-lvl-down");
+        const btnLvlUp = document.getElementById("btn-char-adm-lvl-up");
+        const btnSetGold = document.getElementById("btn-char-adm-set-gold");
+        const targetId = player.id || this.localPlayerState?.id;
+        if (btnLvlDown && !btnLvlDown._boundAdm) {
+          btnLvlDown._boundAdm = true;
+          btnLvlDown.addEventListener("click", () => {
+            const tid = this.localPlayerState?.id || targetId;
+            if (tid) this.socket?.emit("gm_adjust_level", { targetPlayerId: tid, delta: -1 });
+          });
+        }
+        if (btnLvlUp && !btnLvlUp._boundAdm) {
+          btnLvlUp._boundAdm = true;
+          btnLvlUp.addEventListener("click", () => {
+            const tid = this.localPlayerState?.id || targetId;
+            if (tid) this.socket?.emit("gm_adjust_level", { targetPlayerId: tid, delta: 1 });
+          });
+        }
+        if (btnSetGold && !btnSetGold._boundAdm) {
+          btnSetGold._boundAdm = true;
+          btnSetGold.addEventListener("click", () => {
+            const tid = this.localPlayerState?.id || targetId;
+            const val = Math.max(0, Math.floor(Number(document.getElementById("char-adm-gold-input")?.value || 0)));
+            if (tid) this.socket?.emit("gm_set_gold", { targetPlayerId: tid, gold: val });
+          });
+        }
+      }
+    }
 
     // Renderiza grade completa dos atributos avançados (16 atributos reais do personagem)
     const expRow = expEl?.closest(".stat-row") || expEl?.parentElement;
@@ -4458,8 +4514,16 @@ export class UIManager {
       if (this.localPlayerState) {
         const prevLvl = Number(this.localPlayerState.level || 1);
         if (data.level) this.localPlayerState.level = Number(data.level);
-        if (data.currentExp !== undefined) this.localPlayerState.exp = data.currentExp;
+        if (data.currentExp !== undefined) {
+          this.localPlayerState.exp = Number(data.currentExp);
+          this.lastKnownExp = Number(data.currentExp);
+        }
+        if (data.expToNext) {
+          this.localPlayerState.expToNext = Number(data.expToNext);
+          this.lastKnownExpToNext = Number(data.expToNext);
+        }
         this.updatePlayerHUD(this.localPlayerState);
+        this.updateCharacterSheet(this.localPlayerState);
         if (data.leveledUp || (data.level && Number(data.level) !== prevLvl)) {
           if (this.currentSkills) {
             this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState.heroId);
@@ -5713,20 +5777,21 @@ export class UIManager {
 
       let shortObj;
       if (done) {
-        shortObj = npcLabel ? `Entregue para ${npcLabel}` : "✓ Pronta para entregar";
+        shortObj = npcLabel ? `Entregue para ${npcLabel}` : "Pronta para entregar";
       } else if (tType === "kill_any_in_map" || tType === "kill_any") {
         shortObj = `Mate ${target} monstros${mapLabel ? ` em ${mapLabel}` : ""}: ${count}/${target}`;
       } else if (tType === "kill_monster" || tType === "kill" || tType === "monster" || tType === "boss") {
-        const isBossQ = tType === "boss" || /grifo|besta|boss|rei|leshen|fiend|kayran/i.test(`${monLabel} ${title}`);
+        const isBossQ = Boolean(prog.monster_is_boss || meta?.monster_is_boss) || tType === "boss" || /grifo|besta|boss|rei|leshen|fiend|kayran/i.test(`${monLabel} ${title}`);
+        const targetLabel = monLabel || title;
         shortObj = isBossQ
-          ? `Mate o Boss ${monLabel || "Alvo"}: ${count}/${target}`
-          : `Mate ${monLabel || "Monstros"}: ${count}/${target}`;
+          ? `Mate o Boss ${targetLabel}: ${count}/${target}`
+          : `Mate ${target} ${targetLabel}: ${count}/${target}`;
       } else if (tType === "collect_item" || tType === "collect" || tType === "item") {
-        shortObj = `Colete ${target} ${itemLabel || "itens"}: ${count}/${target}`;
+        shortObj = `Colete ${target} ${itemLabel || title}: ${count}/${target}`;
       } else if (tType === "talk_npc" || tType === "talk" || tType === "interact") {
-        shortObj = `Fale com ${npcLabel || "NPC"}`;
+        shortObj = `Fale com ${npcLabel || title}`;
       } else if (monLabel) {
-        shortObj = `Mate ${monLabel}: ${count}/${target}`;
+        shortObj = `Mate ${target} ${monLabel}: ${count}/${target}`;
       } else if (itemLabel) {
         shortObj = `Colete ${target} ${itemLabel}: ${count}/${target}`;
       } else {
@@ -6698,6 +6763,24 @@ export class UIManager {
             || itId === "perola_negra"
             || itId === "key_bau"
             || itName.includes("carta de gwent");
+          const btnBindR = document.getElementById("btn-bind-quick-r");
+          const btnBindF = document.getElementById("btn-bind-quick-f");
+          const btnBindT = document.getElementById("btn-bind-quick-t");
+          const isQuickConsumable = !canEquipThis && (
+            ["consumable", "potion", "elixir", "bomb", "oil", "food"].includes(itType)
+            || Boolean(itemRow.use_effect)
+          );
+          [
+            [btnBindR, 7],
+            [btnBindF, 8],
+            [btnBindT, 9]
+          ].forEach(([bEl, sl]) => {
+            if (!bEl) return;
+            bEl.classList.toggle("hidden", !isQuickConsumable);
+            bEl.disabled = !isQuickConsumable;
+            bEl.onclick = isQuickConsumable ? () => this.bindItemToHotbar(sl, { ...itemRow }) : null;
+          });
+
           if (btnSendParty) {
             if (allies.length > 0 && itemRow.equipped !== 1 && !blockedPartySend) {
               btnSendParty.classList.remove("hidden");

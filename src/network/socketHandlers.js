@@ -3719,10 +3719,23 @@ export function registerSocketHandlers(io, gameEngine) {
                          COALESCE(gq.title, cq.quest_id) AS title,
                          COALESCE(gq.description, '') AS description,
                          COALESCE(gq.npc_id, '') AS npc_id,
+                         COALESCE(gq.target_type, '') AS target_type,
+                         COALESCE(gq.target_id, '') AS target_id,
+                         COALESCE(gq.target_monster_code, '') AS target_monster_code,
                          COALESCE(gq.target_item_id, '') AS target_item_id,
-                         COALESCE(gq.prerequisite_quest_id, '') AS prerequisite_quest_id
+                         COALESCE(gq.map_id, '') AS map_id,
+                         COALESCE(gq.prerequisite_quest_id, '') AS prerequisite_quest_id,
+                         COALESCE(m.name, '') AS monster_name,
+                         COALESCE(m.is_boss, 0) AS monster_is_boss,
+                         COALESCE(it.name, '') AS item_name,
+                         COALESCE(n.name, '') AS npc_name,
+                         COALESCE(mp.name, '') AS map_name
                   FROM character_quests cq
                   LEFT JOIN game_quests gq ON gq.id = cq.quest_id
+                  LEFT JOIN monsters m ON LOWER(m.id) = LOWER(COALESCE(NULLIF(gq.target_monster_code, ''), gq.target_id))
+                  LEFT JOIN items it ON LOWER(it.id) = LOWER(gq.target_item_id)
+                  LEFT JOIN npcs n ON LOWER(n.id) = LOWER(gq.npc_id)
+                  LEFT JOIN maps mp ON LOWER(mp.id) = LOWER(gq.map_id)
                   WHERE cq.character_id = ?`,
             args: [currentPlayer.id]
           }),

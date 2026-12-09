@@ -268,6 +268,41 @@ export function getHeaders() {
     }
   }
 
+function asArray(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.rows)) return data.rows;
+  return [];
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = options.headers || (typeof getHeaders === "function" ? getHeaders() : {});
+  const res = await fetch(url, { ...options, headers });
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+  if (!res.ok) {
+    const errMsg = payload?.error || payload?.message || `HTTP ${res.status}`;
+    if (res.status === 401 || res.status === 403) {
+      const keyEl = document.getElementById("admin-key-input");
+      if (keyEl) keyEl.style.borderColor = "#e53e3e";
+      if (!window._adminAuthToastShown) {
+        window._adminAuthToastShown = true;
+        showToast("Acesso negado (401/403): informe uma ADMIN_KEY válida no topo.", "error");
+        setTimeout(() => { window._adminAuthToastShown = false; }, 4000);
+      }
+    }
+    const err = new Error(errMsg);
+    err.status = res.status;
+    err.payload = payload;
+    throw err;
+  }
+  return payload;
+}
+
 export {
   escapeHtml,
   showToast,
@@ -275,5 +310,7 @@ export {
   customPrompt,
   customAlert,
   showAdminContextMenu,
-  showAdminShortcutsModal
+  showAdminShortcutsModal,
+  asArray,
+  apiFetch
 };

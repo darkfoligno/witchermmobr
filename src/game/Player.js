@@ -1,12 +1,31 @@
 import { HEROES_DATA } from "./data/heroes.js";
 import { CONFIG } from "../config/config.js";
 import { PersistenceManager } from "../db/persistence.js";
-import { gameData } from "./GameData.js";
+import { gameData, STATUS_ALIASES } from "./GameData.js";
 import { rpgMakerNextLevelExp, calculateHeroBaseStats } from "./rpgMakerCurves.js";
 import { getHeroStanceConfig } from "./data/HeroStances.js";
 
+export const HERO_BASE_DODGE = {
+  ciri: 18, syanna: 16, vlodimir: 14, dettlaff: 12,
+  dandelion: 10, priscilla: 10, regis: 10,
+  geralt: 8, lambert: 8, olgierd: 8, morkvarg: 7, cerys: 6, shani: 6,
+  keira: 5, triss: 5, fringilla: 5, filippa: 4, yennefer: 4, dijkstra: 4,
+  eskel: 3, hjalmar: 3, zoltan: 2, letho: 0
+};
+
+const PLAYER_DEBUFF_KEYS = new Set([
+  "slow", "bleed", "poison", "burn", "weaken", "vulnerability",
+  "armor_shred", "magic_shred", "blind", "fear", "silence",
+  "root", "stun", "freeze", "antiheal", "necro_antiheal",
+  "sleep", "paralyze", "confusion_slow", "charm_ally_attack"
+]);
+
+const PERSISTENT_SWITCH_DEBUFFS = new Set([
+  "poison", "bleed", "burn", "antiheal", "necro_antiheal"
+]);
+
 export class Player {
-  constructor({ id, socketId, userId, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, gameEngine }) {
+  constructor({ id, socketId, userId, name, heroId, x, y, mapId, hp, energy, level, exp, gold, flags, inventory, preloadedInventory, gameEngine }) {
     this.id = id;
     this.socketId = socketId;
     this.userId = userId;
@@ -24,7 +43,7 @@ export class Player {
     // Atributos de Combate Autoritativos
     this.level = level || 1;
     this.exp = exp || 0;
-    this.gold = Number(gold) || 50;
+    this.gold = Number.isFinite(Number(gold)) ? Number(gold) : 50;
     this.flags = typeof flags === "string" ? JSON.parse(flags || "{}") : (flags || {});
 
     this.maxHp = this.hero.hp;
@@ -51,8 +70,11 @@ export class Player {
     this.baseSpeed = this.moveSpeed * this.speedScale; // ~135 px/s com 1.1
 
     // Rastreamento de Habilidades, Cooldowns e Efeitos
-    this.cooldowns = new Map(); // slotId -> timestamp que termina
+    this.heroCooldowns = new Map(); // heroId -> Map<slotId, timestamp>
+    this.cooldowns = new Map();     // slotId -> timestamp que termina
+    this.heroCooldowns.set(this.heroId, this.cooldowns);
     this.buffs = new Map();     // buffName -> { expiresAt, amount, modifier }
+    this._ccImmunity = new Map(); // effectType -> expiresAt (2.5s pós-CC)
     this.isMeditating = false;
     this.meditateEndTime = 0;
     this.lastCombatTime = 0;
@@ -74,7 +96,11 @@ export class Player {
     this.respawnAt = 0;
 
     // Inventário em Memória (sincronizado com Turso)
-    this.inventory = [];
+    this.inventory = Array.isArray(preloadedInventory)
+      ? preloadedInventory
+      : (Array.isArray(inventory) ? inventory : []);
+    this._flagsDirty = true;
+    this._lastSelfFlagsJson = null;
 
     // Proteção Anti-Cheat: Rate Limiting e Token Bucket de Distância (Fase 2 - Item 2.5)
     this.lastMoveTime = Date.now();
@@ -85,9 +111,26 @@ export class Player {
     this.rateLimitResetTime = Date.now() + 1000;
     this.lastHeroSwitch = 0;
     this.isCombatLogging = false;
+    this.lastActivityAt = Date.now();
+    this.timers = new Set();
+    this._floorEventCooldowns = new Map();
     this.combatLogTimer = null;
 
+    if (!this.flags || typeof this.flags !== "object") {
+      try {
+        this.flags = typeof flags === "string" ? JSON.parse(flags || "{}") : (flags || {});
+      } catch { this.flags = {}; }
+    }
+    const maxUnlocked = Number(this.flags.max_unlocked_level || 1);
+    if (this.level < maxUnlocked) {
+      this.level = maxUnlocked;
+    }
+
     this.recalculateStats();
+    if (!Number.isFinite(this.hp) || this.hp <= 0) {
+      this.hp = Math.max(1, Math.round(this.maxHp * 0.25));
+      this.isDead = false;
+    }
 
     // Fase 2 (Itens 2.1 e 2.3): Dirty-flag e rastreamento de ouro persistido atomicamente
     this._goldPersistedValue = this.gold;
@@ -125,8 +168,16 @@ export class Player {
     return this.getDirtyFields().length > 0;
   }
 
-  markSaved(snap = this.getSaveSnapshot(), savedGold = false) {
-    this._lastSaved = { ...snap };
+  markSaved(snap = this.getSaveSnapshot(), savedGold = false, fields = null) {
+    if (Array.isArray(fields) && this._lastSaved) {
+      for (const f of fields) {
+        if (Object.prototype.hasOwnProperty.call(snap, f)) {
+          this._lastSaved[f] = snap[f];
+        }
+      }
+    } else {
+      this._lastSaved = { ...snap };
+    }
     if (savedGold) {
       this._goldPersistedValue = snap.gold;
     }
@@ -152,24 +203,48 @@ export class Player {
   }
 
   switchHero(heroId, charRow) {
+    if (this.heroId && this.cooldowns) {
+      this.heroCooldowns.set(this.heroId, this.cooldowns);
+    }
     this.heroId = heroId;
     this.hero = HEROES_DATA[heroId] || HEROES_DATA.geralt;
-    this.level = charRow.level || 1;
+    let parsedFlags = {};
+    try {
+      parsedFlags = typeof charRow.flags === "string" ? JSON.parse(charRow.flags || "{}") : (charRow.flags || {});
+    } catch { parsedFlags = {}; }
+    this.flags = parsedFlags;
+    this._flagsDirty = true;
+    const maxUnlocked = Number(this.flags.max_unlocked_level || 1);
+    this.level = Math.max(Number(charRow.level || 1), maxUnlocked);
     this.exp = charRow.experience || 0;
+    this.gold = charRow.gold !== undefined && charRow.gold !== null ? Number(charRow.gold) : this.gold;
+    this.activeStance = "mode_a";
+    if (!this.heroCooldowns.has(heroId)) {
+      this.heroCooldowns.set(heroId, new Map());
+    }
+    this.cooldowns = this.heroCooldowns.get(heroId);
+    const now = Date.now();
+    for (const [bKey, bVal] of Array.from(this.buffs.entries())) {
+      if (!PERSISTENT_SWITCH_DEBUFFS.has(bKey) || (bVal?.expiresAt && bVal.expiresAt <= now)) {
+        this.buffs.delete(bKey);
+      }
+    }
+    this.revertTransformation();
+    this.invalidatePassivesCache();
     this.recalculateStats();
-    this.hp = charRow.current_hp !== undefined && charRow.current_hp !== null ? Number(charRow.current_hp) : this.maxHp;
+    const rawHp = charRow.current_hp !== undefined && charRow.current_hp !== null ? Number(charRow.current_hp) : this.maxHp;
+    this.hp = (!Number.isFinite(rawHp) || rawHp <= 0)
+      ? Math.max(1, Math.round(this.maxHp * 0.25))
+      : Math.min(this.maxHp, rawHp);
+    this.isDead = false;
     this.energy = charRow.current_energy !== undefined && charRow.current_energy !== null ? Number(charRow.current_energy) : this.maxEnergy;
 
     this.attackSpeedMs = this.hero.attackSpeedMs || 800;
-    this.debuffResistance = this.hero.debuffResistance || 15;
-    this.critResistance = this.hero.critResistance || 15;
 
-    this.activeStance = "mode_a";
-    this.cooldowns.clear();
-    this.buffs.clear();
-    this.revertTransformation();
-    this.lastHeroSwitch = Date.now();
-    this.spawnProtectionUntil = Date.now() + 5000;
+    this.lastHeroSwitch = now;
+    this.spawnProtectionUntil = now + 5000;
+    this._goldPersistedValue = this.gold;
+    this._lastSaved = this.getSaveSnapshot();
   }
 
   setStance(stanceKey) {
@@ -183,22 +258,100 @@ export class Player {
   }
 
   cleanseDebuffs() {
-    const DEBUFF_KEYS = [
-      "slow", "bleed", "poison", "burn", "weaken", "vulnerability",
-      "armor_shred", "magic_shred", "blind", "fear", "silence",
-      "root", "stun", "freeze", "antiheal"
-    ];
-    for (const k of DEBUFF_KEYS) {
+    for (const k of PLAYER_DEBUFF_KEYS) {
       this.buffs.delete(k);
     }
   }
 
-  applyCC(effectType, durationMs = 2500) {
-    if (this.buffs.has("cc_immune") || this.buffs.has("invulnerable")) return false;
+  hasAnyDebuff() {
+    for (const k of PLAYER_DEBUFF_KEYS) {
+      if (this.buffs.has(k)) return true;
+    }
+    return false;
+  }
+
+  increaseSkillCooldowns(seconds = 3, doubleOneSkill = false) {
+    const now = Date.now();
+    const MAX_CD_MS = 45000;
+    if (doubleOneSkill) {
+      const slots = [2, 3, 4, 5, 6, 7, 8];
+      const pick = String(slots[Math.floor(Math.random() * slots.length)]);
+      const curEnd = this.cooldowns.get(pick) || now;
+      const rem = Math.max(4000, curEnd - now);
+      this.cooldowns.set(pick, now + Math.min(MAX_CD_MS, rem * 2));
+      return;
+    }
+    const addMs = Math.max(1000, Math.round(seconds * 1000));
+    for (let s = 2; s <= 8; s++) {
+      const key = String(s);
+      const curRem = Math.max(0, (this.cooldowns.get(key) || now) - now);
+      this.cooldowns.set(key, now + Math.min(MAX_CD_MS, curRem + addMs));
+    }
+  }
+
+  applyCC(effectType, durationMs = null) {
+    const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
+    const canonId = resolved.id || effectType;
+    const seDef = resolved.def;
+    if (canonId === "cleanse") {
+      this.cleanseDebuffs();
+      return true;
+    }
+    if (canonId === "dispel") {
+      for (const k of Array.from(this.buffs.keys())) {
+        const rk = gameData?.resolveStatusEffect?.(k)?.id || k;
+        if (!PLAYER_DEBUFF_KEYS.has(k) && !PLAYER_DEBUFF_KEYS.has(rk)) this.buffs.delete(k);
+      }
+      this.recalculateStats();
+      return true;
+    }
+    if (canonId === "revealed" || canonId === "mark") {
+      this.buffs.delete("invisibility");
+      this.buffs.delete("stealth");
+    }
+    if (canonId === "mana_drain") {
+      const pct = Math.min(80, Math.max(5, Number(seDef?.potency_pct || 15)));
+      this.energy = Math.max(0, Math.round(this.energy - this.maxEnergy * (pct / 100)));
+    }
+    if (this.buffs.has("cc_immune") || this.buffs.has("invulnerable") || this.buffs.has("aura_imunidade")) {
+      const cat = String(seDef?.category || seDef?.type || "").toLowerCase();
+      if (PLAYER_DEBUFF_KEYS.has(canonId) || ["debuff", "cc", "dot"].includes(cat)) return false;
+    }
     const mods = this.getStanceMods();
-    if ((effectType === "bleed" || effectType === "poison") && mods.bleedPoisonImmune) return false;
-    if (effectType === "knockback" && mods.knockbackImmune) return false;
-    this.buffs.set(effectType, { expiresAt: Date.now() + durationMs });
+    if ((canonId === "bleed" || canonId === "poison") && mods.bleedPoisonImmune) return false;
+    if (canonId === "knockback" && mods.knockbackImmune) return false;
+    const now = Date.now();
+    const existing = this.buffs.get(canonId);
+    if (extra?.extendMs > 0 && existing?.expiresAt > now) {
+      const maxTotalMs = Number(extra.maxTotalMs) || 25000;
+      const extendedExp = Math.min(now + maxTotalMs, existing.expiresAt + Number(extra.extendMs));
+      const newDurMs = Math.max(Number(existing.durationMs || 0), extendedExp - now);
+      this.buffs.set(canonId, { ...existing, expiresAt: extendedExp, durationMs: newDurMs });
+      if (this._ccImmunity) this._ccImmunity.set(canonId, extendedExp + 2500);
+      this.recalculateStats();
+      return true;
+    }
+    const immuneUntil = this._ccImmunity?.get(canonId) || 0;
+    if (now < immuneUntil) return false;
+    const baseDur = Number(durationMs || seDef?.default_duration_ms || seDef?.duration_ms || 3500);
+    const resPct = Math.min(90, Math.max(0, Number(this.debuffResistance || 0)));
+    const isDeb = PLAYER_DEBUFF_KEYS.has(canonId) || ["debuff", "cc", "dot"].includes(String(seDef?.category || seDef?.type || "").toLowerCase());
+    const effectiveMs = Math.max(250, Math.round(isDeb ? baseDur * (1 - resPct / 100) : baseDur));
+    const newExpiresAt = now + effectiveMs;
+    const finalExpiresAt = existing?.expiresAt ? Math.max(existing.expiresAt, newExpiresAt) : newExpiresAt;
+    this.buffs.set(canonId, { ...(existing || {}), expiresAt: finalExpiresAt, durationMs: effectiveMs });
+    if (isDeb) this._ccImmunity?.set(canonId, finalExpiresAt + 2500);
+    this.recalculateStats();
+
+    const chatMsg = (seDef?.chat_message && String(seDef.chat_message).trim()) || null;
+    if (chatMsg && this.socketId && this.gameEngine?.io) {
+      this._debuffChatAt = this._debuffChatAt || new Map();
+      const lastSent = this._debuffChatAt.get(canonId) || 0;
+      if (now - lastSent >= 2500) {
+        this._debuffChatAt.set(canonId, now);
+        this.gameEngine.io.to(this.socketId).emit("system_event", { category: "combat", text: chatMsg });
+      }
+    }
     return true;
   }
 
@@ -220,7 +373,44 @@ export class Player {
     this.buffs.delete("transformation");
   }
 
+  invalidatePassivesCache() {
+    this._equippedPassivesCache = null;
+  }
+
+  getEquippedPassives() {
+    if (this._equippedPassivesCache) {
+      return this._equippedPassivesCache;
+    }
+    const ids = new Set((this.inventory || []).filter((i) => Number(i.equipped) === 1).map((i) => String(i.item_id || "").toLowerCase()));
+    this._equippedPassivesCache = {
+      shareExpDjinns: ids.has("amu_djinns"),
+      dmgTakenMinus10: ids.has("amu_melitele"),
+      cdMinus1s: ids.has("amu_freya"),
+      critPlus10: ids.has("amu_grande_sol"),
+      expPlus10: ids.has("amu_lebioda"),
+      goldPlus10: ids.has("amu_kreve"),
+      critTakenMinus10: ids.has("amu_coram_agh_tera"),
+      critDmgPlus20NoHeal: ids.has("amu_moiras"),
+      blocksHealItems: ids.has("amu_moiras"),
+      dagonHitkill1Pct: ids.has("amu_dagon"),
+      tlareg2PctHp: ids.has("sw_silver_tlareg"),
+      pvpBonus: ids.has("sw_silver_moonblade") || ids.has("dag_florete_blaviken"),
+      bossBonus: ids.has("sw_silver_ami") || ids.has("dag_florete_big_four"),
+      fullHpBonus: ids.has("sw_silver_lamina_lunar") || ids.has("dag_adaga_salamandra"),
+      aerondight: ids.has("sw_silver_aerondight"),
+      bloodsword: ids.has("sw_steel_bloodsword"),
+      iris: ids.has("sw_steel_iris"),
+      solMaiorReflect: ids.has("arm_sol_maior"),
+      ofieriZeroDmg5Pct: ids.has("arm_ofieri"),
+      teshamDodgeHeal: ids.has("arm_tesham_mutna"),
+      teshamCritHeal: ids.has("bot_tesham_mutna"),
+      hasGauntlet: [...ids].some((id) => id.startsWith("gau_"))
+    };
+    return this._equippedPassivesCache;
+  }
+
   recalculateStats() {
+    this.invalidatePassivesCache();
     const heroClass = gameData?.getHeroClass ? (gameData.getHeroClass(this.heroId) || this.hero) : this.hero;
     const baseStats = calculateHeroBaseStats(this.level, heroClass);
 
@@ -233,42 +423,266 @@ export class Player {
     let bonusSpeed = 0;
     let bonusResDebuff = 0;
     let bonusResCrit = 0;
+    let bonusCritChance = 0;
+    let bonusCritDamage = 0;
+    let bonusEvasion = 0;
+    let bonusHpRegen = 0;
+    let bonusEnergyRegen = 0;
+    let bonusPhysRes = 0;
+    let bonusElemRes = 0;
+    let bonusExpPct = 0;
+    let bonusInvSlots = 0;
+
+    const isWeaponItem = (it) => {
+      const slot = String(it?.equip_slot || "").toLowerCase();
+      const t = String(it?.type || "").toLowerCase();
+      return t === "weapon" || slot.includes("weapon") || slot.includes("arma") || slot.includes("sword") || slot.includes("espada");
+    };
+
+    const seenEquipSlots = new Set();
+    let equippedAccCount = 0;
+    const resolveSlotGroup = (it) => {
+      const raw = String(it?.equipped_slot || it?.equip_slot || "").trim().toLowerCase();
+      const t = String(it?.type || "").trim().toLowerCase();
+      if (["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "helm", "medallion", "amulet", "trophy", "ring"].includes(raw) || t === "accessory") return "accessory";
+      if (["arma_primaria", "mainhand", "weapon", "steel_sword"].includes(raw)) return "weapon_main";
+      if (["arma_secundaria", "offhand", "silver_sword"].includes(raw)) return "weapon_off";
+      if (["arma_alcance", "ranged", "crossbow"].includes(raw)) return "weapon_ranged";
+      if (["vestimenta", "armor"].includes(raw) || t === "armor") return "armor";
+      if (["luvas", "gloves"].includes(raw) || t === "gloves") return "gloves";
+      if (["botas", "boots"].includes(raw) || t === "boots") return "boots";
+      if (raw === "weapon_any" || t === "weapon") return seenEquipSlots.has("weapon_main") ? "weapon_off" : "weapon_main";
+      return raw || "misc";
+    };
+
+    const parseStatBonus = (it) => {
+      const tpl = gameData?.items?.get?.(it?.item_id);
+      let v = tpl?.stat_bonus ?? tpl?.stats_bonus ?? it?.stat_bonus ?? it?.stats_bonus;
+      if (!v) return null;
+      try {
+        for (let i = 0; i < 2 && typeof v === "string"; i++) {
+          const trimmed = v.trim();
+          if (!trimmed || trimmed === "{}") return null;
+          v = JSON.parse(trimmed);
+        }
+      } catch {
+        return null;
+      }
+      return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+    };
 
     for (const item of (this.inventory || [])) {
-      if (item.equipped === 1 && item.stat_bonus) {
-        try {
-          const stats = typeof item.stat_bonus === "string" ? JSON.parse(item.stat_bonus) : item.stat_bonus;
-          if (stats.attack || stats.atk) bonusAtk += Number(stats.attack || stats.atk);
-          if (stats.magic_atk || stats.magicAtk) bonusMagicAtk += Number(stats.magic_atk || stats.magicAtk);
-          if (stats.defense || stats.def) bonusDef += Number(stats.defense || stats.def);
-          if (stats.magic_def || stats.magicDef) bonusMagicDef += Number(stats.magic_def || stats.magicDef);
-          if (stats.hp) bonusHp += Number(stats.hp);
-          if (stats.energy) bonusEnergy += Number(stats.energy);
-          if (stats.speed) bonusSpeed += Number(stats.speed);
-          if (stats.res_debuff || stats.debuff_resistance) bonusResDebuff += Number(stats.res_debuff || stats.debuff_resistance);
-          if (stats.res_crit || stats.crit_resistance) bonusResCrit += Number(stats.res_crit || stats.crit_resistance);
-        } catch (e) {}
+      if (Number(item.equipped) !== 1) continue;
+      const stats = parseStatBonus(item);
+      if (!stats) continue;
+
+      const slotGrp = resolveSlotGroup(item);
+      if (slotGrp === "accessory") {
+        if (equippedAccCount >= 2) continue;
+        equippedAccCount++;
+      } else {
+        if (seenEquipSlots.has(slotGrp)) continue;
+        seenEquipSlots.add(slotGrp);
       }
+
+      const isWeapon = isWeaponItem(item);
+      const dur = Number(item.durability ?? 100);
+      const brokenWeapon = isWeapon && dur <= 0;
+      const upgLvl = Math.max(0, Math.min(10, Number(item.upgrade_level || 0)));
+      const upgMult = 1 + upgLvl * 0.12;
+
+      if (!brokenWeapon) {
+        const rawAtk = Number(stats.attack || stats.atk || stats.physAtk || stats.phys_atk || 0);
+        const rawMag = Number(stats.magic_atk || stats.magicAtk || stats.matk || 0);
+        if (rawAtk) bonusAtk += Math.round(rawAtk * upgMult);
+        if (rawMag) bonusMagicAtk += Math.round(rawMag * upgMult);
+      }
+      const rawDef = Number(stats.defense || stats.def || stats.armor || stats.phys_def || 0);
+      if (rawDef) bonusDef += Math.round(rawDef * upgMult);
+      const rawMdef = Number(stats.magic_def || stats.magicDef || stats.mdef || 0);
+      if (rawMdef) bonusMagicDef += Math.round(rawMdef * upgMult);
+      const rawHp = Number(stats.hp || stats.max_hp || stats.maxHp || 0);
+      if (rawHp) bonusHp += Math.round(rawHp * upgMult);
+      const rawEn = Number(stats.energy || stats.max_energy || stats.maxEnergy || 0);
+      if (rawEn) bonusEnergy += Math.round(rawEn * upgMult);
+      if (stats.speed) bonusSpeed += Number(stats.speed);
+      if (stats.res_debuff || stats.debuff_resistance) bonusResDebuff += Number(stats.res_debuff || stats.debuff_resistance);
+      if (stats.res_crit || stats.crit_resistance) bonusResCrit += Number(stats.res_crit || stats.crit_resistance);
+      if (stats.crit_chance) bonusCritChance += Number(stats.crit_chance);
+      if (stats.crit_damage) bonusCritDamage += Number(stats.crit_damage);
+      if (stats.evasion) bonusEvasion += Number(stats.evasion);
+      if (stats.hp_regen) bonusHpRegen += Number(stats.hp_regen);
+      if (stats.energy_regen) bonusEnergyRegen += Number(stats.energy_regen);
+      if (stats.phys_resistance) bonusPhysRes += Number(stats.phys_resistance);
+      if (stats.elem_resistance) bonusElemRes += Number(stats.elem_resistance);
+      if (stats.exp_boost) bonusExpPct += Number(stats.exp_boost);
+      if (stats.inventory_slots) bonusInvSlots += Number(stats.inventory_slots);
     }
+    const passives = this.getEquippedPassives();
+    if (passives.critPlus10) bonusCritChance += 10;
+    if (passives.critDmgPlus20NoHeal) bonusCritDamage += 20;
+    if (passives.critTakenMinus10) bonusResCrit += 10;
+    if (passives.expPlus10) bonusExpPct += 10;
+    const energyAscensions = Math.max(0, Number(this.flags?.energy_ascensions || 0));
+    if (energyAscensions > 0) bonusAtk += energyAscensions * 2;
+    const lodgeBuff = this.buffs.get("lodge_defense");
+    const lodgeDefMult = lodgeBuff ? (1 + (Number(lodgeBuff.defPct || 25) / 100)) : 1;
+    const nwBuff = this.buffs.get("nightwraith_kill_hp");
+    const nwHpMult = nwBuff && nwBuff.stacks > 0 ? (1 + nwBuff.stacks * 0.10) : 1;
+    const auraHpMult = this.buffs.has("aura_vitalidade") ? 1.50 : 1.0;
+    const auraEnMult = this.buffs.has("aura_mana") ? 1.50 : 1.0;
+
+    this.expBoostPct = Math.min(100, Math.max(0, bonusExpPct));
+    this.maxInventorySlots = 60 + Math.min(40, Math.max(0, bonusInvSlots));
 
     const stanceMods = this.getStanceMods();
-    const defMult = Number(stanceMods.defMult) || 1;
+    const defMult = (Number(stanceMods.defMult) || 1) * lodgeDefMult;
     const speedMult = Number(stanceMods.speedMult) || 1;
 
-    this.maxHp = baseStats.hp + bonusHp;
-    this.hp = Math.min(this.hp || this.maxHp, this.maxHp);
-    this.maxEnergy = baseStats.energy + bonusEnergy;
-    this.energy = Math.min(this.energy || this.maxEnergy, this.maxEnergy);
+    this.maxHp = Math.round((baseStats.hp + bonusHp) * nwHpMult * auraHpMult);
+    this.hp = Math.min(Number.isFinite(this.hp) ? this.hp : this.maxHp, this.maxHp);
+    this.maxEnergy = Math.round((baseStats.energy + bonusEnergy) * auraEnMult);
+    this.energy = Math.min(Number.isFinite(this.energy) ? this.energy : this.maxEnergy, this.maxEnergy);
     this.attack = baseStats.physAtk + bonusAtk;
     this.defense = Math.round((baseStats.physDef + bonusDef) * defMult);
     this.physAtk = this.attack;
     this.magicAtk = baseStats.magicAtk + bonusMagicAtk;
     this.physDef = this.defense;
     this.magicDef = Math.round((baseStats.magicDef + bonusMagicDef) * defMult);
-    this.debuffResistance = Math.min(100, (Number(heroClass?.debuff_resistance) || 0) + bonusResDebuff);
-    this.critResistance = Math.min(100, (Number(heroClass?.crit_resistance) || 0) + bonusResCrit);
+    this.debuffResistance = Math.min(90, Math.max(0, (baseStats.debuffResistance ?? 0) + bonusResDebuff));
+    this.critDamageResistance = Math.min(90, Math.max(0, (baseStats.critDamageResistance ?? 0) + bonusResCrit));
+    this.critResistance = this.critDamageResistance;
+    this.critChance = Math.min(95, Math.max(1, (baseStats.critChance ?? 15) + bonusCritChance));
+    this.critDamage = Math.min(350, Math.max(125, (baseStats.critDamage ?? 165) + bonusCritDamage));
+    this.evasion = Math.min(65, Math.max(0, (baseStats.evasion ?? 8) + bonusEvasion + (lodgeBuff ? Number(lodgeBuff.evasionBonus || 15) : 0)));
+    this.hpRegen = Math.max(1, (baseStats.hpRegen ?? 6) + bonusHpRegen);
+    this.energyRegen = Math.max(2, (baseStats.energyRegen ?? 8) + bonusEnergyRegen);
+    this.physResistance = Math.min(75, Math.max(0, (baseStats.physResistance ?? 10) + bonusPhysRes));
+    this.elemResistance = Math.min(75, Math.max(0, (baseStats.elemResistance ?? 10) + bonusElemRes));
     this.moveSpeed = Math.round((baseStats.speed + bonusSpeed) * speedMult);
     this.baseSpeed = this.moveSpeed * this.speedScale;
+
+    // Aplica cartas da Arena 3v3 de forma idempotente dentro do recálculo
+    const arenaBuffs = Array.isArray(this.arenaBuffs) ? this.arenaBuffs : [];
+    if (arenaBuffs.length > 0) {
+      let atkPct = 0, hpPct = 0, spdPct = 0, defPct = 0, matPct = 0, cdPct = 0, critPct = 0, lsPct = 0;
+      for (const c of arenaBuffs) {
+        if (c.stat === "atkPct") atkPct += Number(c.value || 0);
+        if (c.stat === "hpPct") hpPct += Number(c.value || 0);
+        if (c.stat === "speedPct") spdPct += Number(c.value || 0);
+        if (c.stat === "defPct") defPct += Number(c.value || 0);
+        if (c.stat === "matPct") matPct += Number(c.value || 0);
+        if (c.stat === "cdPct") cdPct += Number(c.value || 0);
+        if (c.stat === "critPct") critPct += Number(c.value || 0);
+        if (c.stat === "lifestealPct") lsPct += Number(c.value || 0);
+      }
+      const cAtk = Math.min(100, atkPct);
+      const cMat = Math.min(100, matPct);
+      const cHp = Math.min(100, hpPct);
+      const cDef = Math.min(100, defPct);
+      const cSpd = Math.min(60, spdPct);
+      const cCd = Math.min(60, cdPct);
+      const cCrit = Math.min(50, critPct);
+      const cLs = Math.min(35, lsPct);
+      if (cAtk > 0) {
+        this.attack = Math.round(this.attack * (1 + cAtk / 100));
+        this.physAtk = this.attack;
+      }
+      if (cMat > 0) this.magicAtk = Math.round(this.magicAtk * (1 + cMat / 100));
+      if (cHp > 0) {
+        this.maxHp = Math.round(this.maxHp * (1 + cHp / 100));
+        this.hp = Math.min(this.maxHp, this.hp);
+      }
+      if (cDef > 0) {
+        this.defense = Math.round(this.defense * (1 + cDef / 100));
+        this.physDef = this.defense;
+        this.magicDef = Math.round(this.magicDef * (1 + cDef / 100));
+      }
+      if (cSpd > 0) {
+        this.moveSpeed = Math.round(this.moveSpeed * (1 + cSpd / 100));
+        this.baseSpeed = this.moveSpeed * this.speedScale;
+      }
+      if (cCrit > 0) {
+        this.critChance = Math.min(95, this.critChance + cCrit);
+      }
+      this._arenaMods = { cdPct: cCd, critPct: cCrit, lifestealPct: cLs };
+    } else {
+      this._arenaMods = { cdPct: 0, critPct: 0, lifestealPct: 0 };
+    }
+
+    // Aplicação simétrica de potency_pct dos 45 status_effects
+    const nowStat = Date.now();
+    for (const [bKey, bVal] of this.buffs.entries()) {
+      if (bVal?.expiresAt && bVal.expiresAt <= nowStat) continue;
+      const { id: cid, def: se } = gameData?.resolveStatusEffect?.(bKey) || { id: bKey, def: null };
+      const pot = Number(se?.potency_pct || 0);
+      if (pot <= 0) continue;
+      if (cid === "slow") {
+        this.moveSpeed = Math.max(40, Math.round(this.moveSpeed * (1 - Math.min(80, pot) / 100)));
+        this.baseSpeed = this.moveSpeed * this.speedScale;
+      } else if (cid === "speed_up") {
+        this.moveSpeed = Math.round(this.moveSpeed * (1 + pot / 100));
+        this.baseSpeed = this.moveSpeed * this.speedScale;
+      } else if (cid === "atk_up" || cid === "fury") {
+        this.attack = Math.round(this.attack * (1 + pot / 100));
+        this.physAtk = this.attack;
+      } else if (cid === "dwarf_frenzy") {
+        this.attack = Math.round(this.attack * (1 + pot / 100));
+        this.physAtk = this.attack;
+        this.attackSpeedMs = Math.max(350, Math.round(this.attackSpeedMs * 0.85));
+      } else if (cid === "int_up") {
+        this.magicAtk = Math.round(this.magicAtk * (1 + pot / 100));
+      } else if (cid === "def_up") {
+        this.defense = Math.round(this.defense * (1 + pot / 100));
+        this.physDef = this.defense;
+        this.magicDef = Math.round(this.magicDef * (1 + pot / 100));
+      } else if (cid === "atk_speed_up") {
+        this.attackSpeedMs = Math.max(350, Math.round(this.attackSpeedMs * (1 - Math.min(60, pot) / 100)));
+      } else if (cid === "crit_chance_up") {
+        this.critChance = Math.min(95, (this.critChance || 15) + pot);
+      } else if (cid === "crit_dmg_up") {
+        this.critDamage = (this.critDamage || 165) + pot;
+      } else if (cid === "evasion_up") {
+        this.evasion = Math.min(75, (this.evasion || 8) + pot);
+      } else if (cid === "elem_res") {
+        this.elemResistance = Math.min(85, (this.elemResistance || 10) + pot);
+      } else if (cid === "def_down") {
+        this.defense = Math.max(0, Math.round(this.defense * (1 - Math.min(75, pot) / 100)));
+        this.physDef = this.defense;
+        this.magicDef = Math.max(0, Math.round(this.magicDef * (1 - Math.min(75, pot) / 100)));
+      } else if (cid === "atk_down" || cid === "weakness") {
+        this.attack = Math.max(1, Math.round(this.attack * (1 - Math.min(70, pot) / 100)));
+        this.physAtk = this.attack;
+        this.magicAtk = Math.max(1, Math.round(this.magicAtk * (1 - Math.min(70, pot) / 100)));
+      } else if (cid === "curse") {
+        const m = 1 - Math.min(50, pot) / 100;
+        this.attack = Math.max(1, Math.round(this.attack * m));
+        this.physAtk = this.attack;
+        this.magicAtk = Math.max(1, Math.round(this.magicAtk * m));
+        this.defense = Math.max(0, Math.round(this.defense * m));
+        this.physDef = this.defense;
+        this.magicDef = Math.max(0, Math.round(this.magicDef * m));
+      } else if (cid === "exhaustion") {
+        const rMult = Math.max(0.1, 1 - Math.min(90, pot) / 100);
+        this.hpRegen = Math.max(0, Math.round((this.hpRegen || 6) * rMult));
+        this.energyRegen = Math.max(0, Math.round((this.energyRegen || 8) * rMult));
+      }
+    }
+
+    if (this.buffs.has("transformation") || (this.transformedSprite && this.transformationExpiry > nowStat)) {
+      if (this.heroId === "morkvarg") {
+        this.attack = Math.round(this.attack * 1.30);
+        this.physAtk = this.attack;
+        this.attackSpeedMs = Math.max(350, Math.round(this.attackSpeedMs * 0.75));
+        this.moveSpeed = Math.round(this.moveSpeed * 1.20);
+        this.baseSpeed = this.moveSpeed * this.speedScale;
+      } else if (this.heroId === "dettlaff") {
+        this.attack = Math.round(this.attack * 1.25);
+        this.physAtk = this.attack;
+        this.magicAtk = Math.round(this.magicAtk * 1.25);
+        this.critChance = Math.min(95, (this.critChance || 15) + 20);
+      }
+    }
   }
 
   update(dt) {
@@ -286,25 +700,61 @@ export class Player {
       this.isMoving = false;
     }
 
-    // 2. Processamento da Habilidade Meditar (Geralt)
-    if (this.isMeditating) {
-      if (now >= this.meditateEndTime) {
-        this.hp = this.maxHp;
-        this.energy = this.maxEnergy;
-        this.isMeditating = false;
-        PersistenceManager.savePlayer(this);
-      }
-      return;
+    // 2. Processamento da Habilidade Meditar (Geralt) - permite DoTs e buffs continuarem rodando
+    if (this.isMeditating && now >= this.meditateEndTime) {
+      this.heal(this.maxHp);
+      this.energy = this.maxEnergy;
+      this.isMeditating = false;
+      PersistenceManager.savePlayer(this);
     }
 
-    // 3. Expiração de Buffs e Debuffs
+    // 3. Expiração de Buffs e Debuffs + Dano real ao longo do tempo (DoT: poison, bleed, burn)
+    let statsDirty = false;
+    const STAT_BUFF_KEYS = new Set([
+      "lodge_defense", "aura_vitalidade", "aura_mana", "nightwraith_kill_hp",
+      "transformation", "atk_buff", "speed_boost", "dwarf_fury", "iron_skin", "party_def_buff"
+    ]);
     for (const [key, buff] of this.buffs.entries()) {
       if (now >= buff.expiresAt) {
         if (key === "transformation" || key.startsWith("transform_")) {
           this.revertTransformation();
+          statsDirty = true;
+        } else if (STAT_BUFF_KEYS.has(key) || key.startsWith("gaunter_")) {
+          statsDirty = true;
         }
         this.buffs.delete(key);
+        continue;
       }
+      if (!this.isDead && this.hp > 0 && (key === "poison" || key === "bleed" || key === "burn")) {
+        if (!buff.nextTickAt) buff.nextTickAt = now + 1000;
+        if (now >= buff.nextTickAt) {
+          buff.nextTickAt = now + 1000;
+          const resPct = Math.min(60, Math.max(0, Number(this.debuffResistance || 0)));
+          const basePct = key === "burn" ? 0.025 : (key === "bleed" ? 0.022 : 0.02);
+          const rawDmg = Math.max(4, Math.round(this.maxHp * basePct * (1 - resPct / 100)));
+          const dotDmg = Math.min(Math.max(5, Math.round(this.maxHp * 0.08)), rawDmg);
+          if (this.gameEngine?.damagePlayer) {
+            this.gameEngine.damagePlayer(this, dotDmg, { ignoreArmor: true, ignoreDodge: true }, key);
+          } else {
+            this.hp = Math.max(1, this.hp - dotDmg);
+          }
+          this.lastCombatTime = now;
+          if (this.gameEngine?.io) {
+            this.gameEngine.io.to(this.mapId).emit("combat_event", {
+              type: "player_dot",
+              playerId: this.id,
+              effect: key,
+              damage: dotDmg,
+              x: this.x,
+              y: this.y
+            });
+            this.gameEngine.io.to(this.socketId).emit("self_stats", this.toSelfStats());
+          }
+        }
+      }
+    }
+    if (statsDirty) {
+      this.recalculateStats();
     }
 
     // 4. Regeneração Natural de Energia e Vida fora de combate + Cura ao longo do tempo (HoT)
@@ -313,28 +763,47 @@ export class Player {
     if (stanceMods.combatRegenPctPerSec && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
       this.heal(this.maxHp * stanceMods.combatRegenPctPerSec * dtSec);
     }
-    const hotBuff = this.buffs.get("heal_over_time");
+    if (this.heroId === "dettlaff" && this.buffs.has("transformation") && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
+      this.heal(this.maxHp * 0.03 * dtSec);
+    }
+    const hotBuff = this.buffs.get("regen") || this.buffs.get("heal_over_time");
     if (hotBuff && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
-      const hotSt = gameData.getStatusEffect?.("heal_over_time");
+      const hotSt = gameData.getStatusEffect?.("regen") || gameData.getStatusEffect?.("heal_over_time");
       const hpPerSec = Number(hotBuff.hpPerSec) || Number(hotSt?.hot_heal) || 18;
       this.heal(hpPerSec * dtSec);
     }
-    if (this.energy < this.maxEnergy) {
-      this.energy = Math.min(this.maxEnergy, this.energy + 8 * dtSec);
+    if (this.energy < this.maxEnergy && !this.isDead) {
+      const enMult = Number(this.buffs.get("energy_regen_mult")?.mult || 1);
+      const mpRegenBuff = this.buffs.get("mp_regen");
+      const mpBonusMult = mpRegenBuff ? (1 + Number(gameData.getStatusEffect?.("mp_regen")?.potency_pct || 45) / 100) : 1;
+      const enRate = Math.max(2, Number(this.energyRegen || 8) * enMult * mpBonusMult);
+      this.energy = Math.min(this.maxEnergy, this.energy + enRate * dtSec);
     }
 
-    if (now - this.lastCombatTime > 5000 && this.hp < this.maxHp) {
-      this.hp = Math.min(this.maxHp, this.hp + 6 * dtSec);
+    if (!this.isMeditating && this.hp > 0 && this.hp < this.maxHp && !this.isDead) {
+      const hpMult = Number(this.buffs.get("hp_regen_mult")?.mult || 1);
+      const aretuzaPen = this.buffs.has("aretuza_glass") ? 0.5 : 1.0;
+      const hpRate = Math.max(1, Number(this.hpRegen || 6) * hpMult * aretuzaPen);
+      const inCombat = (now - this.lastCombatTime) <= 5000;
+      const effectiveHpRate = inCombat ? (hpRate * 0.35) : hpRate;
+      this.heal(effectiveHpRate * dtSec);
     }
   }
 
   validateAndMove(newX, newY) {
+    if (!Number.isFinite(Number(newX)) || !Number.isFinite(Number(newY))) {
+      this.isMoving = false;
+      return { valid: false, reason: "Coordenadas inválidas." };
+    }
     if (this.isDead) {
       this.isMoving = false;
       return { valid: false, reason: "Jogador derrotado não pode se mover." };
     }
 
     const now = Date.now();
+    if (this.spawnProtectionUntil) {
+      this.spawnProtectionUntil = 0;
+    }
 
     this.movePacketCount++;
     if (this.movePacketCount > CONFIG.ANTI_CHEAT.MAX_MOVE_PACKETS_PER_SEC) {
@@ -345,6 +814,19 @@ export class Player {
       this.isMeditating = false;
     }
 
+    if (
+      this.buffs.has("sleep") ||
+      this.buffs.has("paralyze") ||
+      this.buffs.has("stun") ||
+      this.buffs.has("freeze") ||
+      this.buffs.has("root") ||
+      this.buffs.has("fear") ||
+      this.buffs.has("charm_ally_attack")
+    ) {
+      this.isMoving = false;
+      return { valid: false, reason: "Paralisado ou imobilizado." };
+    }
+
     let speedMult = 1.0;
     if (this.buffs.has("speed_boost") || this.buffs.has("speed_buff")) {
       const spdSt = gameData.getStatusEffect?.("speed_boost");
@@ -353,7 +835,7 @@ export class Player {
     if (this.buffs.has("stealth")) {
       speedMult += 0.20;
     }
-    if (this.buffs.has("slow")) {
+    if (this.buffs.has("slow") || this.buffs.has("confusion_slow")) {
       const slowSt = gameData.getStatusEffect?.("slow");
       speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
     }
@@ -369,8 +851,8 @@ export class Player {
     this.lastBudgetRefill = now;
     this.lastMoveTime = now;
 
-    const maxBudget = effectiveSpeed * 1.5 + 110;
-    const refillRate = effectiveSpeed * 1.35;
+    const maxBudget = effectiveSpeed * 1.2 + 48;
+    const refillRate = effectiveSpeed * 1.10;
     this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
     const dx = newX - this.x;
@@ -383,13 +865,6 @@ export class Player {
     }
 
     if (dist > this.moveBudget) {
-      // Tolera teleporte / respawn / troca de mapa recente com proteção
-      if (this.spawnProtectionUntil && now < this.spawnProtectionUntil) {
-        this.x = newX;
-        this.y = newY;
-        this.resetMovementBudget();
-        return { valid: true };
-      }
       return {
         valid: false,
         speedViolation: true,
@@ -492,6 +967,12 @@ export class Player {
     }
 
     const now = Date.now();
+    if (this.isMeditating) {
+      this.isMeditating = false;
+    }
+    if (this.spawnProtectionUntil) {
+      this.spawnProtectionUntil = 0;
+    }
 
     this.skillPacketCount++;
     if (this.skillPacketCount > CONFIG.ANTI_CHEAT.MAX_SKILL_PACKETS_PER_SEC) {
@@ -507,8 +988,8 @@ export class Player {
     if (this.buffs.has("silence") && slotKey !== "1") {
       return { canCast: false, reason: "Você está silenciado!" };
     }
-    if ((this.buffs.has("stun") || this.buffs.has("freeze")) && skill.effect_type !== "cleanse_and_atk_buff" && skill.effect_type !== "cleanse_and_energy") {
-      return { canCast: false, reason: "Você está atordoado/congelado!" };
+    if ((this.buffs.has("stun") || this.buffs.has("freeze") || this.buffs.has("sleep") || this.buffs.has("paralyze")) && skill.effect_type !== "cleanse_and_atk_buff" && skill.effect_type !== "cleanse_and_energy") {
+      return { canCast: false, reason: "Você está incapacitado!" };
     }
     const cdEnd = this.cooldowns.get(slotKey) || 0;
 
@@ -527,10 +1008,20 @@ export class Player {
   }
 
   triggerCooldown(slotKey, cooldownMs) {
-    this.cooldowns.set(String(slotKey), Date.now() + cooldownMs);
+    let finalCd = Number(cooldownMs || 0);
+    const passives = this.getEquippedPassives();
+    if (passives.cdMinus1s) finalCd = Math.max(400, finalCd - 1000);
+    const cdRed = this.buffs.get("cd_reduction");
+    if (cdRed && cdRed.pct > 0) finalCd = Math.max(300, Math.round(finalCd * (1 - cdRed.pct / 100)));
+    const arenaCdPct = Number(this._arenaMods?.cdPct || 0);
+    if (arenaCdPct > 0) finalCd = Math.max(300, Math.round(finalCd * (1 - arenaCdPct / 100)));
+    this.cooldowns.set(String(slotKey), Date.now() + finalCd);
   }
 
-  takeDamage(amount, isMagic = false) {
+  takeDamage(amount, isMagic = false, options = {}) {
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      return { damageTaken: 0, absorbed: true, isDead: false };
+    }
     if (this.isDead) {
       return { damageTaken: 0, absorbed: true, isDead: true };
     }
@@ -543,6 +1034,8 @@ export class Player {
       return { damageTaken: 0, absorbed: true, isDead: false, protected: true };
     }
     this.lastCombatTime = now;
+    let reflectedDamage = 0;
+    let counterDamage = 0;
 
     if (this.isMeditating) {
       this.isMeditating = false;
@@ -553,8 +1046,16 @@ export class Player {
     }
 
     const stanceMods = this.getStanceMods();
-    const dodgeChance = Math.min(0.60, (Number(stanceMods.dodgeChance) || 0) + (this.buffs.has("stealth") ? 0.35 : 0));
+    const passives = this.getEquippedPassives();
+    if (passives.ofieriZeroDmg5Pct && Math.random() < 0.05) {
+      return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
+    }
+    const baseDodgePct = Math.max(0, Number(this.evasion ?? this.hero?.evasion ?? HERO_BASE_DODGE[String(this.heroId || "").toLowerCase()] ?? 0)) / 100;
+    const dodgeChance = options.ignoreDodge
+      ? 0
+      : Math.min(0.65, baseDodgePct + (Number(stanceMods.dodgeChance) || 0) + (this.buffs.has("stealth") ? 0.35 : 0));
     if (dodgeChance > 0 && Math.random() < dodgeChance) {
+      if (passives.teshamDodgeHeal) this.heal(Math.round(this.maxHp * 0.06));
       return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
     }
 
@@ -573,15 +1074,41 @@ export class Player {
     const reduction = effectiveDefense / (effectiveDefense + 100);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
+    // Redução percentual real por Resistência Física ou Elemental (16 atributos)
+    const dmgTypeRes = Math.min(75, Math.max(0, Number(isMagic ? (this.elemResistance || 0) : (this.physResistance || 0))));
+    if (dmgTypeRes > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - dmgTypeRes / 100)));
+    }
+    // Redução do dano extra de golpes críticos recebidos via critDamageResistance
+    if (options.isCrit) {
+      const critResPct = Math.min(80, Math.max(0, Number(this.critDamageResistance ?? this.critResistance ?? 0)));
+      if (critResPct > 0) {
+        netDamage = Math.max(1, Math.round(netDamage * (1 - (critResPct / 100) * 0.45)));
+      }
+      if (passives.teshamCritHeal) this.heal(Math.round(this.maxHp * 0.08));
+    }
+    if (passives.dmgTakenMinus10) {
+      netDamage = Math.max(1, Math.round(netDamage * 0.90));
+    }
+    if (passives.solMaiorReflect) {
+      reflectedDamage += Math.max(3, Math.round(netDamage * 0.05));
+    }
+
     if (stanceMods.damageTakenMult) {
       netDamage = Math.max(1, Math.round(netDamage * Number(stanceMods.damageTakenMult)));
+    }
+    if (this.buffs.has("sleep")) this.buffs.delete("sleep");
+    if (this.buffs.has("vulnerability")) {
+      const vPct = Number(gameData?.getStatusEffect?.("vulnerability")?.potency_pct || 20);
+      netDamage = Math.max(1, Math.round(netDamage * (1 + vPct / 100)));
+    }
+    if (this.buffs.has("mark")) {
+      const mPct = Number(gameData?.getStatusEffect?.("mark")?.potency_pct || 15);
+      netDamage = Math.max(1, Math.round(netDamage * (1 + mPct / 100)));
     }
     if (this.buffs.has("damage_reduction")) {
       netDamage = Math.max(1, Math.round(netDamage * 0.60));
     }
-
-    let reflectedDamage = 0;
-    let counterDamage = 0;
 
     if (this.buffs.has("parry")) {
       counterDamage = Math.max(10, Math.round(this.attack * 1.35));
@@ -627,6 +1154,9 @@ export class Player {
     }
 
     this.hp = Math.max(0, this.hp - netDamage);
+    if (!Number.isFinite(this.hp)) {
+      this.hp = 1;
+    }
     if (this.hp <= 0) {
       this.hp = 0;
       this.isDead = true;
@@ -645,9 +1175,14 @@ export class Player {
   applyDeathPenalty() {
     this.isDead = true;
     this.isMoving = false;
+    const noExpBuff = this.buffs?.get("no_exp_loss");
+    if (noExpBuff && (!noExpBuff.expiresAt || noExpBuff.expiresAt > Date.now())) {
+      return 0;
+    }
     const currentExp = Number(this.exp) || 0;
-    // Deduz 10% da EXP atual sem regredir de nível (mínimo 0 do nível atual)
-    const lostExp = Math.floor(currentExp * 0.10);
+    // Deduz apenas 2% da barra de EXP do nível atual (nunca regride de nível nem fica negativo)
+    const expBarTotal = this.getExpRequired(this.level);
+    const lostExp = Math.min(currentExp, Math.floor(expBarTotal * 0.02));
     this.exp = Math.max(0, currentExp - lostExp);
     return lostExp;
   }
@@ -660,13 +1195,26 @@ export class Player {
     this.y = spawnY;
     this.spawnProtectionUntil = Date.now() + 2000; // 2s de invulnerabilidade de respawn
     this.buffs.clear();
+    this.revertTransformation();
     this.isMoving = false;
   }
 
-  heal(amount) {
-    if (this._gaunterNoHealUntil && Date.now() < this._gaunterNoHealUntil) return;
-    const effAmt = this.buffs.has("antiheal") ? amount * 0.35 : amount;
-    this.hp = Math.min(this.maxHp, this.hp + effAmt);
+  canHeal(isItem = false) {
+    if (this.isDead) return false;
+    if (this._gaunterNoHealUntil && Date.now() < this._gaunterNoHealUntil) return false;
+    if (this.buffs.has("necro_antiheal")) return false;
+    if (isItem && this.getEquippedPassives()?.blocksHealItems) return false;
+    return true;
+  }
+
+  heal(amount, options = {}) {
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) return { healed: 0, blocked: true };
+    if (!this.canHeal(!!options.isItem)) return { healed: 0, blocked: true };
+    const effAmt = this.buffs.has("antiheal") ? Number(amount) * 0.35 : Number(amount);
+    const prevHp = Number.isFinite(this.hp) ? this.hp : 0;
+    this.hp = Math.min(this.maxHp, prevHp + effAmt);
+    if (!Number.isFinite(this.hp)) this.hp = 1;
+    return { healed: Math.max(0, this.hp - prevHp), blocked: false };
   }
 
   getExpRequired(level) {
@@ -683,8 +1231,11 @@ export class Player {
     return rpgMakerNextLevelExp(lvl, expParams);
   }
 
-  addExp(amount) {
-    this.exp += amount;
+  addExp(amount, { skipImmediateSave = false } = {}) {
+    const expMult = 1 + (Math.max(0, Number(this.expBoostPct || 0)) / 100);
+    const gain = Math.max(0, Math.round((Number(amount) || 0) * expMult));
+    if (gain <= 0) return { leveledUp: false, newLevel: this.level };
+    this.exp += gain;
     let leveledUp = false;
     let expNeeded = this.getExpRequired(this.level);
 
@@ -698,11 +1249,96 @@ export class Player {
       expNeeded = this.getExpRequired(this.level);
     }
 
-    if (leveledUp) {
-      PersistenceManager.savePlayer(this);
+    this.flags = this.flags || {};
+    const prevMaxLvl = Number(this.flags.max_unlocked_level || 1);
+    if (this.level > prevMaxLvl) {
+      this.flags.max_unlocked_level = this.level;
+      this.markDirty?.("flags");
+    }
+
+    // Sempre marca dirty e persiste EXP/Level imediatamente (exceto quando o chamador já persiste na sequência)
+    this.markDirty?.("experience");
+    this.markDirty?.("level");
+    if (!skipImmediateSave) {
+      PersistenceManager.savePlayer(this).catch?.(() => {});
     }
 
     return { leveledUp, newLevel: this.level };
+  }
+
+  getActiveAura() {
+    const now = Date.now();
+    const defs = [
+      ["aura_vitalidade", "#22c55e"],
+      ["aura_imunidade", "#3b82f6"],
+      ["aura_mana", "#a855f7"],
+      ["aura_necromancia", "#111111"]
+    ];
+    for (const [key, color] of defs) {
+      const b = this.buffs.get(key);
+      if (b && b.expiresAt > now) {
+        return { type: key, color: b.color || color, expiresAt: b.expiresAt };
+      }
+    }
+    return null;
+  }
+
+  getActiveEffects() {
+    const now = Date.now();
+    const buffsArr = [];
+    for (const [key, b] of this.buffs.entries()) {
+      const remMs = Math.max(0, (b.expiresAt || 0) - now);
+      if (b.expiresAt && remMs <= 0) continue;
+      const { id: cid, def: se } = gameData?.resolveStatusEffect?.(key) || { id: key, def: null };
+      const cat = String(se?.category || se?.type || "").toLowerCase();
+      const isDebuff = PLAYER_DEBUFF_KEYS.has(key) || PLAYER_DEBUFF_KEYS.has(cid) || ["debuff", "cc", "dot"].includes(cat);
+      const iconUrl = (se?.icon_url && String(se.icon_url).trim()) || `/assets/icons/status/${cid || key}.svg`;
+      const tintColor = (se?.tint_color && String(se.tint_color).trim()) || (isDebuff ? "#e53e3e" : "#f6e05e");
+      const label = se?.name || key;
+      buffsArr.push({
+        key: cid || key,
+        name: label,
+        label,
+        iconUrl,
+        tintColor,
+        isDebuff,
+        remainingMs: remMs,
+        durationMs: Number(b.durationMs || se?.default_duration_ms || se?.duration_ms || remMs || 5000)
+      });
+    }
+    return buffsArr;
+  }
+
+  getActiveDebuffCount() {
+    const now = Date.now();
+    let count = 0;
+    for (const [k, b] of this.buffs.entries()) {
+      if (b?.expiresAt && b.expiresAt <= now) continue;
+      if (PLAYER_DEBUFF_KEYS.has(k)) count++;
+    }
+    return count;
+  }
+
+  toPublicSnapshot() {
+    const snap = {
+      id: this.id,
+      name: this.name,
+      heroId: this.heroId,
+      sprite: this.transformedSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
+      transformSpriteKey: this.transformedSprite || null,
+      x: Math.round(this.x),
+      y: Math.round(this.y),
+      hp: Math.round(this.hp),
+      maxHp: this.maxHp,
+      level: this.level,
+      facing: this.facing,
+      activeAura: this.getActiveAura()
+    };
+    const active = this.getActiveEffects();
+    if (active.length > 0) {
+      snap.effects = active.map((e) => ({ k: e.key, iconUrl: e.iconUrl, tint: e.tintColor, debuff: Boolean(e.isDebuff) }));
+    }
+    return snap;
   }
 
   toSnapshot() {
@@ -746,11 +1382,20 @@ export class Player {
       attackSpeedMs: this.attackSpeedMs,
       debuffResistance: this.debuffResistance,
       critResistance: this.critResistance,
+      critDamageResistance: this.critDamageResistance ?? this.critResistance,
+      critChance: this.critChance ?? 15,
+      critDamage: this.critDamage ?? 165,
+      evasion: this.evasion ?? 8,
+      hpRegen: this.hpRegen ?? 6,
+      energyRegen: this.energyRegen ?? 8,
+      physResistance: this.physResistance ?? 10,
+      elemResistance: this.elemResistance ?? 10,
       speed: Math.round(this.baseSpeed),
       partyId: this.partyId,
       activeStance: this.activeStance || "mode_a",
       isStealthed: this.buffs.has("stealth"),
       isMeditating: this.isMeditating,
+      activeAura: this.getActiveAura(),
       spawnProtectionUntil: this.spawnProtectionUntil || 0
     };
   }
@@ -761,19 +1406,18 @@ export class Player {
       cooldownsObj[slot] = Math.max(0, time - Date.now());
     }
 
-    const buffsArr = [];
-    for (const [key, b] of this.buffs.entries()) {
-      buffsArr.push({
-        key,
-        name: key,
-        icon_url: `/assets/icons/sk_meditate.png`,
-        remainingMs: Math.max(0, b.expiresAt - Date.now())
-      });
-    }
+    const buffsArr = this.getActiveEffects();
 
     const now = Date.now();
     const fakeRich = this._gaunterFakeRichUntil && now < this._gaunterFakeRichUntil;
-    return {
+    const flagsJson = JSON.stringify(this.flags || {});
+    const sendFlags = this._flagsDirty || flagsJson !== this._lastSelfFlagsJson;
+    if (sendFlags) {
+      this._flagsDirty = false;
+      this._lastSelfFlagsJson = flagsJson;
+    }
+
+    const payload = {
       hp: Math.round(this.hp),
       maxHp: this.maxHp,
       isDead: !!this.isDead,
@@ -786,10 +1430,35 @@ export class Player {
       gaunterFakeRichUntil: fakeRich ? this._gaunterFakeRichUntil : 0,
       attack: this.attack,
       defense: this.defense,
+      physAtk: this.physAtk,
+      magicAtk: this.magicAtk,
+      physDef: this.physDef,
+      magicDef: this.magicDef,
+      moveSpeed: this.moveSpeed,
+      attackSpeedMs: this.attackSpeedMs,
+      debuffResistance: this.debuffResistance,
+      critResistance: this.critResistance,
+      critDamageResistance: this.critDamageResistance ?? this.critResistance,
+      critChance: this.critChance ?? 15,
+      critDamage: this.critDamage ?? 165,
+      evasion: this.evasion ?? 8,
+      hpRegen: this.hpRegen ?? 6,
+      energyRegen: this.energyRegen ?? 8,
+      physResistance: this.physResistance ?? 10,
+      elemResistance: this.elemResistance ?? 10,
       speed: Math.round(this.baseSpeed),
       activeStance: this.activeStance || "mode_a",
+      isTransformed: !!this.transformedSprite,
+      transformSpriteKey: this.transformedSprite || null,
+      sprite: this.transformedSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
       buffs: buffsArr,
+      activeEffects: buffsArr,
+      activeDebuffs: buffsArr.filter((b) => b.isDebuff),
       cooldowns: cooldownsObj
     };
+    if (sendFlags) {
+      payload.flags = this.flags || {};
+    }
+    return payload;
   }
 }

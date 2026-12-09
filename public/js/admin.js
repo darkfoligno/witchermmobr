@@ -10,7 +10,9 @@ import {
   customAlert,
   showAdminContextMenu,
   showAdminShortcutsModal,
-  getHeaders
+  getHeaders,
+  asArray,
+  apiFetch
 } from "./admin/ui.js";
 import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js";
 import { createSpriteManagerModule } from "./admin/spriteManagerTab.js";
@@ -148,6 +150,7 @@ function initAdminApp() {
     setupMapTree();
     setupSpriteImporter();
     setupEventModal();
+    setupServerStatusControls();
 
     await loadInitialData();
     switchTab("tab-map-editor");
@@ -168,7 +171,8 @@ function initAdminApp() {
         loadSkills(),
         loadItems(),
         loadClasses(),
-        loadBosses()
+        loadBosses(),
+        loadServerStatus()
       ]);
     } catch (err) {
       console.error("[Studio] Erro ao carregar dados iniciais:", err);
@@ -179,6 +183,63 @@ function initAdminApp() {
     loadInitialData();
     customAlert("Dados recarregados com sucesso do banco de dados!");
   });
+
+  function renderServerStatusUI(st) {
+    const badge = document.getElementById("admin-server-status-badge");
+    const toggle = document.getElementById("admin-maint-toggle");
+    const presetSel = document.getElementById("admin-maint-preset");
+    const msgInput = document.getElementById("admin-maint-message");
+    const offline = Boolean(st?.offline);
+    if (badge) {
+      badge.textContent = offline ? "FORA DO AR" : "ONLINE";
+      badge.style.background = offline ? "#742a2a" : "#22543d";
+      badge.style.color = offline ? "#fed7d7" : "#c6f6d5";
+    }
+    if (toggle) toggle.checked = offline;
+    if (presetSel && st?.preset) presetSel.value = st.preset;
+    if (msgInput && st?.message) msgInput.value = st.message;
+  }
+
+  async function loadServerStatus() {
+    try {
+      const st = await apiFetch("/api/admin/server-status");
+      renderServerStatusUI(st);
+    } catch (e) {
+      console.warn("[Admin] Erro ao carregar server-status:", e.message);
+    }
+  }
+
+  function setupServerStatusControls() {
+    const presetSel = document.getElementById("admin-maint-preset");
+    const msgInput = document.getElementById("admin-maint-message");
+    const btnSave = document.getElementById("btn-save-server-status");
+    const presetTexts = {
+      beta: "Próxima etapa da fase Beta não está liberada ainda...",
+      maintenance: "Em Manutenção...",
+      updating: "Atualizando..."
+    };
+    presetSel?.addEventListener("change", () => {
+      if (msgInput && presetTexts[presetSel.value]) {
+        msgInput.value = presetTexts[presetSel.value];
+      }
+    });
+    btnSave?.addEventListener("click", async () => {
+      try {
+        const offline = Boolean(document.getElementById("admin-maint-toggle")?.checked);
+        const preset = presetSel?.value || "beta";
+        const message = (msgInput?.value || "").trim() || presetTexts.beta;
+        const st = await apiFetch("/api/admin/server-status", {
+          method: "PUT",
+          headers: getHeaders(),
+          body: JSON.stringify({ offline, preset, message })
+        });
+        renderServerStatusUI(st);
+        showToast(st.offline ? "Modo Manutenção ATIVADO (jogadores desconectados)." : "Servidor ONLINE para jogadores!", st.offline ? "warning" : "success");
+      } catch (e) {
+        showToast("Erro ao salvar status do servidor: " + e.message, "error");
+      }
+    });
+  }
 
   // Alternância de Abas Principais (5 Abas Principais + Menu Avançado)
   document.querySelectorAll(".engine-tab-btn:not(.dropdown-toggle)").forEach((btn) => {
@@ -921,8 +982,7 @@ function initAdminApp() {
 
   async function loadMapsList() {
     try {
-      const res = await fetch("/api/admin/maps", { headers: getHeaders() });
-      mapsCache = await res.json();
+      mapsCache = asArray(await apiFetch("/api/admin/maps"));
       const container = document.getElementById("map-tree-list");
       if (!container) return;
       container.innerHTML = "";
@@ -1381,9 +1441,23 @@ function initAdminApp() {
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
 
-        // Arraste ativo de Safe Zone (Zona Segura)
+        // Arraste ativo de Safe Zone (Criar, Mover ou Redimensionar)
         if (editorMode === "safezone" && safeZoneDragState) {
           const st = safeZoneDragState;
+          if (st.mode === "move" && currentMap?.data?.safeZones?.[st.rectIdx]) {
+            const sz = currentMap.data.safeZones[st.rectIdx];
+            sz.x = Math.max(0, Math.round(st.origRect.x + (px - st.startPx)));
+            sz.y = Math.max(0, Math.round(st.origRect.y + (py - st.startPy)));
+            renderMapEventsOverlay();
+            return;
+          }
+          if (st.mode === "resize" && currentMap?.data?.safeZones?.[st.rectIdx]) {
+            const sz = currentMap.data.safeZones[st.rectIdx];
+            sz.width = Math.max(24, Math.round(st.origRect.width + (px - st.startPx)));
+            sz.height = Math.max(24, Math.round(st.origRect.height + (py - st.startPy)));
+            renderMapEventsOverlay();
+            return;
+          }
           renderMapEventsOverlay();
           const ovCanvas = document.getElementById("map-events-overlay-canvas");
           if (ovCanvas) {
@@ -1521,8 +1595,34 @@ function initAdminApp() {
 
       if (editorMode === "safezone") {
         if (!Array.isArray(currentMap.data.safeZones)) currentMap.data.safeZones = [];
+        // 1. Verifica canto inferior direito de uma Safe Zone existente para REDIMENSIONAR
+        for (let i = currentMap.data.safeZones.length - 1; i >= 0; i--) {
+          const sz = currentMap.data.safeZones[i];
+          const rx = Number(sz.x || 0) + Number(sz.width || 0);
+          const ry = Number(sz.y || 0) + Number(sz.height || 0);
+          if (Math.hypot(px - rx, py - ry) <= 14) {
+            selectedSafeZoneIdx = i;
+            pushUndoState();
+            safeZoneDragState = { mode: "resize", rectIdx: i, startPx: px, startPy: py, origRect: { x: sz.x, y: sz.y, width: sz.width, height: sz.height } };
+            renderFullMapCanvas();
+            return;
+          }
+        }
+        // 2. Verifica clique dentro de uma Safe Zone existente para SELECIONAR / MOVER
+        for (let i = currentMap.data.safeZones.length - 1; i >= 0; i--) {
+          const sz = currentMap.data.safeZones[i];
+          if (px >= sz.x && px <= sz.x + sz.width && py >= sz.y && py <= sz.y + sz.height) {
+            selectedSafeZoneIdx = i;
+            pushUndoState();
+            safeZoneDragState = { mode: "move", rectIdx: i, startPx: px, startPy: py, origRect: { x: sz.x, y: sz.y, width: sz.width, height: sz.height } };
+            renderFullMapCanvas();
+            renderMapXRaySidebar();
+            return;
+          }
+        }
+        // 3. Clique em área vazia: CRIAR nova Safe Zone
         selectedSafeZoneIdx = -1;
-        safeZoneDragState = { startPx: px, startPy: py };
+        safeZoneDragState = { mode: "create", startPx: px, startPy: py };
         renderFullMapCanvas();
         return;
       }
@@ -1721,6 +1821,14 @@ function initAdminApp() {
       if (editorMode === "safezone" && safeZoneDragState && currentMap) {
         const st = safeZoneDragState;
         safeZoneDragState = null;
+        if (st.mode === "move" || st.mode === "resize") {
+          renderFullMapCanvas();
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          saveMapDraft();
+          showToast(st.mode === "move" ? "🛡️ Safe Zone movida!" : "🛡️ Safe Zone redimensionada!", "success");
+          return;
+        }
         const { px, py } = getCanvasPointerCoords(canvas, e);
         const x = Math.min(st.startPx, px);
         const y = Math.min(st.startPy, py);
@@ -2890,14 +2998,14 @@ function initAdminApp() {
     quickShopWorkingItems.forEach((shopItem, idx) => {
       const foundItem = itemsCache.find(it => it.id === shopItem.item_id);
       const itemName = foundItem ? foundItem.name : (shopItem.name || shopItem.item_id);
-      const itemIcon = foundItem?.icon_url || "/assets/icons/it_sword.png";
+      const itemIcon = resolveItemIconSrc(foundItem || { icon: "⚔️" });
       const price = shopItem.price_gold || shopItem.price || 50;
 
       const row = document.createElement("div");
       row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:#16120e; border:1px solid #3d2c1c; border-radius:4px; padding:6px 10px;";
       row.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px;">
-          <img src="${escapeHtml(itemIcon)}" style="width:24px; height:24px; object-fit:contain; image-rendering:pixelated;" onerror="this.src='/assets/icons/it_brain.png'">
+          ${renderAdminIconHtml(itemIcon, 24)}
           <div>
             <div style="color:#e2e8f0; font-size:0.8rem; font-weight:600;">${escapeHtml(itemName)}</div>
             <div style="color:#a0aec0; font-size:0.7rem;">ID: ${escapeHtml(shopItem.item_id)}</div>
@@ -4166,8 +4274,7 @@ function initAdminApp() {
 
   async function loadMonsters() {
     try {
-      const res = await fetch("/api/admin/monsters", { headers: getHeaders() });
-      monstersCache = await res.json();
+      monstersCache = asArray(await apiFetch("/api/admin/monsters"));
       renderFilteredMonsters();
       if (monstersCache.length > 0) populateMonsterForm(monstersCache[0]);
     } catch (err) {
@@ -4182,8 +4289,7 @@ function initAdminApp() {
     if (!container) return;
     container.innerHTML = "<span style='font-size:0.75rem; color:#7f848e;'>Carregando drops...</span>";
     try {
-      const res = await fetch("/api/admin/loot-tables", { headers: getHeaders() });
-      const allLoot = await res.json();
+      const allLoot = asArray(await apiFetch("/api/admin/loot-tables"));
       currentMonsterDrops = allLoot.filter((l) => l.monster_id === monsterId);
       renderMonsterDrops();
     } catch (e) {
@@ -5035,8 +5141,7 @@ function initAdminApp() {
   async function loadSkills() {
     try {
       await syncSkillFormSelects();
-      const res = await fetch("/api/admin/skills", { headers: getHeaders() });
-      skillsCache = await res.json();
+      skillsCache = asArray(await apiFetch("/api/admin/skills"));
       const titleEl = document.getElementById("skills-list-title");
       if (titleEl) titleEl.textContent = `Habilidades (${skillsCache.length} Total)`;
       const list = document.getElementById("skills-list");
@@ -5408,16 +5513,53 @@ function initAdminApp() {
     }
   }
 
+  function isImageIconUrl(val) {
+    return typeof val === "string" && (val.startsWith("/") || val.startsWith("http"));
+  }
+
   function resolveItemIconSrc(it) {
-    if (!it) return "/assets/icons/slot_mochila.png";
-    let icon = it.icon_url || it.icon;
-    if (!icon) return "/assets/icons/slot_mochila.png";
+    if (!it) return "🎒";
+    const icon = String(it.icon_url || it.icon || "").trim();
+    if (!icon) return "🎒";
     if (icon.startsWith("/") || icon.startsWith("http")) return icon;
     if (icon.startsWith("assets/")) return "/" + icon;
-    if (icon.endsWith(".png") || icon.endsWith(".jpg") || icon.endsWith(".webp")) {
+    if (/\.(png|jpg|jpeg|webp|svg)$/i.test(icon)) {
       return `/assets/icons/${icon}`;
     }
-    return `/assets/icons/${icon}.png`;
+    return icon;
+  }
+
+  function renderAdminIconHtml(iconVal, sizePx = 24) {
+    const val = String(iconVal || "🎒").trim();
+    if (isImageIconUrl(val)) {
+      return `<img src="${escapeHtml(val)}" style="width:${sizePx}px; height:${sizePx}px; object-fit:contain; image-rendering:pixelated; border-radius:3px; background:rgba(0,0,0,0.5); border:1px solid #4a3822; flex-shrink:0;" onerror="this.src='/assets/icons/slot_mochila.png'">`;
+    }
+    const fontSize = Math.max(13, Math.round(sizePx * 0.72));
+    return `<span style="display:inline-flex; align-items:center; justify-content:center; width:${sizePx}px; height:${sizePx}px; font-size:${fontSize}px; line-height:1; border-radius:3px; background:rgba(0,0,0,0.5); border:1px solid #4a3822; flex-shrink:0; user-select:none;">${escapeHtml(val)}</span>`;
+  }
+
+  function updateAdminIconPreview(imgEl, iconVal) {
+    if (!imgEl) return;
+    const val = String(iconVal || "").trim();
+    const parent = imgEl.parentElement;
+    let emojiEl = parent ? parent.querySelector(".admin-emoji-preview") : null;
+    if (isImageIconUrl(val)) {
+      imgEl.style.display = "";
+      imgEl.src = val;
+      if (emojiEl) emojiEl.style.display = "none";
+    } else {
+      imgEl.style.display = "none";
+      if (parent) {
+        if (!emojiEl) {
+          emojiEl = document.createElement("span");
+          emojiEl.className = "admin-emoji-preview";
+          emojiEl.style.cssText = "display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; font-size:24px; line-height:1; border-radius:4px; background:rgba(0,0,0,0.5); border:1px solid #4a3822; user-select:none;";
+          imgEl.insertAdjacentElement("afterend", emojiEl);
+        }
+        emojiEl.style.display = "inline-flex";
+        emojiEl.textContent = val || "🎒";
+      }
+    }
   }
 
   function getItemRarityColor(rarity) {
@@ -5486,7 +5628,7 @@ function initAdminApp() {
       const color = getItemRarityColor(it.rarity);
 
       div.innerHTML = `
-        <img src="${escapeHtml(iconSrc)}" style="width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; border-radius: 3px; background: rgba(0,0,0,0.5); border: 1px solid #4a3822; flex-shrink: 0;" onerror="this.src='/assets/icons/slot_mochila.png'">
+        ${renderAdminIconHtml(iconSrc, 24)}
         <div style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
           <div style="font-weight: 600; font-size: 0.82rem; color: ${color}; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(it.name)}</div>
           <div style="font-size: 0.7rem; color: #718096; display: flex; gap: 6px;">
@@ -5511,8 +5653,7 @@ function initAdminApp() {
   async function loadItems() {
     try {
       initItemSwitchesAndVariablesDropdowns();
-      const res = await fetch("/api/admin/items", { headers: getHeaders() });
-      itemsCache = await res.json();
+      itemsCache = asArray(await apiFetch("/api/admin/items"));
       renderItemsList();
       if (itemsCache.length > 0 && !selectedItemId) {
         selectedItemId = itemsCache[0].id;
@@ -5555,7 +5696,7 @@ function initAdminApp() {
   const itIconPreview = document.getElementById("it-icon-preview");
   if (itIconInput && itIconPreview) {
     itIconInput.addEventListener("input", () => {
-      itIconPreview.src = itIconInput.value || "/assets/icons/slot_mochila.png";
+      updateAdminIconPreview(itIconPreview, itIconInput.value || "🎒");
     });
   }
 
@@ -5652,13 +5793,23 @@ function initAdminApp() {
     document.getElementById("it-id").readOnly = true;
     document.getElementById("it-code").value = it.code;
     document.getElementById("it-name").value = it.name;
-    document.getElementById("it-type").value = it.type || "equipment";
+    const typeEl = document.getElementById("it-type");
+    if (typeEl) {
+      const tVal = String(it.type || "equipment").trim() || "equipment";
+      if (!Array.from(typeEl.options).some((o) => o.value === tVal)) {
+        const opt = document.createElement("option");
+        opt.value = tVal;
+        opt.textContent = `Custom: ${tVal}`;
+        typeEl.appendChild(opt);
+      }
+      typeEl.value = tVal;
+    }
     document.getElementById("it-value").value = it.value;
 
     const iconSrc = resolveItemIconSrc(it);
     document.getElementById("it-icon").value = iconSrc;
     const prev = document.getElementById("it-icon-preview");
-    if (prev) prev.src = iconSrc;
+    if (prev) updateAdminIconPreview(prev, iconSrc);
 
     document.getElementById("it-desc").value = it.description || "";
 
@@ -5668,15 +5819,35 @@ function initAdminApp() {
     else if (slot === "arma_secundaria") slot = "weapon_off";
     else if (slot === "arma_alcance") slot = "weapon_ranged";
     else if (slot === "vestimenta") slot = "armor";
-    else if (slot.startsWith("acessorio_") || slot === "luvas" || slot === "botas") slot = "accessory";
-    if (equipSlotEl) equipSlotEl.value = slot;
+    else if (slot === "botas" || slot === "boots") slot = "botas";
+    else if (slot === "weapon_any") slot = "weapon_any";
+    else if (slot.startsWith("acessorio_") || slot === "luvas") slot = "accessory";
+    if (equipSlotEl) {
+      if (!Array.from(equipSlotEl.options).some((o) => o.value === slot)) {
+        const opt = document.createElement("option");
+        opt.value = slot;
+        opt.textContent = `Custom: ${slot}`;
+        equipSlotEl.appendChild(opt);
+      }
+      equipSlotEl.value = slot;
+    }
 
     const allowedHeroesEl = document.getElementById("it-allowed-heroes");
-    if (allowedHeroesEl) allowedHeroesEl.value = it.allowed_heroes || "all";
+    if (allowedHeroesEl) {
+      const ahVal = String(it.allowed_heroes || "all").trim();
+      if (!Array.from(allowedHeroesEl.options).some((o) => o.value === ahVal)) {
+        const opt = document.createElement("option");
+        opt.value = ahVal;
+        opt.textContent = `Custom: ${ahVal}`;
+        allowedHeroesEl.appendChild(opt);
+      }
+      allowedHeroesEl.value = ahVal;
+    }
 
     const rarityEl = document.getElementById("it-rarity");
-    let r = (it.rarity || "comum").toLowerCase();
-    if (r === "2") r = "incomum";
+    const rarMap = { comum: "common", incomum: "uncommon", raro: "rare", "épico": "epic", epico: "epic", "lendário": "legendary", lendario: "legendary", "2": "uncommon" };
+    let r = String(it.rarity || "common").trim().toLowerCase();
+    r = rarMap[r] || r;
     if (rarityEl) rarityEl.value = r;
 
     let sb = {};
@@ -5764,7 +5935,7 @@ function initAdminApp() {
     document.getElementById("it-type").value = "equipment";
     document.getElementById("it-equip-slot").value = "weapon_main";
     document.getElementById("it-allowed-heroes").value = "all";
-    document.getElementById("it-rarity").value = "comum";
+    document.getElementById("it-rarity").value = "common";
     document.getElementById("it-value").value = 100;
     document.getElementById("it-bonus-atk").value = 0;
     document.getElementById("it-bonus-magic-atk").value = 0;
@@ -5775,9 +5946,9 @@ function initAdminApp() {
     document.getElementById("it-res-debuff").value = 0;
     document.getElementById("it-res-crit").value = 0;
     document.getElementById("it-passive").value = "none";
-    document.getElementById("it-icon").value = "/assets/icons/it_potion_red.png";
+    document.getElementById("it-icon").value = "🧪";
     const prev = document.getElementById("it-icon-preview");
-    if (prev) prev.src = "/assets/icons/it_potion_red.png";
+    if (prev) updateAdminIconPreview(prev, "🧪");
     document.getElementById("it-desc").value = "Propriedades e atributos do equipamento...";
     document.getElementById("it-script-preset").value = "none";
     document.getElementById("it-switch-id").value = 0;
@@ -5816,10 +5987,10 @@ function initAdminApp() {
       id: document.getElementById("it-id").value,
       code: document.getElementById("it-code").value,
       name: document.getElementById("it-name").value,
-      type: document.getElementById("it-type").value,
+      type: document.getElementById("it-type")?.value || "equipment",
       equip_slot: document.getElementById("it-equip-slot")?.value || "none",
       allowed_heroes: document.getElementById("it-allowed-heroes")?.value || "all",
-      rarity: document.getElementById("it-rarity")?.value || "comum",
+      rarity: document.getElementById("it-rarity")?.value || "common",
       value: parseInt(document.getElementById("it-value").value, 10),
       stat_bonus: statBonus,
       passive: document.getElementById("it-passive")?.value || "none",
@@ -5866,8 +6037,7 @@ function initAdminApp() {
   // =========================================================================
   async function loadClasses() {
     try {
-      const res = await fetch("/api/admin/heroes", { headers: getHeaders() });
-      classesCache = await res.json();
+      classesCache = asArray(await apiFetch("/api/admin/heroes"));
       const list = document.getElementById("classes-list");
       if (!list) return;
       list.innerHTML = "";

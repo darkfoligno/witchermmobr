@@ -48,6 +48,23 @@
     </div>
   </header>
 
+  <!-- 1.5 PAINEL DE STATUS DO SERVIDOR / MODO MANUTENÇÃO -->
+  <section id="admin-server-status-bar" style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:6px 12px; background:#1b1612; border-bottom:1px solid #4a3520; font-size:0.8rem; color:#e2e8f0;">
+    <strong style="color:#ecc94b;">🌐 Status do Servidor:</strong>
+    <span id="admin-server-status-badge" style="padding:2px 8px; border-radius:4px; font-weight:bold; background:#22543d; color:#c6f6d5;">ONLINE</span>
+    <label style="display:flex; align-items:center; gap:5px; cursor:pointer; color:#feb2b2; font-weight:600;">
+      <input type="checkbox" id="admin-maint-toggle">
+      Ativar Modo Manutenção (Derrubar Acesso de Jogadores)
+    </label>
+    <select id="admin-maint-preset" style="background:#14110e; border:1px solid #705335; color:#f7fafc; padding:3px 6px; border-radius:4px;">
+      <option value="beta">Próxima etapa da fase Beta não está liberada ainda...</option>
+      <option value="maintenance">Em Manutenção...</option>
+      <option value="updating">Atualizando...</option>
+    </select>
+    <input type="text" id="admin-maint-message" value="Próxima etapa da fase Beta não está liberada ainda..." placeholder="Mensagem exibida na tela de loading..." style="flex:1; min-width:240px; background:#14110e; border:1px solid #705335; color:#fff; padding:3px 8px; border-radius:4px;">
+    <button id="btn-save-server-status" class="tb-btn highlight" style="background:#742a2a; border-color:#fc8181; color:#fff5f5; font-weight:bold;">💾 Salvar Status do Servidor</button>
+  </section>
+
   <!-- 2. BARRA DE FERRAMENTAS / TOOLBAR DO RPG MAKER (AÇÕES RÁPIDAS) -->
   <section class="rpg-quick-toolbar">
     <!-- Grupo 1: Arquivo & Histórico -->
@@ -2224,11 +2241,11 @@
               </select>
               <select id="filter-item-rarity" style="flex:1; padding:4px 6px; font-size:0.75rem; background:#0e0b08; border:1px solid #4a3822; color:#cbd5e0; border-radius:4px;">
                 <option value="all">Raridades</option>
-                <option value="comum">Comum</option>
-                <option value="incomum">Incomum</option>
-                <option value="raro">Raro</option>
-                <option value="épico">Épico</option>
-                <option value="lendário">Lendário</option>
+                <option value="common">Comum</option>
+                <option value="uncommon">Incomum</option>
+                <option value="rare">Raro</option>
+                <option value="epic">Épico</option>
+                <option value="legendary">Lendário</option>
               </select>
             </div>
           </div>
@@ -2263,7 +2280,13 @@
                   <option value="equipment">Equipamento / Vestimenta</option>
                   <option value="weapon">Arma / Espada</option>
                   <option value="armor">Armadura / Vestimenta</option>
+                  <option value="boots">Botas / Calçados</option>
+                  <option value="accessory">Amuleto / Acessório</option>
                   <option value="potion">Poção Alquímica / Consumível</option>
+                  <option value="elixir">Elixir Especial</option>
+                  <option value="consumable">Consumível / Pacto</option>
+                  <option value="food">Comida / Bebida</option>
+                  <option value="ammo">Munição / Virote</option>
                   <option value="oil">Óleo de Bruxo para Espadas</option>
                   <option value="bomb">Bomba de Bruxo</option>
                   <option value="material">Material / Reagente Alquímico</option>
@@ -2277,47 +2300,65 @@
                   <option value="none">Não Equipável (Consumível/Material)</option>
                   <option value="weapon_main">Arma Principal (Espada de Aço / Cajado / Machado)</option>
                   <option value="arma_primaria">Arma Principal (Legado)</option>
+                  <option value="weapon_any">Espada (Principal OU Secundária)</option>
                   <option value="weapon_off">Arma Secundária (Espada de Prata / Tomo / Escudo)</option>
                   <option value="arma_secundaria">Arma Secundária (Legado)</option>
                   <option value="weapon_ranged">Arma de Longo Alcance (Besta / Arco)</option>
                   <option value="arma_alcance">Arma de Longo Alcance (Legado)</option>
                   <option value="armor">Vestimenta (Armadura / Robe / Gibão)</option>
                   <option value="vestimenta">Vestimenta (Legado)</option>
-                  <option value="accessory">Acessório (Medalhão / Anel / Troféu - 3 Slots)</option>
-                  <option value="acessorio_1">Acessório 1 (Legado)</option>
-                  <option value="acessorio_2">Acessório 2 (Legado)</option>
-                  <option value="acessorio_3">Acessório 3 (Legado)</option>
+                  <option value="botas">Botas</option>
+                  <option value="accessory">Acessório / Amuleto (2 Slots)</option>
+                  <option value="acessorio_1">Amuleto Slot 1</option>
+                  <option value="acessorio_2">Amuleto Slot 2</option>
                 </select>
               </div>
               <div class="form-field">
                 <label>Restrição de Personagem / Herói:</label>
                 <select id="it-allowed-heroes">
                   <option value="all">Todos os Personagens</option>
-                  <option value="witchers">Apenas Bruxos (Geralt, Eskel, Lambert, Ciri)</option>
-                  <option value="mages">Apenas Feiticeiras (Keira, Yennefer, Triss)</option>
-                  <option value="melee">Apenas Guerreiros / Melee (Geralt, Eskel, Zoltan, Ciri)</option>
-                  <option value="geralt">Exclusivo: Geralt de Rívia</option>
-                  <option value="ciri">Exclusivo: Cirilla (Ciri)</option>
-                  <option value="yennefer">Exclusivo: Yennefer de Vengerberg</option>
-                  <option value="triss">Exclusivo: Triss Merigold</option>
+                  <option value="geralt,lambert,eskel,letho,ciri">Bruxos (Geralt, Lambert, Eskel, Letho, Ciri)</option>
+                  <option value="morkvarg,olgierd,regis,dettlaff,syanna,vlodimir">Amaldiçoados (Morkvarg, Olgierd, Régis, Dettlaff, Syanna, Vlodimir)</option>
+                  <option value="yennefer,triss,keira,filippa,fringilla,morkvarg,olgierd,regis,dettlaff,syanna,vlodimir">Tônicos / Manoplas (Feiticeiras + Amaldiçoados)</option>
+                  <option value="geralt,lambert,eskel,letho,ciri,hjalmar,cerys,dijkstra,vlodimir,olgierd,syanna">Espadas de Aço (Bruxos, Skellige, Dijkstra, Amaldiçoados)</option>
+                  <option value="geralt,lambert,eskel,letho,ciri,olgierd,syanna">Espadas de Prata (Bruxos, Olgierd, Syanna)</option>
+                  <option value="dijkstra,vlodimir,morkvarg,regis,shani,syanna,dandelion,priscilla,dettlaff">Floretes e Adagas (Dijkstra, Vlodimir, Morkvarg, Régis, Shani, Syanna, Bardos, Dettlaff)</option>
+                  <option value="zoltan,cerys,hjalmar,dijkstra">Machados (Zoltan, Cerys, Hjalmar, Dijkstra)</option>
+                  <option value="geralt,lambert,eskel,letho,ciri,olgierd,dijkstra,hjalmar,cerys">Armaduras (Bruxos, Olgierd, Dijkstra, Hjalmar, Cerys)</option>
+                  <option value="yennefer,triss,keira,filippa,fringilla,morkvarg,olgierd,regis,dettlaff,syanna,vlodimir,shani">Gibões (Feiticeiras, Amaldiçoados, Shani)</option>
+                  <option value="geralt">Exclusivo: Geralt</option>
+                  <option value="ciri">Exclusivo: Ciri</option>
+                  <option value="yennefer">Exclusivo: Yennefer</option>
+                  <option value="triss">Exclusivo: Triss</option>
                   <option value="keira">Exclusivo: Keira Metz</option>
-                  <option value="zoltan">Exclusivo: Zoltan Chivay</option>
-                  <option value="dandelion">Exclusivo: Dandelion (Jaskier)</option>
+                  <option value="zoltan">Exclusivo: Zoltan</option>
+                  <option value="dandelion">Exclusivo: Dandelion</option>
                   <option value="eskel">Exclusivo: Eskel</option>
                   <option value="lambert">Exclusivo: Lambert</option>
+                  <option value="cerys">Exclusivo: Cerys</option>
+                  <option value="dettlaff">Exclusivo: Dettlaff</option>
+                  <option value="dijkstra">Exclusivo: Sigismund Dijkstra</option>
+                  <option value="filippa">Exclusivo: Filippa</option>
+                  <option value="fringilla">Exclusivo: Fringilla</option>
+                  <option value="hjalmar">Exclusivo: Hjalmar</option>
+                  <option value="letho">Exclusivo: Letho</option>
+                  <option value="morkvarg">Exclusivo: Morkvarg</option>
+                  <option value="olgierd">Exclusivo: Olgierd</option>
+                  <option value="priscilla">Exclusivo: Priscilla</option>
+                  <option value="regis">Exclusivo: Régis</option>
+                  <option value="shani">Exclusivo: Shani</option>
+                  <option value="syanna">Exclusivo: Syanna</option>
+                  <option value="vlodimir">Exclusivo: Vlodimir</option>
                 </select>
               </div>
               <div class="form-field">
                 <label>Raridade do Item:</label>
                 <select id="it-rarity">
-                  <option value="comum">Comum (Cinza)</option>
-                  <option value="incomum">Incomum (Verde)</option>
-                  <option value="raro">Raro (Azul)</option>
-                  <option value="magico">Mágico / Feiticeira (Roxo)</option>
-                  <option value="épico">Épico (Roxo Real)</option>
-                  <option value="bruxo">Obra-Prima do Bruxo (Dourado)</option>
-                  <option value="lendário">Lendário (Dourado Ancestral)</option>
-                  <option value="reliquia">Relíquia Ancestral (Laranja)</option>
+                  <option value="common">Comum (Cinza)</option>
+                  <option value="uncommon">Incomum (Verde)</option>
+                  <option value="rare">Raro (Azul)</option>
+                  <option value="epic">Épico (Roxo)</option>
+                  <option value="legendary">Lendário (Dourado)</option>
                 </select>
               </div>
               <div class="form-field">
@@ -2999,9 +3040,18 @@
               <div class="field"><label>Mult. Velocidade:</label><input type="number" id="st-spd-mult" step="0.05" min="0" max="3" value="1"></div>
               <div class="field"><label>Reflexão Escudo (0..2):</label><input type="number" id="st-reflect" step="0.05" min="0" max="2" value="0"></div>
             </div>
-            <div style="display:flex; gap:18px; margin:10px 0;">
+            <div style="display:flex; gap:18px; margin:10px 0; flex-wrap:wrap;">
               <label><input type="checkbox" id="st-blocks-action"> Bloqueia Ações (Stun/CC)</label>
+              <label><input type="checkbox" id="st-blocks-move"> Bloqueia Mover</label>
+              <label><input type="checkbox" id="st-blocks-attack"> Bloqueia Ataque</label>
+              <label><input type="checkbox" id="st-blocks-skill"> Bloqueia Skill</label>
               <label><input type="checkbox" id="st-stackable"> Empilhável (Stackable)</label>
+            </div>
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div class="field"><label>Potência (%):</label><input type="number" id="st-potency" step="1" min="0" max="500" value="0"></div>
+              <div class="field"><label>Cor Aura (Hex):</label><input type="text" id="st-tint" placeholder="#48bb78"></div>
+              <div class="field"><label>Ícone URL:</label><input type="text" id="st-icon-url" placeholder="/assets/icons/status/poison.svg"></div>
+              <div class="field"><label>Msg Chat Sistema:</label><input type="text" id="st-chat-msg" placeholder="Você foi envenenado!"></div>
             </div>
             <div class="field" style="margin-bottom:12px;">
               <label>Descrição:</label>

@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import { CombatSystem } from "./CombatSystem.js";
+import { ArenaManager } from "./ArenaManager.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
 import { Monster } from "./Monster.js";
@@ -9,16 +11,20 @@ import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
 import WitcherItemEffects from "./WitcherItemEffects.js";
+import { evaluateSafeFormula } from "../security/formulaParser.js";
 import { performance } from "perf_hooks";
 
 export class GameEngine {
   constructor(io) {
     this.io = io;
     this.players = new Map();  // socketId -> Player
+    this.playersById = new Map(); // playerId -> Player
     this.monsters = new Map(); // instanceId -> Monster
     this.parties = new Map();  // partyId -> { id, leaderId, members: Set of playerIds }
+    this.partyReconnectTimers = new Map(); // playerId -> { partyId, timer }
 
     this.combat = new CombatSystem(this);
+    this.arenaManager = new ArenaManager(this);
     this.loot = new LootSystem(this);
     this.mapManager = new MapManager(this);
 
@@ -36,15 +42,321 @@ export class GameEngine {
     this.playerHashByMap = new Map();
     this.monsterHashByMap = new Map();
     this.socketAoiState = new Map(); // socketId -> { mapId, players: Map<id, strSig>, monsters: Map<id, strSig> }
-    this.tickSamples = [];
     this.maxTickSamples = 1200;
+    this.tickSamples = new Array(this.maxTickSamples).fill(0);
+    this._tickSampleCount = 0;
+    this._tickSampleIdx = 0;
     this.aoiRadius = 950;
+    // Evento de Baús de Tesouro (até 4 baús ativos por mapa a cada 30 min)
+    this.chests = new Map(); // chestId -> { id, mapId, x, y, spawnedAt, opening }
+    this._chestSeq = 1;
+    this.activeWorldBoss = null;
+    this.activeWorldBosses = new Map(); // mapId -> activeWorldBoss info
+    // Missões Dinâmicas do Gaunter O'Dimm: Ovelhas Escoltadas ativas
+    this.escortSheep = new Map(); // playerId -> { id, ownerId, ownerSocketId, mapId, x, y, hp, maxHp, elapsedSec, lastSafeWarnAt, lastHitAt }
+    this._lastSheepBroadcast = 0;
+    this.groundZones = [];
+    this._lastGroundZoneTick = 0;
+  }
+
+  spawnGroundZone(zone) {
+    if (!zone || !zone.mapId) return;
+    const now = Date.now();
+    this.groundZones.push({
+      id: `gz_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      type: zone.type || "yrden",
+      mapId: zone.mapId,
+      x: Number(zone.x) || 0,
+      y: Number(zone.y) || 0,
+      radius: Math.max(20, Number(zone.radius) || 105),
+      expiresAt: now + Math.max(500, Number(zone.durationMs) || 9000),
+      ownerId: zone.ownerId || null
+    });
+  }
+
+  updateGroundZones(now) {
+    if (!this.groundZones || this.groundZones.length === 0) return;
+    this.groundZones = this.groundZones.filter((z) => z.expiresAt > now);
+    if (this.groundZones.length === 0) return;
+    if (now - this._lastGroundZoneTick < 500) return;
+    this._lastGroundZoneTick = now;
+
+    for (const zone of this.groundZones) {
+      if (zone.type !== "yrden") continue;
+      for (const mon of this.monsters.values()) {
+        if (mon.state === "DEAD" || mon.mapId !== zone.mapId) continue;
+        if (Math.hypot(mon.x - zone.x, mon.y - zone.y) <= zone.radius) {
+          mon.applyCC?.("root", 1200);
+          mon.applyCC?.("weakness", 2000);
+        }
+      }
+    }
+  }
+
+  applySoftMonsterSeparation() {
+    const minSep = 28;
+    const maxPush = 4;
+
+    for (const a of this.monsters.values()) {
+      if (!a || a.state === "DEAD" || a.hp <= 0) continue;
+      const hash = this.monsterHashByMap.get(a.mapId);
+      if (!hash) continue;
+
+      const nearby = hash.queryRadius(a.x, a.y, minSep);
+      for (let i = 0; i < nearby.length; i++) {
+        const b = nearby[i];
+        if (!b || b === a || b.state === "DEAD" || b.hp <= 0) continue;
+        if (String(a.instanceId) >= String(b.instanceId)) continue;
+
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let dist = Math.hypot(dx, dy);
+        if (dist >= minSep) continue;
+
+        let nx;
+        let ny;
+        if (dist < 0.01) {
+          const angle = ((String(a.instanceId).length * 73 + i * 137) % 360) * (Math.PI / 180);
+          nx = Math.cos(angle);
+          ny = Math.sin(angle);
+          dist = 0;
+        } else {
+          nx = dx / dist;
+          ny = dy / dist;
+        }
+
+        const push = Math.min(maxPush, (minSep - dist) * 0.35);
+        const ax = a.x - nx * push;
+        const ay = a.y - ny * push;
+        const bx = b.x + nx * push;
+        const by = b.y + ny * push;
+
+        if (!this.mapManager?.isPositionBlocked?.(a.mapId, ax, ay) && !this.mapManager?.isInSafeZone?.(a.mapId, ax, ay)) {
+          a.x = ax;
+          a.y = ay;
+        }
+        if (!this.mapManager?.isPositionBlocked?.(b.mapId, bx, by) && !this.mapManager?.isInSafeZone?.(b.mapId, bx, by)) {
+          b.x = bx;
+          b.y = by;
+        }
+      }
+    }
+  }
+
+  persistGaunterQuest(player) {
+    if (!player) return;
+    player.markDirty?.("flags");
+    db.execute({
+      sql: "UPDATE characters SET flags = ? WHERE id = ?",
+      args: [JSON.stringify(player.flags || {}), player.id]
+    }).catch(() => {});
+  }
+
+  onGaunterMonsterKill(player, monster) {
+    const gq = player?.flags?.gaunter_quest;
+    if (!gq || gq.completed) return;
+    const monId = String(monster.template?.id || monster.code || "");
+
+    let matched = false;
+    if (gq.kind === "hunt") {
+      matched = monId === gq.monsterId;
+    } else if (["no_death", "no_heal", "no_switch"].includes(gq.kind)) {
+      matched = String(monster.mapId) === String(gq.mapId);
+    }
+    if (!matched) return;
+
+    gq.progress = Math.min(Number(gq.targetCount || 1), Number(gq.progress || 0) + 1);
+    if (gq.progress >= Number(gq.targetCount || 1)) {
+      gq.completed = true;
+      this.io?.to(player.socketId).emit("system_event", {
+        category: "quest",
+        text: `✨ Pacto de O'Dimm concluído (${gq.title})! Volte ao Gaunter O'Dimm em Pomar Branco para receber sua recompensa!`
+      });
+    } else if (gq.progress % 5 === 0 || gq.targetCount <= 12) {
+      this.io?.to(player.socketId).emit("system_event", {
+        category: "quest",
+        text: `⏳ [O'Dimm] ${gq.title}: ${gq.progress}/${gq.targetCount}`
+      });
+    }
+    this.persistGaunterQuest(player);
+  }
+
+  onGaunterPlayerDeath(player) {
+    const gq = player?.flags?.gaunter_quest;
+    if (!gq || gq.completed || gq.kind !== "no_death") return;
+    if (Number(gq.progress || 0) > 0) {
+      gq.progress = 0;
+      this.persistGaunterQuest(player);
+      this.io?.to(player.socketId).emit("system_event", {
+        category: "system",
+        text: `⏳ Gaunter O'Dimm sorri nas sombras: "Você morreu! Seu pacto Sem Morrer foi zerado (0/${gq.targetCount})."`
+      });
+    }
+  }
+
+  onGaunterPlayerHeal(player) {
+    const gq = player?.flags?.gaunter_quest;
+    if (!gq || gq.completed || gq.kind !== "no_heal") return;
+    if (Number(gq.progress || 0) > 0) {
+      gq.progress = 0;
+      this.persistGaunterQuest(player);
+      this.io?.to(player.socketId).emit("system_event", {
+        category: "system",
+        text: `⏳ Gaunter O'Dimm sussurra: "Um gole de cura? Que fraqueza! Pacto Sem Se Curar zerado (0/${gq.targetCount})."`
+      });
+    }
+  }
+
+  onGaunterHeroSwitch(player) {
+    const gq = player?.flags?.gaunter_quest;
+    if (!gq || gq.completed || gq.kind !== "no_switch") return;
+    if (Number(gq.progress || 0) > 0) {
+      gq.progress = 0;
+      this.persistGaunterQuest(player);
+      this.io?.to(player.socketId).emit("system_event", {
+        category: "system",
+        text: `⏳ Gaunter O'Dimm ri: "Mudou de rosto no meio do pacto! Progresso zerado (0/${gq.targetCount})."`
+      });
+    }
+  }
+
+  updateEscortSheep(dt) {
+    const now = Date.now();
+    const dtSec = Math.max(0.01, Number(dt || 50) / 1000);
+    const activeOwners = new Set();
+
+    for (const player of this.players.values()) {
+      const gq = player.flags?.gaunter_quest;
+      if (!gq || gq.completed || gq.kind !== "escort_sheep") continue;
+      if (player.mapId !== gq.mapId) continue;
+
+      activeOwners.add(player.id);
+      const inSafe = Boolean(this.mapManager?.isInSafeZone?.(player.mapId, player.x, player.y));
+      let sheep = this.escortSheep.get(player.id);
+
+      // Spawna a ovelha assim que o jogador sai da Safe Zone no mapa sorteado
+      if (!sheep && !inSafe && !player.isDead) {
+        const maxHp = 180 + Number(player.level || 1) * 15;
+        sheep = {
+          id: `sheep_${player.id}`,
+          ownerId: player.id,
+          ownerSocketId: player.socketId,
+          mapId: player.mapId,
+          x: Math.round(player.x + 28),
+          y: Math.round(player.y + 12),
+          hp: maxHp,
+          maxHp,
+          elapsedSec: 0,
+          paused: false,
+          lastSafeWarnAt: 0,
+          lastHitAt: 0
+        };
+        this.escortSheep.set(player.id, sheep);
+        this.io?.to(player.socketId).emit("system_event", {
+          category: "quest",
+          text: "🐑 A Ovelha Amaldiçoada de O'Dimm apareceu! Proteja-a fora da Zona Segura por 60 segundos!"
+        });
+      }
+      if (!sheep) continue;
+
+      sheep.ownerSocketId = player.socketId;
+      // Ovelha segue o jogador suavemente
+      const dx = player.x - sheep.x;
+      const dy = player.y - sheep.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 46) {
+        const step = Math.min(dist - 42, 118 * dtSec);
+        const nx = sheep.x + (dx / dist) * step;
+        const ny = sheep.y + (dy / dist) * step;
+        if (!this.mapManager?.isPositionBlocked?.(sheep.mapId, nx, ny)) {
+          sheep.x = nx;
+          sheep.y = ny;
+        }
+      }
+
+      if (inSafe) {
+        sheep.paused = true;
+        if (now - sheep.lastSafeWarnAt >= 5000) {
+          sheep.lastSafeWarnAt = now;
+          this.io?.to(player.socketId).emit("system_event", {
+            category: "system",
+            text: "⚠️ O'Dimm exige perigo real! Saia da Zona Segura para o cronômetro da ovelha voltar a contar!"
+          });
+        }
+      } else {
+        sheep.paused = false;
+        sheep.elapsedSec += dtSec;
+        gq.progress = Math.min(60, Math.floor(sheep.elapsedSec));
+
+        // Monstros hostis próximos podem atacar a ovelha
+        if (now - sheep.lastHitAt >= 1800) {
+          const hash = this.monsterHashByMap.get(sheep.mapId);
+          const nearby = hash ? hash.queryRadius(sheep.x, sheep.y, 68) : [];
+          const attacker = nearby.find((m) => m && m.state !== "DEAD" && m.hp > 0 && m.behavior !== "passive" && m.behavior !== "fauna");
+          if (attacker) {
+            sheep.lastHitAt = now;
+            const dmg = Math.max(8, Math.round((attacker.attack || 20) * 0.5));
+            sheep.hp = Math.max(0, sheep.hp - dmg);
+          }
+        }
+
+        if (sheep.hp <= 0) {
+          this.escortSheep.delete(player.id);
+          gq.progress = 0;
+          this.persistGaunterQuest(player);
+          this.io?.to(sheep.mapId).emit("escort_sheep_removed", { ownerId: player.id, success: false });
+          this.io?.to(player.socketId).emit("system_event", {
+            category: "system",
+            text: "💀 A Ovelha Amaldiçoada morreu! Saia novamente da Zona Segura para invocar outra."
+          });
+          continue;
+        }
+
+        if (sheep.elapsedSec >= 60) {
+          this.escortSheep.delete(player.id);
+          gq.progress = 60;
+          gq.completed = true;
+          this.persistGaunterQuest(player);
+          this.io?.to(sheep.mapId).emit("escort_sheep_removed", { ownerId: player.id, success: true });
+          this.io?.to(player.socketId).emit("system_event", {
+            category: "quest",
+            text: "✨ A Ovelha Amaldiçoada sobreviveu 60s! Volte ao Gaunter O'Dimm em Pomar Branco para receber sua recompensa!"
+          });
+          continue;
+        }
+      }
+    }
+
+    // Remove ovelhas órfãs (jogador desconectou ou trocou de mapa)
+    for (const [ownerId, sheep] of Array.from(this.escortSheep.entries())) {
+      if (!activeOwners.has(ownerId)) {
+        this.escortSheep.delete(ownerId);
+        this.io?.to(sheep.mapId).emit("escort_sheep_removed", { ownerId, success: false });
+      }
+    }
+
+    // Broadcast leve a 5 Hz apenas para mapas com ovelhas ativas
+    if (this.escortSheep.size > 0 && now - this._lastSheepBroadcast >= 200) {
+      this._lastSheepBroadcast = now;
+      for (const sheep of this.escortSheep.values()) {
+        this.io?.to(sheep.mapId).emit("escort_sheep_update", {
+          ownerId: sheep.ownerId,
+          mapId: sheep.mapId,
+          x: Math.round(sheep.x),
+          y: Math.round(sheep.y),
+          hp: sheep.hp,
+          maxHp: sheep.maxHp,
+          elapsedSec: Math.min(60, Math.floor(sheep.elapsedSec)),
+          paused: sheep.paused
+        });
+      }
+    }
   }
 
   getPerformanceStats() {
-    const n = this.tickSamples.length;
+    const n = Math.min(this._tickSampleCount || 0, this.maxTickSamples);
     if (n === 0) return { avg: 0, p95: 0, p99: 0, max: 0, samples: 0 };
-    const sorted = [...this.tickSamples].sort((a, b) => a - b);
+    const sorted = this.tickSamples.slice(0, n).sort((a, b) => a - b);
     const sum = sorted.reduce((acc, v) => acc + v, 0);
     const p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))];
     const p99 = sorted[Math.min(n - 1, Math.floor(n * 0.99))];
@@ -165,6 +477,17 @@ export class GameEngine {
     this.brasiliaSchedulerInterval = setInterval(() => {
       this.checkBrasiliaScheduledEvents();
     }, 20000);
+
+    // 6. AFK / Idle Kick a cada 60 segundos (desconecta após 15 min de inatividade com salvamento)
+    this.afkCheckInterval = setInterval(() => {
+      this.checkAfkPlayers();
+    }, 60000);
+
+    // 7. Evento de Baús de Tesouro: spawn imediato + reabastecimento a cada 30 minutos (1800000ms)
+    this.spawnTreasureChestsAllMaps();
+    this.chestSpawnInterval = setInterval(() => {
+      this.spawnTreasureChestsAllMaps();
+    }, 1800000);
   }
 
   stop() {
@@ -173,12 +496,138 @@ export class GameEngine {
     if (this.marketJobInterval) clearInterval(this.marketJobInterval);
     if (this.bossJobInterval) clearInterval(this.bossJobInterval);
     if (this.brasiliaSchedulerInterval) clearInterval(this.brasiliaSchedulerInterval);
+    if (this.afkCheckInterval) clearInterval(this.afkCheckInterval);
+    if (this.chestSpawnInterval) clearInterval(this.chestSpawnInterval);
+  }
+
+  getChestsForMap(mapId) {
+    const out = [];
+    for (const ch of this.chests.values()) {
+      if (ch.mapId === mapId && !ch.opening) {
+        out.push({ id: ch.id, mapId: ch.mapId, x: ch.x, y: ch.y });
+      }
+    }
+    return out;
+  }
+
+  spawnTreasureChestsAllMaps() {
+    if (!this.mapManager?.maps) return 0;
+    let totalSpawned = 0;
+    const MAX_PER_MAP = 4;
+
+    for (const map of this.mapManager.maps.values()) {
+      const mapId = String(map.id || "");
+      if (!mapId || mapId === "drakkar" || mapId.toLowerCase().includes("arena")) continue;
+
+      const existing = this.getChestsForMap(mapId);
+      const needed = Math.max(0, MAX_PER_MAP - existing.length);
+      if (needed === 0) continue;
+
+      const worldW = Math.max(400, Number(map.worldWidth || map.nativeWidth || 1600));
+      const worldH = Math.max(400, Number(map.worldHeight || map.nativeHeight || 1200));
+      const margin = 96;
+
+      // Coleta âncoras reais caminháveis (spawns de monstros + spawn do mapa) para nunca gerar baú em telhado/água/parede
+      const anchors = [];
+      for (const mon of this.monsters.values()) {
+        if (mon.mapId === mapId && Number.isFinite(mon.spawnX) && Number.isFinite(mon.spawnY)) {
+          anchors.push({ x: mon.spawnX, y: mon.spawnY });
+        }
+      }
+      if (Number.isFinite(map.spawnX) && Number.isFinite(map.spawnY)) {
+        anchors.push({ x: map.spawnX, y: map.spawnY });
+      }
+
+      const isClearArea = (cx, cy) => {
+        if (cx < margin || cy < margin || cx > worldW - margin || cy > worldH - margin) return false;
+        for (const ox of [-24, 0, 24]) {
+          for (const oy of [-24, 0, 24]) {
+            if (this.mapManager.isPositionBlocked?.(mapId, cx + ox, cy + oy)) return false;
+          }
+        }
+        return true;
+      };
+
+      for (let i = 0; i < needed; i++) {
+        let chosenX = null;
+        let chosenY = null;
+
+        for (let attempt = 0; attempt < 60; attempt++) {
+          let rx;
+          let ry;
+          if (anchors.length > 0 && attempt < 45) {
+            const anc = anchors[Math.floor(Math.random() * anchors.length)];
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 55 + Math.random() * 145;
+            rx = Math.round(anc.x + Math.cos(ang) * rad);
+            ry = Math.round(anc.y + Math.sin(ang) * rad);
+          } else {
+            rx = Math.round(margin + Math.random() * Math.max(100, worldW - margin * 2));
+            ry = Math.round(margin + Math.random() * Math.max(100, worldH - margin * 2));
+          }
+          if (!isClearArea(rx, ry)) continue;
+          if (attempt < 40 && this.mapManager.isInSafeZone?.(mapId, rx, ry)) continue;
+          const tooClose = existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120);
+          if (tooClose) continue;
+          chosenX = rx;
+          chosenY = ry;
+          break;
+        }
+
+        if (chosenX === null || chosenY === null) {
+          const fallbackAnc = anchors[i % Math.max(1, anchors.length)] || { x: map.spawnX || 400, y: map.spawnY || 400 };
+          chosenX = Math.round(fallbackAnc.x);
+          chosenY = Math.round(fallbackAnc.y);
+        }
+
+        const chestId = `chest_${mapId}_${Date.now()}_${this._chestSeq++}`;
+        const chest = { id: chestId, mapId, x: chosenX, y: chosenY, spawnedAt: Date.now(), opening: false };
+        this.chests.set(chestId, chest);
+        existing.push(chest);
+        totalSpawned++;
+
+        this.io?.to(mapId).emit("chest_spawned", { id: chest.id, mapId, x: chest.x, y: chest.y });
+      }
+    }
+
+    if (totalSpawned > 0) {
+      console.log(`[TreasureChests] ${totalSpawned} baús de tesouro gerados nos mapas (total ativos: ${this.chests.size}).`);
+    }
+    return totalSpawned;
+  }
+
+  async checkAfkPlayers() {
+    const now = Date.now();
+    const AFK_LIMIT_MS = 15 * 60 * 1000; // 900000ms (15 minutos)
+    for (const [sid, p] of Array.from(this.players.entries())) {
+      if (!p || p.isCombatLogging) continue;
+      const lastAct = Number(p.lastActivityAt || now);
+      if (now - lastAct >= AFK_LIMIT_MS) {
+        try {
+          if (p.timers && p.timers.size > 0) {
+            for (const t of p.timers) clearTimeout(t);
+            p.timers.clear();
+          }
+          await PersistenceManager.savePlayer(p, { force: true });
+          await PersistenceManager.setCharacterOnline(p.id, false);
+        } catch (err) {
+          console.error("[AFK] Erro ao salvar jogador inativo:", err.message);
+        }
+        const sock = this.io?.sockets?.sockets?.get(sid);
+        if (sock) {
+          sock.emit("system_event", { category: "system", text: "Desconectado por inatividade (AFK)." });
+          sock.emit("afk_kick", { reason: "Desconectado por inatividade (AFK)." });
+          sock.disconnect(true);
+        }
+        this.removePlayer(sid);
+      }
+    }
   }
 
   tick() {
     const t0 = performance.now();
     const now = Date.now();
-    const dt = now - this.lastTickTime;
+    const dt = Math.min(100, Math.max(0, now - this.lastTickTime));
     this.lastTickTime = now;
 
     // 1. Atualização dos Jogadores (try/catch por entidade para nunca derrubar o loop 20 Hz)
@@ -194,41 +643,108 @@ export class GameEngine {
     // Fase 5 (5.3): Reconstrói Spatial Hash por mapa em O(N) antes de atualizar monstros e AOI
     this._rebuildSpatialHashes();
 
-    // 2. Atualização dos Monstros (FSM com isolamento de erro por instância + separação suave)
-    for (const monster of this.monsters.values()) {
+    // 1.5 Processamento de jogadores encantados (Súcubo charm_ally_attack: ataca aliado próximo por 10s)
+    for (const p of this.players.values()) {
       try {
-        const spatialCtx = {
-          playerHash: this.playerHashByMap.get(monster.mapId) || null,
-          monsterHash: this.monsterHashByMap.get(monster.mapId) || null,
-          onMonsterDotTick: (mon, dmg, dotKey, isDead, attacker) => {
-            this.io?.to(mon.mapId).emit("combat_event", {
-              type: "combat_hit",
-              targetId: mon.instanceId,
-              damage: dmg,
-              isCrit: false,
-              isDead,
-              x: mon.x,
-              y: mon.y,
-              effect: dotKey
-            });
-            if (isDead && attacker) {
-              this.handleMonsterDeath(mon, attacker);
-            }
+        if (p.isDead || !p.buffs?.has("charm_ally_attack")) continue;
+        const charm = p.buffs.get("charm_ally_attack");
+        if (now - (charm.lastTickAt || 0) >= 1200) {
+          charm.lastTickAt = now;
+          let nearestAlly = null;
+          let bestD = 260;
+          for (const other of this.players.values()) {
+            if (other.id === p.id || other.mapId !== p.mapId || other.isDead) continue;
+            if (other.spawnProtectionUntil && now < other.spawnProtectionUntil) continue;
+            if (this.mapManager?.isInSafeZone(other.mapId, other.x, other.y)) continue;
+            const sameParty = Boolean(p.partyId && other.partyId && p.partyId === other.partyId);
+            const inCombat = (now - Number(other.lastCombatTime || 0)) <= 10000;
+            if (!sameParty && !inCombat) continue;
+            const d = Math.hypot(other.x - p.x, other.y - p.y);
+            if (d < bestD) { bestD = d; nearestAlly = other; }
           }
-        };
-        monster.update(dt, this.players, (mon, targetPlayer) => {
-          this.handleMonsterAttack(mon, targetPlayer);
+          if (nearestAlly) {
+            const charmDmg = Math.max(10, Math.round((p.attack || 30) * 0.75));
+            const cRes = this.damagePlayer(nearestAlly, charmDmg, {}, `${p.name} (Encantado)`);
+            this.io.to(p.mapId).emit("combat_event", {
+              type: "monster_attack",
+              monsterId: p.id,
+              monsterName: `${p.name} (Encantado)`,
+              targetPlayerId: nearestAlly.id,
+              damage: cRes.damageTaken,
+              absorbed: cRes.absorbed
+            });
+            if (cRes.isDead) this.handlePlayerDeath(nearestAlly, `${p.name} (Encantado)`);
+          }
+        }
+      } catch (charmErr) {
+        console.error(`[GameEngine] Erro no charm_ally_attack de ${p?.id}:`, charmErr.message);
+      }
+    }
+
+    // 2. Atualização dos Monstros (FSM com isolamento de erro + contagem O(1) de aggro por jogador + spatialCtx por mapa)
+    const aggroCountByPlayer = new Map();
+    for (const m of this.monsters.values()) {
+      if (m.state !== "DEAD" && m.targetPlayerId) {
+        aggroCountByPlayer.set(m.targetPlayerId, (aggroCountByPlayer.get(m.targetPlayerId) || 0) + 1);
+      }
+    }
+    const onMonsterDotTick = (mon, dmg, dotKey, isDead, attacker) => {
+      this.io?.to(mon.mapId).emit("combat_event", {
+        type: "combat_hit",
+        targetId: mon.instanceId,
+        damage: dmg,
+        isCrit: false,
+        isDead,
+        x: mon.x,
+        y: mon.y,
+        effect: dotKey
+      });
+      if (isDead && attacker) {
+        this.handleMonsterDeath(mon, attacker).catch((err) => console.error("[DEATH ERR]", err));
+      }
+    };
+    const spatialCtxByMap = new Map();
+    for (const [mId, monster] of this.monsters.entries()) {
+      try {
+        if (!monster.gameEngine) monster.gameEngine = this;
+        if (monster.isTemporarySummon && monster.summonExpiresAt > 0 && now >= monster.summonExpiresAt) {
+          this.monsters.delete(mId);
+          continue;
+        }
+        let spatialCtx = spatialCtxByMap.get(monster.mapId);
+        if (!spatialCtx) {
+          spatialCtx = {
+            engine: this,
+            aggroCountByPlayer,
+            playerHash: this.playerHashByMap.get(monster.mapId) || null,
+            monsterHash: this.monsterHashByMap.get(monster.mapId) || null,
+            onMonsterDotTick
+          };
+          spatialCtxByMap.set(monster.mapId, spatialCtx);
+        }
+        monster.update(dt, this.players, (mon, targetPlayer, chosenSkill = null) => {
+          this.handleMonsterAttack(mon, targetPlayer, chosenSkill);
         }, spatialCtx);
       } catch (err) {
         console.error(`[GameEngine] Erro no tick do monstro ${monster?.instanceId}:`, err.message);
       }
     }
 
-    // 2.5 Atualização dos NPCs no Servidor (wander, patrol, look_at_player)
+    // 2.2 Separação Suave entre Monstros Vivos (Anti-Empilhamento no mesmo pixel)
+    try {
+      this.applySoftMonsterSeparation();
+    } catch (err) {
+      console.error("[GameEngine] Erro na separação suave de monstros:", err.message);
+    }
+
+    // 2.5 Atualização dos NPCs no Servidor (wander, patrol, look_at_player) + Ovelhas de Escolta do Gaunter
     try {
       this.updateNpcs(dt);
+      this.arenaManager?.update(dt);
+      this.updateEscortSheep(dt);
+      this.updateGroundZones(now);
     } catch (err) {
-      console.error("[GameEngine] Erro no tick de NPCs:", err.message);
+      console.error("[GameEngine] Erro no tick de NPCs/Arena:", err.message);
     }
 
     // 3. Transmissão de Snapshots do Mundo (10 Hz = 100ms)
@@ -241,7 +757,7 @@ export class GameEngine {
       }
     }
 
-    // 4. Transmissão de Self Stats individuais (5 Hz = 200ms)
+    // 4. Transmissão de Self Stats individuais (5 Hz = 200ms) + Atualização em Tempo Real de Grupos (1 Hz = 1000ms)
     if (now - this.lastSelfStatsTime >= 200) {
       this.lastSelfStatsTime = now;
       try {
@@ -250,12 +766,21 @@ export class GameEngine {
         console.error("[GameEngine] Erro no broadcastSelfStats:", err.message);
       }
     }
+    if (!this.lastPartyBroadcastTime || now - this.lastPartyBroadcastTime >= 1000) {
+      this.lastPartyBroadcastTime = now;
+      try {
+        this.broadcastPartyStates();
+      } catch (err) {
+        console.error("[GameEngine] Erro no broadcastPartyStates:", err.message);
+      }
+    }
 
-    // Fase 5 (5.3): Registra duração do tick no ring buffer (até 1200 amostras)
+    // Fase 5 (5.3): Registra duração do tick no ring buffer circular (zero .shift())
     const elapsedMs = performance.now() - t0;
-    this.tickSamples.push(elapsedMs);
-    if (this.tickSamples.length > this.maxTickSamples) {
-      this.tickSamples.shift();
+    this.tickSamples[this._tickSampleIdx] = elapsedMs;
+    this._tickSampleIdx = (this._tickSampleIdx + 1) % this.maxTickSamples;
+    if (this._tickSampleCount < this.maxTickSamples) {
+      this._tickSampleCount += 1;
     }
   }
 
@@ -296,13 +821,15 @@ export class GameEngine {
     return disconnected;
   }
 
-  handleMonsterAttack(monster, player) {
+  handleMonsterAttack(monster, player, chosenSkill = null) {
     if (player.spawnProtectionUntil && Date.now() < player.spawnProtectionUntil) {
       return;
     }
     if (this.mapManager?.isInSafeZone(player.mapId, player.x, player.y)) {
       return;
     }
+    // Tankar golpes do monstro conta como contribuição ativa (para Loot Pessoal de Tanques)
+    player.lastCombatTime = Date.now();
 
     // Cegueira (Blind): 55% de chance do monstro errar o golpe
     if (monster.ccEffects?.has("blind") && Math.random() < 0.55) {
@@ -324,12 +851,85 @@ export class GameEngine {
     const monLvl = Number(monster.level || monster.template?.level || 1);
     const plyLvl = Number(player.level || 1);
     const lvlDiff = monLvl - plyLvl;
-    const lvlMult = Math.max(0.25, Math.min(2.5, 1 + lvlDiff * 0.05));
-    const weakenMult = monster.ccEffects?.has("weaken") ? 0.70 : 1.0;
-    const effectiveAtk = Math.max(1, Math.round(monster.attack * lvlMult * weakenMult));
+    const lvlMult = Math.max(0.40, Math.min(2.6, 1 + lvlDiff * 0.065));
+    const weakenMult = (monster.ccEffects?.has("weaken") || monster.ccEffects?.has("weakness") || monster.ccEffects?.has("atk_down")) ? 0.70 : 1.0;
+
+    // Execução de monsters.skills (skill1 / skill2) quando pronta no alcance
+    let baseAtkValue = monster.attack;
+    let isMagicAttack = false;
+    let hasFormulaDef = false;
+    if (chosenSkill) {
+      isMagicAttack = /a\.mat|magic|darkness|curse|fire|thunder|ice|earth|poison|absorb/i.test(`${chosenSkill.formula || ""} ${chosenSkill.vfx || chosenSkill.vfx_anim || ""}`);
+      if (isMagicAttack) {
+        baseAtkValue = Math.max(Number(monster.magicAtk || 0), Number(monster.attack || 0));
+      }
+      if (chosenSkill.formula) {
+        hasFormulaDef = /b\.(def|mdf|mdef|defense)/i.test(String(chosenSkill.formula));
+        try {
+          const calc = evaluateSafeFormula(chosenSkill.formula, monster, player);
+          if (Number.isFinite(calc)) baseAtkValue = calc <= 0 ? 1 : calc;
+        } catch {}
+      }
+      const skStatus = String(chosenSkill.status || chosenSkill.status_effect || "").toLowerCase();
+      if (skStatus && skStatus !== "none" && skStatus !== "knockback" && typeof player.applyCC === "function") {
+        player.applyCC(skStatus, 4500);
+      }
+    }
+    const groupAtkMult = typeof monster.getGroupDamageDealtMultiplier === "function"
+      ? monster.getGroupDamageDealtMultiplier(player)
+      : 1.0;
+    let effectiveAtk = Math.max(1, Math.round(baseAtkValue * lvlMult * weakenMult * groupAtkMult));
+
+    // Mecânicas Condicionais de Dano de Monstros / Bosses
+    const sb = monster.specialBehaviors || {};
+    if (sb.magicHitStackAtkPct > 0 && monster.magicHitStacks > 0) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + (monster.magicHitStacks * sb.magicHitStackAtkPct) / 100));
+    }
+    if (sb.waterTerrainDmgMult && sb.waterTerrainDmgMult !== 1) {
+      const mData = this.mapManager?.getMap?.(monster.mapId);
+      const waterZones = mData?.waterZones || mData?.data?.waterZones || [];
+      const isWater = Boolean(waterZones.some?.(z => monster.x >= z.x && monster.x <= z.x + z.w && monster.y >= z.y && monster.y <= z.y + z.h));
+      if (isWater) effectiveAtk = Math.round(effectiveAtk * sb.waterTerrainDmgMult);
+    }
+    if (sb.bleedBonusDmgPct > 0 && player.buffs?.has("bleed")) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + sb.bleedBonusDmgPct / 100));
+    }
+    if (sb.poisonBonusDmgPct > 0 && (player.buffs?.has("poison") || player.dotEffects?.has("poison"))) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + sb.poisonBonusDmgPct / 100));
+    }
+    if (sb.fullHpBonusDmgPct > 0 && player.hp >= player.maxHp) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + sb.fullHpBonusDmgPct / 100));
+    }
+    if (sb.defenseScaling > 0) {
+      effectiveAtk += Math.round((player.defense || 0) * sb.defenseScaling);
+    }
+    if (sb.speedScaling > 0) {
+      effectiveAtk += Math.round((player.moveSpeed || 120) * sb.speedScaling);
+    }
+    if (sb.debuffBonus > 0 && player.hasAnyDebuff?.()) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + sb.debuffBonus / 100));
+    }
+    if (sb.multiTargetDeathDoubleDmg && monster.damageContributors.size > 1 && monster.combatDeathsCount > 0) {
+      effectiveAtk = Math.round(effectiveAtk * 2.0);
+    }
+    if (sb.poisonCombustion && monster.poisonCombustionUntil > Date.now()) {
+      effectiveAtk = Math.round(effectiveAtk * (Number(sb.poisonCombustion.mult) || 3));
+    }
+    if (sb.lowHpDoubleCrit && (monster.hp / Math.max(1, monster.maxHp)) <= 0.40 && Math.random() < 0.35) {
+      effectiveAtk = Math.round(effectiveAtk * 1.85);
+    }
+
+    // Teto seguro para multiplicadores acumulados de monstro (evita one-shot não intencional)
+    const maxMonsterAtkCap = Math.max(50, Math.round(baseAtkValue * 5));
+    effectiveAtk = Math.min(maxMonsterAtkCap, effectiveAtk);
 
     const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
-    const res = player.takeDamage(mitigatedAtk);
+    const ignoreDodge = Boolean(sb.ignoreDodge || chosenSkill?.ignoreDodge);
+    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: hasFormulaDef, killerMonster: monster }, monster.template?.name || "Inimigo");
+
+    if (chosenSkill?.status && chosenSkill.status !== "none" && !res.absorbed && !res.dodged && res.damageTaken > 0 && !res.isDead) {
+      player.applyCC?.(chosenSkill.status, 3500);
+    }
 
     // Reflexão de dano (Postura Inabalável / Quen) e Contra-Ataque (Aparar / Guarda de Kaer Morhen / Nobre de Redânia)
     const totalRetaliation = (Number(res.reflectedDamage) || 0) + (Number(res.counterDamage) || 0);
@@ -346,12 +946,12 @@ export class GameEngine {
         effect: res.counterDamage > 0 ? "parry" : "reflect"
       });
       if (retRes.isDead) {
-        this.handleMonsterDeath(monster, player);
+        this.handleMonsterDeath(monster, player).catch((err) => console.error("[DEATH ERR]", err));
       }
     }
 
-    // Passiva de Roubo de Vida (Vampirismo / Lifesteal)
-    if (monster.specialBehaviors && monster.specialBehaviors.lifestealPercent > 0 && res.damageTaken > 0) {
+    // Passiva de Roubo de Vida (Vampirismo / Lifesteal) somente se monstro ainda estiver vivo
+    if (monster.state !== "DEAD" && monster.specialBehaviors && monster.specialBehaviors.lifestealPercent > 0 && res.damageTaken > 0) {
       const healAmt = Math.round(res.damageTaken * (monster.specialBehaviors.lifestealPercent / 100));
       if (healAmt > 0) {
         monster.hp = Math.min(monster.maxHp, monster.hp + healAmt);
@@ -361,24 +961,105 @@ export class GameEngine {
     this.io.to(player.mapId).emit("combat_event", {
       type: "monster_attack",
       monsterId: monster.instanceId,
-      monsterName: monster.template.name,
+      monsterName: chosenSkill ? `${monster.template.name}: ${chosenSkill.name}` : monster.template.name,
       targetPlayerId: player.id,
       damage: res.damageTaken,
-      absorbed: res.absorbed
+      absorbed: res.absorbed,
+      vfx: chosenSkill?.vfx || null
     });
 
-    if (res.isDead) {
+    if (res.isDead && monster.state !== "DEAD") {
       monster.targetPlayerId = null;
-      monster.damageContributors.clear();
       monster.state = "RETURNING";
       monster.isMoving = true;
-      this.handlePlayerDeath(player, monster.template.name);
     }
   }
 
-  handlePlayerDeath(player, killerName = "Inimigo") {
-    if (player.deathHandled) return;
+  damagePlayer(player, amount, opts = {}, source = "Inimigo") {
+    if (!player) return { damageTaken: 0, absorbed: true, isDead: false };
+    const isMagic = Boolean(opts?.isMagic);
+    if (!isMagic && player.intangibleUntil && Date.now() < player.intangibleUntil) {
+      return { damageTaken: 0, absorbed: true, isDead: false };
+    }
+    let finalAmount = amount;
+    if (!opts?._fromBodyguardShare && player.damageShareTargetId && player.damageShareUntil > Date.now()) {
+      const ally = this.playersById.get(player.damageShareTargetId);
+      if (ally && !ally.isDead && ally.hp > 0 && ally.mapId === player.mapId && Math.hypot(ally.x - player.x, ally.y - player.y) <= 450) {
+        const sharedAmt = Math.max(1, Math.round(finalAmount * 0.40));
+        finalAmount = Math.max(1, finalAmount - sharedAmt);
+        this.damagePlayer(ally, sharedAmt, { ...opts, _fromBodyguardShare: true }, `${source} (Guarda-Costas)`);
+      }
+    }
+    const res = player.takeDamage(finalAmount, isMagic, opts);
+    if (res.isDead && !player.deathHandled) {
+      this.handlePlayerDeath(player, source, opts?.killerMonster || null);
+    }
+    return res;
+  }
+
+  spawnTemporaryAllySummon(ownerPlayer, opts = {}) {
+    if (!ownerPlayer || !ownerPlayer.mapId) return null;
+    const baseTpl = gameData.monsters.get(opts.templateId) || gameData.monsters.get("harpia") || gameData.monsters.get("aparicao");
+    if (!baseTpl) return null;
+    const instId = `ally_sum_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const isOwl = opts.allyRole === "coruja_arcana" || opts.templateId === "coruja_arcana";
+    const sum = new Monster(
+      instId,
+      {
+        ...baseTpl,
+        name: opts.name || baseTpl.name,
+        sprite_key: opts.spriteKey || (isOwl ? "coruja_arcana" : baseTpl.sprite_key),
+        is_boss: 0
+      },
+      ownerPlayer.mapId,
+      ownerPlayer.x + 28,
+      ownerPlayer.y + 12,
+      this.mapManager,
+      this
+    );
+    sum.isTemporarySummon = true;
+    sum.isAlliedSummon = true;
+    sum.isAllyPet = true;
+    sum.allyRole = opts.allyRole || (isOwl ? "coruja_arcana" : "ally_summon");
+    sum.ownerPlayerId = ownerPlayer.id;
+    sum.expReward = 0;
+    sum.expiresAt = Date.now() + (Number(opts.durationSec || 25) * 1000);
+    sum.attackRange = isOwl ? 210 : (sum.attackRange || 55);
+    sum.attackCooldown = isOwl ? 2200 : (sum.attackCooldown || 1200);
+    sum.attack = Math.max(18, Math.round((ownerPlayer.magicAtk || ownerPlayer.attack || 35) * 0.85));
+    this.monsters.set(instId, sum);
+    return sum;
+  }
+
+  handlePlayerDeath(player, killerName = "Inimigo", killerMonster = null) {
+    if (!player || player.deathHandled) return;
     player.deathHandled = true;
+    this.onGaunterPlayerDeath(player);
+    for (const p of this.players.values()) {
+      if (p.id !== player.id && !p.isDead && p.hp > 0 && p.mapId === player.mapId && p.heroId === "vlodimir") {
+        p._vlodimirVengeanceStacks = Math.min(2, (p._vlodimirVengeanceStacks || 0) + 1);
+        p._vlodimirVengeanceUntil = Date.now() + 12000;
+        p.applyCC("fury", 12000);
+        if (p.socketId) {
+          this.io.to(p.socketId).emit("system_event", { category: "combat", text: `👻 Vingança Espectral (${p._vlodimirVengeanceStacks}x): +${p._vlodimirVengeanceStacks * 20}% de dano por 12s!` });
+        }
+      }
+    }
+    player.buffs?.delete("necro_antiheal");
+    player.buffs?.delete("charm_ally_attack");
+    // Liche (<34% HP): se abater um jogador durante a janela intangível de 20s, cura 50% do HP máximo
+    if (killerMonster && killerMonster.healOnKillPct > 0 && killerMonster.intangibleUntil > Date.now()) {
+      const healAmt = Math.round(killerMonster.maxHp * (killerMonster.healOnKillPct / 100));
+      killerMonster.hp = Math.min(killerMonster.maxHp, killerMonster.hp + healAmt);
+      killerMonster.healOnKillPct = 0;
+      killerMonster.intangibleUntil = 0;
+      killerMonster.latestShout = { text: `Alma colhida! +${healAmt} HP!`, time: Date.now() };
+    }
+    for (const mon of this.monsters.values()) {
+      if (mon.mapId === player.mapId && mon.state !== "DEAD" && (mon.targetPlayerId === player.id || mon.damageContributors?.has(player.id))) {
+        mon.combatDeathsCount = (mon.combatDeathsCount || 0) + 1;
+      }
+    }
 
     console.log(`[Combate] O jogador ${player.name} foi abatido por ${killerName}.`);
     const isDuelDeath = Boolean(player._inBaraoDuel);
@@ -408,8 +1089,14 @@ export class GameEngine {
       player.flags.deaths_by_monster[killerName] = Number(player.flags.deaths_by_monster[killerName] || 0) + 1;
       player.flags.last_boss_loss = killerName;
     }
+    const killerMonCode = killerMonster?.template?.code || killerMonster?.code || null;
+    if (killerMonCode) {
+      const deathKey = `deaths_by_${killerMonCode}`;
+      player.flags[deathKey] = Number(player.flags[deathKey] || 0) + 1;
+    }
     player.markDirty?.("flags");
     PersistenceManager.savePlayer(player);
+    this.io.to(player.socketId).emit("self_stats", player.toSelfStats());
 
     this.io.to(player.socketId).emit("player_died", {
       killer: killerName,
@@ -426,18 +1113,38 @@ export class GameEngine {
     });
 
     setTimeout(() => {
-      player.deathHandled = false;
-      if (this.players.has(player.socketId)) {
-        this.respawnPlayer(player);
+      try {
+        player.deathHandled = false;
+        if (this.players.get(player.socketId) === player) {
+          this.respawnPlayer(player);
+        }
+      } catch (respErr) {
+        console.error(`[Respawn] Erro ao renascer ${player?.name}:`, respErr.message);
       }
     }, 5000);
   }
 
+  findFreeSpawnPoint(mapId, baseX, baseY, _excludePlayerId = null) {
+    const mm = this.mapManager;
+    if (!mm) return { x: Math.round(baseX), y: Math.round(baseY) };
+    return mm.findNearestWalkableTile(mapId, baseX, baseY);
+  }
+
   respawnPlayer(player) {
-    const map = this.mapManager.getMap(player.mapId);
-    const spawnX = map?.spawnX || 600;
-    const spawnY = map?.spawnY || 620;
+    const map = this.mapManager?.getMap?.(player.mapId);
+    const fbX = map?.spawnX || 600;
+    const fbY = map?.spawnY || 620;
+    let freePos = null;
+    try {
+      freePos = this.findFreeSpawnPoint(player.mapId, fbX, fbY, player.id);
+    } catch {
+      freePos = null;
+    }
+    const spawnX = Number.isFinite(freePos?.x) ? freePos.x : fbX;
+    const spawnY = Number.isFinite(freePos?.y) ? freePos.y : fbY;
     player.respawn(spawnX, spawnY);
+    player.isDead = false;
+    player.facing = "down";
 
     this.io.to(player.socketId).emit("player_respawned", {
       ...player.toSnapshot(),
@@ -449,290 +1156,654 @@ export class GameEngine {
       playerId: player.id,
       x: player.x,
       y: player.y,
+      facing: player.facing,
       spawnProtectionUntil: player.spawnProtectionUntil
     });
     PersistenceManager.savePlayer(player);
     console.log(`[Respawn] Jogador ${player.name} renasceu no mapa ${player.mapId} (${spawnX}, ${spawnY}) com 2s de proteção.`);
+    this.arenaManager?.onPlayerRespawnInArena(player);
   }
 
-  async handleMonsterDeath(monster, killerPlayer) {
-    if (killerPlayer) WitcherItemEffects.onKill(killerPlayer, monster);
-    // 0. Passiva de Explosão Mortal ao Morrer
-    if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
-      const exp = monster.specialBehaviors.explodeOnDeath;
-      const radius = exp.radius || 100;
-      const dmg = exp.damage || 80;
-      for (const p of this.players.values()) {
-        if (p.mapId === monster.mapId && p.hp > 0 && !p.isDead) {
-          if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
-          const d = Math.hypot(p.x - monster.x, p.y - monster.y);
-          if (d <= radius) {
-            const pRes = p.takeDamage(dmg);
-            this.io.to(monster.mapId).emit("combat_event", {
-              type: "monster_attack",
-              monsterId: monster.instanceId,
-              monsterName: `${monster.template.name} (Explosão Mortal)`,
-              targetPlayerId: p.id,
-              damage: pRes.damageTaken,
-              absorbed: pRes.absorbed
+  spawnNecromancyPet(player) {
+    if (!player) return null;
+    // Remove mascote anterior do mesmo dono para evitar acúmulo
+    for (const [mid, m] of this.monsters.entries()) {
+      if (m && m.isAllyPet && m.ownerPlayerId === player.id) {
+        this.monsters.delete(mid);
+      }
+    }
+    const maxLvl = Math.max(2, Number(player.level || 1));
+    const pool = Array.from(gameData.monsters?.values?.() || []).filter(
+      (t) => t && !t.is_boss && Number(t.level || 1) < maxLvl && Number(t.attack_power || 0) > 0
+    );
+    const tpl = pool.length > 0
+      ? pool[Math.floor(Math.random() * pool.length)]
+      : (gameData.monsters?.get("lobo") || { id: "lobo", code: "lobo", name: "Lobo Selvagem", level: 2, max_hp: 260, attack_power: 28, defense: 8, move_speed: 115, sprite_key: "lobo", scale: 0.25 });
+
+    const petId = `pet_necro_${player.id}_${Date.now()}`;
+    const petTemplate = {
+      ...tpl,
+      name: `💀 ${tpl.name} (${player.name})`,
+      is_boss: 0
+    };
+    const pet = new Monster(
+      petId,
+      tpl.id || tpl.code || "lobo",
+      Math.round(player.x - 36),
+      Math.round(player.y + 18),
+      player.mapId,
+      petTemplate,
+      this.mapManager
+    );
+    pet.gameEngine = this;
+    pet.isAllyPet = true;
+    pet.ownerPlayerId = player.id;
+    pet.isTemporarySummon = true;
+    pet.summonExpiresAt = Date.now() + 360000;
+    pet.moveSpeed = Math.max(Number(pet.moveSpeed || 100), Number(player.moveSpeed || 125));
+    this.monsters.set(petId, pet);
+    return pet;
+  }
+
+  async rollWeightedMonsterDrops(monster, recipient) {
+    const monId = monster?.template?.id || monster?.code || "";
+    const rules = this.loot?.lootTables?.get(monId) || [];
+    if (!rules.length) return [];
+
+    const goldRules = rules.filter((r) => r.item_id === "item_gold");
+    const itemRules = rules.filter((r) => r.item_id !== "item_gold");
+    const totalItemWeight = itemRules.reduce((acc, r) => acc + Number(r.drop_chance_percent || 0), 0);
+
+    // Fallback para monstros preservados que ainda usam regras independentes (> 100%)
+    if (totalItemWeight > 100.5) {
+      return this.loot.processMonsterDrop(monster, recipient);
+    }
+
+    const awardedDrops = [];
+    const eqPassives = recipient.getEquippedPassives ? recipient.getEquippedPassives() : {};
+    const hasAssassinoBoots = (recipient.inventory || []).some((i) => Number(i.equipped) === 1 && i.item_id === "bot_assassino");
+    const hasMilFloresBoots = (recipient.inventory || []).some((i) => Number(i.equipped) === 1 && i.item_id === "bot_mil_flores");
+    const isBoss = Boolean(monster.isBoss || monster.template?.is_boss);
+
+    // 1. Ouro independente (item_gold)
+    for (const gr of goldRules) {
+      if (Math.random() * 100 <= Number(gr.drop_chance_percent || 0)) {
+        const minQ = Math.max(1, Number(gr.min_quantity || 1));
+        const maxQ = Math.max(minQ, Number(gr.max_quantity || minQ));
+        let qty = Math.max(1, Math.floor(Math.random() * (maxQ - minQ + 1)) + minQ);
+        if (eqPassives.goldPlus10) qty = Math.round(qty * 1.10);
+        if (hasAssassinoBoots) qty = Math.round(qty * 1.10);
+        if (qty > 0) awardedDrops.push({ itemId: "item_gold", quantity: qty });
+      }
+    }
+
+    // 2. Roleta Ponderada 100% (1 único sorteio de 0..100 para os itens da loot_tables)
+    if (itemRules.length > 0 && totalItemWeight > 0) {
+      let dropBoost = 1.0;
+      const dropBuff = recipient.buffs?.get?.("drop_rate_boost");
+      if (dropBuff && dropBuff.bonusPct) dropBoost += Number(dropBuff.bonusPct) / 100;
+      if (recipient.buffs?.has?.("tavern_luck")) dropBoost += 0.25;
+      if (isBoss && hasMilFloresBoots) dropBoost += 0.04;
+
+      const maxScale = totalItemWeight < 99.9 ? (98 / totalItemWeight) : 1.0;
+      const effectiveScale = Math.min(maxScale, dropBoost);
+
+      const roll = Math.random() * 100;
+      let acc = 0;
+      let chosenRule = null;
+      for (const rule of itemRules) {
+        acc += Number(rule.drop_chance_percent || 0) * effectiveScale;
+        if (roll <= acc) {
+          chosenRule = rule;
+          break;
+        }
+      }
+
+      if (chosenRule) {
+        const item = this.loot.itemsCache.get(chosenRule.item_id) || gameData.items?.get(chosenRule.item_id);
+        if (item && item.status !== "unimplemented") {
+          const minQ = Math.max(1, Number(chosenRule.min_quantity || 1));
+          const maxQ = Math.max(minQ, Number(chosenRule.max_quantity || minQ));
+          const qty = Math.max(1, Math.floor(Math.random() * (maxQ - minQ + 1)) + minQ);
+          const res = await PersistenceManager.addItemToInventory(recipient.id, item.id, qty, recipient.maxInventorySlots || 60);
+          if (res?.success) {
+            awardedDrops.push({
+              itemId: item.id,
+              name: item.name,
+              code: item.code,
+              type: item.type,
+              icon: item.icon,
+              quantity: qty,
+              slotIndex: res.slotIndex
             });
-            if (pRes.isDead) {
-              this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`);
+          } else if (res?.reason === "FULL") {
+            const mailId = `mail_loot_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+            try {
+              const mailRes = await db.execute({
+                sql: "INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at) VALUES (?, ?, 'Espólio de Caça', ?, ?, 0, ?, datetime('now', '+30 days'))",
+                args: [mailId, recipient.id, `Mochila Cheia: ${item.name}`, `Sua mochila estava cheia. ${qty}x ${item.name} enviado ao correio.`, JSON.stringify([{ itemId: item.id, qty }])]
+              });
+              if ((mailRes?.rowsAffected ?? 0) > 0) {
+                awardedDrops.push({ itemId: item.id, name: item.name, code: item.code, type: item.type, icon: item.icon, quantity: qty, sentToMail: true });
+              }
+            } catch (mailErr) {
+              console.error("[Loot] Falha ao enviar item ao correio (mochila cheia):", mailErr.message);
             }
           }
         }
       }
     }
+    return awardedDrops;
+  }
 
-    // 1. Coleta todos os jogadores que contribuíram com dano e seus aliados de grupo no mesmo mapa
-    const eligiblePlayersMap = new Map();
+  async handleMonsterDeath(monster, killerPlayer) {
+    // Idempotência estrita: impede morte duplicada, zumbi com 0 HP ou recompensa em clone errado
+    if (!monster || monster._deathHandled || monster._wrongClone || monster.isWrongClone) return;
+    const nowDeath = Date.now();
+    monster._deathHandled = true;
+    monster.hp = 0;
+    monster.state = "DEAD";
+    monster.isMoving = false;
+    monster.targetPlayerId = null;
 
-    // Adiciona o jogador do golpe final (killerPlayer)
-    eligiblePlayersMap.set(killerPlayer.id, killerPlayer);
+    try {
+      if (!killerPlayer) {
+        let bestId = null;
+        let bestDmg = -1;
+        for (const [pId, dmgVal] of (monster.damageContributors?.entries() || [])) {
+          if (dmgVal > bestDmg && this.findPlayerById(pId)) {
+            bestDmg = dmgVal;
+            bestId = pId;
+          }
+        }
+        killerPlayer = (bestId && this.findPlayerById(bestId))
+          || (monster.ownerPlayerId && this.findPlayerById(monster.ownerPlayerId))
+          || null;
+      }
 
-    // Garante que o killerPlayer está no registro de contribuidores
-    if (!monster.damageContributors.has(killerPlayer.id)) {
-      monster.damageContributors.set(killerPlayer.id, 1);
-    }
+      if (killerPlayer) {
+        WitcherItemEffects.onKill(killerPlayer, monster);
+        if (!killerPlayer.killedTemplatesByMap) killerPlayer.killedTemplatesByMap = new Map();
+        if (!killerPlayer.killedTemplatesByMap.has(monster.mapId)) killerPlayer.killedTemplatesByMap.set(monster.mapId, new Set());
+        killerPlayer.killedTemplatesByMap.get(monster.mapId).add(monster.templateId);
+      }
 
-    // Adiciona todos os contribuidores de dano ativos no mapa do monstro
-    for (const pId of monster.damageContributors.keys()) {
-      for (const p of this.players.values()) {
-        if (p.id === pId && p.mapId === monster.mapId) {
+      // Limpa necro_antiheal, invocações e clones órfãos do boss abatido
+      this.onBossReset(monster);
+
+      // Necroso: deathExplodeTargetHpPct (ao morrer explode tirando X% do HP atual de quem matou)
+      if (monster.specialBehaviors?.deathExplodeTargetHpPct > 0 && killerPlayer && !killerPlayer.isDead) {
+        const pct = Number(monster.specialBehaviors.deathExplodeTargetHpPct) / 100;
+        const expDmg = Math.max(1, Math.round(killerPlayer.hp * pct));
+        const pRes = this.damagePlayer(killerPlayer, expDmg, { isMagic: true }, `${monster.template.name} (Explosão)`);
+        this.io.to(monster.mapId).emit("combat_event", {
+          type: "monster_attack",
+          monsterId: monster.instanceId,
+          monsterName: `${monster.template.name} (Explosão)`,
+          targetPlayerId: killerPlayer.id,
+          damage: pRes.damageTaken,
+          absorbed: pRes.absorbed
+        });
+        if (pRes.isDead) this.handlePlayerDeath(killerPlayer, `${monster.template.name} (Explosão)`);
+      }
+
+      // Barghest: assistNearbyOnDeath (chama monstro próximo da mesma espécie para atacar quem matou)
+      if (monster.specialBehaviors?.assistNearbyOnDeath && killerPlayer && !killerPlayer.isDead && !(killerPlayer.aggroIsolationUntil && Date.now() < killerPlayer.aggroIsolationUntil)) {
+        for (const other of this.monsters.values()) {
+          if (other === monster || other.state === "DEAD" || other.mapId !== monster.mapId) continue;
+          if (other.templateId !== monster.templateId) continue;
+          if (Math.hypot(other.x - monster.x, other.y - monster.y) <= 360) {
+            other.targetPlayerId = killerPlayer.id;
+            other.state = "CHASE";
+            other.combatStartTime = Date.now();
+          }
+        }
+      }
+
+      // Remove invocações temporárias instantaneamente ao morrer (sem respawn)
+      if (monster.isTemporarySummon) {
+        this.monsters.delete(monster.instanceId);
+        return;
+      }
+      // 0. Passiva de Explosão Mortal ao Morrer
+      if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
+        const exp = monster.specialBehaviors.explodeOnDeath;
+        const radius = exp.radius || 100;
+        const dmg = exp.damage || 80;
+        for (const p of this.players.values()) {
+          if (p.mapId === monster.mapId && p.hp > 0 && !p.isDead) {
+            if (p.spawnProtectionUntil && Date.now() < p.spawnProtectionUntil) continue;
+            if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+            if (typeof monster.isPlayerEngagedInFight === "function" && !monster.isPlayerEngagedInFight(p, this.players)) continue;
+            const d = Math.hypot(p.x - monster.x, p.y - monster.y);
+            if (d <= radius) {
+              const pRes = this.damagePlayer(p, dmg, {}, `${monster.template.name} (Explosão)`);
+              this.io.to(monster.mapId).emit("combat_event", {
+                type: "monster_attack",
+                monsterId: monster.instanceId,
+                monsterName: `${monster.template.name} (Explosão Mortal)`,
+                targetPlayerId: p.id,
+                damage: pRes.damageTaken,
+                absorbed: pRes.absorbed
+              });
+              if (pRes.isDead) {
+                this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`, monster);
+              }
+            }
+          }
+        }
+      }
+
+      // 1. Coleta todos os jogadores que contribuíram com dano e seus aliados de grupo no mesmo mapa
+      const eligiblePlayersMap = new Map();
+
+      if (killerPlayer?.id) {
+        eligiblePlayersMap.set(killerPlayer.id, killerPlayer);
+        if (!monster.damageContributors.has(killerPlayer.id)) {
+          monster.damageContributors.set(killerPlayer.id, 1);
+        }
+      }
+
+      const minContribDmg = Math.max(1, (monster.maxHp || 1) * 0.03);
+      const isPlayerQualified = (p) => {
+        if (!p || p.mapId !== monster.mapId) return false;
+        if (killerPlayer?.id && p.id === killerPlayer.id) return true;
+        const dealt = Number(monster.damageContributors.get(p.id) || 0);
+        if (dealt >= minContribDmg) return true;
+        const distP = Math.hypot(p.x - monster.x, p.y - monster.y);
+        const recentCombat = (nowDeath - Number(p.lastCombatTime || 0)) <= 20000;
+        return distP <= 650 && recentCombat;
+      };
+      const isLootQualified = (p) => {
+        if (!p || p.mapId !== monster.mapId) return false;
+        const dealt = Number(monster.damageContributors.get(p.id) || 0);
+        if (dealt >= minContribDmg) return true;
+        if (killerPlayer?.id && p.id === killerPlayer.id && (dealt > 0 || monster.damageContributors.size <= 1)) return true;
+        if (p.partyId && (nowDeath - Number(p.lastCombatTime || 0)) <= 15000 && Math.hypot(p.x - monster.x, p.y - monster.y) <= 650) {
+          for (const cid of monster.damageContributors.keys()) {
+            const cp = this.findPlayerById(cid);
+            if (cp && cp.partyId === p.partyId && Number(monster.damageContributors.get(cid) || 0) >= minContribDmg) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+
+      // Adiciona todos os contribuidores de dano qualificados no mapa do monstro
+      for (const pId of monster.damageContributors.keys()) {
+        const p = this.findPlayerById(pId);
+        if (p && isPlayerQualified(p)) {
           eligiblePlayersMap.set(p.id, p);
         }
       }
-    }
 
-    // Compartilhamento com aliados de grupo presentes no mesmo mapa
-    for (const player of Array.from(eligiblePlayersMap.values())) {
-      if (player.partyId && this.parties.has(player.partyId)) {
-        const party = this.parties.get(player.partyId);
-        for (const p of this.players.values()) {
-          if (party.members.has(p.id) && p.mapId === monster.mapId) {
-            eligiblePlayersMap.set(p.id, p);
+      // Compartilhamento com aliados de grupo no mesmo mapa que participaram do combate ou estão próximos em combate recente
+      for (const player of Array.from(eligiblePlayersMap.values())) {
+        if (player.partyId && this.parties.has(player.partyId)) {
+          const party = this.parties.get(player.partyId);
+          for (const memId of party.members) {
+            const p = this.findPlayerById(memId);
+            if (p && isPlayerQualified(p)) {
+              eligiblePlayersMap.set(p.id, p);
+            }
           }
         }
       }
-    }
 
-    const allEligible = Array.from(eligiblePlayersMap.values());
+      const allEligible = Array.from(eligiblePlayersMap.values());
 
-    // Curva de EXP Dinâmica baseada no monstro
-    const monLvl = Number(monster.level || monster.template?.level || 1);
-    const plyLvl = Number(killerPlayer.level || 1);
-    const lvlDiff = monLvl - plyLvl;
-    let expRatio = 1.0;
-    if (lvlDiff < -4) {
-      expRatio = Math.max(0.1, 1.0 + (lvlDiff + 4) * 0.15);
-    } else if (lvlDiff > 4) {
-      expRatio = Math.min(2.0, 1.0 + (lvlDiff - 4) * 0.10);
-    }
-    const scaledExp = Math.max(1, Math.round(monster.exp * expRatio));
+      // Curva de EXP Dinâmica com Anti-Farm por jogador (diff = player.level - monLvl)
+      const monLvl = Number(monster.level || monster.template?.level || 1);
+      const partyBonus = allEligible.length > 1 ? 1 + Math.min(0.4, (allEligible.length - 1) * 0.1) : 1.0;
+      const baseSplitExp = allEligible.length > 0 ? ((monster.exp * partyBonus) / allEligible.length) : 0;
 
-    // Fase 5 (5.11): Direito ao loot por maior dano causado (fallback killerPlayer)
-    let topDamagePlayer = killerPlayer;
-    let topDamageVal = -1;
-    for (const [pId, dmgVal] of monster.damageContributors.entries()) {
-      if (dmgVal > topDamageVal && eligiblePlayersMap.has(pId)) {
-        topDamageVal = dmgVal;
-        topDamagePlayer = eligiblePlayersMap.get(pId);
-      }
-    }
-
-    // Atualiza progresso de character_quests (5.10) — inclui metas por monstro E metas por mapa (ex: diária da Ves)
-    const monCodeForQuest = monster.template?.code || monster.code || "endriuga";
-    const monIdForQuest = monster.template?.id || monCodeForQuest;
-    for (const p of allEligible) {
-      db.execute({
-        sql: `UPDATE character_quests
-              SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP
-              WHERE character_id = ? AND status = 'active'
-                AND quest_id IN (
-                  SELECT id FROM game_quests
-                  WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?)
-                     OR (target_type = 'kill_any_in_map' AND map_id = ?)
-                )`,
-        args: [p.id, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monster.mapId]
-      }).then(() => {
-        // Sincroniza o cliente em tempo real se houver quest ativa atualizada
-        return db.execute({
-          sql: "SELECT quest_id, progress, target_count FROM character_quests WHERE character_id = ? AND status = 'active'",
-          args: [p.id]
-        });
-      }).then((qRows) => {
-        for (const qr of qRows?.rows || []) {
-          this.io.to(p.socketId).emit("quest_progress", {
-            questId: qr.quest_id,
-            progress: Number(qr.progress || 0),
-            targetCount: Number(qr.target_count || 1)
-          });
-        }
-      }).catch(() => {});
-    }
-
-    // EXP dividida proporcionalmente entre os participantes do grupo / combate (com bônus de grupo +10% por aliado)
-    const partyBonus = allEligible.length > 1 ? 1 + Math.min(0.4, (allEligible.length - 1) * 0.1) : 1.0;
-    const splitExp = Math.max(1, Math.floor((scaledExp * partyBonus) / allEligible.length));
-    this._lastLootOwner = topDamagePlayer;
-
-    for (const p of allEligible) {
-      const expRes = p.addExp(splitExp);
-
-      this.io.to(p.socketId).emit("exp_gained", {
-        amount: splitExp,
-        totalMonsterExp: monster.exp,
-        partySplit: allEligible.length > 1,
-        partyMembersCount: allEligible.length,
-        level: p.level,
-        leveledUp: expRes.leveledUp
-      });
-      this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
-
-      // Missões e contagem de monstros compartilhadas no grupo
-      p.flags = p.flags || {};
-      const monCode = monster.template?.code || monster.code || "endriuga";
-      const killKey = `kills_${monCode}`;
-      p.flags[killKey] = (p.flags[killKey] || 0) + 1;
-      if (monster.isBoss || monster.template?.is_boss) {
-        p.markDirty?.("flags");
-        db.execute({
-          sql: "UPDATE characters SET flags = ? WHERE id = ?",
-          args: [JSON.stringify(p.flags), p.id]
-        }).catch(() => {});
-      }
-
-      this.io.to(p.socketId).emit("quest_progress_updated", {
-        monsterCode: monCode,
-        killCount: p.flags[killKey],
-        partyShared: allEligible.length > 1,
-        sharedBy: killerPlayer.name
-      });
-    }
-
-    // 2. Drops exclusivamente para o jogador que desferiu o último golpe (last hit)
-    const drops = await this.loot.processMonsterDrop(monster, killerPlayer);
-    for (const drop of drops) {
-      if (drop.itemId === "item_gold") {
-        // Item 2.1 & 2.14: Memória do Player é fonte da verdade; dirty-flag autosave persiste em lote sem DB no hot path de combate
-        killerPlayer.gold += drop.quantity;
-        this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: drop.quantity });
-      } else {
-        this.io.to(killerPlayer.socketId).emit("loot_collected", { item: drop });
-      }
-    }
-
-    // Duelo contra o Barão Sanguinário (100% local ao desafiante)
-    if (String(monster.instanceId || "").startsWith("barao_duel_")) {
-      this.monsters.delete(monster.instanceId);
-      const ownerSock = killerPlayer?.socketId || this.findPlayerById(monster.ownerPlayerId)?.socketId;
-      let duelOutcomeText = "Você venceu o duelo contra o Barão Sanguinário!";
-      let duelCheated = false;
-      let duelBet = 0;
-      if (killerPlayer && killerPlayer._inBaraoDuel) {
-        duelBet = Number(killerPlayer._baraoBet || 0);
-        duelCheated = Boolean(killerPlayer._baraoCheated);
-        killerPlayer._inBaraoDuel = false;
-        killerPlayer._baraoBet = 0;
-        killerPlayer._baraoCheated = false;
-        if (duelCheated) {
-          duelOutcomeText = "Você usou truques e magias num duelo de aço limpo! Não pagarei uma única coroa por essa trapaça!";
-          this.io.to(killerPlayer.socketId).emit("system_event", {
-            category: "combat",
-            text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
-          });
-        } else if (duelBet > 0) {
-          killerPlayer.gold = Number(killerPlayer.gold || 0) + duelBet;
-          killerPlayer.markDirty?.("gold");
-          db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [duelBet, killerPlayer.id] }).catch(() => {});
-          this.io.to(killerPlayer.socketId).emit("gold_gained", { amount: duelBet });
-          duelOutcomeText = `Maldição, você me venceu limpo! Aqui estão suas ${duelBet} Coroas, como combinado.`;
-          this.io.to(killerPlayer.socketId).emit("system_event", {
-            category: "reward",
-            text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
-          });
+      // Fase 5 (5.11): Direito ao loot por maior dano causado (fallback killerPlayer)
+      let topDamagePlayer = killerPlayer || allEligible[0] || null;
+      let topDamageVal = -1;
+      for (const [pId, dmgVal] of monster.damageContributors.entries()) {
+        if (dmgVal > topDamageVal && eligiblePlayersMap.has(pId)) {
+          topDamageVal = dmgVal;
+          topDamagePlayer = eligiblePlayersMap.get(pId);
         }
       }
-      if (ownerSock) {
-        this.io.to(ownerSock).emit("monster_despawned", { instanceId: monster.instanceId });
-        this.io.to(ownerSock).emit("barao_duel_ended", {
-          outcome: "win",
-          cheated: duelCheated,
-          bet: duelBet,
-          text: duelOutcomeText
+
+      // Atualiza progresso de character_quests (5.10) com RETURNING para emitir apenas quando houver mudança real
+      const monCodeForQuest = monster.template?.code || monster.code || "";
+      const monIdForQuest = monster.template?.id || monCodeForQuest;
+      if (monCodeForQuest || monIdForQuest) {
+        await Promise.all(allEligible.map(async (p) => {
+          try {
+            const qRes = await db.execute({
+              sql: `UPDATE character_quests
+                    SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP
+                    WHERE character_id = ? AND status = 'active' AND progress < target_count
+                      AND quest_id IN (
+                        SELECT id FROM game_quests
+                        WHERE target_monster_code IN (?, ?) OR target_id IN (?, ?) OR target_type IN (?, ?)
+                           OR (target_type = 'kill_any_in_map' AND map_id = ?)
+                      )
+                    RETURNING quest_id, progress, target_count`,
+              args: [p.id, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monCodeForQuest, monIdForQuest, monster.mapId]
+            });
+            for (const qr of qRes?.rows || []) {
+              this.io.to(p.socketId).emit("quest_progress", {
+                questId: qr.quest_id,
+                progress: Number(qr.progress || 0),
+                targetCount: Number(qr.target_count || 1)
+              });
+            }
+          } catch (qErr) {
+            console.warn("[Quest] Erro ao atualizar progresso de abate:", qErr.message);
+          }
+        }));
+      }
+
+      this._lastLootOwner = topDamagePlayer;
+      const monCode = monster.template?.code || monster.code || "";
+
+      for (const p of allEligible) {
+        try {
+          const diff = Number(p.level || 1) - monLvl;
+          const underLvlDiff = monLvl - Number(p.level || 1);
+          let playerExpRatio = 1.0;
+          if (diff >= 5) {
+            playerExpRatio = Math.max(0.05, 1.0 - (diff - 4) * 0.15);
+          } else if (underLvlDiff >= 15) {
+            playerExpRatio = Math.max(0.10, 1.0 - (underLvlDiff - 14) * 0.10);
+          }
+          const eqPassives = p.getEquippedPassives ? p.getEquippedPassives() : {};
+          const splitExp = Math.max(1, Math.round(baseSplitExp * playerExpRatio));
+          const expRes = p.addExp(splitExp);
+          if (expRes?.leveledUp) {
+            PersistenceManager.savePlayer(p, { force: true }).catch(() => {});
+          }
+
+          // Amuleto dos Djinns: armazena 25% da EXP em flag pendente para os outros heróis da conta aplicarem via addExp()
+          if (eqPassives.shareExpDjinns && p.userId && splitExp >= 4) {
+            const sharedAmt = Math.max(1, Math.round(splitExp * 0.25));
+            db.execute({
+              sql: `UPDATE characters
+                    SET flags = json_set(
+                      CASE WHEN json_valid(flags) THEN flags ELSE '{}' END,
+                      '$.pending_djinn_exp',
+                      COALESCE(CAST(json_extract(CASE WHEN json_valid(flags) THEN flags ELSE '{}' END, '$.pending_djinn_exp') AS INTEGER), 0) + ?
+                    )
+                    WHERE user_id = ? AND id != ?`,
+              args: [sharedAmt, p.userId, p.id]
+            }).catch(() => {});
+          }
+          // Elixir de Aparição Noturna: +10% HP máximo por abate (até 5 stacks por 60s)
+          const nwBuff = p.buffs?.get("nightwraith_kill_hp");
+          if (nwBuff && nwBuff.stacks < (nwBuff.maxStacks || 5)) {
+            nwBuff.stacks += 1;
+            p.recalculateStats?.();
+          }
+          // Aerondight: acumula stacks de poder por abate no mapa sem morrer
+          if (eqPassives.aerondight) {
+            p.aerondightStacks = Math.min(20, Number(p.aerondightStacks || 0) + 1);
+          }
+
+          if (monCode) {
+            p.flags = p.flags || {};
+            const killKey = `kills_${monCode}`;
+            const wasLocked = Number(p.flags[killKey] || 0) < 1;
+            p.flags[killKey] = Number(p.flags[killKey] || 0) + 1;
+            p.markDirty?.("flags");
+            this.io.to(p.socketId).emit("bestiary_updated", {
+              monsterCode: monCode,
+              kills: p.flags[killKey],
+              flags: p.flags
+            });
+            if (wasLocked || monster.isBoss || monster.template?.is_boss) {
+              db.execute({
+                sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                args: [JSON.stringify(p.flags), p.id]
+              }).catch(() => {});
+            }
+            this.io.to(p.socketId).emit("quest_progress_updated", {
+              monsterCode: monCode,
+              killCount: p.flags[killKey],
+              partyShared: allEligible.length > 1,
+              sharedBy: killerPlayer?.name || p.name
+            });
+          }
+
+          this.io.to(p.socketId).emit("exp_gained", {
+            amount: splitExp,
+            totalMonsterExp: monster.exp,
+            partySplit: allEligible.length > 1,
+            partyMembersCount: allEligible.length,
+            level: p.level,
+            leveledUp: expRes.leveledUp
+          });
+          this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
+          this.onGaunterMonsterKill(p, monster);
+        } catch (pErr) {
+          console.error(`[DEATH PLAYER ERR] ${p?.id}:`, pErr);
+        }
+      }
+
+      // 2. Loot Pessoal por Contribuição: exige >= 3% de dano ou cura/suporte ativo em grupo próximo
+      const lootRecipients = allEligible.filter((p) => isLootQualified(p));
+      for (const recipient of lootRecipients) {
+        try {
+          const drops = await this.rollWeightedMonsterDrops(monster, recipient);
+          for (const drop of drops) {
+            if (drop.itemId === "item_gold") {
+              if (!drop.goldPaid) {
+                await PersistenceManager.earnGold(recipient, drop.quantity, "monster_drop");
+              }
+              this.io.to(recipient.socketId).emit("gold_gained", { amount: drop.quantity });
+            } else {
+              this.io.to(recipient.socketId).emit("loot_collected", { item: drop });
+            }
+          }
+          // Drop global independente de 20% para 1x Chave de Baú (key_bau) em todos os monstros
+          if (Math.random() < 0.20) {
+            const keyDef = gameData.items?.get("key_bau");
+            if (keyDef) {
+              const addKey = await PersistenceManager.addItemToInventory(recipient.id, "key_bau", 1, recipient.maxInventorySlots || 60);
+              if (addKey?.success) {
+                recipient.inventory = await PersistenceManager.getInventory(recipient.id);
+                this.io.to(recipient.socketId).emit("inventory_data", { items: recipient.inventory, gold: recipient.gold });
+                this.io.to(recipient.socketId).emit("loot_collected", {
+                  item: { itemId: "key_bau", name: keyDef.name, rarity: keyDef.rarity, icon_url: keyDef.icon_url, quantity: 1 }
+                });
+              }
+            }
+          }
+        } catch (lErr) {
+          console.error(`[DEATH LOOT ERR] ${recipient?.id}:`, lErr);
+        }
+      }
+
+      // Duelo contra o Barão Sanguinário (100% local ao desafiante)
+      if (String(monster.instanceId || "").startsWith("barao_duel_")) {
+        this.monsters.delete(monster.instanceId);
+        const ownerPlayer = killerPlayer || this.findPlayerById(monster.ownerPlayerId);
+        const ownerSock = ownerPlayer?.socketId;
+        let duelOutcomeText = "Você venceu o duelo contra o Barão Sanguinário!";
+        let duelCheated = false;
+        let duelBet = 0;
+        if (ownerPlayer && ownerPlayer._inBaraoDuel) {
+          duelBet = Number(ownerPlayer._baraoBet || 0);
+          duelCheated = Boolean(ownerPlayer._baraoCheated);
+          ownerPlayer._inBaraoDuel = false;
+          ownerPlayer._baraoBet = 0;
+          ownerPlayer._baraoCheated = false;
+          if (duelCheated) {
+            duelOutcomeText = "Você usou truques e magias num duelo de aço limpo! Não pagarei uma única coroa por essa trapaça!";
+            this.io.to(ownerPlayer.socketId).emit("system_event", {
+              category: "combat",
+              text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
+            });
+          } else if (duelBet > 0) {
+            await PersistenceManager.earnGold(ownerPlayer, duelBet, "barao_duel_win");
+            this.io.to(ownerPlayer.socketId).emit("gold_gained", { amount: duelBet });
+            duelOutcomeText = `Maldição, você me venceu limpo! Aqui estão suas ${duelBet} Coroas, como combinado.`;
+            this.io.to(ownerPlayer.socketId).emit("system_event", {
+              category: "reward",
+              text: `🩸 Barão Sanguinário: '${duelOutcomeText}'`
+            });
+          }
+        }
+        if (ownerSock) {
+          this.io.to(ownerSock).emit("monster_despawned", { instanceId: monster.instanceId });
+          this.io.to(ownerSock).emit("barao_duel_ended", {
+            outcome: "win",
+            cheated: duelCheated,
+            bet: duelBet,
+            text: duelOutcomeText
+          });
+        }
+        return;
+      }
+
+      // 3. Se for Boss (ou monstro com isBoss), calcula e transmite o Ranking Visual de Dano + Loot
+      if (monster.isBoss || monster.template?.is_boss || monster.template?.is_world_boss) {
+        const totalDmgDone = Array.from(monster.damageContributors.values()).reduce((a, b) => a + b, 0) || monster.maxHp;
+        const ranking = [];
+        for (const [playerId, dmg] of monster.damageContributors.entries()) {
+          const p = Array.from(this.players.values()).find(pl => pl.id === playerId);
+          const pName = p ? p.name : "Caçador";
+          const pHero = p ? (p.hero?.name || p.heroId) : "Bruxo";
+          const pSprite = p ? p.sprite : "geralt";
+          const pct = Math.min(100, Math.round((dmg / totalDmgDone) * 100));
+          const isLastHit = Boolean(killerPlayer?.id && killerPlayer.id === playerId);
+          ranking.push({
+            position: 0,
+            playerId,
+            name: pName,
+            hero: pHero,
+            sprite: pSprite,
+            damage: dmg,
+            percent: pct,
+            isLastHit,
+            loot: []
+          });
+        }
+        ranking.sort((a, b) => b.damage - a.damage);
+        ranking.forEach((r, idx) => { r.position = idx + 1; });
+
+        this.io.to(monster.mapId).emit("boss_ranking_result", {
+          bossName: monster.template?.name || "Chefe de Área",
+          bossSprite: monster.sprite,
+          totalDamage: totalDmgDone,
+          killerName: killerPlayer?.name || ranking[0]?.name || "Caçador",
+          ranking
         });
       }
-      return;
-    }
 
-    // 3. Se for Boss (ou monstro com isBoss), calcula e transmite o Ranking Visual de Dano + Loot
-    if (monster.isBoss || monster.template?.is_boss || monster.template?.is_world_boss) {
-      const totalDmgDone = Array.from(monster.damageContributors.values()).reduce((a, b) => a + b, 0) || monster.maxHp;
-      const ranking = [];
-      for (const [playerId, dmg] of monster.damageContributors.entries()) {
-        const p = Array.from(this.players.values()).find(pl => pl.id === playerId);
-        const pName = p ? p.name : "Caçador";
-        const pHero = p ? (p.hero?.name || p.heroId) : "Bruxo";
-        const pSprite = p ? p.sprite : "geralt";
-        const pct = Math.min(100, Math.round((dmg / totalDmgDone) * 100));
-        const isLastHit = (killerPlayer.id === playerId);
-        ranking.push({
-          position: 0,
-          playerId,
-          name: pName,
-          hero: pHero,
-          sprite: pSprite,
-          damage: dmg,
-          percent: pct,
-          isLastHit,
-          loot: isLastHit ? drops : []
-        });
-      }
-      ranking.sort((a, b) => b.damage - a.damage);
-      ranking.forEach((r, idx) => { r.position = idx + 1; });
+      // 4. Dispara eventos No-Code configurados no mapa (Gatilhos BOSS_DEFEATED ou ON_MONSTER_DEATH)
+      const currentMap = this.mapManager.getMap(monster.mapId);
+      if (currentMap && currentMap.data && Array.isArray(currentMap.data.events)) {
+        for (const ev of currentMap.data.events) {
+          if (ev.trigger === "BOSS_DEFEATED" || ev.trigger === "ON_MONSTER_DEATH" || ev.triggerType === "monster_death") {
+            const target = (ev.triggerConfig?.targetMonster || ev.triggerConfig?.param || "").toLowerCase();
+            const monCodeEv = (monster.template?.code || monster.code || "").toLowerCase();
+            const isBoss = !!(monster.isBoss || monster.template?.is_boss);
 
-      this.io.to(monster.mapId).emit("boss_ranking_result", {
-        bossName: monster.template?.name || "Chefe de Área",
-        bossSprite: monster.sprite,
-        totalDamage: totalDmgDone,
-        killerName: killerPlayer.name,
-        ranking
-      });
-    }
-
-    // 4. Dispara eventos No-Code configurados no mapa (Gatilhos BOSS_DEFEATED ou ON_MONSTER_DEATH)
-    const currentMap = this.mapManager.getMap(monster.mapId);
-    if (currentMap && currentMap.data && Array.isArray(currentMap.data.events)) {
-      for (const ev of currentMap.data.events) {
-        if (ev.trigger === "BOSS_DEFEATED" || ev.trigger === "ON_MONSTER_DEATH" || ev.triggerType === "monster_death") {
-          const target = (ev.triggerConfig?.targetMonster || ev.triggerConfig?.param || "").toLowerCase();
-          const monCode = (monster.template?.code || monster.code || "").toLowerCase();
-          const isBoss = !!(monster.isBoss || monster.template?.is_boss);
-
-          if (!target || target === "any" || target === monCode || (isBoss && target === "boss")) {
-            console.log(`[EventEngine] Disparando evento "${ev.name}" pela derrota de ${monCode} no mapa ${monster.mapId}`);
-            this.executeEventActionsServerSide(ev, killerPlayer, monster.mapId);
+            if (!target || target === "any" || target === monCodeEv || (isBoss && target === "boss")) {
+              console.log(`[EventEngine] Disparando evento "${ev.name}" pela derrota de ${monCodeEv} no mapa ${monster.mapId}`);
+              if (killerPlayer) {
+                this.executeEventActionsServerSide(ev, killerPlayer, monster.mapId);
+              }
+            }
           }
         }
       }
+    } finally {
+      if (monster.isWorldBoss || monster.template?.is_world_boss) {
+        this.monsters.delete(monster.instanceId);
+        this.activeWorldBosses?.delete(monster.mapId);
+        if (this.activeWorldBoss?.mapId === monster.mapId) {
+          this.activeWorldBoss = null;
+        }
+        this.io?.to(monster.mapId).emit("monster_despawned", { instanceId: monster.instanceId });
+      } else if (!monster.isTemporarySummon && !String(monster.instanceId || "").startsWith("barao_duel_")) {
+        if (!monster.respawnAt || monster.respawnAt <= nowDeath) {
+          monster.respawnAt = nowDeath + Math.max(5, Number(monster.respawnSec || 20)) * 1000;
+        }
+      }
+      monster.damageContributors?.clear?.();
     }
+  }
 
-    monster.damageContributors.clear();
+  findPlayerById(playerId) {
+    if (!playerId) return null;
+    const cached = this.playersById.get(playerId);
+    if (cached && cached.id === playerId) return cached;
+    for (const p of this.players.values()) {
+      if (p && p.id === playerId) {
+        this.playersById.set(p.id, p);
+        return p;
+      }
+    }
+    return null;
   }
 
   addPlayer(socketId, player) {
     this.players.set(socketId, player);
+    if (player?.id) this.playersById.set(player.id, player);
     console.log(`[GameEngine] Jogador ${player.name} (${player.heroId}) online. Conectados: ${this.players.size}`);
+    // Restaura Party automaticamente se o jogador reconectar dentro da carência de 90s (mobile)
+    const grace = this.partyReconnectTimers?.get(player.id);
+    if (grace) {
+      clearTimeout(grace.timer);
+      this.partyReconnectTimers.delete(player.id);
+      const party = this.parties.get(grace.partyId);
+      if (party && party.members.has(player.id)) {
+        player.partyId = grace.partyId;
+        const memberSnapshots = this.buildPartySnapshot(party);
+        for (const memId of party.members) {
+          for (const p of this.players.values()) {
+            if (p.id === memId) {
+              this.io?.to(p.socketId).emit("party_update", memberSnapshots);
+              if (p.id !== player.id) {
+                this.io?.to(p.socketId).emit("system_event", { category: "system", text: `✅ ${player.name} reconectou-se ao grupo!` });
+              }
+            }
+          }
+        }
+      }
+    }
+    return player;
   }
 
-  removePlayer(socketId) {
+  async removePlayer(socketId) {
     const player = this.players.get(socketId);
-    if (player) {
+    if (!player) return;
+
+    await withPlayerLock(player.id, async () => {
+      if (this.players.get(socketId) !== player) return;
+
+      // A7/A8: Limpeza centralizada de Arena, timers, pets/summons, duelo e estado online
+      this.arenaManager?.leaveRoom?.(player);
+      if (player.combatLogTimer) {
+        clearTimeout(player.combatLogTimer);
+        player.combatLogTimer = null;
+      }
+      player.isCombatLogging = false;
+      if (player.timers && player.timers.size > 0) {
+        for (const t of player.timers) clearTimeout(t);
+        player.timers.clear();
+      }
+      for (const [mid, m] of this.monsters.entries()) {
+        if (m?.ownerPlayerId === player.id) {
+          this.monsters.delete(mid);
+        }
+      }
+
       const duelMonId = `barao_duel_${player.id}`;
       if (this.monsters.has(duelMonId)) {
         this.monsters.delete(duelMonId);
       }
-      // 1. Limpa aggro dos monstros mirados no jogador
+      player._inBaraoDuel = false;
+      player._baraoBet = 0;
+      player._baraoCheated = false;
+
+      // 1. Limpa aggro e DoTs dos monstros mirados/aplicados pelo jogador
       for (const monster of this.monsters.values()) {
         if (monster.targetPlayerId === player.id) {
           monster.targetPlayerId = null;
@@ -740,59 +1811,160 @@ export class GameEngine {
           monster.isMoving = true;
         }
         monster.damageContributors.delete(player.id);
-      }
-
-      // 2. Limpa membros e desfaz grupos órfãos (Party Cleanup)
-      if (player.partyId && this.parties.has(player.partyId)) {
-        const party = this.parties.get(player.partyId);
-        party.members.delete(player.id);
-        if (party.members.size <= 1) {
-          for (const remainingId of party.members) {
-            for (const p of this.players.values()) {
-              if (p.id === remainingId) {
-                p.partyId = null;
-                this.io.to(p.socketId).emit("party_update", []);
-                this.io.to(p.socketId).emit("system_event", { category: "system", text: "O grupo foi desfeito após a saída de um membro." });
-              }
-            }
-          }
-          this.parties.delete(player.partyId);
-        } else {
-          if (party.leaderId === player.id) {
-            party.leaderId = Array.from(party.members)[0];
-          }
-          for (const memId of party.members) {
-            for (const p of this.players.values()) {
-              if (p.id === memId) {
-                this.io.to(p.socketId).emit("system_event", { category: "system", text: `${player.name} desconectou-se do jogo.` });
-              }
+        if (monster.dotEffects && monster.dotEffects.size > 0) {
+          for (const [dk, dv] of monster.dotEffects.entries()) {
+            if (dv?.attacker?.id === player.id) {
+              monster.dotEffects.delete(dk);
             }
           }
         }
       }
 
-      PersistenceManager.savePlayer(player);
+      // 2. Grace de Reconexão na Party (90s — essencial para mobile ao bloquear tela/trocar aba)
+      if (player.partyId && this.parties.has(player.partyId)) {
+        const partyId = player.partyId;
+        const playerId = player.id;
+        const playerName = player.name;
+        const party = this.parties.get(partyId);
+        if (this.partyReconnectTimers.has(playerId)) {
+          clearTimeout(this.partyReconnectTimers.get(playerId).timer);
+        }
+        for (const memId of party.members) {
+          if (memId === playerId) continue;
+          for (const p of this.players.values()) {
+            if (p.id === memId) {
+              this.io.to(p.socketId).emit("system_event", { category: "system", text: `${playerName} desconectou (90s de carência para reconectar ao grupo).` });
+            }
+          }
+        }
+        const timer = setTimeout(() => {
+          this.partyReconnectTimers.delete(playerId);
+          // Se já reconectou, não remove
+          for (const p of this.players.values()) {
+            if (p.id === playerId) return;
+          }
+          const curParty = this.parties.get(partyId);
+          if (!curParty) return;
+          curParty.members.delete(playerId);
+          if (curParty.members.size <= 1) {
+            for (const remainingId of curParty.members) {
+              for (const p of this.players.values()) {
+                if (p.id === remainingId) {
+                  p.partyId = null;
+                  this.io.to(p.socketId).emit("party_update", []);
+                  this.io.to(p.socketId).emit("system_event", { category: "system", text: "O grupo foi desfeito após expirar a carência de reconexão." });
+                }
+              }
+            }
+            this.parties.delete(partyId);
+          } else {
+            if (curParty.leaderId === playerId) {
+              curParty.leaderId = Array.from(curParty.members)[0];
+            }
+            const snap = this.buildPartySnapshot(curParty);
+            for (const memId of curParty.members) {
+              for (const p of this.players.values()) {
+                if (p.id === memId) {
+                  this.io.to(p.socketId).emit("party_update", snap);
+                  this.io.to(p.socketId).emit("system_event", { category: "system", text: `${playerName} foi removido do grupo após 90s offline.` });
+                }
+              }
+            }
+          }
+        }, 90000);
+        this.partyReconnectTimers.set(playerId, { partyId, timer });
+      }
+
+      await PersistenceManager.savePlayer(player, { force: true, skipLock: true }).catch((err) => {
+        console.error(`[GameEngine] Erro ao salvar jogador ${player.name} no removePlayer (agendando retry):`, err.message);
+        setTimeout(() => {
+          PersistenceManager.savePlayer(player, { force: true, skipLock: true }).catch((retryErr) => {
+            console.error(`[GameEngine] Retry de save falhou para ${player.name}:`, retryErr.message);
+          });
+        }, 3000);
+      });
+      await PersistenceManager.setCharacterOnline(player.id, false).catch(() => {});
       this.players.delete(socketId);
+      this.socketAoiState.delete(socketId);
+      if (this.playersById.get(player.id) === player) {
+        this.playersById.delete(player.id);
+      }
       console.log(`[GameEngine] Jogador ${player.name} desconectado e persistido no Turso.`);
       this.io.to(player.mapId).emit("player_left", { id: player.id });
+    });
+  }
+
+  buildPartySnapshot(party) {
+    if (!party || !party.members) return [];
+    const memberSnapshots = [];
+    for (const memId of party.members) {
+      const p = this.findPlayerById(memId);
+      if (p) {
+        memberSnapshots.push({
+          id: p.id,
+          name: p.name,
+          hero: p.hero?.name || "Herói",
+          heroId: p.heroId,
+          sprite: p.transformedSprite || p.hero?.sprite_key || p.heroId || "geralt",
+          level: p.level,
+          hp: Math.round(p.hp),
+          maxHp: Math.round(p.maxHp),
+          energy: Math.round(p.energy),
+          maxEnergy: Math.round(p.maxEnergy),
+          isLeader: memId === party.leaderId
+        });
+      }
     }
+    return memberSnapshots;
   }
 
   /**
    * Fase 5 (5.2): world_update por raio de interesse (AOI), apenas delta e campos compactos, mantendo 10 Hz sem compressão.
    */
+  broadcastPartyStates() {
+    if (!this.io || !this.parties || this.parties.size === 0) return;
+    for (const party of this.parties.values()) {
+      if (!party || !party.members || party.members.size === 0) continue;
+      const memberSnapshots = this.buildPartySnapshot(party);
+      if (memberSnapshots.length > 0) {
+        for (const memId of party.members) {
+          const p = this.findPlayerById(memId);
+          if (p) {
+            this.io.to(p.socketId).emit("party_update", memberSnapshots);
+          }
+        }
+      }
+    }
+  }
+
+  resetPlayerAoi(socketId) {
+    if (socketId) this.socketAoiState.delete(socketId);
+  }
+
+  invalidatePlayerInAllAoi(playerId) {
+    if (!playerId) return;
+    for (const aoi of this.socketAoiState.values()) {
+      aoi.players?.delete(playerId);
+    }
+  }
+
   broadcastWorldState() {
     if (!this.io) return;
     const now = Date.now();
 
-    // Limpa estado AOI de sockets desconectados
+    // Limpa estado AOI de sockets desconectados e cacheia toPublicSnapshot() 1x por jogador neste tick
     for (const sid of this.socketAoiState.keys()) {
       if (!this.players.has(sid)) this.socketAoiState.delete(sid);
+    }
+    const pubSnapshotCache = new Map();
+    for (const p of this.players.values()) {
+      pubSnapshotCache.set(p.id, p.toPublicSnapshot ? p.toPublicSnapshot() : p);
     }
 
     for (const [socketId, viewer] of this.players.entries()) {
       let prev = this.socketAoiState.get(socketId);
-      if (!prev || prev.mapId !== viewer.mapId) {
+      const fullReset = !prev || prev.mapId !== viewer.mapId;
+      if (fullReset) {
         prev = { mapId: viewer.mapId, players: new Map(), monsters: new Map() };
         this.socketAoiState.set(socketId, prev);
       }
@@ -806,35 +1978,42 @@ export class GameEngine {
       const seenP = new Set();
       for (let i = 0; i < visiblePlayers.length; i++) {
         const p = visiblePlayers[i];
-        seenP.add(p.id);
-        const rx = Math.round(p.x);
-        const ry = Math.round(p.y);
-        const rhp = Math.round(p.hp);
-        const sp = p.transformedSprite || p.hero?.sprite_key || p.hero?.sprite || "geralt";
+        if (p.id !== viewer.id && p.userId && viewer.userId && p.userId === viewer.userId) continue;
+        if (p.gmInvisible && !viewer.isAdmin && p.id !== viewer.id) continue;
+        const pub = pubSnapshotCache.get(p.id) || (p.toPublicSnapshot ? p.toPublicSnapshot() : p);
+        seenP.add(pub.id);
+        const rx = pub.x;
+        const ry = pub.y;
+        const rhp = pub.hp;
+        const sp = pub.sprite || "geralt";
         const mov = p.isMoving ? 1 : 0;
         const dead = p.isDead ? 1 : 0;
-        const old = prev.players.get(p.id);
+        const au = pub.activeAura || null;
+        const auSig = au ? `${au.type}:${au.color}` : "";
+        const old = prev.players.get(pub.id);
 
         if (!old) {
           pDeltas.push({
-            i: p.id, n: p.name, s: sp, x: rx, y: ry,
-            f: p.facing || "down", m: mov, h: rhp, mh: p.maxHp, l: p.level, d: dead
+            i: pub.id, n: pub.name, s: sp, x: rx, y: ry,
+            f: pub.facing || "down", m: mov, h: rhp, mh: pub.maxHp, l: pub.level, d: dead, au
           });
-          prev.players.set(p.id, { x: rx, y: ry, f: p.facing || "down", m: mov, h: rhp, mh: p.maxHp, l: p.level, d: dead, s: sp });
+          prev.players.set(pub.id, { n: pub.name, x: rx, y: ry, f: pub.facing || "down", m: mov, h: rhp, mh: pub.maxHp, l: pub.level, d: dead, s: sp, auSig });
         } else {
           const diff = {};
           let changed = false;
+          if (old.n !== pub.name) { diff.n = pub.name; old.n = pub.name; changed = true; }
           if (old.x !== rx) { diff.x = rx; old.x = rx; changed = true; }
           if (old.y !== ry) { diff.y = ry; old.y = ry; changed = true; }
-          if (old.f !== (p.facing || "down")) { diff.f = p.facing || "down"; old.f = diff.f; changed = true; }
+          if (old.f !== (pub.facing || "down")) { diff.f = pub.facing || "down"; old.f = diff.f; changed = true; }
           if (old.m !== mov) { diff.m = mov; old.m = mov; changed = true; }
           if (old.h !== rhp) { diff.h = rhp; old.h = rhp; changed = true; }
-          if (old.mh !== p.maxHp) { diff.mh = p.maxHp; old.mh = p.maxHp; changed = true; }
-          if (old.l !== p.level) { diff.l = p.level; old.l = p.level; changed = true; }
+          if (old.mh !== pub.maxHp) { diff.mh = pub.maxHp; old.mh = pub.maxHp; changed = true; }
+          if (old.l !== pub.level) { diff.l = pub.level; old.l = pub.level; changed = true; }
           if (old.d !== dead) { diff.d = dead; old.d = dead; changed = true; }
           if (old.s !== sp) { diff.s = sp; old.s = sp; changed = true; }
+          if (old.auSig !== auSig) { diff.au = au; old.auSig = auSig; changed = true; }
           if (changed) {
-            diff.i = p.id;
+            diff.i = pub.id;
             pDeltas.push(diff);
           }
         }
@@ -852,22 +2031,36 @@ export class GameEngine {
       const seenM = new Set();
       for (let i = 0; i < visibleMonsters.length; i++) {
         const mon = visibleMonsters[i];
-        if (mon.ownerPlayerId && mon.ownerPlayerId !== viewer.id) continue;
+        if (!mon.isAllyPet && mon.ownerPlayerId && mon.ownerPlayerId !== viewer.id) continue;
         const mid = mon.instanceId;
         seenM.add(mid);
         const rx = Math.round(mon.x);
         const ry = Math.round(mon.y);
         const rhp = Math.round(mon.hp);
         const mov = mon.isMoving ? 1 : 0;
+        const pb = mon.currentPhaseBar || 1;
+        const it = (mon.intangibleUntil && now < mon.intangibleUntil) ? 1 : 0;
+        let tmObj = null;
+        if (mon.state !== "DEAD" && mon.targetPlayerId) {
+          if (mon.critCheckWindowEnd > now && mon.specialBehaviors?.critCheckRegenBar) {
+            const totalMs = (Number(mon.specialBehaviors.critCheckRegenBar.windowSec) || 30) * 1000;
+            tmObj = { label: "CRÍTICO!", remainingMs: Math.ceil(Math.max(0, mon.critCheckWindowEnd - now) / 1000) * 1000, totalMs, type: "crit" };
+          } else if (mon.specialBehaviors?.regenIfNotKilledSec > 0 && mon.combatStartTime > 0) {
+            const totalMs = Number(mon.specialBehaviors.regenIfNotKilledSec) * 1000;
+            tmObj = { label: "REGEN", remainingMs: Math.ceil(Math.max(0, totalMs - (now - mon.combatStartTime)) / 1000) * 1000, totalMs, type: "regen" };
+          }
+        }
+        const tmSig = tmObj ? `${tmObj.type}:${tmObj.remainingMs}` : "";
         const old = prev.monsters.get(mid);
 
         if (!old) {
           mDeltas.push({
             i: mid, c: mon.code || mon.template?.code, n: mon.template?.name || mon.name || mon.code || "Monstro", s: mon.spriteKey || mon.template?.sprite_key || mon.code,
             sc: mon.scale || mon.template?.scale || 0.28, x: rx, y: ry, f: mon.facing || "down",
-            mv: mov, h: rhp, mh: mon.maxHp, l: mon.level || mon.template?.level || 1, st: mon.state, ib: mon.isBoss ? 1 : 0
+            mv: mov, h: rhp, mh: mon.maxHp, l: mon.level || mon.template?.level || 1, st: mon.state, ib: mon.isBoss ? 1 : 0,
+            pb, it, tm: tmObj
           });
-          prev.monsters.set(mid, { x: rx, y: ry, f: mon.facing || "down", mv: mov, h: rhp, mh: mon.maxHp, st: mon.state });
+          prev.monsters.set(mid, { x: rx, y: ry, f: mon.facing || "down", mv: mov, h: rhp, mh: mon.maxHp, st: mon.state, pb, it, tmSig });
         } else {
           const diff = {};
           let changed = false;
@@ -878,6 +2071,9 @@ export class GameEngine {
           if (old.h !== rhp) { diff.h = rhp; old.h = rhp; changed = true; }
           if (old.mh !== mon.maxHp) { diff.mh = mon.maxHp; old.mh = mon.maxHp; changed = true; }
           if (old.st !== mon.state) { diff.st = mon.state; old.st = mon.state; changed = true; }
+          if (old.pb !== pb) { diff.pb = pb; old.pb = pb; changed = true; }
+          if (old.it !== it) { diff.it = it; old.it = it; changed = true; }
+          if (old.tmSig !== tmSig) { diff.tm = tmObj; old.tmSig = tmSig; changed = true; }
           if (changed) {
             diff.i = mid;
             mDeltas.push(diff);
@@ -893,8 +2089,9 @@ export class GameEngine {
         }
       }
 
-      if (pDeltas.length > 0 || mDeltas.length > 0 || rp.length > 0 || rm.length > 0) {
+      if (pDeltas.length > 0 || mDeltas.length > 0 || rp.length > 0 || rm.length > 0 || fullReset) {
         const pkt = { t: now, d: 1 };
+        if (fullReset) pkt.fr = 1;
         if (pDeltas.length > 0) pkt.p = pDeltas;
         if (mDeltas.length > 0) pkt.m = mDeltas;
         if (rp.length > 0) pkt.rp = rp;
@@ -921,46 +2118,55 @@ export class GameEngine {
       });
 
       for (const row of expiredRes.rows) {
-        if (row.bidder_character_id) {
-          // Venda concluída com lances
-          const tax = 0.05;
-          const payout = Math.round(row.current_bid * (1 - tax));
+        try {
+          const winnerId = row.highest_bidder_id || row.bidder_character_id || null;
+          const nextStatus = winnerId ? "sold" : "expired";
+          let parsedMeta = null;
+          if (row.item_meta) {
+            try { parsedMeta = JSON.parse(row.item_meta); } catch {}
+          }
+          const itemPayload = JSON.stringify([{ itemId: row.item_id, qty: row.qty, ...(parsedMeta ? { meta: parsedMeta } : {}) }]);
 
-          // Envia item ao comprador via correio
-          const itemPayload = JSON.stringify([{ itemId: row.item_id, qty: row.qty }]);
-          const mailBuyId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-          await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                  VALUES (?, ?, 'Casa de Leilões', 'Item Arrematado no Leilão', 'Parabéns! Você venceu o leilão.', 0, ?, datetime('now', '+30 days'))`,
-            args: [mailBuyId, row.bidder_character_id, itemPayload]
-          });
+          const tx = await db.transaction("write");
+          try {
+            const claimRes = await tx.execute({
+              sql: "UPDATE market_listings SET status = ? WHERE id = ? AND status = 'active'",
+              args: [nextStatus, row.id]
+            });
+            if (Number(claimRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              continue;
+            }
 
-          // Envia ouro ao vendedor
-          const mailSellId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-          await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                  VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída', 'Seu item foi vendido. Segue o valor com dedução da taxa de 5%.', ?, '[]', datetime('now', '+30 days'))`,
-            args: [mailSellId, row.seller_character_id, payout]
-          });
+            if (winnerId) {
+              const tax = 0.05;
+              const payout = Math.round(Number(row.current_bid || 0) * (1 - tax));
 
-          await db.execute({
-            sql: "UPDATE market_listings SET status = 'sold' WHERE id = ?",
-            args: [row.id]
-          });
-        } else {
-          // Expirou sem lances: devolve item ao vendedor via correio
-          const itemPayload = JSON.stringify([{ itemId: row.item_id, qty: row.qty }]);
-          const mailReturnId = `mail_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-          await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                  VALUES (?, ?, 'Casa de Leilões', 'Leilão Expirado', 'Seu item não recebeu lances e foi devolvido ao seu alforje.', 0, ?, datetime('now', '+30 days'))`,
-            args: [mailReturnId, row.seller_character_id, itemPayload]
-          });
+              await tx.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Casa de Leilões', 'Item Arrematado no Leilão', 'Parabéns! Você venceu o leilão.', 0, ?, datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, winnerId, itemPayload]
+              });
 
-          await db.execute({
-            sql: "UPDATE market_listings SET status = 'expired' WHERE id = ?",
-            args: [row.id]
-          });
+              await tx.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída', 'Seu item foi vendido. Segue o valor com dedução da taxa de 5%.', ?, '[]', datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, row.seller_character_id, payout]
+              });
+            } else {
+              await tx.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Casa de Leilões', 'Leilão Expirado', 'Seu item não recebeu lances e foi devolvido ao seu alforje.', 0, ?, datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, row.seller_character_id, itemPayload]
+              });
+            }
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
+          }
+        } catch (rowErr) {
+          console.error(`[MarketJob] Erro ao liquidar anúncio ${row?.id}:`, rowErr.message);
         }
       }
     } catch (err) {
@@ -971,27 +2177,160 @@ export class GameEngine {
   /**
    * Verificação de spawn periódico de chefes mundiais com last_run persistido em scheduler_runs (Item 2.12)
    */
+  async triggerWorldBoss(bossRowOrId, { manual = false } = {}) {
+    try {
+      let row = typeof bossRowOrId === "object" ? bossRowOrId : null;
+      if (!row && bossRowOrId) {
+        const rs = await db.execute({ sql: "SELECT * FROM world_bosses WHERE id = ? LIMIT 1", args: [String(bossRowOrId)] });
+        row = rs.rows[0] || null;
+      }
+      if (!row) return { ok: false, error: "World Boss não encontrado." };
+
+      const now = Date.now();
+      const targetMapId = row.map_id || "kaermorhen";
+      const template = gameData.getMonster(row.monster_id) || gameData.getMonster("grifo") || Array.from(gameData.monsters.values())[0];
+      if (!template) return { ok: false, error: `Template de monstro '${row.monster_id}' não encontrado.` };
+
+      const instId = `wb_${targetMapId}_${row.id}`;
+      const existing = this.monsters.get(instId);
+      const mapInfo = this.mapManager?.getMap(targetMapId);
+      const spawnX = Number(row.x) || mapInfo?.spawnX || 640;
+      const spawnY = Number(row.y) || mapInfo?.spawnY || 420;
+
+      if (existing) {
+        if (existing.state !== "DEAD" && existing.hp > 0 && (existing.targetPlayerId || existing.damageContributors?.size > 0)) {
+          return { ok: true, alreadyActive: true, bossName: template.name || row.monster_id, mapId: targetMapId };
+        }
+        existing.template = template;
+        existing.templateId = row.monster_id || template.id;
+        existing.name = template.name || existing.name;
+        existing.maxHp = Number(template.max_hp || existing.maxHp || 5000);
+        existing._baseMaxHp = existing.maxHp;
+        existing.x = spawnX;
+        existing.y = spawnY;
+        existing.spawnX = spawnX;
+        existing.spawnY = spawnY;
+        existing.hp = existing.maxHp;
+        existing.state = "IDLE";
+        existing._deathHandled = false;
+        existing.respawnAt = 0;
+        existing.damageContributors?.clear?.();
+        existing.resetCombatState?.();
+      } else {
+        const wbMon = new Monster(instId, row.monster_id || template.id, spawnX, spawnY, targetMapId, template, this.mapManager);
+        wbMon.gameEngine = this;
+        wbMon.isBoss = true;
+        wbMon.isWorldBoss = true;
+        wbMon.worldBossId = row.id;
+        this.monsters.set(instId, wbMon);
+      }
+
+      const durationMin = Math.max(5, Number(row.duration_min || 20));
+      const bossName = template.name || row.monster_id;
+      const announceText = row.announce_text && row.announce_text.trim()
+        ? row.announce_text.trim()
+        : `👑 WORLD BOSS ATIVO: ${bossName} surgiu em Kaer Morhen! Clique para entrar no combate!`;
+
+      const wbInfo = {
+        id: row.id,
+        monsterId: row.monster_id,
+        bossName,
+        mapId: targetMapId,
+        instanceId: instId,
+        startedAt: now,
+        expiresAt: now + durationMin * 60 * 1000
+      };
+      this.activeWorldBoss = wbInfo;
+      this.activeWorldBosses?.set(targetMapId, wbInfo);
+
+      const jobKey = `world_boss:${row.id}`;
+      await this._persistSchedulerRun(jobKey, new Date(now).toISOString(), { mapId: targetMapId, manual });
+      await db.execute({ sql: "UPDATE world_bosses SET last_spawn_at = CURRENT_TIMESTAMP WHERE id = ?", args: [row.id] }).catch(() => {});
+
+      // Aviso global na tela (banner/toast com botão de teleporte) + Chat global para TODOS os jogadores online
+      this.io.emit("world_boss_announced", {
+        bossId: row.id,
+        bossName,
+        mapId: targetMapId,
+        durationMin,
+        text: announceText,
+        canTeleport: true,
+        ts: now
+      });
+      this.io.emit("chat_broadcast", {
+        channel: "general",
+        sender: "⚔️ ARAUTO DO CONTINENTE",
+        senderId: "system_world_boss",
+        heroTitle: "Evento Global",
+        text: announceText,
+        ts: now
+      });
+      this.io.emit("system_event", {
+        category: "boss",
+        text: announceText,
+        ts: now
+      });
+
+      return { ok: true, bossName, mapId: targetMapId, instanceId: instId };
+    } catch (err) {
+      console.error("[WorldBoss] Erro ao disparar World Boss:", err.message);
+      return { ok: false, error: err.message };
+    }
+  }
+
   async checkWorldBossSpawns() {
     try {
       const now = Date.now();
+      if (this.activeWorldBosses?.size > 0) {
+        for (const [mId, wbInfo] of this.activeWorldBosses.entries()) {
+          if (now >= wbInfo.expiresAt) {
+            const expInstId = wbInfo.instanceId || `wb_${wbInfo.mapId}_${wbInfo.id}`;
+            const expBoss = this.monsters.get(expInstId);
+            if (expBoss && !expBoss.targetPlayerId && (!expBoss.damageContributors || expBoss.damageContributors.size === 0)) {
+              this.monsters.delete(expInstId);
+              this.io?.to(wbInfo.mapId).emit("monster_despawned", { instanceId: expInstId });
+            }
+            this.activeWorldBosses.delete(mId);
+            if (this.activeWorldBoss?.id === wbInfo.id) this.activeWorldBoss = null;
+          }
+        }
+      } else if (this.activeWorldBoss && now >= this.activeWorldBoss.expiresAt) {
+        const expInstId = `wb_${this.activeWorldBoss.mapId}_${this.activeWorldBoss.id}`;
+        const expBoss = this.monsters.get(expInstId);
+        if (expBoss && !expBoss.targetPlayerId && (!expBoss.damageContributors || expBoss.damageContributors.size === 0)) {
+          this.monsters.delete(expInstId);
+          this.io?.to(this.activeWorldBoss.mapId).emit("monster_despawned", { instanceId: expInstId });
+        }
+        this.activeWorldBoss = null;
+      }
+      const brtNow = new Date(now - 3 * 3600 * 1000);
+      const hh = String(brtNow.getUTCHours()).padStart(2, "0");
+      const mm = String(brtNow.getUTCMinutes()).padStart(2, "0");
+      const curHHMM = `${hh}:${mm}`;
+      const todayKey = `${brtNow.getUTCFullYear()}-${String(brtNow.getUTCMonth() + 1).padStart(2, "0")}-${String(brtNow.getUTCDate()).padStart(2, "0")}`;
+
       const bossRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1");
       for (const row of bossRes.rows) {
         const jobKey = `world_boss:${row.id}`;
-        const intervalMs = Math.max(1, Number(row.interval_min || 60)) * 60 * 1000;
         const lastRunIso = this.schedulerLastRuns?.get(jobKey);
         const lastRunMs = lastRunIso ? Date.parse(lastRunIso) : 0;
-        if (lastRunMs && (now - lastRunMs) < intervalMs) continue;
 
-        // Verifica se o chefe está instanciado
-        const monInstance = this.monsters.get(`mon_${row.map_id}_${row.id}`);
+        // 1. Disparo por horário fixo de Brasília (HH:MM)
+        const fixedTime = String(row.fixed_time_brt || "").trim();
+        if (fixedTime && /^\d{2}:\d{2}$/.test(fixedTime)) {
+          if (curHHMM !== fixedTime) continue;
+          const lastBrtDay = lastRunMs ? new Date(lastRunMs - 3 * 3600 * 1000).toISOString().slice(0, 10) : "";
+          if (lastBrtDay === todayKey) continue;
+          await this.triggerWorldBoss(row, { manual: false });
+          continue;
+        }
+
+        // 2. Fallback por intervalo em minutos
+        const intervalMs = Math.max(1, Number(row.interval_min || 60)) * 60 * 1000;
+        if (lastRunMs && (now - lastRunMs) < intervalMs) continue;
+        const monInstance = this.monsters.get(`wb_${row.map_id || "kaermorhen"}_${row.id}`);
         if (!monInstance || monInstance.state === "DEAD") {
-          await this._persistSchedulerRun(jobKey, new Date(now).toISOString(), { mapId: row.map_id });
-          // Notifica todos os jogadores no mapa
-          this.io.to(row.map_id).emit("system_event", {
-            category: "boss",
-            text: row.announce_text,
-            ts: now
-          });
+          await this.triggerWorldBoss(row, { manual: false });
         }
       }
     } catch (err) {
@@ -1203,13 +2542,13 @@ export class GameEngine {
           }
           if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
 
-          const addRes = await PersistenceManager.addItemToInventory(triggerPlayer.id, itemId, qty);
+          const addRes = await PersistenceManager.addItemToInventory(triggerPlayer.id, itemId, qty, triggerPlayer.maxInventorySlots || 60);
           if (addRes.success) {
             triggerPlayer.inventory = await PersistenceManager.getInventory(triggerPlayer.id);
             this.io.to(triggerPlayer.socketId).emit("inventory_data", { items: triggerPlayer.inventory, gold: triggerPlayer.gold });
             this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: `🎁 Você recebeu ${qty}x ${itemDef.name}!` });
           } else {
-            const mailId = `mail_ev_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            const mailId = `mail_ev_${crypto.randomUUID()}`;
             await db.execute({
               sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
                     VALUES (?, ?, 'Evento do Continente', ?, 'Seu alforje estava cheio. Resgate seu item aqui!', 0, ?, datetime('now', '+30 days'))`,
@@ -1234,9 +2573,7 @@ export class GameEngine {
           const recipients = triggerPlayer ? [triggerPlayer] : Array.from(this.players.values()).filter(p => p.mapId === mapId);
           for (const p of recipients) {
             if (gold > 0) {
-              await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [gold, p.id] });
-              if (typeof p.applyGoldAtomic === "function") p.applyGoldAtomic(gold);
-              else p.gold += gold;
+              await PersistenceManager.earnGold(p, gold, "event_give_reward");
               await PersistenceManager.logAuditTransaction({
                 characterId: p.id,
                 userId: p.userId,
@@ -1421,6 +2758,7 @@ export class GameEngine {
         targetLabel = "all_players";
         result = { ok: true, message: `Anúncio enviado: "${message}"` };
       } else if (cmd === "heal") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         target.isDead = false;
@@ -1431,18 +2769,21 @@ export class GameEngine {
         targetLabel = target.id;
         result = { ok: true, message: `${target.name} curado para ${target.hp}/${target.maxHp} HP.` };
       } else if (cmd === "god") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         target.gmGodMode = params.enabled !== undefined ? Boolean(params.enabled) : !target.gmGodMode;
         targetLabel = target.id;
         result = { ok: true, gmGodMode: target.gmGodMode, message: `Modo God de ${target.name}: ${target.gmGodMode ? "ATIVO" : "DESATIVADO"}.` };
       } else if (cmd === "invis") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         target.gmInvisible = params.enabled !== undefined ? Boolean(params.enabled) : !target.gmInvisible;
         targetLabel = target.id;
         result = { ok: true, gmInvisible: target.gmInvisible, message: `Invisibilidade GM de ${target.name}: ${target.gmInvisible ? "ATIVA" : "DESATIVADA"}.` };
       } else if (cmd === "give_gold") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         const amount = Math.trunc(Number(params.amount));
@@ -1450,40 +2791,52 @@ export class GameEngine {
           return { ok: false, status: 400, error: "Quantidade de ouro inválida (-1.000.000 a +1.000.000)." };
         }
         await withPlayerLock(target.id, async () => {
-          const nextGold = Math.max(0, Math.min(999999999, Number(target.gold || 0) + amount));
-          target.gold = nextGold;
-          target.markDirty?.("gold");
+          if (amount > 0) {
+            await PersistenceManager.earnGold(target, amount, "gm_give_gold", { skipLock: true });
+          } else {
+            await PersistenceManager.spendGold(target, Math.abs(amount), "gm_give_gold", { skipLock: true });
+          }
           await db.execute({
             sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, gold_delta, details)
                   VALUES (?, ?, ?, 'gm_give_gold', ?, ?)`,
-            args: [`tx_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`, actor.characterId || actor.username || "gm", target.id, amount, JSON.stringify({ by: actor.username || "gm" })]
+            args: [`tx_gm_${crypto.randomUUID()}`, actor.characterId || actor.username || "gm", target.id, amount, JSON.stringify({ by: actor.username || "gm" })]
           }).catch(() => {});
           this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory || [], gold: target.gold });
         });
-        // #44: savePlayer adquire seu próprio withPlayerLock — chamar fora do bloco evita deadlock reentrante!
-        await PersistenceManager.savePlayer(target, { force: true });
         targetLabel = target.id;
         result = { ok: true, gold: target.gold, message: `${amount > 0 ? "+" : ""}${amount} ouro aplicado a ${target.name} (total: ${target.gold}).` };
       } else if (cmd === "give_item") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         const itemId = String(params.itemId || "").trim();
-        const qty = Math.max(1, Math.min(999, Math.trunc(Number(params.qty || 1))));
+        const rawQty = Number(params.qty ?? 1);
+        if (!Number.isFinite(rawQty) || rawQty <= 0) {
+          return { ok: false, status: 400, error: "Quantidade inválida para entrega de item." };
+        }
+        const qty = Math.max(1, Math.min(999, Math.trunc(rawQty)));
         const itemDef = gameData.itemsById?.get(itemId) || gameData.itemsByCode?.get(itemId);
         if (!itemDef) return { ok: false, status: 404, error: `Item '${itemId}' não encontrado.` };
+        let addRes = null;
         await withPlayerLock(target.id, async () => {
-          await PersistenceManager.addItemToInventory(target.id, itemDef.id, qty);
-          target.inventory = await PersistenceManager.getInventory(target.id);
-          await db.execute({
-            sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, item_id, qty, details)
-                  VALUES (?, ?, ?, 'gm_give_item', ?, ?, ?)`,
-            args: [`tx_gm_${Date.now()}_${Math.floor(Math.random() * 10000)}`, actor.characterId || actor.username || "gm", target.id, itemDef.id, qty, JSON.stringify({ by: actor.username || "gm" })]
-          }).catch(() => {});
-          this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory, gold: target.gold });
+          addRes = await PersistenceManager.addItemToInventory(target.id, itemDef.id, qty, target.maxInventorySlots || 60, { skipLock: true });
+          if (addRes?.success) {
+            target.inventory = await PersistenceManager.getInventory(target.id);
+            await db.execute({
+              sql: `INSERT INTO audit_transactions (id, actor_char_id, target_char_id, action, item_id, qty, details)
+                    VALUES (?, ?, ?, 'gm_give_item', ?, ?, ?)`,
+              args: [`tx_gm_${crypto.randomUUID()}`, actor.characterId || actor.username || "gm", target.id, itemDef.id, qty, JSON.stringify({ by: actor.username || "gm" })]
+            }).catch(() => {});
+            this.io?.to(target.socketId).emit("inventory_data", { items: target.inventory, gold: target.gold });
+          }
         });
+        if (!addRes?.success) {
+          return { ok: false, status: 400, error: addRes?.reason === "FULL" ? "Inventário do alvo está cheio." : "Falha ao entregar item." };
+        }
         targetLabel = target.id;
         result = { ok: true, message: `${qty}x [${itemDef.name}] entregue a ${target.name}.` };
       } else if (cmd === "teleport") {
+        if (!params.target && !actor.characterId) return { ok: false, status: 400, error: "Informe params.target ou actor.characterId." };
         const target = findTargetPlayer(params.target || actor.characterId);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
         const destMapId = String(params.mapId || target.mapId).trim();
@@ -1497,7 +2850,7 @@ export class GameEngine {
           const sock = this.io?.sockets?.sockets?.get(target.socketId);
           if (sock && oldMap !== destMapId) {
             sock.leave(oldMap);
-            sock.to(oldMap).emit("player_left", target.id);
+            sock.to(oldMap).emit("player_left", { id: target.id });
             sock.join(destMapId);
           }
           target.mapId = destMapId;
@@ -1526,8 +2879,11 @@ export class GameEngine {
         const spawned = this.mapManager.spawnDynamicMonster
           ? this.mapManager.spawnDynamicMonster(mapId, tpl, x, y)
           : null;
+        if (!spawned) {
+          return { ok: false, status: 500, error: `Falha ao invocar monstro [${tpl.name}] em ${mapObj.name}.` };
+        }
         targetLabel = `${mapId}:${tpl.id}`;
-        result = { ok: true, monsterId: tpl.id, mapId, x, y, spawnedId: spawned?.id || null, message: `Monstro [${tpl.name}] invocado em ${mapObj.name} (${x}, ${y}).` };
+        result = { ok: true, monsterId: tpl.id, mapId, x, y, spawnedId: spawned.id || spawned.instanceId || null, message: `Monstro [${tpl.name}] invocado em ${mapObj.name} (${x}, ${y}).` };
       } else if (cmd === "kick") {
         const target = findTargetPlayer(params.target);
         if (!target) return { ok: false, status: 404, error: "Jogador alvo não está online." };
@@ -1555,5 +2911,177 @@ export class GameEngine {
       }).catch(() => {});
     }
     return result;
+  }
+
+  hasClearedMapMonsters(player, mapId) {
+    if (!player || !mapId) return false;
+    const mapTemplates = new Set();
+    for (const mon of this.monsters.values()) {
+      if (mon.mapId === mapId && !mon.isTemporarySummon && !mon.isBoss) {
+        mapTemplates.add(mon.templateId);
+      }
+    }
+    if (mapTemplates.size === 0) return false;
+
+    const candidates = [player];
+    if (player.partyId && this.parties.has(player.partyId)) {
+      const party = this.parties.get(player.partyId);
+      for (const p of this.players.values()) {
+        if (p.id !== player.id && party.members.has(p.id)) candidates.push(p);
+      }
+    }
+    for (const p of candidates) {
+      const killed = p.killedTemplatesByMap?.get(mapId);
+      if (killed && Array.from(mapTemplates).every((tid) => killed.has(tid))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  spawnTemporarySummon(summoner, act = {}) {
+    if (!summoner || summoner.state === "DEAD" || summoner.state === "IDLE" || !summoner.targetPlayerId) return;
+    const now = Date.now();
+    // Limpa IDs expirados ou mortos do conjunto ativo
+    for (const sid of Array.from(summoner.activeSummonIds || [])) {
+      const ex = this.monsters.get(sid);
+      if (!ex || ex.state === "DEAD") summoner.activeSummonIds.delete(sid);
+    }
+
+    const maxActive = Number(act.maxActive) || (act.templateId ? 6 : 2);
+    const count = Math.min(Number(act.count) || 1, Math.max(0, maxActive - summoner.activeSummonIds.size));
+    if (count <= 0) return;
+
+    const durationMs = (Number(act.durationSec) || 30) * 1000;
+    const defaultBossPool = ["ekkmimu", "liche", "jennybosque", "cocatriz", "demonio", "sucubo", "bruxasepulcral", "golem"];
+    const pool = Array.isArray(act.bossPool) && act.bossPool.length > 0 ? act.bossPool : defaultBossPool;
+
+    for (let i = 0; i < count; i++) {
+      const tplKey = act.templateId || pool[Math.floor(Math.random() * pool.length)];
+      const tpl = gameData.monsters.get(tplKey) || gameData.monsters.get("lobo");
+      if (!tpl) continue;
+      const angle = (Math.PI * 2 * i) / Math.max(1, count) + Math.random() * 0.5;
+      const rawX = Math.round(summoner.x + Math.cos(angle) * 58);
+      const rawY = Math.round(summoner.y + Math.sin(angle) * 58);
+      const pos = this.mapManager ? this.mapManager.findNearestWalkable(summoner.mapId, rawX, rawY, 6) : { x: rawX, y: rawY };
+      const instId = `summon_${summoner.instanceId}_${now}_${i}`;
+      const m = new Monster(instId, tpl.id || tplKey, pos.x, pos.y, summoner.mapId, tpl, this.mapManager, {
+        isTemporarySummon: true,
+        summonExpiresAt: now + durationMs,
+        gameEngine: this
+      });
+      m.targetPlayerId = summoner.targetPlayerId;
+      m.state = m.targetPlayerId ? "CHASE" : "IDLE";
+      this.monsters.set(instId, m);
+      summoner.activeSummonIds.add(instId);
+    }
+  }
+
+  cleanupBossMinionsAndClones(boss) {
+    if (!boss) return;
+    for (const sid of Array.from(boss.activeSummonIds || [])) {
+      this.monsters.delete(sid);
+    }
+    boss.activeSummonIds?.clear?.();
+    for (const [mid, m] of this.monsters.entries()) {
+      if (m.parentBossId === boss.instanceId) {
+        this.monsters.delete(mid);
+      }
+    }
+  }
+
+  onBossReset(boss) {
+    if (!boss) return;
+    this.cleanupBossMinionsAndClones(boss);
+    for (const p of this.players.values()) {
+      if (p.buffs?.get("necro_antiheal")?.sourceMonsterId === boss.instanceId) {
+        p.buffs.delete("necro_antiheal");
+      }
+    }
+  }
+
+  spawnBossClone(boss, act = {}) {
+    if (!boss || boss.isTemporarySummon || boss.state === "DEAD" || boss.state === "IDLE" || !boss.targetPlayerId) return;
+    // Limite máximo de 2 clones ativos simultâneos por boss pai
+    let activeClones = 0;
+    for (const m of this.monsters.values()) {
+      if (m.parentBossId === boss.instanceId && m.state !== "DEAD") activeClones++;
+    }
+    if (activeClones >= 2) return;
+    const cfg = boss.specialBehaviors?.cloneMechanic || {};
+    const splitHp = act.splitHp ?? cfg.splitHp ?? false;
+    const wrongCloneHeals = act.wrongCloneHeals ?? cfg.wrongCloneHeals ?? false;
+
+    const now = Date.now();
+    const angle = Math.random() * Math.PI * 2;
+    const rawX = Math.round(boss.x + Math.cos(angle) * 64);
+    const rawY = Math.round(boss.y + Math.sin(angle) * 64);
+    const pos = this.mapManager ? this.mapManager.findNearestWalkable(boss.mapId, rawX, rawY, 6) : { x: rawX, y: rawY };
+    const instId = `clone_${boss.instanceId}_${now}`;
+    const clone = new Monster(instId, boss.templateId, pos.x, pos.y, boss.mapId, boss.template, this.mapManager, {
+      isTemporarySummon: true,
+      summonExpiresAt: now + ((Number(act.durationSec) || 25) * 1000),
+      isWrongClone: Boolean(wrongCloneHeals),
+      parentBossId: boss.instanceId,
+      gameEngine: this
+    });
+
+    if (splitHp) {
+      const halfHp = Math.max(10, Math.round(boss.hp / 2));
+      boss.hp = halfHp;
+      clone.hp = halfHp;
+      clone.maxHp = boss.maxHp;
+    } else {
+      clone.hp = Math.max(10, Math.round(boss.maxHp * 0.35));
+    }
+    clone.targetPlayerId = boss.targetPlayerId;
+    clone.state = clone.targetPlayerId ? "CHASE" : "IDLE";
+    this.monsters.set(instId, clone);
+  }
+
+  async forcePlayerHeroSwitch(player, sourceMonster) {
+    if (!player || !player.userId) return;
+    try {
+      const res = await db.execute({
+        sql: "SELECT * FROM characters WHERE user_id = ? AND hero_id != ? ORDER BY RANDOM() LIMIT 1",
+        args: [player.userId, player.heroId]
+      });
+      if (!res.rows || res.rows.length === 0) return;
+      const charRow = res.rows[0];
+      const newHeroId = charRow.hero_id;
+      const oldId = player.id;
+      player.id = charRow.id;
+      this.playersById.delete(oldId);
+      this.playersById.set(player.id, player);
+      player.switchHero(newHeroId, charRow);
+      player.lastHeroSwitch = Date.now() + 10000; // Dobra o cooldown de troca de herói (20s)
+      player.inventory = await PersistenceManager.getInventory(player.id);
+      player.recalculateStats();
+      const heroSkills = gameData.getSkillsForHero(newHeroId);
+      const sock = this.io?.sockets?.sockets?.get(player.socketId);
+      if (sock) {
+        sock.emit("switch_hero_success", {
+          player: player.toSnapshot(),
+          skills: heroSkills,
+          inventory: player.inventory,
+          cooldownMs: 20000,
+          forcedBy: sourceMonster?.template?.name || "Hipnose"
+        });
+      }
+      this.io?.to(player.mapId).emit("player_hero_switched", {
+        id: player.id,
+        oldId,
+        socketId: player.socketId,
+        userId: player.userId,
+        heroId: player.heroId,
+        heroName: player.hero?.name || newHeroId,
+        spriteKey: player.hero?.sprite_key || newHeroId,
+        name: player.name,
+        level: player.level,
+        x: player.x,
+        y: player.y,
+        facing: player.facing
+      });
+    } catch {}
   }
 }

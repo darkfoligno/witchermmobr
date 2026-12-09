@@ -63,8 +63,51 @@ export function detectMagicMime(buf) {
  * Detecta tentativa de envio de SVG ou HTML/script disfarçado.
  */
 export function containsSvgOrScript(buf) {
-  const head = buf.subarray(0, Math.min(buf.length, 2048)).toString("utf8").toLowerCase();
-  return head.includes("<svg") || head.includes("<script") || head.includes("javascript:") || head.includes("onerror=");
+  const full = buf.toString("utf8").toLowerCase();
+  return full.includes("<svg") || full.includes("<script") || full.includes("javascript:") || full.includes("onerror=");
+}
+
+export function getImageDimensionsFromBuffer(buf) {
+  try {
+    if (!Buffer.isBuffer(buf) || buf.length < 10) return null;
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf.length >= 24) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    const gifSig = buf.toString("ascii", 0, 6);
+    if ((gifSig === "GIF87a" || gifSig === "GIF89a") && buf.length >= 10) {
+      return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    }
+    if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP" && buf.length >= 30) {
+      const type = buf.toString("ascii", 12, 16);
+      if (type === "VP8X") {
+        return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+      }
+      if (type === "VP8 ") {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      }
+      if (type === "VP8L") {
+        const b1 = buf[21], b2 = buf[22], b3 = buf[23], b4 = buf[24];
+        return {
+          width: 1 + (((b2 & 0x3f) << 8) | b1),
+          height: 1 + (((b4 & 0xf) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6))
+        };
+      }
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 9 < buf.length) {
+        if (buf[offset] !== 0xff) break;
+        const marker = buf[offset + 1];
+        if (marker === 0xc0 || marker === 0xc2) {
+          return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+        }
+        const len = buf.readUInt16BE(offset + 2);
+        if (len < 2) break;
+        offset += 2 + len;
+      }
+    }
+  } catch {}
+  return null;
 }
 
 /**
@@ -79,7 +122,7 @@ export function validateBase64Upload(dataUrlOrB64, { kind = "image", maxBytes = 
   let declaredMime = null;
   let b64 = trimmed;
 
-  const dataUrlMatch = trimmed.match(/^data:([a-z0-9.+/-]+);base64,(.+)$/i);
+  const dataUrlMatch = trimmed.match(/^data:([a-z0-9.+/-]+);base64,([\s\S]+)$/i);
   if (dataUrlMatch) {
     declaredMime = dataUrlMatch[1].toLowerCase();
     b64 = dataUrlMatch[2];
@@ -87,6 +130,7 @@ export function validateBase64Upload(dataUrlOrB64, { kind = "image", maxBytes = 
       return { ok: false, error: "Arquivos SVG não são permitidos por segurança." };
     }
   }
+  b64 = b64.replace(/\s+/g, "");
 
   // Estimativa rápida de tamanho antes de decodificar
   const approxBytes = Math.floor((b64.length * 3) / 4);
@@ -117,6 +161,12 @@ export function validateBase64Upload(dataUrlOrB64, { kind = "image", maxBytes = 
 
   if (kind === "image" && !detected.mime.startsWith("image/")) {
     return { ok: false, error: `Esperado imagem (PNG/JPG/WebP/GIF), recebido '${detected.mime}'.` };
+  }
+  if (kind === "image") {
+    const dims = getImageDimensionsFromBuffer(buffer);
+    if (dims && (dims.width > 8192 || dims.height > 8192 || dims.width <= 0 || dims.height <= 0)) {
+      return { ok: false, error: `Dimensões de imagem inválidas ou acima do limite (8192x8192): ${dims.width}x${dims.height}.` };
+    }
   }
   if (kind === "audio" && !detected.mime.startsWith("audio/")) {
     return { ok: false, error: `Esperado áudio (MP3/OGG/WAV), recebido '${detected.mime}'.` };

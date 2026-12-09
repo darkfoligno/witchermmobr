@@ -38,6 +38,9 @@ export class GameScene extends Phaser.Scene {
         this.load.spritesheet(s.key, s.url, { frameWidth: s.fw, frameHeight: s.fh });
       }
     }
+    if (!this.textures.exists("treasure_chest_sprite")) {
+      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
+    }
   }
 
   create() {
@@ -62,6 +65,16 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, 2048, 1600);
     const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
     const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+    // Performance Mobile: limita devicePixelRatio do canvas em telas 3x para manter FPS alto e estável sem aquecer o aparelho
+    const cappedDpr = isMobile ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 2);
+    this.textResolution = cappedDpr;
+    if (isMobile && this.game?.canvas && (window.devicePixelRatio || 1) > 1.5) {
+      const targetW = Math.round(window.innerWidth * cappedDpr);
+      const targetH = Math.round(window.innerHeight * cappedDpr);
+      if (this.game.canvas.width > targetW || this.game.canvas.height > targetH) {
+        this.scale?.resize?.(window.innerWidth, window.innerHeight);
+      }
+    }
     // No celular, zoom equilibrado entre 1.0 e 1.35; no desktop 1.4 para nitidez e imersão
     const initialZoom = isMobile ? 1.25 : 1.4;
     this.cameras.main.setZoom(initialZoom);
@@ -104,6 +117,19 @@ export class GameScene extends Phaser.Scene {
     this.unstuckKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J, false);
     this._lastUnstuckJumpMs = 0;
 
+    if (this._windowAbort) this._windowAbort.abort();
+    this._windowAbort = new AbortController();
+    const winSig = this._windowAbort.signal;
+    this.events.once("shutdown", () => {
+      this._windowAbort?.abort();
+      if (Array.isArray(this._boundSocketHandlers)) {
+        for (const [ev, fn] of this._boundSocketHandlers) {
+          this.socket?.off?.(ev, fn);
+        }
+        this._boundSocketHandlers = [];
+      }
+    });
+
     // Atalhos 1 a 6 (Sinais/Habilidades), R, F, T (Consumíveis), 0 (Mochila)
     window.addEventListener("keydown", (e) => {
       if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
@@ -134,11 +160,11 @@ export class GameScene extends Phaser.Scene {
     // 4. Listeners Globais da UI
     window.addEventListener("mobile_joystick_move", (e) => {
       this.mobileMove = e.detail;
-    });
+    }, { signal: winSig });
 
     window.addEventListener("cast_skill_intent", (e) => {
       this.castSkill(e.detail.slot || e.detail.keySlot || 1, e.detail.targetSlot);
-    });
+    }, { signal: winSig });
 
     window.addEventListener("combat_stance_toggled", (e) => {
       const cfg = e.detail?.config;
@@ -149,35 +175,107 @@ export class GameScene extends Phaser.Scene {
           if (this.localPlayerSprite && !this.isDead) this.localPlayerSprite.clearTint();
         });
       }
-    });
+    }, { signal: winSig });
+
+    window.addEventListener("local_player_effects_updated", (e) => {
+      const raw = e.detail?.effects || [];
+      this._localEffects = raw.map((ef) => ({
+        k: ef.key || ef.k,
+        iconUrl: ef.iconUrl || `/assets/icons/status/${ef.key || ef.k || "shield"}.svg`,
+        tint: ef.tintColor || ef.tint || "",
+        debuff: Boolean(ef.isDebuff ?? ef.debuff)
+      }));
+      if (!this.isDead && this.localPlayerSprite) {
+        this.updateEntityStatusBadges("local", this.localPlayerNameText || this.localNameTag, this._localEffects);
+        this.updateEntityStatusAura("local", this.localPlayerSprite, this._localEffects);
+      }
+    }, { signal: winSig });
+
+    window.addEventListener("blur", () => {
+      this.mobileMove = { normX: 0, normY: 0 };
+      this.autoWalkTarget = null;
+      this.isLocalMoving = false;
+    }, { signal: winSig });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.mobileMove = { normX: 0, normY: 0 };
+        this.autoWalkTarget = null;
+        this.isLocalMoving = false;
+      }
+    }, { signal: winSig });
 
     window.addEventListener("space_action_intent", () => {
       this.handleInteractIntent();
-    });
+    }, { signal: winSig });
 
     window.addEventListener("player_level_up", (e) => {
       this.showLevelUpAnimation(e.detail.level);
-    });
+    }, { signal: winSig });
 
     window.addEventListener("camera_zoom_changed", (e) => {
       if (e.detail?.zoom) {
         this.cameras.main.setZoom(e.detail.zoom);
       }
-    });
+    }, { signal: winSig });
 
     this.followTargetId = null;
     this.followTargetName = null;
     window.addEventListener("start_party_follow", (e) => {
       this.followTargetId = e.detail?.targetId;
       this.followTargetName = e.detail?.targetName;
-    });
+    }, { signal: winSig });
     window.addEventListener("cancel_party_follow", () => {
       this.followTargetId = null;
       this.followTargetName = null;
+    }, { signal: winSig });
+
+    // Redimensionamento de tela, Zoom e Pinch-to-Zoom registrados uma única vez no create()
+    this.scale.on("resize", (gameSize) => {
+      this.handleResize(gameSize);
     });
+    window.addEventListener("resize", () => {
+      this.handleResize();
+    }, { signal: winSig });
+    window.addEventListener("set_game_zoom", (e) => {
+      if (e.detail?.zoom !== undefined) {
+        this.setGameZoom(e.detail.zoom, true);
+      } else if (e.detail?.delta !== undefined) {
+        this.setGameZoom(this.currentZoom + e.detail.delta, true);
+      }
+    }, { signal: winSig });
+    this.input.on("wheel", (pointer, gameObjects, deltaX, deltaY) => {
+      const delta = deltaY < 0 ? 0.15 : -0.15;
+      this.setGameZoom(this.currentZoom + delta, true);
+    });
+    this.input.addPointer(1);
+    this.input.on("pointermove", (pointer) => {
+      if (this._bombAimItem && this._bombAimGfx) {
+        const wp = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        this._drawBombAimPreview(wp.x, wp.y);
+      }
+      if (this.input.pointer1 && this.input.pointer2 && this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        const dist = Phaser.Math.Distance.Between(
+          this.input.pointer1.x, this.input.pointer1.y,
+          this.input.pointer2.x, this.input.pointer2.y
+        );
+        if (this.lastPinchDist) {
+          const pinchDelta = (dist - this.lastPinchDist) * 0.005;
+          if (Math.abs(pinchDelta) > 0.01) {
+            this.setGameZoom(this.currentZoom + pinchDelta, false);
+          }
+        }
+        this.lastPinchDist = dist;
+      } else {
+        this.lastPinchDist = null;
+      }
+    });
+    this.input.keyboard?.on("keydown-ESC", () => this.cancelBombAimMode());
 
     // 5. Clique no Mundo (Seleção de Alvo, Interação com Jogadores e Tiles)
     this.input.on("pointerdown", (pointer) => {
+      if (this._entityClickHandledAt && (performance.now() - this._entityClickHandledAt) < 80) return;
+      if (pointer?.event?.target && pointer.event.target !== this.game.canvas) return;
+      if (this._hasOpenHtmlModal()) return;
       // Proteção mobile: se o toque ocorreu na área do joystick virtual (canto inferior esquerdo), ignora
       const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
       const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
@@ -191,17 +289,50 @@ export class GameScene extends Phaser.Scene {
 
     // 6. Prompt 2: Sistema Leve de Partículas Ambientais (Poeira e Folhas Secas com Vento)
     this.setupAmbientAtmosphere();
+    this._sceneCreated = true;
+
+    // Se join_success chegou antes de GameScene.create() terminar, aplica agora com tela de transição até o mapa renderizar!
+    if (window.__pendingJoinData) {
+      const pending = window.__pendingJoinData;
+      window.__pendingJoinData = null;
+      this.setSocket(pending.socket, pending.player, pending.map, pending.chests || []);
+      this.scene.bringToTop("GameScene");
+    }
   }
 
-  setSocket(socket, localPlayerData, mapData = null) {
+  async setSocket(socket, localPlayerData, mapData = null, initialChests = []) {
+    if (!this._sceneCreated) {
+      window.__pendingJoinData = { socket, player: localPlayerData, map: mapData, chests: initialChests || [] };
+      return;
+    }
     this.socket = socket;
     this.localPlayer = localPlayerData;
 
-    // 1. Constrói o Mapa a partir do JSON da base de dados
-    if (mapData) {
-      this.buildMapFromData(mapData);
-    } else {
+    // 1. Constrói o Mapa e AGUARDA 100% do carregamento real antes de liberar a tela
+    if (window.WitcherLoading) {
+      window.WitcherLoading.show({
+        title: `Carregando ${mapData?.name || "Continente"}...`,
+        subtitle: "Carregando mapa e sprites..."
+      });
+    }
+    try {
+      if (mapData) {
+        await this.loadAndRenderMap(mapData);
+      } else {
+        this.buildFallbackMap();
+      }
+    } catch (err) {
+      console.error("[GameScene] Falha ao carregar mapa inicial, usando fallback:", err);
       this.buildFallbackMap();
+    }
+    if (Array.isArray(initialChests) && initialChests.length > 0) {
+      this.syncMapChests?.(initialChests);
+    }
+    document.getElementById("hud-overlay")?.classList.remove("hidden");
+    await new Promise((r) => requestAnimationFrame(r));
+    if (window.WitcherLoading) {
+      window.WitcherLoading.progress(100);
+      window.WitcherLoading.hide();
     }
 
     // 2. Limpa sprite anterior se estiver trocando de herói
@@ -238,6 +369,9 @@ export class GameScene extends Phaser.Scene {
     this.localPlayerSprite = this.add.sprite(localPlayerData.x, localPlayerData.y, initialSprite, 0);
     this.applyHeroAppearance(this.localPlayerSprite, initialSprite, localPlayerData.facing || "down");
     this.localPlayerSprite.setDepth(initLocalDepth);
+    if (this.cameras?.main) {
+      this.cameras.main.startFollow(this.localPlayerSprite, true, 0.12, 0.12);
+    }
 
     this.localPlayerNameText = this.add.text(localPlayerData.x, localPlayerData.y - this.localPlayerSprite.displayHeight - 6, localPlayerData.name, {
       fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
@@ -274,54 +408,16 @@ export class GameScene extends Phaser.Scene {
     };
     this.setGameZoom(defaultInitialZoom, false);
 
-    // Redimensionamento de tela (resize) recalcula limites da câmera e minZoom dinamicamente
-    this.scale.on("resize", (gameSize) => {
-      this.handleResize(gameSize);
-    });
-    window.addEventListener("resize", () => {
-      this.handleResize();
-    });
-
-    window.addEventListener("set_game_zoom", (e) => {
-      if (e.detail?.zoom !== undefined) {
-        this.setGameZoom(e.detail.zoom, true);
-      } else if (e.detail?.delta !== undefined) {
-        this.setGameZoom(this.currentZoom + e.detail.delta, true);
-      }
-    });
-
-    // Zoom via roda do mouse (desktop)
-    this.input.on("wheel", (pointer, gameObjects, deltaX, deltaY, deltaZ) => {
-      const delta = deltaY < 0 ? 0.15 : -0.15;
-      this.setGameZoom(this.currentZoom + delta, true);
-    });
-
-    // Suporte a Pinch-to-Zoom em telas touch (mobile)
-    this.input.addPointer(1);
-    this.input.on("pointermove", (pointer) => {
-      if (this.input.pointer1 && this.input.pointer2 && this.input.pointer1.isDown && this.input.pointer2.isDown) {
-        const dist = Phaser.Math.Distance.Between(
-          this.input.pointer1.x, this.input.pointer1.y,
-          this.input.pointer2.x, this.input.pointer2.y
-        );
-        if (this.lastPinchDist) {
-          const pinchDelta = (dist - this.lastPinchDist) * 0.005;
-          if (Math.abs(pinchDelta) > 0.01) {
-            this.setGameZoom(this.currentZoom + pinchDelta, false);
-          }
-        }
-        this.lastPinchDist = dist;
-      } else {
-        this.lastPinchDist = null;
-      }
-    });
-
-    // 3. Fase 5 (5.5 + Correção Final Item 3): Remove TODOS os ouvintes anteriores para evitar duplicação
+    // 3. Remove TODOS os ouvintes anteriores para evitar duplicação
     [
-      "world_update", "skill_executed", "combat_event", "event_actions", "correct_position",
+      "world_update", "map_chests", "chest_spawned", "chest_opened",
+      "escort_sheep_update", "escort_sheep_removed",
+      "skill_executed", "combat_event", "event_actions", "correct_position",
       "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
-      "monster_scale_updated", "npc_scale_updated", "npc_moved", "world_data_updated", "player_left",
-      "fast_travel_success", "map_collision_updated", "map_live_updated", "player_hero_switched", "player_stance_changed"
+      "player_unstuck_success", "monster_scale_updated", "npc_scale_updated", "npc_moved",
+      "barao_duel_ended", "world_data_updated", "map_collisions_updated", "player_left",
+      "fast_travel_success", "map_changed", "map_state",
+      "map_collision_updated", "map_live_updated", "player_hero_switched", "player_stance_changed"
     ].forEach((evName) => this.socket.off(evName));
 
     // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE
@@ -335,11 +431,36 @@ export class GameScene extends Phaser.Scene {
     if (typeof window.showAllDamageNumbers === "undefined") {
       window.showAllDamageNumbers = false;
     }
+    if (Array.isArray(this._boundSocketHandlers)) {
+      for (const [ev, fn] of this._boundSocketHandlers) {
+        this.socket?.off?.(ev, fn);
+      }
+    }
+    this._boundSocketHandlers = [];
+    const onSock = (ev, fn) => {
+      this._boundSocketHandlers.push([ev, fn]);
+      this.socket.on(ev, fn);
+    };
 
-    this.socket.on("world_update", (data) => this.handleWorldUpdate(data));
-    this.socket.on("skill_executed", (data) => this.handleSkillExecuted(data));
-    this.socket.on("combat_event", (evt) => this.handleCombatEvent(evt));
-    this.socket.on("player_stance_changed", (stData) => {
+    onSock("world_update", (data) => this.handleWorldUpdate(data));
+    this.chestSprites = this.chestSprites || new Map();
+    onSock("map_chests", (data) => this.syncMapChests(data?.chests || []));
+    onSock("chest_spawned", (chest) => {
+      if (chest && (!chest.mapId || chest.mapId === this.currentMapId)) {
+        this.renderTreasureChest(chest);
+      }
+    });
+    onSock("chest_opened", (data) => {
+      if (data?.chestId) this.removeTreasureChest(data.chestId);
+    });
+    this.escortSheepSprites = this.escortSheepSprites || new Map();
+    onSock("escort_sheep_update", (sheep) => this.renderOrUpdateEscortSheep(sheep));
+    onSock("escort_sheep_removed", (data) => this.removeEscortSheep(data?.ownerId, Boolean(data?.success)));
+    this.socket.emit("request_map_chests");
+    this.socket.emit("request_world_sync");
+    onSock("skill_executed", (data) => this.handleSkillExecuted(data));
+    onSock("combat_event", (evt) => this.handleCombatEvent(evt));
+    onSock("player_stance_changed", (stData) => {
       if (!stData || stData.playerId === this.localPlayer?.id) return;
       const other = this.otherPlayers.get(stData.playerId);
       if (other) {
@@ -353,8 +474,8 @@ export class GameScene extends Phaser.Scene {
         }
       }
     });
-    this.socket.on("event_actions", (data) => this.handleEventActions(data));
-    this.socket.on("correct_position", (pos) => {
+    onSock("event_actions", (data) => this.handleEventActions(data));
+    onSock("correct_position", (pos) => {
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
         this.localPlayerSprite.x = Number(pos.x);
         this.localPlayerSprite.y = Number(pos.y);
@@ -366,54 +487,178 @@ export class GameScene extends Phaser.Scene {
         this.updateSafeZoneHud(pos.x, pos.y);
       }
     });
-    this.socket.on("player_died", (data) => {
+    onSock("player_died", (data) => {
+      this.mobileMove = { normX: 0, normY: 0 };
+      this.autoWalkTarget = null;
+      this.followTargetId = null;
+      this.isLocalMoving = false;
       this.isDead = true;
       if (this.localPlayerSprite) {
+        const origKey = this.localPlayer?.sprite || "geralt";
+        if (this.textures?.exists(origKey) && this.localPlayerSprite.texture?.key !== origKey) {
+          this.localPlayerSprite.setTexture(origKey);
+        }
+        this.resetSpriteTransform(this.localPlayerSprite);
         this.localPlayerSprite.anims.stop();
-        this.localPlayerSprite.setTint(0x718096);
+        this.localPlayerSprite.setVisible(false);
       }
+      if (this.localPlayerShadow) this.localPlayerShadow.setVisible(false);
+      if (this.localNameTag) this.localNameTag.setVisible(false);
+      if (this.localPlayerNameText) this.localPlayerNameText.setVisible(false);
+      this._localEffects = [];
+      this.updateEntityStatusBadges("local", null, []);
+      this.updateEntityStatusAura("local", this.localPlayerSprite, []);
       window.dispatchEvent(new CustomEvent("local_player_died", { detail: data }));
     });
-    this.socket.on("player_respawned", (data) => {
-      this.isDead = false;
-      if (this.localPlayerSprite) {
-        this.localPlayerSprite.clearTint();
-        this.localPlayerSprite.x = data.x;
-        this.localPlayerSprite.y = data.y;
+    onSock("player_left", (payload) => {
+      const pid = typeof payload === "string" ? payload : payload?.id;
+      if (!pid) return;
+      this._worldPlayersCache?.delete(pid);
+      const sp = this.otherPlayers?.get(pid);
+      if (sp) {
+        this.updateEntityStatusBadges(pid, null, []);
+        this.updateEntityStatusAura(pid, sp, []);
+        this._destroyOtherPlayerSprite(sp);
+        this.otherPlayers.delete(pid);
+      }
+    });
+
+    onSock("player_unstuck_success", (data) => {
+      if (!data) return;
+      this.autoWalkTarget = null;
+      this.clickMoveTarget = null;
+      this.followTargetId = null;
+      this.isLocalMoving = false;
+      if (this.localPlayerSprite && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+        this.localPlayerSprite.setPosition(data.x, data.y);
         if (this.localPlayerShadow) this.localPlayerShadow.setPosition(data.x, data.y);
+        if (this.localPlayerNameText) {
+          this.localPlayerNameText.setPosition(data.x, data.y - this.localPlayerSprite.displayHeight - 6);
+        }
+        this.cameras.main?.centerOn(data.x, data.y);
+        this.updateSafeZoneHud?.(data.x, data.y);
+      }
+    });
+
+    onSock("player_respawned", (data) => {
+      this.isDead = false;
+      const rx = Number(data.x ?? this.localPlayerSprite?.x ?? 464);
+      const ry = Number(data.y ?? this.localPlayerSprite?.y ?? 144);
+      if (this.localPlayer) {
+        this.localPlayer.x = rx;
+        this.localPlayer.y = ry;
+        this.localPlayer.isDead = false;
+      }
+      const cachedSelf = this._worldPlayersCache?.get(this.localPlayer?.id || data.id);
+      if (cachedSelf) {
+        cachedSelf.isDead = false;
+        cachedSelf.x = rx;
+        cachedSelf.y = ry;
+      }
+      if (this.localPlayerSprite) {
+        const origKey = this.localPlayer?.sprite || "geralt";
+        if (this.textures?.exists(origKey) && this.localPlayerSprite.texture?.key !== origKey) {
+          this.localPlayerSprite.setTexture(origKey);
+        }
+        this.resetSpriteTransform(this.localPlayerSprite);
+        this.localPlayerSprite.clearTint();
+        this.localPlayerSprite.setAlpha(1);
+        this.localPlayerSprite.setVisible(true);
+        this.localPlayerSprite.anims.stop();
+        const sprKey = this.localPlayerSprite.texture?.key || this.localPlayer?.heroId || "geralt";
+        this.localPlayerSprite.setFrame(this.getNeutralFrame(sprKey, "down"));
+        this.localPlayerSprite.x = rx;
+        this.localPlayerSprite.y = ry;
+        this.localPlayerSprite.setDepth(100 + Math.floor(ry));
+        if (this.localPlayerShadow) {
+          this.localPlayerShadow.setPosition(rx, ry);
+          this.localPlayerShadow.setDepth(99 + Math.floor(ry));
+          this.localPlayerShadow.setVisible(true);
+        }
+        if (this.localNameTag) {
+          this.localNameTag.setPosition(rx, ry - (this.localPlayerSprite.displayHeight || 48) - 6);
+          this.localNameTag.setDepth(101 + Math.floor(ry));
+          this.localNameTag.setVisible(true);
+        }
+        if (this.localPlayerNameText) {
+          this.localPlayerNameText.setPosition(rx, ry - (this.localPlayerSprite.displayHeight || 48) - 6);
+          this.localPlayerNameText.setDepth(101 + Math.floor(ry));
+          this.localPlayerNameText.setVisible(true);
+        }
+        this.cameras?.main?.centerOn?.(rx, ry);
         this.showRespawnProtectionEffect(this.localPlayerSprite, data.protectionSeconds || 2);
       }
       window.dispatchEvent(new CustomEvent("local_player_respawned", { detail: data }));
     });
-    this.socket.on("player_respawned_world", (data) => {
+    onSock("player_respawned_world", (data) => {
+      const rx = Number(data.x ?? 464);
+      const ry = Number(data.y ?? 144);
+      const cached = this._worldPlayersCache?.get(data.playerId);
+      if (cached) {
+        cached.isDead = false;
+        cached.x = rx;
+        cached.y = ry;
+      }
       const other = this.otherPlayers.get(data.playerId);
-      if (other && other.sprite) {
-        other.sprite.x = data.x;
-        other.sprite.y = data.y;
-        this.showRespawnProtectionEffect(other.sprite, 5);
+      if (other) {
+        this.resetSpriteTransform(other);
+        other.clearTint?.();
+        other.setAlpha?.(1);
+        other.setVisible?.(true);
+        other.anims?.stop?.();
+        const sprKey = other.texture?.key || other.heroKey || "geralt";
+        other.setFrame?.(this.getNeutralFrame(sprKey, "down"));
+        other.x = rx;
+        other.y = ry;
+        other._targetX = rx;
+        other._targetY = ry;
+        other.setDepth?.(100 + Math.floor(ry));
+        if (other.shadow) {
+          other.shadow.setPosition(rx, ry);
+          other.shadow.setDepth(99 + Math.floor(ry));
+          other.shadow.setVisible(true);
+        }
+        if (other.nameTag) {
+          other.nameTag.setPosition(rx, ry - (other.displayHeight || 48) - 6);
+          other.nameTag.setDepth(101 + Math.floor(ry));
+          other.nameTag.setVisible(true);
+        }
+        this.showRespawnProtectionEffect(other, 2);
       }
     });
-    this.socket.on("player_protection_ended", (data) => {
+    onSock("player_protection_ended", (data) => {
       if (this.localPlayerSprite && data.playerId === this.localPlayerId) {
         this.removeRespawnProtectionEffect(this.localPlayerSprite);
       }
     });
 
-    this.socket.on("monster_scale_updated", (data) => {
+    onSock("map_collisions_updated", (data) => {
+      if (!data || !Array.isArray(data.collision)) return;
+      if (data.mapId && this.currentMapId && data.mapId !== this.currentMapId) return;
+      this.collisionGrid = data.collision;
+      if (Number(data.width) > 0) this.collisionGridWidth = Number(data.width);
+      if (Number(data.height) > 0) this.collisionGridHeight = Number(data.height);
+      if (this.currentMapData?.layers) {
+        this.currentMapData.layers.collision = data.collision;
+      }
+      console.log(`[MMO] Colisões do mapa '${data.mapId || this.currentMapId}' atualizadas ao vivo (${data.collision.length} tiles).`);
+    });
+
+    onSock("monster_scale_updated", (data) => {
       console.log(`[MMO] Escala do monstro '${data.code || data.sprite}' atualizada em tempo real para ${data.scale}x.`);
       for (const [instId, mSprite] of this.monsters.entries()) {
         const sprKey = mSprite.texture?.key;
         if (sprKey === data.sprite || sprKey === data.code || mSprite.monsterCode === data.code || mSprite.monsterCode === data.monsterId) {
-          mSprite.setScale(data.scale);
-          const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.45));
-          const shadowH = Math.round(Math.max(10, shadowW * 0.32));
+          this.applyMonsterScale(mSprite, { ...data, isBoss: mSprite._isBoss, sprite: sprKey, code: mSprite.monsterCode });
+          const shadowW = Math.round(Math.max(24, mSprite.displayWidth * 0.45));
+          const shadowH = Math.round(Math.max(8, shadowW * 0.32));
           if (mSprite.shadow) mSprite.shadow.setSize(shadowW, shadowH);
-          if (mSprite.nameTag) mSprite.nameTag.setY(mSprite.y - mSprite.displayHeight - 14);
+          if (mSprite.nameTag) mSprite.nameTag.setY(mSprite.y - mSprite.displayHeight - (mSprite._isBoss ? 24 : 14));
         }
       }
     });
 
-    this.socket.on("npc_scale_updated", (data) => {
+    onSock("npc_scale_updated", (data) => {
       console.log(`[MMO] Escala do NPC '${data.name || data.sprite}' atualizada em tempo real para ${data.scale}x.`);
       if (this.npcSprites) {
         for (const [id, npc] of this.npcSprites.entries()) {
@@ -433,7 +678,7 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Sincronização de Movimento de NPCs no Servidor (wander, patrol, look_at_player)
-    this.socket.on("npc_moved", (data) => {
+    onSock("npc_moved", (data) => {
       if (!this.npcSprites) return;
       const npc = this.npcSprites.get(data.npcId);
       if (!npc || !npc.sprite) return;
@@ -480,22 +725,8 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    this.socket.on("quest_sync_data", (data) => {
-      this.npcQuestIndicators = data?.npcIndicators || {};
-      this.updateNpcQuestIndicators(this.npcQuestIndicators);
-    });
-    this.socket.on("quest_accepted", () => {
-      this.socket?.emit("quest_sync");
-    });
-    this.socket.on("quest_completed", () => {
-      this.socket?.emit("quest_sync");
-    });
-    this.socket.on("quest_progress", (data) => {
-      if (data && Number(data.progress || 0) >= Number(data.targetCount || 1)) {
-        this.socket?.emit("quest_sync");
-      }
-    });
-    this.socket.on("barao_duel_ended", (res) => {
+    // Indicadores de missão em NPCs são encaminhados pelo UIManager (dono único dos listeners quest_*)
+    onSock("barao_duel_ended", (res) => {
       this.setNpcLocalHidden("baraosangrento", false);
       if (res?.text) {
         window.dispatchEvent(new CustomEvent("show_npc_dialog", {
@@ -512,7 +743,7 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Sincronização Hot-Reload do Mundo (Sem Refresh / F5)
-    this.socket.on("world_data_updated", async (data) => {
+    onSock("world_data_updated", async (data) => {
       console.log(`[MMO] Sincronização Hot-Reload recebida: type=${data.type}, mapId=${data.mapId}`);
       if (!data.mapId || data.mapId === this.currentMapId || (this.currentMapId && this.currentMapId.includes(data.mapId))) {
         try {
@@ -566,7 +797,7 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    this.socket.on("map_collision_updated", (data) => {
+    onSock("map_collision_updated", (data) => {
       if (data && (data.mapId === this.currentMapId || !this.currentMapId) && data.map) {
         console.log(`[MMO] Sincronização de colisão do mapa '${data.mapId}' recebida do servidor.`);
         const mScale = Number(data.mapScale || this.currentMapScale || 1.0);
@@ -584,12 +815,12 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    this.socket.on("map_live_updated", (data) => {
+    onSock("map_live_updated", (data) => {
       this.handleMapLiveUpdated(data);
     });
 
     // 0. Troca Rápida de Herói In-Game (Local e Remoto)
-    this.socket.on("player_hero_switched", (data) => {
+    onSock("player_hero_switched", (data) => {
       const isLocal = this.localPlayer && (
         data.id === this.localPlayer.id ||
         (data.oldId && data.oldId === this.localPlayer.id) ||
@@ -600,15 +831,12 @@ export class GameScene extends Phaser.Scene {
       if (isLocal) {
         // Limpa qualquer duplicata que tenha sido inserida em otherPlayers
         if (data.oldId && this.otherPlayers.has(data.oldId)) {
-          const oldSp = this.otherPlayers.get(data.oldId);
-          if (oldSp.nameTag) oldSp.nameTag.destroy();
-          oldSp.destroy();
+          this._destroyOtherPlayerSprite(this.otherPlayers.get(data.oldId));
           this.otherPlayers.delete(data.oldId);
         }
+        if (data.oldId) this._worldPlayersCache?.delete(data.oldId);
         if (this.otherPlayers.has(data.id)) {
-          const oldSp = this.otherPlayers.get(data.id);
-          if (oldSp.nameTag) oldSp.nameTag.destroy();
-          oldSp.destroy();
+          this._destroyOtherPlayerSprite(this.otherPlayers.get(data.id));
           this.otherPlayers.delete(data.id);
         }
 
@@ -626,6 +854,16 @@ export class GameScene extends Phaser.Scene {
           }
         }
       } else {
+        if (this._worldPlayersCache) {
+          if (data.oldId) this._worldPlayersCache.delete(data.oldId);
+          const prevC = this._worldPlayersCache.get(data.id) || { id: data.id };
+          prevC.name = data.name || prevC.name;
+          prevC.sprite = data.spriteKey || prevC.sprite;
+          prevC.level = data.level || prevC.level;
+          if (data.x !== undefined) prevC.x = data.x;
+          if (data.y !== undefined) prevC.y = data.y;
+          this._worldPlayersCache.set(data.id, prevC);
+        }
         if (data.oldId && this.otherPlayers.has(data.oldId)) {
           const oldSp = this.otherPlayers.get(data.oldId);
           this.otherPlayers.delete(data.oldId);
@@ -636,12 +874,21 @@ export class GameScene extends Phaser.Scene {
           otherSprite.heroKey = data.spriteKey;
           this.applyHeroAppearance(otherSprite, data.spriteKey, data.facing || "down");
           if (otherSprite.nameTag) {
-            otherSprite.nameTag.setText(`${data.name} [Nv.${data.level}]`);
+            otherSprite.nameTag.setText(data.name || otherSprite.playerName || "");
             otherSprite.nameTag.y = otherSprite.y - otherSprite.displayHeight - 6;
           }
         }
       }
     });
+
+    // Listener de modo de mira de Bombas (Tópico 2B)
+    if (this._boundBombAim) window.removeEventListener("start_bomb_aim", this._boundBombAim);
+    this._boundBombAim = (e) => {
+      const item = e.detail;
+      if (!item || !item.id) return;
+      this.startBombAimMode(item);
+    };
+    window.addEventListener("start_bomb_aim", this._boundBombAim);
 
     if (this._boundOnLocalHeroSwitched) {
       window.removeEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);
@@ -656,97 +903,167 @@ export class GameScene extends Phaser.Scene {
       if (window.WitcherLoading) {
         window.WitcherLoading.show({
           title: `Trocando para ${p.heroName || p.name || "Herói"}`,
-          subtitle: "Carregando personagem e mapa..."
+          subtitle: "Carregando spritesheet do herói..."
         });
-        window.WitcherLoading.progress(65);
       }
 
+      this._isLoadingMapAssets = true;
       this.cleanupBeforeHeroSwitch(p);
-
-      this.localPlayer.id = p.id || this.localPlayer.id;
-      this.localPlayer.heroId = p.heroId;
-      this.localPlayer.sprite = p.sprite;
-      this.localPlayer.name = p.name;
-      this.localPlayer.level = p.level;
-
-      if (e.detail?.map && e.detail.map.id && e.detail.map.id !== this.currentMapId) {
-        this.clearOtherEntities();
-        await this.buildMapFromData(e.detail.map);
+      // Destrói 100% dos jogadores remotos em cache para nunca deixar fantasma do herói anterior
+      if (this.otherPlayers) {
+        this.otherPlayers.forEach((op) => {
+          if (op.shadow) op.shadow.destroy();
+          if (op.nameTag) op.nameTag.destroy();
+          if (op.nameText) op.nameText.destroy();
+          if (op.hpBarBg) op.hpBarBg.destroy();
+          if (op.hpBarFill) op.hpBarFill.destroy();
+          if (typeof op.destroy === "function") op.destroy();
+        });
+        this.otherPlayers.clear();
       }
+      this._worldPlayersCache?.clear();
 
-      if (this.localPlayerSprite) {
-        if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
-          this.localPlayerSprite.setPosition(p.x, p.y);
-          if (this.localPlayerShadow) this.localPlayerShadow.setPosition(p.x, p.y);
+      try {
+        // Aguarda carregamento real do spritesheet do novo herói antes de recriar/exibir o sprite
+        const heroKey = String(p.sprite || "").trim();
+        const heroMeta = heroKey ? (window.SPRITES_MANIFEST || {})[heroKey] : null;
+        if (heroKey && heroMeta?.url && !this.isSlicedSpriteReady(heroKey)) {
+          if (this.load.isLoading()) {
+            await new Promise((r) => this.load.once("complete", r));
+          }
+          if (this.textures.exists(heroKey) && !this._hasValidTexture(heroKey)) {
+            this.textures.remove(heroKey);
+          }
+          const fw = Number(heroMeta.frameWidth || 256);
+          const fh = Number(heroMeta.frameHeight || 256);
+          this.load.spritesheet(heroKey, `${heroMeta.url}?v=20261206`, { frameWidth: fw, frameHeight: fh });
+          await this._awaitPhaserLoad(1, `Carregando sprite de ${p.heroName || p.name || heroKey}...`);
+          if (this.isSlicedSpriteReady(heroKey)) {
+            if (window.enableHeroMipmap) window.enableHeroMipmap(heroKey);
+            this.ensureHeroAnimations(heroKey);
+          }
         }
-        this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || p.facing || "down");
-        if (this.localPlayerNameText) {
-          this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
-          this.localPlayerNameText.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6);
+
+        this.localPlayer.id = p.id || this.localPlayer.id;
+        this.localPlayer.heroId = p.heroId;
+        this.localPlayer.sprite = p.sprite;
+        this.localPlayer.name = p.name;
+        this.localPlayer.level = p.level;
+
+        if (e.detail?.map && e.detail.map.id && e.detail.map.id !== this.currentMapId) {
+          this.clearOtherEntities();
+          await this.loadAndRenderMap(e.detail.map, { keepLoadingOpen: true });
         }
-        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
-        this.cameras.main.setFollowOffset(0, -35);
-      }
 
-      this.socket?.emit("quest_sync");
+        if (this.localPlayerSprite) {
+          if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+            this.localPlayerSprite.setPosition(p.x, p.y);
+            if (this.localPlayerShadow) this.localPlayerShadow.setPosition(p.x, p.y);
+          }
+          this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || p.facing || "down");
+          if (this.localPlayerNameText) {
+            this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
+            this.localPlayerNameText.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6);
+          }
+          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+          this.cameras.main.setFollowOffset(0, -35);
+        }
 
-      if (window.WitcherLoading) {
-        window.WitcherLoading.progress(100);
-        setTimeout(() => {
+        this.socket?.emit("quest_sync");
+        await new Promise((r) => requestAnimationFrame(r));
+      } finally {
+        this._isLoadingMapAssets = false;
+        if (window.WitcherLoading) {
+          window.WitcherLoading.progress(100);
           window.WitcherLoading.hide();
-        }, 220);
+        }
       }
     };
     window.addEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);
 
-    this.socket.on("fast_travel_success", async (data) => {
-      // 1. Ativa a tela de carregamento profissional Witcher
-      if (window.WitcherLoading) {
-        window.WitcherLoading.show({
-          title: `Viagem Rápida: ${data.map.name}`,
-          subtitle: "Carregando o novo mapa e sincronizando entidades..."
-        });
-        window.WitcherLoading.progress(40);
+    const handleMapTransition = async (data) => {
+      if (!data?.map) return;
+      const seq = (this._mapTransitionSeq = (this._mapTransitionSeq || 0) + 1);
+      const isStale = () => seq !== this._mapTransitionSeq;
+      this._isLoadingMapAssets = true;
+      const L = window.WitcherLoading;
+      const loadingToken = L ? L.show({
+        title: `Viajando para: ${data.map.name || data.map.id}`,
+        subtitle: "Carregando mapa e sprites..."
+      }) : undefined;
+
+      try {
+        this.mobileMove = { normX: 0, normY: 0 };
+        this.autoWalkTarget = null;
+        this.followTargetId = null;
+        this.isLocalMoving = false;
+        this._worldPlayersCache?.clear();
+        this._worldMonstersCache?.clear();
+        this._pendingWorldData = null;
+        this.syncMapChests([]);
+
+        // Limpeza completa do estado de combate, VFX, alvo travado e entidades do mapa anterior
+        this.selectedTargetId = null;
+        if (this.targetSelectionSprite) this.targetSelectionSprite.setVisible(false);
+        document.getElementById("target-hud")?.classList.add("hidden");
+        this._lastInSafeZone = null;
+        this.clearOtherEntities();
+
+        // Até 3 tentativas de carregamento completo do mapa antes de liberar entidades
+        let loadedOk = false;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          if (isStale()) return;
+          loadedOk = await this.loadAndRenderMap(data.map, { keepLoadingOpen: true });
+          if (loadedOk || isStale()) break;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 350 * attempt));
+        }
+        if (!loadedOk || isStale()) return;
+
+        this.renderSafeZonesOverlay();
+
+        // Posiciona o jogador local no novo mapa
+        if (this.localPlayerSprite && data.player) {
+          this.localPlayerSprite.x = data.player.x;
+          this.localPlayerSprite.y = data.player.y;
+          const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
+          const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
+          this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
+          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+          this.cameras.main.setFollowOffset(0, -35);
+          this.cameras.main.setDeadzone(30, 24);
+          this.cameras.main.centerOn(data.player.x, data.player.y);
+          this.updateSafeZoneHud(data.player.x, data.player.y);
+          this.showRespawnProtectionEffect(this.localPlayerSprite, 5);
+        }
+
+        const regionEl = document.getElementById("minimap-region");
+        if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
+
+        await new Promise((r) => requestAnimationFrame(r));
+        if (isStale()) return;
+        this.socket?.emit("request_map_chests");
+        this.socket?.emit("request_world_sync");
+      } finally {
+        if (!isStale()) {
+          this._isLoadingMapAssets = false;
+          if (L) {
+            L.progress(100);
+            L.hide(false, loadingToken);
+          }
+        }
       }
+    };
 
-      // 2. Limpa monstros e outros jogadores da sala anterior
-      this.clearOtherEntities();
-
-      // 3. Reconstrói o mapa com Parallax ou Tilesets
-      await this.buildMapFromData(data.map);
-
-      // 4. Posiciona o jogador local no novo mapa
-      if (this.localPlayerSprite) {
-        this.localPlayerSprite.x = data.player.x;
-        this.localPlayerSprite.y = data.player.y;
-        const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
-        const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
-        this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
-        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
-        this.cameras.main.setFollowOffset(0, -35);
-        this.cameras.main.setDeadzone(30, 24);
-        this.showRespawnProtectionEffect(this.localPlayerSprite, 5);
-      }
-
-      // 5. Atualiza o radar do mini-mapa
-      const regionEl = document.getElementById("minimap-region");
-      if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
-
-      // 6. Transição suave de saída da tela de carregamento após tudo renderizado
-      if (window.WitcherLoading) {
-        window.WitcherLoading.progress(100);
-        setTimeout(() => {
-          window.WitcherLoading.hide();
-        }, 500);
-      }
-    });
+    onSock("fast_travel_success", handleMapTransition);
+    onSock("map_changed", handleMapTransition);
+    onSock("map_state", handleMapTransition);
   }
 
   showRespawnProtectionEffect(sprite, durationSec = 5) {
     if (!sprite) return;
     this.removeRespawnProtectionEffect(sprite);
 
-    const txt = this.add.text(sprite.x, sprite.y - 55, "🛡️ Protegido (5s)", {
+    const txt = this.add.text(sprite.x, sprite.y - 55, `🛡️ Protegido (${durationSec}s)`, {
       fontFamily: "Inter, sans-serif",
       fontSize: "12px",
       fontStyle: "bold",
@@ -780,6 +1097,124 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  resetSpriteTransform(sprite) {
+    if (!sprite) return;
+    this.tweens?.killTweensOf?.(sprite);
+    sprite.setOrigin?.(0.5, 1);
+    sprite.setAngle?.(0);
+    sprite.setRotation?.(0);
+    sprite.setFlipX?.(false);
+    sprite.setFlipY?.(false);
+    if (typeof sprite.scaleY === "number" && sprite.scaleY < 0) {
+      sprite.setScale?.(Math.abs(sprite.scaleX || 1), Math.abs(sprite.scaleY || 1));
+    }
+    sprite.clearTint?.();
+    const eKey = sprite === this.localPlayerSprite ? "local" : sprite.playerId;
+    if (eKey) this.updateEntityStatusAura(eKey, sprite, []);
+    sprite._inBasicLunge = false;
+  }
+
+  _getStatusTintColor(effects = []) {
+    const customHex = effects.find((e) => e?.tint && /^#[0-9a-f]{6}$/i.test(String(e.tint)))?.tint;
+    if (customHex) return parseInt(customHex.slice(1), 16);
+    const keys = new Set(effects.map((e) => String(e?.k || e?.key || "").toLowerCase()));
+    if (keys.has("poison")) return 0x48bb78;
+    if (keys.has("burn") || keys.has("igni_burn")) return 0xed8936;
+    if (keys.has("bleed") || keys.has("antiheal") || keys.has("necro_antiheal")) return 0xe53e3e;
+    if (keys.has("slow") || keys.has("freeze") || keys.has("root")) return 0x63b3ed;
+    if (keys.has("stun") || keys.has("paralyze") || keys.has("fear") || keys.has("blind") || keys.has("confusion") || keys.has("confusion_slow")) return 0xb794f4;
+    if (effects.some((e) => !e.debuff && !e.isDebuff)) return 0xf6e05e;
+    return null;
+  }
+
+  _ensureStatusIconTexture(key, iconUrl) {
+    const texKey = `status_ico_${key}`;
+    if (this.textures?.exists(texKey)) return texKey;
+    this._loadingStatusIcons = this._loadingStatusIcons || new Set();
+    if (!this._loadingStatusIcons.has(texKey) && this.load && iconUrl) {
+      this._loadingStatusIcons.add(texKey);
+      this.load.svg(texKey, iconUrl, { width: 14, height: 14 });
+      this.load.once(`filecomplete-svg-${texKey}`, () => {
+        this._loadingStatusIcons?.delete(texKey);
+        if (this._statusBadgeContainers) {
+          this._statusBadgeContainers.forEach((en) => { en.sig = ""; });
+        }
+      });
+      if (!this.load.isLoading()) this.load.start();
+    }
+    return null;
+  }
+
+  updateEntityStatusBadges(entityKey, nameTag, effects = []) {
+    this._statusBadgeContainers = this._statusBadgeContainers || new Map();
+    const list = Array.isArray(effects) ? effects.slice(0, this._maxStatusIcons || 6) : [];
+    let entry = this._statusBadgeContainers.get(entityKey);
+    if (!nameTag || !nameTag.visible || list.length === 0) {
+      if (entry) {
+        entry.container?.destroy?.(true);
+        this._statusBadgeContainers.delete(entityKey);
+      }
+      return;
+    }
+    const sig = list.map((e) => `${e.k}:${e.debuff ? 1 : 0}:${this.textures?.exists(`status_ico_${e.k}`) ? 1 : 0}`).join(",");
+    if (!entry || entry.sig !== sig) {
+      if (entry) entry.container?.destroy?.(true);
+      const container = this.add.container(nameTag.x, nameTag.y - 16).setDepth((nameTag.depth || 105) + 2);
+      const step = 19;
+      const startX = -((list.length - 1) * step) / 2;
+      list.forEach((ef, idx) => {
+        const x = startX + idx * step;
+        const borderCol = ef.debuff ? 0xe53e3e : 0xecc94b;
+        const box = this.add.rectangle(x, 0, 16, 16, 0x111318, 0.88).setStrokeStyle(1.5, borderCol, 1);
+        const iconUrl = ef.iconUrl || `/assets/icons/status/${ef.k || "shield"}.svg`;
+        const texKey = this._ensureStatusIconTexture(ef.k || "shield", iconUrl);
+        if (texKey) {
+          const img = this.add.image(x, 0, texKey).setDisplaySize(13, 13);
+          container.add([box, img]);
+        } else {
+          const fallbackDot = this.add.circle(x, 0, 4, borderCol, 0.95);
+          container.add([box, fallbackDot]);
+        }
+      });
+      entry = { container, sig };
+      this._statusBadgeContainers.set(entityKey, entry);
+    }
+    entry.container.setPosition(nameTag.x, nameTag.y - 16);
+    entry.container.setDepth((nameTag.depth || 105) + 2);
+    entry.container.setVisible(true);
+  }
+
+  updateEntityStatusAura(entityKey, sprite, effects = []) {
+    this._statusAuras = this._statusAuras || new Map();
+    const list = Array.isArray(effects) ? effects : [];
+    const color = this._getStatusTintColor(list);
+    let aura = this._statusAuras.get(entityKey);
+    if (!sprite || !sprite.visible || list.length === 0 || !color) {
+      if (aura) {
+        this.tweens?.killTweensOf?.(aura);
+        aura.destroy();
+        this._statusAuras.delete(entityKey);
+      }
+      if (sprite && sprite.active && !sprite.auraRing) sprite.clearTint?.();
+      return;
+    }
+    if (!aura || aura._color !== color) {
+      if (aura) {
+        this.tweens?.killTweensOf?.(aura);
+        aura.destroy();
+      }
+      aura = this.add.ellipse(sprite.x, sprite.y - 4, 38, 16, color, 0.34).setDepth((sprite.depth || 100) - 1);
+      aura.setStrokeStyle(1.5, color, 0.85);
+      aura._color = color;
+      this.tweens.add({ targets: aura, scaleX: 1.18, scaleY: 1.18, alpha: { from: 0.7, to: 0.3 }, duration: 650, yoyo: true, repeat: -1 });
+      this._statusAuras.set(entityKey, aura);
+    }
+    aura.setPosition(sprite.x, sprite.y - 4);
+    aura.setDepth((sprite.depth || 100) - 1);
+    aura.setVisible(sprite.visible);
+    sprite.setTint(color);
+  }
+
   clearOtherEntities() {
     this.selectedTargetId = null;
     this.autoAttackTargetId = null;
@@ -789,6 +1224,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.otherPlayers.forEach((p) => {
+      if (p.sprite?.auraRing) p.sprite.auraRing.destroy();
+      if (p.sprite?._protectionFx?.txt) p.sprite._protectionFx.txt.destroy();
+      if (p.sprite?._protectionFx?.aura) p.sprite._protectionFx.aura.destroy();
       if (p.shadow) p.shadow.destroy();
       if (p.nameTag) p.nameTag.destroy();
       if (p.sprite) p.sprite.destroy();
@@ -805,17 +1243,132 @@ export class GameScene extends Phaser.Scene {
       if (m.hpBar) m.hpBar.destroy();
       if (m.sprite) m.sprite.destroy();
       if (m.nameText) m.nameText.destroy();
+      if (m.statusText) m.statusText.destroy();
       if (m.hpBarBg) m.hpBarBg.destroy();
       if (m.hpBarFill) m.hpBarFill.destroy();
       if (typeof m.destroy === "function") m.destroy();
     });
     this.monsters.clear();
+
+    if (this.chestSprites && this.chestSprites.size > 0) {
+      this.chestSprites.forEach((entry) => entry?.container?.destroy?.(true));
+      this.chestSprites.clear();
+    }
+    if (Array.isArray(this._groundZones) && this._groundZones.length > 0) {
+      this._groundZones.forEach((z) => {
+        z.tween?.stop?.();
+        z.outer?.destroy?.();
+        z.inner?.destroy?.();
+      });
+      this._groundZones = [];
+    }
+    if (this.escortSheepSprites && this.escortSheepSprites.size > 0) {
+      this.escortSheepSprites.forEach((entry) => entry?.container?.destroy?.(true));
+      this.escortSheepSprites.clear();
+    }
+    if (this._statusBadgeContainers) {
+      this._statusBadgeContainers.forEach((entry) => entry?.container?.destroy?.(true));
+      this._statusBadgeContainers.clear();
+    }
+    if (this._statusAuras) {
+      this._statusAuras.forEach((aura) => { this.tweens?.killTweensOf?.(aura); aura?.destroy?.(); });
+      this._statusAuras.clear();
+    }
+    // Limpa caches delta AOI para NUNCA carregar lobos/monstros de um mapa para outro (ex.: Encruzilhada -> Pomar Branco)
+    if (this._worldMonstersCache) this._worldMonstersCache.clear();
+    if (this._worldPlayersCache) this._worldPlayersCache.clear();
+  }
+
+  syncPlayerAuraVisual(sprite, activeAura) {
+    if (!sprite || !sprite.active) return;
+    if (!activeAura || !activeAura.color) {
+      if (sprite.auraRing) {
+        sprite.auraRing.destroy();
+        sprite.auraRing = null;
+        sprite._auraColor = null;
+      }
+      return;
+    }
+    const colorNum = parseInt(String(activeAura.color).replace("#", ""), 16) || 0x22c55e;
+    if (!sprite.auraRing || sprite._auraColor !== activeAura.color) {
+      if (sprite.auraRing) sprite.auraRing.destroy();
+      const ring = this.add.ellipse(sprite.x, sprite.y - 14, 48, 26, colorNum, 0.24).setDepth((sprite.depth || 100) - 1);
+      ring.setStrokeStyle(2.5, colorNum, 0.85);
+      this.tweens.add({ targets: ring, scaleX: 1.16, scaleY: 1.16, alpha: { from: 0.85, to: 0.4 }, duration: 700, yoyo: true, repeat: -1 });
+      sprite.auraRing = ring;
+      sprite._auraColor = activeAura.color;
+    }
+    sprite.auraRing.setPosition(sprite.x, sprite.y - 12);
+    sprite.auraRing.setDepth((sprite.depth || 100) - 1);
+    sprite.auraRing.setVisible(sprite.visible);
+  }
+
+  applyMonsterScale(sprite, monsterData = {}) {
+    if (!sprite) return 1;
+    const texKey0 = sprite.texture?.key;
+    if (!texKey0 || texKey0 === "__placeholder_sprite" || !this.isSlicedSpriteReady(texKey0)) {
+      sprite._needsRescale = true;
+      sprite._monsterScaleData = monsterData;
+      return 1;
+    }
+    sprite._needsRescale = false;
+    const TARGET_GERALT_PX = 60;
+    const fh = sprite.frame?.realHeight || sprite.frame?.height || sprite.height || 64;
+    const rawKey = String(monsterData.templateId || monsterData.code || monsterData.sprite || sprite.monsterCode || sprite.texture?.key || "").toLowerCase();
+    const isBoss = Boolean(monsterData.isBoss || monsterData.is_boss === 1 || sprite._isBoss);
+    const isSmall = ["rato", "ovelha", "porco", "vaca", "nekker"].some((k) => rawKey.includes(k));
+    const isLarge = Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss) || ["urso", "golem", "gargula", "aracnaquintinosa", "aracnavenenosa", "arachnavenenosa"].some((k) => rawKey.includes(k));
+
+    let targetPx = TARGET_GERALT_PX * 1.10;
+    if (isBoss) targetPx = TARGET_GERALT_PX * 1.75;
+    else if (isLarge) targetPx = TARGET_GERALT_PX * 1.45;
+    else if (isSmall) targetPx = TARGET_GERALT_PX * 0.80;
+
+    // Trava absoluta: nenhum monstro pode renderizar acima de 2.0x a altura do Geralt
+    const maxPx = TARGET_GERALT_PX * 2.0;
+    targetPx = Math.min(targetPx, maxPx);
+    let scale = targetPx / Math.max(1, fh);
+    if (fh * scale > maxPx) {
+      scale = maxPx / Math.max(1, fh);
+    }
+    sprite.setScale(scale);
+    sprite._appliedMonsterScaleKey = sprite.texture?.key || rawKey;
+    return scale;
+  }
+
+  rescalePendingSprites() {
+    if (this.monsters) {
+      for (const mSprite of this.monsters.values()) {
+        if (mSprite?._needsRescale && mSprite.active && this.isSlicedSpriteReady(mSprite.texture?.key)) {
+          this.applyMonsterScale(mSprite, mSprite._monsterScaleData || {});
+          if (mSprite.nameTag?.active) {
+            mSprite.nameTag.setY(mSprite.y - mSprite.displayHeight - 14);
+          }
+        }
+      }
+    }
+    if (this.npcSprites) {
+      for (const npc of this.npcSprites.values()) {
+        const sp = npc?.sprite;
+        const sKey = sp?.texture?.key;
+        if (sp?._needsRescale && sp.active && sKey && this.isSlicedSpriteReady(sKey)) {
+          sp._needsRescale = false;
+          sp.setScale(this.getNormalizedHumanScale(npc.data?.sprite || sKey, sKey));
+          const hNow = sp.displayHeight || 48;
+          if (npc.nameTag?.active) npc.nameTag.setY(sp.y - hNow - 16);
+          if (npc.titleTag?.active) npc.titleTag.setY(sp.y - hNow - 4);
+          if (npc.icon?.active) npc.icon.setY(sp.y - hNow - (npc.data?.title ? 28 : 26));
+        }
+      }
+    }
   }
 
   getNormalizedHumanScale(spriteKey, resolvedTexKey = null) {
     const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
-    const TARGET_HUMAN_PX = 60;
-    const targetPx = cleanKey === "arminho" ? Math.round(TARGET_HUMAN_PX * 1.18) : TARGET_HUMAN_PX;
+    const TARGET_GERALT_PX = 60;
+    const targetPx = cleanKey === "zoltan"
+      ? Math.round(TARGET_GERALT_PX * 0.80)
+      : (cleanKey === "arminho" ? Math.round(TARGET_GERALT_PX * 1.18) : TARGET_GERALT_PX);
 
     let texKey = resolvedTexKey;
     if (!texKey || !this.textures.exists(texKey)) {
@@ -824,6 +1377,15 @@ export class GameScene extends Phaser.Scene {
       else if (this.textures.exists(cleanKey)) texKey = cleanKey;
     }
     if (!texKey || !this.textures.exists(texKey)) return 0.28;
+
+    const expectSliced = Boolean(
+      window.SPRITES_MANIFEST?.[spriteKey] ||
+      window.SPRITES_MANIFEST?.[`hero_${cleanKey}`] ||
+      window.SPRITES_MANIFEST?.[cleanKey]
+    );
+    if (expectSliced && !this.isSlicedSpriteReady(texKey)) {
+      return 0.28;
+    }
 
     this._humanContentHeightCache = this._humanContentHeightCache || new Map();
     let contentH = this._humanContentHeightCache.get(texKey);
@@ -1034,6 +1596,63 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  _assetVer(meta) {
+    const ts = meta?.updatedAt ? Date.parse(meta.updatedAt) : NaN;
+    return Number.isFinite(ts) ? String(ts) : "20261206";
+  }
+
+  _repairSpriteSheetIfNeeded(key, meta) {
+    if (!key || !meta || !this.textures?.exists(key)) return false;
+    const cols = Number(meta.cols || 0);
+    const rows = Number(meta.rows || 0);
+    if (cols <= 0 || rows <= 0) return false;
+    const tex = this.textures.get(key);
+    if (!tex) return false;
+    const expected = cols * rows;
+    const actualNoBase = Math.max(0, Number(tex.frameTotal || 0) - 1);
+    if (tex.frameTotal === expected || actualNoBase === expected) return true;
+    const srcImg = tex.getSourceImage?.();
+    const iw = Number(srcImg?.width || 0);
+    const ih = Number(srcImg?.height || 0);
+    if (iw <= 0 || ih <= 0) return false;
+    const fw = Math.floor(iw / cols);
+    const fh = Math.floor(ih / rows);
+    if (fw <= 0 || fh <= 0) return false;
+    this.textures.remove(key);
+    this.textures.addSpriteSheet(key, srcImg, { frameWidth: fw, frameHeight: fh });
+    this.rescalePendingSprites();
+    return true;
+  }
+
+  _loadSheetOnce(key, meta) {
+    if (!key || !meta?.url || !this.load) return false;
+    if (this.isSlicedSpriteReady(key) && this._hasValidTexture(key)) {
+      this._repairSpriteSheetIfNeeded(key, meta);
+      return false;
+    }
+    if (this.textures.exists(key) && !this._hasValidTexture(key)) {
+      this.textures.remove(key);
+    }
+    const fw = Number(meta.frameWidth || (meta.cols === 3 ? 48 : 256));
+    const fh = Number(meta.frameHeight || (meta.rows ? 256 : 48));
+    this.load.spritesheet(key, `${meta.url}?v=${this._assetVer(meta)}`, { frameWidth: fw, frameHeight: fh });
+    return true;
+  }
+
+  _removeMonsterSprite(id) {
+    const ms = this.monsters?.get(id);
+    if (!ms) return;
+    if (ms.shadow) ms.shadow.destroy();
+    if (ms.nameTag) ms.nameTag.destroy();
+    if (ms.hpBar) ms.hpBar.destroy();
+    if (ms.timerTag) {
+      ms.timerTag.destroy();
+      ms.timerTag = null;
+    }
+    ms.destroy();
+    this.monsters.delete(id);
+  }
+
   isSlicedSpriteReady(key) {
     if (!key || !this.textures.exists(key)) return false;
     const tex = this.textures.get(key);
@@ -1051,6 +1670,25 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (!this.isSlicedSpriteReady(targetKey)) {
+      // Lazy-load sob demanda para heróis/NPCs não pré-carregados no BootScene (acelera muito o carregamento inicial!)
+      const cleanKey = String(heroKey).replace(/^hero_/, "");
+      const meta = window.SPRITES_MANIFEST?.[targetKey] || window.SPRITES_MANIFEST?.[cleanKey];
+      if (meta && meta.url && this.load) {
+        this._lazyLoadingSprites = this._lazyLoadingSprites || new Set();
+        if (!this._lazyLoadingSprites.has(cleanKey)) {
+          this._lazyLoadingSprites.add(cleanKey);
+          const fw = meta.frameWidth || (meta.cols === 3 ? 48 : 32);
+          const fh = meta.frameHeight || 48;
+          this.load.spritesheet(cleanKey, `${meta.url}?v=20261206`, { frameWidth: fw, frameHeight: fh });
+          this.load.once(`filecomplete-spritesheet-${cleanKey}`, () => {
+            this._lazyLoadingSprites.delete(cleanKey);
+            if (sprite && sprite.active && sprite.scene) {
+              this.applyHeroAppearance(sprite, cleanKey, facing);
+            }
+          });
+          this.load.start();
+        }
+      }
       sprite.setVisible(false);
       return;
     }
@@ -1147,12 +1785,39 @@ export class GameScene extends Phaser.Scene {
     return false;
   }
 
+  _destroyOtherPlayerSprite(sprite) {
+    if (!sprite) return;
+    if (sprite.auraRing) {
+      this.tweens?.killTweensOf?.(sprite.auraRing);
+      sprite.auraRing.destroy();
+      sprite.auraRing = null;
+    }
+    if (typeof this.removeRespawnProtectionEffect === "function") {
+      this.removeRespawnProtectionEffect(sprite);
+    } else if (sprite._protectionFx) {
+      if (sprite._protectionFx.txt) sprite._protectionFx.txt.destroy();
+      if (sprite._protectionFx.aura) sprite._protectionFx.aura.destroy();
+      sprite._protectionFx = null;
+    }
+    if (sprite.nameTag) sprite.nameTag.destroy();
+    if (sprite.nameText) sprite.nameText.destroy();
+    if (sprite.shadow) sprite.shadow.destroy();
+    if (sprite.hpBarBg) sprite.hpBarBg.destroy();
+    if (sprite.hpBarFill) sprite.hpBarFill.destroy();
+    sprite.destroy();
+  }
+
   _cleanupOldMapTextures(newMapId) {
     if (!this._loadedMapTextureKeys) this._loadedMapTextureKeys = new Set();
     const toRemove = [];
+    const expectedPrefix = newMapId ? `map_bg_${newMapId}` : "";
     for (const key of this._loadedMapTextureKeys) {
       if (!this._isPermanentTexture(key)) {
-        if (!newMapId || !key.includes(newMapId)) {
+        const isCurrentMapTex = Boolean(
+          expectedPrefix &&
+          (key === expectedPrefix || key.startsWith(`${expectedPrefix}_v`) || key.startsWith(`${expectedPrefix}_chk_`))
+        );
+        if (!isCurrentMapTex) {
           toRemove.push(key);
         }
       }
@@ -1169,11 +1834,11 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  _renderParallaxLayer(texKey, imgUrl, depth = 0, scale = 1.0) {
+  _renderParallaxLayer(texKey, imgUrl, depth = 0, scale = 1.0, token = null) {
     return new Promise((resolve) => {
       const currentBuildingId = this.currentMapId;
       const doRender = () => {
-        if (this.currentMapId !== currentBuildingId) {
+        if ((token !== null && token !== this._mapLoadToken) || this.currentMapId !== currentBuildingId) {
           resolve(null);
           return;
         }
@@ -1188,9 +1853,6 @@ export class GameScene extends Phaser.Scene {
         const tex = this.textures.get(texKey);
         if (tex) {
           tex.setFilter(filterMode);
-          if (!isPixelArtMap && window.enableHeroMipmap) {
-            window.enableHeroMipmap(texKey);
-          }
         }
         const srcImg = tex?.getSourceImage();
         const realW = srcImg?.width || tex?.source?.[0]?.width || 0;
@@ -1233,9 +1895,6 @@ export class GameScene extends Phaser.Scene {
               const chunkTex = this.textures.get(chunkKey);
               if (chunkTex) {
                 chunkTex.setFilter(filterMode);
-                if (!isPixelArtMap && window.enableHeroMipmap) {
-                  window.enableHeroMipmap(chunkKey);
-                }
               }
 
               const chunkImg = this.add.image(sx * scale, sy * scale, chunkKey).setOrigin(0).setScale(scale).setDepth(depth);
@@ -1254,7 +1913,7 @@ export class GameScene extends Phaser.Scene {
         resolve({ width: Math.round(realW * scale), height: Math.round(realH * scale) });
       };
 
-      if (this.textures.exists(texKey)) {
+      if (this._hasValidTexture(texKey)) {
         doRender();
       } else {
         let loadUrl = imgUrl;
@@ -1262,33 +1921,36 @@ export class GameScene extends Phaser.Scene {
           loadUrl = "/assets/maps/" + loadUrl;
         }
 
-        // Tenta WebP preferencialmente apenas para imagens estáticas antigas (sem ?v= e fora de /assets/uploads/)
-        let primaryUrl = loadUrl;
-        let fallbackUrl = null;
-        const isVersionedOrUpload = loadUrl.includes("?v=") || loadUrl.includes("/assets/uploads/");
-        if (!isVersionedOrUpload) {
-          if (loadUrl.endsWith(".png")) {
-            primaryUrl = loadUrl.replace(/\.png$/, ".webp");
-            fallbackUrl = loadUrl;
-          } else if (loadUrl.endsWith(".jpeg") || loadUrl.endsWith(".jpg")) {
-            primaryUrl = loadUrl.replace(/\.jpe?g$/, ".webp");
-            fallbackUrl = loadUrl;
-          }
-        }
-
-        this.load.image(texKey, primaryUrl);
-        this.load.once(`filecomplete-image-${texKey}`, () => doRender());
-        this.load.once("loaderror", (fileObj) => {
-          if (fileObj.key === texKey && fallbackUrl && fallbackUrl !== primaryUrl) {
-            console.log(`[Parallax Fallback] ${primaryUrl} indisponível, usando fallback: ${fallbackUrl}`);
-            this.load.image(texKey, fallbackUrl);
-            this.load.once(`filecomplete-image-${texKey}`, () => doRender());
-            this.load.start();
-          } else {
+        // Carregamento isolado via HTMLImageElement + textures.addImage (zero conflito com a fila Phaser this.load de sprites!)
+        const loadNativeImage = (url, triedFallback = false) => {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            if ((token !== null && token !== this._mapLoadToken) || this.currentMapId !== currentBuildingId) {
+              resolve(null);
+              return;
+            }
+            if (this.textures.exists(texKey)) {
+              this.textures.remove(texKey);
+            }
+            this.textures.addImage(texKey, img);
+            doRender();
+          };
+          img.onerror = () => {
+            if (!triedFallback && typeof url === "string") {
+              const altUrl = url.includes(".png")
+                ? url.replace(/\.png(\?.*)?$/i, ".webp$1")
+                : (url.includes(".webp") ? url.replace(/\.webp(\?.*)?$/i, ".png$1") : null);
+              if (altUrl && altUrl !== url) {
+                loadNativeImage(altUrl, true);
+                return;
+              }
+            }
             resolve(null);
-          }
-        });
-        this.load.start();
+          };
+          img.src = url;
+        };
+        loadNativeImage(loadUrl, false);
       }
     });
   }
@@ -1317,6 +1979,36 @@ export class GameScene extends Phaser.Scene {
         width: Number(z.width) * mapScale,
         height: Number(z.height) * mapScale
       }));
+    this.renderSafeZonesOverlay();
+  }
+
+  renderSafeZonesOverlay() {
+    if (this._safeZoneVisuals) {
+      for (const obj of this._safeZoneVisuals) {
+        try { obj.destroy(); } catch (e) {}
+      }
+    }
+    this._safeZoneVisuals = [];
+    if (!Array.isArray(this.safeZones) || this.safeZones.length === 0 || !this.add) return;
+
+    const g = this.add.graphics().setDepth(6);
+    for (const z of this.safeZones) {
+      g.fillStyle(0x38b2ac, 0.11);
+      g.fillRect(z.x, z.y, z.width, z.height);
+      g.lineStyle(2, 0x68d391, 0.65);
+      g.strokeRect(z.x, z.y, z.width, z.height);
+
+      const lbl = this.add.text(z.x + 8, z.y + 6, `🛡️ ${z.name || "Zona Segura"}`, {
+        fontFamily: "Inter, sans-serif",
+        fontSize: "11px",
+        fontStyle: "bold",
+        color: "#c6f6d5",
+        backgroundColor: "rgba(10, 28, 22, 0.65)",
+        padding: { x: 5, y: 2 }
+      }).setDepth(7);
+      this._safeZoneVisuals.push(lbl);
+    }
+    this._safeZoneVisuals.push(g);
   }
 
   isPointInSafeZone(worldX, worldY) {
@@ -1507,17 +2199,191 @@ export class GameScene extends Phaser.Scene {
     this.collisionGrid = grid;
   }
 
-  buildMapFromData(map) {
-    // 0. Anti Memory Leak: Limpa texturas e camadas do mapa anterior
-    this._cleanupOldMapTextures(map.id);
-    this._buildingMapId = map.id;
+  _hasValidTexture(key) {
+    if (!key || !this.textures?.exists(key)) return false;
+    const tex = this.textures.get(key);
+    if (!tex || tex.key === "__MISSING") return false;
+    const w = tex.source?.[0]?.width || tex.getSourceImage?.()?.width || 0;
+    return w > 0;
+  }
 
+  async _awaitPhaserLoad(totalQueued = 1, label = "Carregando cenário...") {
+    if (totalQueued <= 0 && this.load.list.size === 0) {
+      if (window.WitcherLoading) window.WitcherLoading.progress(100);
+      return;
+    }
+    const denom = Math.max(1, totalQueued || this.load.list.size || 1);
+    await new Promise((resolve) => {
+      let finished = false;
+      const onProgress = (v) => {
+        if (window.WitcherLoading) {
+          const pct = Math.round(v * 100);
+          const doneCount = Math.min(denom, Math.round(v * denom));
+          window.WitcherLoading.progress(pct);
+          window.WitcherLoading.setText(null, `${label} (${doneCount}/${denom})`);
+        }
+      };
+      const onError = (file) => {
+        console.error(`[MapLoader] Erro ao carregar asset (404/rede): ${file?.key || "?"} -> ${file?.src || "?"}`);
+      };
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(safetyTimer);
+        this.load.off("progress", onProgress);
+        this.load.off("loaderror", onError);
+        this.load.off("complete", done);
+        resolve();
+      };
+      const safetyTimer = setTimeout(() => {
+        console.warn(`[MapLoader] Timeout de segurança (12s) em _awaitPhaserLoad (${label}). Prosseguindo.`);
+        done();
+      }, 12000);
+      this.load.on("progress", onProgress);
+      this.load.on("loaderror", onError);
+      this.load.once("complete", done);
+      this.load.start();
+    });
+  }
+
+  async loadMapAssets(map) {
+    if (!map || !this.load) return;
+    if (this.load.isLoading()) {
+      await new Promise((r) => this.load.once("complete", r));
+    }
+    const isVizima = map.id === "vizima";
+    const spriteKeys = new Set();
+
+    // 1. Coleta sprite_keys enviados pelo servidor (monstros ativos, NPCs e jogadores no mapa)
+    if (Array.isArray(map.requiredSprites)) {
+      for (const k of map.requiredSprites) {
+        if (k && typeof k === "string") spriteKeys.add(k.trim());
+      }
+    }
+
+    // 2. Coleta spawns do próprio JSON do mapa (NPCs e monstros)
+    const mapSpawns = map.spawns || map.data?.spawns || [];
+    for (const sp of mapSpawns) {
+      if (!sp) continue;
+      if (sp.sprite) spriteKeys.add(String(sp.sprite).trim());
+      if (sp.npcId) spriteKeys.add(String(sp.npcId).trim());
+      if (sp.monsterId) spriteKeys.add(String(sp.monsterId).trim());
+    }
+
+    // 3. Jogador local + jogadores/monstros já em cache de AOI + baú se existir no manifesto
+    if (this.localPlayer?.sprite) spriteKeys.add(String(this.localPlayer.sprite).trim());
+    if (this._worldPlayersCache) {
+      for (const p of this._worldPlayersCache.values()) {
+        if (p?.sprite) spriteKeys.add(String(p.sprite).trim());
+      }
+    }
+    if (this._worldMonstersCache) {
+      for (const m of this._worldMonstersCache.values()) {
+        if (m?.sprite) spriteKeys.add(String(m.sprite).trim());
+      }
+    }
+    if (window.SPRITES_MANIFEST?.bau) spriteKeys.add("bau");
+    if (window.SPRITES_MANIFEST?.chest) spriteKeys.add("chest");
+
+    // 4. Resolve fundo do mapa (bgImage)
+    let bgUrl = map.bgImage || map.data?.bgImage || map.backgroundImage || map.data?.backgroundImage || map.imageUrl || (isVizima && this.textures.exists("vizima_full_map") ? "vizima_full_map" : null);
+    if (map.id === "kaer_morhen" && !bgUrl) bgUrl = "/assets/maps/kaerm.jpeg";
+    if (map.id === "vizima" && !bgUrl) bgUrl = "/assets/maps/vizima_full.png";
+    if (map.id === "ilhatarrafa" && !bgUrl) bgUrl = "/assets/maps/ilhatarrafa.png";
+    if (map.id === "pomarbranco" && !bgUrl) bgUrl = "/assets/maps/pomarbranco.png";
+    if (map.id === "encruzilhadadopomar" && !bgUrl) bgUrl = "/assets/maps/encruzilhadadopomar.png";
+    if (bgUrl && !bgUrl.startsWith("/") && !bgUrl.startsWith("data:") && !bgUrl.startsWith("http") && bgUrl !== "vizima_full_map") {
+      bgUrl = "/assets/maps/" + bgUrl;
+    }
+
+    let queued = 0;
+    const loadedSpriteKeys = [];
+
+    if (bgUrl && bgUrl !== "vizima_full_map" && !String(bgUrl).startsWith("data:")) {
+      const baseBgUrl = String(bgUrl).split("?")[0];
+      const imgVer = map.imageVersion || map.image_version || map.data?.image_version || (String(bgUrl).includes("?v=") ? String(bgUrl).split("?v=")[1] : "");
+      const finalBgUrl = imgVer ? `${baseBgUrl}?v=${imgVer}` : baseBgUrl;
+      const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}${imgVer ? `_v${imgVer}` : ""}`;
+      if (!isVizima) {
+        if (!this._loadedMapTextureKeys) this._loadedMapTextureKeys = new Set();
+        this._loadedMapTextureKeys.add(bgKey);
+      }
+      if (!this._hasValidTexture(bgKey)) {
+        if (this.textures.exists(bgKey)) this.textures.remove(bgKey);
+        this.load.image(bgKey, finalBgUrl);
+        queued++;
+      }
+    }
+
+    const manifest = window.SPRITES_MANIFEST || {};
+    for (const rawKey of spriteKeys) {
+      if (!rawKey) continue;
+      const meta = manifest[rawKey];
+      if (!meta || !meta.url) continue;
+      if (this._loadSheetOnce(rawKey, meta)) {
+        queued++;
+      }
+      loadedSpriteKeys.push(rawKey);
+    }
+
+    await this._awaitPhaserLoad(queued, "Carregando mapa e sprites");
+
+    // 5. Repara fatiamento se necessário, ativa mipmaps e registra animações antes de spawnar entidades
+    for (const k of loadedSpriteKeys) {
+      if (manifest[k]) this._repairSpriteSheetIfNeeded(k, manifest[k]);
+      if (this.isSlicedSpriteReady(k)) {
+        if (window.enableHeroMipmap) window.enableHeroMipmap(k);
+        this.ensureHeroAnimations(k);
+      }
+    }
+  }
+
+  async loadAndRenderMap(mapData, { keepLoadingOpen = false } = {}) {
+    if (!mapData) return false;
+    const token = (this._mapLoadToken = (this._mapLoadToken || 0) + 1);
+    this._isLoadingMapAssets = true;
+    let ok = false;
+    if (window.WitcherLoading) {
+      window.WitcherLoading.show({
+        title: `Carregando ${mapData.name || "Mapa"}...`,
+        subtitle: "Carregando mapa e sprites..."
+      });
+    }
+    try {
+      const built = await this.buildMapFromData(mapData, token);
+      if (!built || token !== this._mapLoadToken) return false;
+      if (!keepLoadingOpen) {
+        await new Promise((r) => requestAnimationFrame(r));
+        if (token !== this._mapLoadToken) return false;
+      }
+      ok = true;
+      return true;
+    } finally {
+      if (token === this._mapLoadToken && (!keepLoadingOpen || !ok)) {
+        this._isLoadingMapAssets = false;
+        if (window.WitcherLoading) {
+          window.WitcherLoading.progress(100);
+          window.WitcherLoading.hide();
+        }
+      }
+    }
+  }
+
+  async buildMapFromData(map, token = null) {
+    this._isLoadingMapAssets = true;
+    // 0. Destrói os objetos/imagens do mapa anterior ANTES de remover suas texturas (evita crash glTexture null no render loop!)
     if (this.mapTileLayers) {
       for (const t of this.mapTileLayers) {
         if (t && t.destroy) t.destroy();
       }
     }
     this.mapTileLayers = [];
+    this._cleanupOldMapTextures(map.id);
+    this._buildingMapId = map.id;
+
+    // 0.5. Pré-carrega TODOS os assets reais deste mapa (fundo + monstros + NPCs + jogadores) antes de renderizar
+    await this.loadMapAssets(map);
+    if (token !== null && token !== this._mapLoadToken) return false;
 
     // Atualiza dinamicamente o título do minimapa de acordo com o mapa atual
     const regionElem = document.getElementById("minimap-region");
@@ -1614,9 +2480,28 @@ export class GameScene extends Phaser.Scene {
         }
         buildTiled();
       } else if (map.tilemapUrl) {
-        this.load.tilemapTiledJSON(tilemapKey, map.tilemapUrl);
-        this.load.once(`filecomplete-tilemapJSON-${tilemapKey}`, buildTiled);
-        this.load.start();
+        await new Promise((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          };
+          const timer = setTimeout(done, 10000);
+          this.load.once(`filecomplete-tilemapJSON-${tilemapKey}`, () => {
+            clearTimeout(timer);
+            buildTiled();
+            done();
+          });
+          this.load.once("loaderror", (fileObj) => {
+            if (fileObj?.key === tilemapKey) {
+              clearTimeout(timer);
+              done();
+            }
+          });
+          this.load.tilemapTiledJSON(tilemapKey, map.tilemapUrl);
+          this.load.start();
+        });
       }
     }
 
@@ -1632,6 +2517,8 @@ export class GameScene extends Phaser.Scene {
       bgUrl = "/assets/maps/" + bgUrl;
     }
 
+    let parallaxOk = !bgUrl;
+    let parallaxPromise = Promise.resolve();
     if (bgUrl) {
       const baseBgUrl = String(bgUrl).split("?")[0];
       const imgVer = map.imageVersion || map.image_version || map.data?.image_version || (String(bgUrl).includes("?v=") ? String(bgUrl).split("?v=")[1] : "");
@@ -1640,8 +2527,9 @@ export class GameScene extends Phaser.Scene {
       this.currentMapImageVersion = String(imgVer || "");
       this.currentMapBaseImageUrl = baseBgUrl;
       this.currentMapBgKey = bgKey;
-      this._renderParallaxLayer(bgKey, finalBgUrl, 0, mapScale).then((dims) => {
+      parallaxPromise = this._renderParallaxLayer(bgKey, finalBgUrl, -1000, mapScale, token).then((dims) => {
         if (dims && dims.width > 0 && dims.height > 0) {
+          parallaxOk = true;
           this.updateMapBounds(Math.max(initWPx, dims.width), Math.max(initHPx, dims.height));
         }
       });
@@ -1749,11 +2637,25 @@ export class GameScene extends Phaser.Scene {
       });
     }
 
+    // Aguarda fundo parallax ficar 100% montado antes de liberar NPCs e entidades do mundo
+    await parallaxPromise;
+    if (!parallaxOk) return false;
+    if (token !== null && token !== this._mapLoadToken) return false;
+
     // Prompt 2: Brilho Quente Suave (Glow Alaranjado) nas Janelas Iluminadas das Casas
     this.setupWindowGlows(isVizima);
 
-    // Renderização e Interatividade de NPCs (Gaunter O'Dimm e outros)
+    // Renderização e Interatividade de NPCs (Gaunter O'Dimm e outros) já com texturas prontas
     this.setupNpcs(map);
+
+    // Libera renderização de entidades e aplica imediatamente o último estado de mundo recebido durante o loading
+    this._isLoadingMapAssets = false;
+    if (this._pendingWorldData) {
+      const pending = this._pendingWorldData;
+      this._pendingWorldData = null;
+      this.handleWorldUpdate(pending);
+    }
+    return true;
   }
 
   setupNpcs(map) {
@@ -1785,20 +2687,29 @@ export class GameScene extends Phaser.Scene {
 
       if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);
 
-      // Sprite do NPC com âncora exata nos pés (só exibe se a spritesheet já estiver fatiada em frames)
+      // Sprite do NPC com âncora exata nos pés + lazy-load automático se o sprite não veio no BootScene (evita NPC invisível e hitbox 1x1!)
       const npcTexReady = this.isSlicedSpriteReady(spriteKey);
-      const spr = this.add.sprite(nx, ny, spriteKey, 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(npcTexReady);
-      const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
-      spr.setFrame(neutralFrame);
-      spr.setInteractive({ useHandCursor: true });
+      const spr = this.add.sprite(nx, ny, npcTexReady ? spriteKey : "__placeholder_sprite", 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
+      if (npcTexReady) {
+        const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
+        spr.setFrame(neutralFrame);
+        spr.setInteractive({ useHandCursor: true });
+      } else {
+        // Hitbox generosa enquanto a spritesheet carrega (evita hitbox 1x1 do placeholder!)
+        spr.setInteractive(new Phaser.Geom.Rectangle(-24, -56, 48, 60), Phaser.Geom.Rectangle.Contains);
+        if (spr.input) spr.input.cursor = "pointer";
+      }
+
+      const initH = npcTexReady ? spr.displayHeight : 48;
+      const initW = npcTexReady ? spr.displayWidth : 34;
 
       // Sombra oval realista sob os pés dimensionada proporcionalmente
-      const shadowW = Math.round(Math.max(22, spr.displayWidth * 0.48));
+      const shadowW = Math.round(Math.max(22, initW * 0.48));
       const shadowH = Math.round(Math.max(8, shadowW * 0.34));
       const shadow = this.add.ellipse(nx, ny, shadowW, shadowH, 0x000000, 0.35).setDepth(depth - 1);
 
       // Placa de Nome
-      const nameTag = this.add.text(nx, ny - spr.displayHeight - 16, n.name || "NPC", {
+      const nameTag = this.add.text(nx, ny - initH - 16, n.name || "NPC", {
         fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
         fontSize: "11px",
         fontStyle: "bold",
@@ -1811,7 +2722,7 @@ export class GameScene extends Phaser.Scene {
       // Subtítulo dourado
       let titleTag = null;
       if (n.title) {
-        titleTag = this.add.text(nx, ny - spr.displayHeight - 4, `« ${n.title} »`, {
+        titleTag = this.add.text(nx, ny - initH - 4, `« ${n.title} »`, {
           fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
           fontSize: "9px",
           fontStyle: "italic",
@@ -1823,7 +2734,7 @@ export class GameScene extends Phaser.Scene {
       }
 
       // Ícone animado "💬" sobre a cabeça
-      const icon = this.add.text(nx, ny - spr.displayHeight - (n.title ? 28 : 26), "💬", {
+      const icon = this.add.text(nx, ny - initH - (n.title ? 28 : 26), "💬", {
         fontSize: "14px"
       }).setOrigin(0.5).setDepth(depth + 2);
 
@@ -1836,20 +2747,47 @@ export class GameScene extends Phaser.Scene {
         ease: "Sine.easeInOut"
       });
 
-      const openDialog = () => {
+      const openDialog = (pointer, localX, localY, event) => {
+        event?.stopPropagation?.();
+        pointer?.event?.stopPropagation?.();
+        this._entityClickHandledAt = performance.now();
+        if (this._hasOpenHtmlModal()) return;
         if (npcEntry.localHidden) return;
-        if (this.localPlayerSprite) {
-          const dist = Phaser.Math.Distance.Between(this.localPlayerSprite.x, this.localPlayerSprite.y, spr.x, spr.y);
-          if (dist > 115) {
-            this.clickMoveTarget = { x: spr.x, y: spr.y };
-            window.uiManager?.showGameToast?.("Chegue mais perto para conversar.", "info");
-            return;
-          }
-        }
+        const nowClick = Date.now();
+        if (nowClick - (this._lastNpcClickMs || 0) < 220) return;
+        this._lastNpcClickMs = nowClick;
         this.openNpcConversation(n);
       };
 
       spr.on("pointerdown", openDialog);
+      nameTag.setInteractive({ useHandCursor: true }).on("pointerdown", openDialog);
+      icon.setInteractive({ useHandCursor: true }).on("pointerdown", openDialog);
+
+      if (!npcTexReady) {
+        const meta = window.SPRITES_MANIFEST?.[spriteKey];
+        if (meta && meta.url && this.load) {
+          const fw = meta.frameWidth || (meta.cols === 3 ? 48 : 32);
+          const fh = meta.frameHeight || 48;
+          this.load.spritesheet(spriteKey, `${meta.url}?v=${this._assetVer(meta)}`, { frameWidth: fw, frameHeight: fh });
+          this.load.once(`filecomplete-spritesheet-${spriteKey}`, () => {
+            this._repairSpriteSheetIfNeeded(spriteKey, meta);
+            if (!spr || !spr.active || !spr.scene) return;
+            const nf = this.getNeutralFrame(spriteKey, n.facing || "down");
+            spr.setTexture(spriteKey, nf);
+            spr.setScale(this.getNormalizedHumanScale(spriteKey));
+            spr.setOrigin(0.5, 0.96);
+            spr.setVisible(true);
+            // Recria a hitArea real baseada na textura carregada (corrige NPCs sem clique!)
+            spr.removeInteractive();
+            spr.setInteractive({ useHandCursor: true });
+            const hNow = spr.displayHeight || 48;
+            if (nameTag?.active) nameTag.setY(ny - hNow - 16);
+            if (titleTag?.active) titleTag.setY(ny - hNow - 4);
+            if (icon?.active) icon.setY(ny - hNow - (n.title ? 28 : 26));
+          });
+          this.load.start();
+        }
+      }
 
       const npcId = n.id || n.npcId;
       const npcEntry = {
@@ -1859,6 +2797,7 @@ export class GameScene extends Phaser.Scene {
         titleTag: titleTag,
         icon: icon,
         iconTween: iconTween,
+        openDialog: openDialog,
         localHidden: false,
         data: n
       };
@@ -2021,13 +2960,23 @@ export class GameScene extends Phaser.Scene {
     let dialogueData = null;
     let fullNpc = null;
     const npcId = npcData.npcId || npcData.id;
+    if (String(npcId || "").toLowerCase() === "vivaldi") {
+      document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+      window.dispatchEvent(new CustomEvent("open_market_dialog"));
+      return;
+    }
     try {
       const res = await fetch(`/api/npcs/${encodeURIComponent(npcId)}`);
       if (res.ok) {
         fullNpc = await res.json();
         dialogueData = typeof fullNpc.dialogue_data === "string" ? JSON.parse(fullNpc.dialogue_data) : fullNpc.dialogue_data;
+      } else {
+        window.uiManager?.showGameToast?.(`⚠️ Erro ao carregar NPC (${npcId}): HTTP ${res.status}`, "warning");
       }
-    } catch { dialogueData = null; }
+    } catch (err) {
+      dialogueData = null;
+      window.uiManager?.showGameToast?.(`⚠️ Falha de conexão ao falar com ${npcData.name || npcId}: ${err?.message || "sem resposta"}`, "error");
+    }
 
     let shopItems = [];
     try {
@@ -2047,45 +2996,144 @@ export class GameScene extends Phaser.Scene {
           options: [{ text: "Até logo.", action: "close" }]
         }];
 
-    // Sincroniza progresso de missões para opções dinâmicas de aceitar/entregar no NPC
-    this.socket?.emit("quest_sync");
+    // Sincroniza progresso de missões antes de montar as opções do NPC (evita estado defasado!)
     const uiMgr = window.uiManager;
+    if (this.socket) {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        const t = setTimeout(finish, 350);
+        this.socket.once("quest_sync_data", () => {
+          clearTimeout(t);
+          setTimeout(finish, 15);
+        });
+        this.socket.emit("quest_sync");
+      });
+    }
 
     const showPage = (pageId) => {
       const page = pages.find((p) => p.id === pageId) || pages[0];
-      const playerLvl = Number(this.localPlayer?.level || 1);
+      const playerLvl = Math.max(
+        Number(this.localPlayer?.level || 1),
+        Number(uiMgr?.localPlayerState?.level || 1)
+      );
+      if (this.localPlayer) this.localPlayer.level = playerLvl;
       const progMap = uiMgr?.characterQuestProgress || {};
 
-      const resolvedOptions = (page.options || []).map((opt) => {
-        const copy = { ...opt };
-        if ((copy.action === "accept_quest" || copy.action === "quest") && copy.questId) {
-          const cq = progMap[copy.questId];
-          if (cq?.status === "completed") {
-            copy.text = `✓ [Concluída] ${copy.text || copy.label || "Missão"}`;
-            copy._questState = "completed";
-          } else if (cq?.status === "active") {
-            const p = Number(cq.progress || 0);
-            const t = Math.max(1, Number(cq.target_count || 1));
-            if (p >= t) {
-              copy.text = `🎁 [ENTREGAR] ${copy.text || copy.label || "Resgatar Recompensa"} (${p}/${t})`;
-              copy._questState = "ready";
-            } else {
-              copy.text = `⚔️ [Em Progresso ${p}/${t}] ${copy.text || copy.label || "Missão"}`;
-              copy._questState = "in_progress";
-            }
-          } else if ((copy.minLevel && playerLvl < Number(copy.minLevel)) || (copy.maxLevel && Number(copy.maxLevel) < 99 && playerLvl > Number(copy.maxLevel))) {
-            const minL = Number(copy.minLevel || 1);
-            const maxL = Number(copy.maxLevel || 99);
-            copy.text = maxL < 99
-              ? `🔒 [Nv. ${minL}–${maxL}] ${copy.text || copy.label || "Missão"}`
-              : `🔒 [Nível ${minL}+] ${copy.text || copy.label || "Missão"}`;
-            copy._levelBlocked = true;
-            copy._minLevel = minL;
-            copy._maxLevel = maxL;
+      // Verifica se uma opção de missão pode ser exibida (oculta concluídas e acima do nível atual)
+      const isQuestOptionVisible = (opt) => {
+        if (!opt || !opt.questId) return true;
+        const cq = progMap[opt.questId];
+        if (cq?.status === "completed") return false;
+        if (cq?.status === "active") return true;
+        if (opt.minLevel && playerLvl < Number(opt.minLevel)) return false;
+        return true;
+      };
+
+      // Verifica recursivamente se uma página-destino de missões tem ao menos uma missão elegível
+      const isQuestBranchVisible = (targetId, visited = new Set()) => {
+        if (!targetId || visited.has(targetId)) return true;
+        visited.add(targetId);
+        const targetPage = pages.find((p) => p.id === targetId);
+        if (!targetPage || !Array.isArray(targetPage.options)) return true;
+
+        const directQuests = targetPage.options.filter(
+          (o) => (o.action === "accept_quest" || o.action === "quest") && o.questId
+        );
+        if (directQuests.length > 0) {
+          return directQuests.some((o) => isQuestOptionVisible(o));
+        }
+
+        const subLinks = targetPage.options.filter(
+          (o) => (o.action === "goto_page" || o.action === "page") && (o.target || o.targetPage) && !/^voltar$/i.test(String(o.text || "").trim())
+        );
+        if (subLinks.length > 0) {
+          const isQuestContainer = subLinks.every((o) => {
+            const subP = pages.find((p) => p.id === (o.target || o.targetPage));
+            return subP && (subP.options || []).some((so) => (so.action === "accept_quest" || so.action === "quest") && so.questId);
+          });
+          if (isQuestContainer) {
+            return subLinks.some((o) => isQuestBranchVisible(o.target || o.targetPage, new Set(visited)));
           }
         }
-        return copy;
-      });
+        return true;
+      };
+
+      const resolvedOptions = (page.options || [])
+        .filter((opt) => {
+          if ((opt.action === "accept_quest" || opt.action === "quest") && opt.questId) {
+            return isQuestOptionVisible(opt);
+          }
+          const dest = opt.target || opt.targetPage;
+          if ((opt.action === "goto_page" || opt.action === "page") && dest && !/^voltar$/i.test(String(opt.text || "").trim())) {
+            return isQuestBranchVisible(dest);
+          }
+          return true;
+        })
+        .map((opt) => {
+          const copy = { ...opt };
+          if ((copy.action === "accept_quest" || copy.action === "quest") && copy.questId) {
+            const cq = progMap[copy.questId];
+            if (cq?.status === "active") {
+              const p = Number(cq.progress || 0);
+              const t = Math.max(1, Number(cq.target_count || 1));
+              if (p >= t) {
+                copy.text = `🎁 [ENTREGAR] ${copy.text || copy.label || "Resgatar Recompensa"} (${p}/${t})`;
+                copy._questState = "ready";
+              } else {
+                copy.text = `⚔️ [Em Progresso ${p}/${t}] ${copy.text || copy.label || "Missão"}`;
+                copy._questState = "in_progress";
+              }
+            }
+          }
+          return copy;
+        });
+
+      // Injeta atalho direto "🎁 [ENTREGAR]" no topo do diálogo inicial de QUALQUER NPC que tenha missão pronta para entrega
+      if (page.id === "page_intro" || !page.id) {
+        const normN = (v) => String(v || "").trim().replace(/^npc_/i, "").toLowerCase();
+        const curNpcNorm = normN(npcId);
+        const readyQuestsForNpc = Object.entries(progMap).filter(([qid, cq]) => {
+          if (!cq || cq.status !== "active") return false;
+          if (Number(cq.progress || 0) < Math.max(1, Number(cq.target_count || 1))) return false;
+          let qNpc = normN(cq.npc_id);
+          if (!qNpc && qid.startsWith("q_vesemir_")) qNpc = "vesemir";
+          if (!qNpc && qid.startsWith("q_arminho_")) qNpc = "arminho";
+          if (!qNpc && qid.startsWith("q_roche_")) qNpc = "vernonroche";
+          if (!qNpc && qid.startsWith("q_ves_")) qNpc = "ves";
+          if (!qNpc && qid === "q_barao_world_boss") qNpc = "baraosangrento";
+          if (!qNpc && qid === "q_avallach_wild_hunt") qNpc = "avalach";
+          return qNpc && qNpc === curNpcNorm;
+        });
+        for (const [qid, cq] of readyQuestsForNpc) {
+          if (!resolvedOptions.some((o) => o.action === "turn_in_quest" && o.questId === qid)) {
+            resolvedOptions.unshift({
+              text: `🎁 [ENTREGAR] ${cq.title || qid} (${cq.progress}/${cq.target_count})`,
+              action: "turn_in_quest",
+              questId: qid
+            });
+          }
+        }
+      }
+
+      // Injeta opção "Me dê uma missão nova" no diálogo introdutório do Gaunter O'Dimm
+      if (String(npcId || "").toLowerCase() === "gaunter" && (page.id === "page_intro" || !page.id)) {
+        if (!resolvedOptions.some((o) => o.action === "gaunter_dynamic_quest")) {
+          resolvedOptions.unshift({
+            text: "🎲 Me dê uma missão nova (Pactos de O'Dimm)",
+            action: "gaunter_dynamic_quest"
+          });
+        }
+      }
+      // Injeta opção "🧪 Laboratório Alquímico" no diálogo introdutório do Arminho
+      if (String(npcId || "").toLowerCase() === "arminho" && (page.id === "page_intro" || !page.id)) {
+        if (!resolvedOptions.some((o) => o.action === "open_arminho_lab")) {
+          resolvedOptions.unshift({
+            text: "🧪 Laboratório Alquímico",
+            action: "open_arminho_lab"
+          });
+        }
+      }
 
       window.dispatchEvent(new CustomEvent("show_npc_dialog", {
         detail: {
@@ -2109,12 +3157,22 @@ export class GameScene extends Phaser.Scene {
                   initialTab: opt.shopTab || "buy"
                 }
               }));
+            } else if (act === "open_hattori_forge") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.uiManager?.openHattoriModal?.();
+            } else if (act === "open_arminho_lab") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.uiManager?.openArminhoLabModal?.();
             } else if (act === "open_market") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.dispatchEvent(new CustomEvent("open_market_dialog"));
             } else if ((act === "accept_quest" || act === "quest") && opt.questId) {
               if (opt._questState === "ready") {
+                if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
+                this._turnInLockUntil = Date.now() + 1800;
                 this.socket?.once("quest_completed", () => {
+                  this._turnInLockUntil = 0;
+                  this.socket?.emit("quest_sync");
                   showPage("page_intro");
                 });
                 this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
@@ -2160,6 +3218,12 @@ export class GameScene extends Phaser.Scene {
                 this.socket?.emit("quest_accept", { questId: opt.questId });
               }
             } else if (act === "turn_in_quest" && opt.questId) {
+              if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
+              this._turnInLockUntil = Date.now() + 1800;
+              this.socket?.once("quest_completed", () => {
+                this._turnInLockUntil = 0;
+                this.socket?.emit("quest_sync");
+              });
               this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
             } else if (act === "portal_hub") {
               this.socket?.once("avallach_portal_list_data", ({ portals = [] } = {}) => {
@@ -2180,6 +3244,12 @@ export class GameScene extends Phaser.Scene {
                     options: portalOpts,
                     onSelectOption: (pOpt) => {
                       if (pOpt.action === "teleport" && pOpt.mapId) {
+                        if (window.WitcherLoading) {
+                          window.WitcherLoading.show({
+                            title: `Viajando para ${pOpt.name || pOpt.mapId}...`,
+                            subtitle: "Atravessando o portal de Avallac'h..."
+                          });
+                        }
                         this.socket?.emit("fast_travel_to_map", { targetMapId: pOpt.mapId });
                       } else if (pOpt.action === "goto_page") {
                         showPage(pOpt.target || "page_intro");
@@ -2220,6 +3290,12 @@ export class GameScene extends Phaser.Scene {
                 }
               }));
             } else if (act === "teleport" && opt.mapId) {
+              if (window.WitcherLoading) {
+                window.WitcherLoading.show({
+                  title: "Viajando...",
+                  subtitle: "Atravessando o portal..."
+                });
+              }
               this.socket?.emit("fast_travel_to_map", { targetMapId: opt.mapId });
             } else if (act === "roche_daily") {
               this.socket?.once("roche_daily_result", (res) => {
@@ -2276,6 +3352,66 @@ export class GameScene extends Phaser.Scene {
                   onSelectOption: () => showPage("page_intro")
                 }
               }));
+            } else if (act === "gaunter_dynamic_quest") {
+              const openGaunterQuestModal = (q) => {
+                if (!q) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: "Ah... procura um novo entretenimento? Posso sortear uma caçada, um troféu de boss ou um pacto peculiar nas terras que você já desbloqueou.",
+                      avatar: defaultAvatar,
+                      options: [
+                        { text: "🎲 Me dê uma missão nova", action: "req_new" },
+                        { text: "Voltar", action: "back" }
+                      ],
+                      onSelectOption: (o) => {
+                        if (o.action === "req_new") {
+                          this.socket?.once("gaunter_quest_result", (res) => openGaunterQuestModal(res?.quest || null));
+                          this.socket?.emit("gaunter_request_quest");
+                        } else {
+                          showPage("page_intro");
+                        }
+                      }
+                    }
+                  }));
+                  return;
+                }
+                const progStr = q.kind === "escort_sheep" ? `${q.progress}s / ${q.targetCount}s` : `${q.progress} / ${q.targetCount}`;
+                const statusBadge = q.completed ? "✅ PRONTA PARA ENTREGA" : `Em andamento (${progStr})`;
+                const opts = [];
+                if (q.completed || q.kind === "boss_drop") {
+                  opts.push({ text: "🎁 Entregar Missão ao Gaunter", action: "turn_in" });
+                }
+                opts.push({ text: "❌ Abandonar Missão", action: "abandon" });
+                opts.push({ text: "Voltar", action: "back" });
+
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: `📜 ${q.title}\n${q.description}\n\n🗺️ Mapa: ${q.mapName} • ${statusBadge}\n💰 Recompensa: ${q.rewardGold} Coroas + ${q.rewardExp} EXP (+15% chance de artefato de O'Dimm)`,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "turn_in") {
+                        this.socket?.once("gaunter_quest_result", (res) => {
+                          if (res?.ok) showPage("page_intro");
+                          else openGaunterQuestModal(res?.quest || q);
+                        });
+                        this.socket?.emit("gaunter_turn_in");
+                      } else if (o.action === "abandon") {
+                        this.socket?.once("gaunter_quest_result", () => openGaunterQuestModal(null));
+                        this.socket?.emit("gaunter_abandon_quest");
+                      } else {
+                        showPage("page_intro");
+                      }
+                    }
+                  }
+                }));
+              };
+              this.socket?.once("gaunter_quest_status_result", (res) => openGaunterQuestModal(res?.quest || null));
+              this.socket?.emit("gaunter_quest_status");
             } else if (act === "gaunter_meta") {
               this.socket?.once("gaunter_meta_result", (res) => {
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
@@ -2291,13 +3427,17 @@ export class GameScene extends Phaser.Scene {
               });
               this.socket?.emit("gaunter_meta_inspect");
             } else if (act === "gaunter_wish") {
-              this.socket?.once("gaunter_wish_status_result", ({ usedToday } = {}) => {
+              let wishHandled = false;
+              const openWishMenu = ({ usedToday = false, activePact = null } = {}) => {
+                if (wishHandled) return;
+                wishHandled = true;
+                const pactLine = activePact ? `\n\n⏳ Pacto ativo: ${activePact}` : "";
                 if (usedToday) {
                   return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                     detail: {
                       speaker: npcData.name,
                       title: npcData.title,
-                      text: "Ah, meu amigo apressado... Você já assinou seu pacto hoje! Volte após 00:01 BRT se quiser tentar a sorte novamente.",
+                      text: `Ah, meu amigo apressado... Você já assinou seu pacto hoje! Volte após 00:01 BRT se quiser tentar a sorte novamente.${pactLine}`,
                       avatar: defaultAvatar,
                       options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
                       onSelectOption: () => showPage("page_intro")
@@ -2315,7 +3455,7 @@ export class GameScene extends Phaser.Scene {
                   detail: {
                     speaker: npcData.name,
                     title: "Senhor Espelho",
-                    text: "Hehehe! Adoro quando um mortal pede um desejo! Escolha com sabedoria — cada palavra tem o seu preço exato:",
+                    text: `Hehehe! Adoro quando um mortal pede um desejo! Escolha com sabedoria — cada palavra tem o seu preço exato:${pactLine}`,
                     avatar: defaultAvatar,
                     options: wishOpts,
                     onSelectOption: (wOpt) => {
@@ -2341,6 +3481,11 @@ export class GameScene extends Phaser.Scene {
                     }
                   }
                 }));
+              };
+              const wishTimeout = setTimeout(() => openWishMenu({ usedToday: false }), 1500);
+              this.socket?.once("gaunter_wish_status_result", (res) => {
+                clearTimeout(wishTimeout);
+                openWishMenu(res || {});
               });
               this.socket?.emit("gaunter_wish_status");
             } else if (act === "gaunter_riddle") {
@@ -2436,22 +3581,50 @@ export class GameScene extends Phaser.Scene {
               });
               this.socket?.emit("gaunter_cards_list");
             } else if (act === "barao_duel") {
-              this.socket?.once("barao_duel_result", (res) => {
-                if (res?.ok) {
-                  this.setNpcLocalHidden("baraosangrento", true);
+              this.socket?.once("barao_duel_preview_result", (prev) => {
+                if (!prev?.ok) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: prev?.text || "Duelo indisponível no momento.",
+                      avatar: defaultAvatar,
+                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
                 }
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                   detail: {
                     speaker: npcData.name,
-                    title: npcData.title,
-                    text: res.text,
+                    title: `Aposta: 🪙 ${prev.bet} Coroas`,
+                    text: prev.text,
                     avatar: defaultAvatar,
-                    options: [{ text: res.ok ? "À luta!" : "Entendido.", action: "close" }],
-                    onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
+                    options: [
+                      { text: `🥊 Confirmar Duelo (Vale ${prev.bet} Coroas!)`, confirm: true },
+                      { text: "Recusar por agora", confirm: false }
+                    ],
+                    onSelectOption: (choice) => {
+                      if (!choice.confirm) return showPage("page_intro");
+                      this.socket?.once("barao_duel_result", (res) => {
+                        if (res?.ok) this.setNpcLocalHidden("baraosangrento", true);
+                        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                          detail: {
+                            speaker: npcData.name,
+                            title: npcData.title,
+                            text: res.text,
+                            avatar: defaultAvatar,
+                            options: [{ text: res.ok ? "À luta!" : "Entendido.", action: "close" }],
+                            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
+                          }
+                        }));
+                      });
+                      this.socket?.emit("barao_duel_start");
+                    }
                   }
                 }));
               });
-              this.socket?.emit("barao_duel_start");
+              this.socket?.emit("barao_duel_preview");
             } else if (act === "barao_world_boss") {
               this.socket?.once("barao_world_boss_result", (res) => {
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
@@ -2499,21 +3672,37 @@ export class GameScene extends Phaser.Scene {
               this.socket?.emit("npc_teleport_pomar");
             } else if (act === "arminho_collect") {
               this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
-                const aOpts = quests.map((q) => ({
-                  text: `📜 ${q.title} (${q.map_id})`,
-                  questId: q.id
-                }));
+                const liveProg = uiMgr?.characterQuestProgress || {};
+                const aOpts = quests
+                  .filter((q) => liveProg[q.id]?.status !== "completed")
+                  .map((q) => {
+                    const cq = liveProg[q.id];
+                    if (cq?.status === "active") {
+                      const p = Number(cq.progress || 0);
+                      const t = Math.max(1, Number(cq.target_count || q.target_count || 1));
+                      return {
+                        text: p >= t
+                          ? `🎁 [ENTREGAR] ${q.title} (${p}/${t})`
+                          : `⚔️ [Em Progresso ${p}/${t}] ${q.title}`,
+                        questId: q.id
+                      };
+                    }
+                    return {
+                      text: `📜 ${q.title} (${q.map_id})`,
+                      questId: q.id
+                    };
+                  });
                 aOpts.push({ text: "Voltar", questId: null });
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                   detail: {
                     speaker: npcData.name,
                     title: "Coleta de Recursos",
-                    text: "Escolha em qual das 10 regiões você deseja buscar recursos para meus rituais:",
+                    text: "Escolha em qual das regiões você deseja buscar recursos para meus rituais:",
                     avatar: defaultAvatar,
                     options: aOpts,
                     onSelectOption: (aOpt) => {
                       if (aOpt.questId) {
-                        const cq = progMap[aOpt.questId];
+                        const cq = (uiMgr?.characterQuestProgress || {})[aOpt.questId];
                         if (cq?.status === "active") this.socket?.emit("quest_turn_in", { questId: aOpt.questId, npcId });
                         else this.socket?.emit("quest_accept", { questId: aOpt.questId });
                       } else {
@@ -2782,41 +3971,8 @@ export class GameScene extends Phaser.Scene {
     return this.collisionGrid[idx] === 1;
   }
 
-  isEntityBlocked(tx, ty, curX = null, curY = null) {
-    const checkList = (entities, radius) => {
-      for (const ent of entities) {
-        if (!ent || !ent.visible || ent.isDying) continue;
-        const ex = ent.x;
-        const ey = ent.y;
-        const nextDist = Math.hypot(tx - ex, ty - ey);
-        if (nextDist < radius) {
-          if (curX !== null && curY !== null) {
-            const curDist = Math.hypot(curX - ex, curY - ey);
-            if (nextDist >= curDist) continue; // Permite afastar-se caso já esteja sobreposto
-          }
-          return true;
-        }
-      }
-      return false;
-    };
-
-    if (this.otherPlayers && checkList(this.otherPlayers.values(), 20)) return true;
-    if (this.monsters && checkList(this.monsters.values(), 22)) return true;
-    if (this.npcSprites) {
-      for (const npc of this.npcSprites.values()) {
-        if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
-        const ex = npc.sprite.x;
-        const ey = npc.sprite.y;
-        const nextDist = Math.hypot(tx - ex, ty - ey);
-        if (nextDist < 20) {
-          if (curX !== null && curY !== null) {
-            const curDist = Math.hypot(curX - ex, curY - ey);
-            if (nextDist >= curDist) continue;
-          }
-          return true;
-        }
-      }
-    }
+  isEntityBlocked(_tx, _ty, _curX = null, _curY = null) {
+    // Padrão MMORPG 2D: sem colisão sólida entre entidades (colide apenas com obstáculos do mapa via isSolid)
     return false;
   }
 
@@ -2884,6 +4040,7 @@ export class GameScene extends Phaser.Scene {
     this.updateAmbientAtmosphere(time, delta);
     this.updateTargetSelectionIndicator(time);
     this.updateActiveWeaponOverlays();
+    if (this._isLoadingMapAssets) return;
     if (!this.localPlayerSprite || !this.socket) return;
     if (this.isDead) return;
     // Não processa movimento se estiver digitando em chat ou formulários
@@ -3136,6 +4293,8 @@ export class GameScene extends Phaser.Scene {
       this.localPlayerShadow.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y);
       this.localPlayerShadow.setDepth(localDepth - 1);
     }
+    this.updateEntityStatusBadges("local", this.localPlayerNameText || this.localNameTag, this._localEffects || []);
+    this.updateEntityStatusAura("local", this.localPlayerSprite, this._localEffects || []);
   }
 
   /**
@@ -3238,6 +4397,33 @@ export class GameScene extends Phaser.Scene {
       mSprite.hpBar.fillStyle(isBoss ? 0xfbd38d : 0xff8888, 0.7);
       mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, fillW, isBoss ? 2 : 1);
     }
+
+    // Barra/Contador compacto de Mecânica Especial (Gárgula 160s Regen / Ekkimu 30s Crítico)
+    const st = mSprite._specialTimer;
+    if (st && st.remainingMs > 0 && st.totalMs > 0) {
+      const tBarY = barY + barH + 3;
+      const pct = Math.max(0, Math.min(1, st.remainingMs / st.totalMs));
+      const tColor = st.type === "crit" ? 0xf6e05e : 0x63b3ed;
+      mSprite.hpBar.fillStyle(0x000000, 0.85);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2 - 1, tBarY - 1, barW + 2, 5);
+      mSprite.hpBar.fillStyle(tColor, 1);
+      mSprite.hpBar.fillRect(mSprite.x - barW / 2, tBarY, Math.round(barW * pct), 3);
+      if (!mSprite.timerTag) {
+        mSprite.timerTag = this.add.text(mSprite.x, tBarY + 6, "", {
+          fontSize: "9px", fontFamily: "Cinzel, serif", fontStyle: "bold",
+          color: "#f6e05e", stroke: "#000000", strokeThickness: 3
+        }).setOrigin(0.5, 0).setDepth(mDepth + 2);
+      }
+      const secs = Math.ceil(st.remainingMs / 1000);
+      mSprite.timerTag.setVisible(true);
+      mSprite.timerTag.setColor(st.type === "crit" ? "#f6e05e" : "#90cdf4");
+      mSprite.timerTag.setText(`⏱ ${secs}s ${st.label}`);
+      mSprite.timerTag.setPosition(mSprite.x, tBarY + 5);
+      mSprite.timerTag.setDepth(mDepth + 2);
+    } else if (mSprite.timerTag) {
+      mSprite.timerTag.destroy();
+      mSprite.timerTag = null;
+    }
   }
 
   handleWorldUpdate(rawData) {
@@ -3246,12 +4432,30 @@ export class GameScene extends Phaser.Scene {
     if (rawData && rawData.d === 1) {
       if (!this._worldPlayersCache) this._worldPlayersCache = new Map();
       if (!this._worldMonstersCache) this._worldMonstersCache = new Map();
+      if (rawData.fr) {
+        this._worldPlayersCache.clear();
+        this._worldMonstersCache.clear();
+      }
 
       if (Array.isArray(rawData.rp)) {
         for (const id of rawData.rp) this._worldPlayersCache.delete(id);
       }
       if (Array.isArray(rawData.rm)) {
-        for (const id of rawData.rm) this._worldMonstersCache.delete(id);
+        for (const id of rawData.rm) {
+          this._worldMonstersCache.delete(id);
+          const ms = this.monsters.get(id);
+          if (ms) {
+            if (ms.shadow) ms.shadow.destroy();
+            if (ms.nameTag) ms.nameTag.destroy();
+            if (ms.hpBar) ms.hpBar.destroy();
+            if (ms.timerTag) {
+              ms.timerTag.destroy();
+              ms.timerTag = null;
+            }
+            ms.destroy();
+            this.monsters.delete(id);
+          }
+        }
       }
       if (Array.isArray(rawData.p)) {
         for (const cp of rawData.p) {
@@ -3266,6 +4470,7 @@ export class GameScene extends Phaser.Scene {
           if (cp.mh !== undefined) prev.maxHp = cp.mh;
           if (cp.l !== undefined) prev.level = cp.l;
           if (cp.d !== undefined) prev.isDead = Boolean(cp.d);
+          if (cp.au !== undefined) prev.activeAura = cp.au;
           this._worldPlayersCache.set(cp.i, prev);
         }
       }
@@ -3285,6 +4490,9 @@ export class GameScene extends Phaser.Scene {
           if (cm.l !== undefined) prev.level = cm.l;
           if (cm.st !== undefined) prev.state = cm.st;
           if (cm.ib !== undefined) prev.isBoss = Boolean(cm.ib);
+          if (cm.pb !== undefined) prev.phaseBar = cm.pb;
+          if (cm.it !== undefined) prev.isIntangible = Boolean(cm.it);
+          if (cm.tm !== undefined) prev.specialTimer = cm.tm;
           this._worldMonstersCache.set(cm.i, prev);
         }
       }
@@ -3295,6 +4503,12 @@ export class GameScene extends Phaser.Scene {
       };
     }
     if (!data || !Array.isArray(data.players) || !Array.isArray(data.monsters)) return;
+
+    // Pausa renderização de entidades enquanto os assets reais do mapa estão carregando
+    if (this._isLoadingMapAssets) {
+      this._pendingWorldData = data;
+      return;
+    }
 
     window.dispatchEvent(new CustomEvent("world_entities_update", {
       detail: { players: data.players, monsters: data.monsters }
@@ -3317,14 +4531,16 @@ export class GameScene extends Phaser.Scene {
             this.localPlayer.sprite = p.sprite;
             this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
           }
-          // Reconciliação suave com o servidor apenas se houver desvio > 24px (predição local responsiva)
+          this.syncPlayerAuraVisual?.(this.localPlayerSprite, p.activeAura);
+          // Reconciliação suave sem rubberbanding em conexões 4G/túnel (só corrige desvios grandes)
           const drift = Math.hypot(p.x - this.localPlayerSprite.x, p.y - this.localPlayerSprite.y);
-          if (drift > 180) {
+          const isMovingLocally = Boolean(this.mobileMove && (Math.abs(this.mobileMove.normX) > 0.05 || Math.abs(this.mobileMove.normY) > 0.05)) || Boolean(this.isLocalMoving);
+          if (drift > 280) {
             this.localPlayerSprite.x = p.x;
             this.localPlayerSprite.y = p.y;
-          } else if (drift > 24) {
-            this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.25);
-            this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.25);
+          } else if (drift > (isMovingLocally ? 95 : 38)) {
+            this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.18);
+            this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.18);
           }
         }
         continue;
@@ -3356,6 +4572,22 @@ export class GameScene extends Phaser.Scene {
         this.otherPlayers.set(p.id, pSprite);
       }
 
+      // Oculta sprite de jogadores remotos enquanto estiverem mortos aguardando respawn
+      if (p.isDead) {
+        this.resetSpriteTransform(pSprite);
+        this.updateEntityStatusBadges(p.id, null, []);
+        this.updateEntityStatusAura(p.id, pSprite, []);
+        pSprite.setVisible(false);
+        if (pSprite.shadow) pSprite.shadow.setVisible(false);
+        if (pSprite.nameTag) pSprite.nameTag.setVisible(false);
+        continue;
+      } else if (!pSprite.visible) {
+        this.resetSpriteTransform(pSprite);
+        pSprite.setVisible(true);
+        if (pSprite.shadow) pSprite.shadow.setVisible(true);
+        if (pSprite.nameTag) pSprite.nameTag.setVisible(true);
+      }
+
       // Define alvo de interpolação contínua (processada a 60 FPS no update())
       pSprite._targetX = p.x;
       pSprite._targetY = p.y;
@@ -3365,6 +4597,13 @@ export class GameScene extends Phaser.Scene {
       }
 
       const pKey = p.sprite || "geralt";
+      if (p.name && pSprite.nameTag && pSprite.playerName !== p.name) {
+        pSprite.playerName = p.name;
+        pSprite.nameTag.setText(p.name);
+      }
+      this.syncPlayerAuraVisual?.(pSprite, p.activeAura);
+      this.updateEntityStatusBadges(p.id, pSprite.nameTag, p.effects || []);
+      this.updateEntityStatusAura(p.id, pSprite, p.effects || []);
       if (pSprite._currentAppliedHeroKey !== pKey) {
         pSprite.heroKey = pKey;
         this.applyHeroAppearance(pSprite, pKey, p.facing || "down");
@@ -3398,30 +4637,34 @@ export class GameScene extends Phaser.Scene {
 
     for (const [id, sprite] of this.otherPlayers.entries()) {
       if (!activePIds.has(id)) {
-        if (sprite.nameTag) sprite.nameTag.destroy();
-        if (sprite.shadow) sprite.shadow.destroy();
-        sprite.destroy();
+        this._destroyOtherPlayerSprite(sprite);
         this.otherPlayers.delete(id);
       }
     }
 
-    // 2. Sincroniza Monstros
+    // 2. Sincroniza Monstros (reconcilia ausentes e atualiza/cria presentes)
+    const activeMIds = new Set(data.monsters.map((m) => m.instanceId));
+    for (const id of Array.from(this.monsters.keys())) {
+      if (!activeMIds.has(id)) {
+        this._removeMonsterSprite(id);
+      }
+    }
     for (const m of data.monsters) {
       let mSprite = this.monsters.get(m.instanceId);
 
       if (!mSprite) {
-        const mKey = m.sprite || "endriuga";
+        const mKey = m.sprite;
+        if (!mKey || !this.isSlicedSpriteReady(mKey)) continue;
         const initialMDepth = 100 + Math.floor(m.y);
         if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
-        const mTexReady = this.isSlicedSpriteReady(mKey);
-        mSprite = this.add.sprite(m.x, m.y, mKey, 0).setOrigin(0.5, 0.96).setDepth(initialMDepth).setVisible(mTexReady);
+        this.ensureHeroAnimations(mKey);
         const mMeta = window.SPRITES_MANIFEST?.[mKey];
-        const monScale = (m.scale !== undefined && m.scale !== null && Number(m.scale) > 0)
-          ? Number(m.scale)
-          : ((mMeta && mMeta.scale) ? mMeta.scale : (m.isBoss ? 0.48 : 0.34));
-        mSprite.setScale(monScale);
-        const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.48));
-        const shadowH = Math.round(Math.max(10, shadowW * 0.34));
+        mSprite = this.add.sprite(m.x, m.y, mKey, 0).setOrigin(0.5, 0.96).setDepth(initialMDepth).setVisible(true);
+        mSprite._isBoss = Boolean(m.isBoss || m.is_boss === 1);
+        mSprite.monsterCode = m.templateId || m.code || m.name?.toLowerCase();
+        this.applyMonsterScale(mSprite, m);
+        const shadowW = Math.round(Math.max(24, mSprite.displayWidth * 0.48));
+        const shadowH = Math.round(Math.max(8, shadowW * 0.34));
         mSprite.shadow = this.add.ellipse(m.x, m.y, shadowW, shadowH, 0x000000, 0.35).setDepth(initialMDepth - 1);
         mSprite.hpBar = this.add.graphics().setDepth(initialMDepth + 1);
         mSprite._targetX = m.x;
@@ -3442,32 +4685,34 @@ export class GameScene extends Phaser.Scene {
         mSprite.setInteractive({ useHandCursor: true });
         mSprite.instanceId = m.instanceId;
         mSprite.monsterCode = m.templateId || m.code || m.name?.toLowerCase();
-        mSprite.on("pointerdown", () => this.handleWorldClick(mSprite.x, mSprite.y - (mSprite.displayHeight * 0.4), 0, 0));
+        mSprite.on("pointerdown", (pointer, localX, localY, event) => {
+          event?.stopPropagation?.();
+          pointer?.event?.stopPropagation?.();
+          this._entityClickHandledAt = performance.now();
+          this.handleWorldClick(mSprite.x, mSprite.y - (mSprite.displayHeight * 0.4), pointer?.x || 0, pointer?.y || 0);
+        });
         this.monsters.set(m.instanceId, mSprite);
       }
 
       if (m.state === "DEAD") {
         this.handleMonsterDeath(m.instanceId, mSprite);
       } else {
-        if (mSprite.isDying) return;
+        if (mSprite.isDying) continue;
         const mTexKey = mSprite.texture?.key || m.sprite;
         mSprite.setVisible(this.isSlicedSpriteReady(mTexKey));
         if (!mSprite.input || !mSprite.input.enabled) {
           mSprite.setInteractive({ useHandCursor: true });
         }
 
-        const currentMonScale = (m.scale !== undefined && m.scale !== null && Number(m.scale) > 0)
-          ? Number(m.scale)
-          : ((window.SPRITES_MANIFEST?.[m.sprite]?.scale) || (m.isBoss ? 0.48 : 0.34));
-        if (Math.abs(mSprite.scaleX - currentMonScale) > 0.005) {
-          mSprite.setScale(currentMonScale);
-          const shadowW = Math.round(Math.max(28, mSprite.displayWidth * 0.45));
-          const shadowH = Math.round(Math.max(10, shadowW * 0.32));
+        if (mSprite._appliedMonsterScaleKey !== mTexKey || mSprite.displayHeight > 120.5) {
+          this.applyMonsterScale(mSprite, m);
+          const shadowW = Math.round(Math.max(24, mSprite.displayWidth * 0.45));
+          const shadowH = Math.round(Math.max(8, shadowW * 0.32));
           if (mSprite.shadow) {
             mSprite.shadow.setSize(shadowW, shadowH);
           }
           if (mSprite.nameTag) {
-            mSprite.nameTag.setY(m.y - mSprite.displayHeight - 14);
+            mSprite.nameTag.setY(m.y - mSprite.displayHeight - (mSprite._isBoss ? 24 : 14));
           }
         }
 
@@ -3508,6 +4753,7 @@ export class GameScene extends Phaser.Scene {
           mSprite._targetY = m.y;
         }
         mSprite._hp = m.hp;
+        mSprite._specialTimer = m.specialTimer || null;
         mSprite._maxHp = m.maxHp;
         mSprite._isBoss = !!m.isBoss;
 
@@ -3589,7 +4835,71 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  startBombAimMode(item) {
+    this.cancelBombAimMode();
+    this._bombAimItem = item;
+    this._bombAimGfx = this.add.graphics().setDepth(99999);
+    const idLow = String(item.item_id || item.code || "").toLowerCase();
+    this._bombAimShape = idLow.includes("samum") ? "square" : "circle";
+    this._bombAimRadius = idLow.includes("ventos") || idLow.includes("northern") ? 160 : (idLow.includes("samum") ? 96 : 288);
+    if (this.localPlayerSprite) this._drawBombAimPreview(this.localPlayerSprite.x, this.localPlayerSprite.y);
+    if (this.game?.canvas) this.game.canvas.style.cursor = "crosshair";
+  }
+
+  _drawBombAimPreview(wx, wy) {
+    if (!this._bombAimGfx) return;
+    const g = this._bombAimGfx;
+    g.clear();
+    g.lineStyle(2, 0xf6e05e, 0.95);
+    g.fillStyle(0xf6ad55, 0.18);
+    const r = this._bombAimRadius || 160;
+    if (this._bombAimShape === "square") {
+      g.fillRect(wx - r, wy - r, r * 2, r * 2);
+      g.strokeRect(wx - r, wy - r, r * 2, r * 2);
+    } else {
+      g.fillCircle(wx, wy, r);
+      g.strokeCircle(wx, wy, r);
+    }
+  }
+
+  cancelBombAimMode() {
+    this._bombAimItem = null;
+    if (this._bombAimGfx) {
+      this._bombAimGfx.destroy();
+      this._bombAimGfx = null;
+    }
+    if (this.game?.canvas) this.game.canvas.style.cursor = "default";
+  }
+
+  _hasOpenHtmlModal() {
+    return Boolean(document.querySelector(
+      ".modal-overlay:not(.hidden), .witcher-modal:not(.hidden), #modal-npc-shop:not(.hidden), #modal-hattori-forge:not(.hidden), #modal-arminho-lab:not(.hidden), #modal-market:not(.hidden), #modal-auction:not(.hidden), #modal-npc-dialog:not(.hidden), #npc-dialog:not(.hidden)"
+    ));
+  }
+
   handleWorldClick(worldX, worldY, screenX, screenY) {
+    if (this._isLoadingMapAssets) return;
+    if (this._hasOpenHtmlModal()) return;
+    // -1. Modo de mira de bomba: clique/toque arremessa a bomba exatamente em (worldX, worldY)
+    if (this._bombAimItem) {
+      const bomb = this._bombAimItem;
+      this.cancelBombAimMode();
+      this.socket?.emit("use_item", { inventoryId: bomb.id, targetX: Math.round(worldX), targetY: Math.round(worldY) });
+      return;
+    }
+
+    // 0. Prioridade: Clique/toque próximo de NPCs visíveis (garante interação em PC e Mobile)
+    if (this.npcSprites && this.npcSprites.size > 0) {
+      for (const npc of this.npcSprites.values()) {
+        if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
+        const bodyCenterY = npc.sprite.y - ((npc.sprite.displayHeight || 48) * 0.45);
+        if (Math.hypot(worldX - npc.sprite.x, worldY - bodyCenterY) <= 38) {
+          npc.openDialog?.();
+          return;
+        }
+      }
+    }
+
     // 1. Prioridade: Toque / Clique em monstros (Tap-to-Target para Mobile e Desktop)
     for (const [id, sprite] of this.monsters.entries()) {
       if (sprite.visible && !sprite.isDying) {
@@ -3626,11 +4936,21 @@ export class GameScene extends Phaser.Scene {
       window.dispatchEvent(new CustomEvent("monster_target_deselected"));
     }
 
-    // 2. Verifica clique em outros jogadores para Menu de Interação Social
+    // 2. Verifica clique/toque em outros jogadores para Menu de Interação Social (Amigo, Grupo, Seguir)
     for (const [id, sprite] of this.otherPlayers.entries()) {
-      if (Math.hypot(worldX - sprite.x, worldY - sprite.y) <= 30) {
+      const torsoY = sprite.y - 24;
+      if (Math.hypot(worldX - sprite.x, worldY - torsoY) <= 46 || Math.hypot(worldX - sprite.x, worldY - sprite.y) <= 40) {
+        const cached = this._worldPlayersCache?.get?.(id);
+        const pName = sprite.playerName || cached?.name || "Jogador";
+        const pLvl = Number(cached?.level || sprite.playerLevel || 1);
         window.dispatchEvent(new CustomEvent("player_clicked", {
-          detail: { id, name: sprite.playerName, screenX, screenY }
+          detail: {
+            player: { id, name: pName, level: pLvl },
+            id,
+            name: pName,
+            screenX,
+            screenY
+          }
         }));
         return;
       }
@@ -3656,6 +4976,22 @@ export class GameScene extends Phaser.Scene {
 
   handleInteractIntent() {
     if (!this.localPlayerSprite || !this.socket) return;
+    // Prioridade: se houver um Baú de Tesouro a <= 90px, abre o baú ao interagir
+    if (this.chestSprites && this.chestSprites.size > 0) {
+      let nearestId = null;
+      let nearestDist = 92;
+      for (const [cid, entry] of this.chestSprites.entries()) {
+        const d = Math.hypot(this.localPlayerSprite.x - entry.x, this.localPlayerSprite.y - entry.y);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          nearestId = cid;
+        }
+      }
+      if (nearestId) {
+        this.socket.emit("chest_open", { chestId: nearestId });
+        return;
+      }
+    }
     const tileWorldPx = 32 * (this.currentMapScale || 1.0);
     const px = Math.floor(this.localPlayerSprite.x / tileWorldPx);
     const py = Math.floor(this.localPlayerSprite.y / tileWorldPx);
@@ -3670,6 +5006,109 @@ export class GameScene extends Phaser.Scene {
     } else {
       this.socket.emit("tile_interact", { tileX: px, tileY: py });
     }
+  }
+
+  syncMapChests(chests = []) {
+    if (!this.chestSprites) this.chestSprites = new Map();
+    const keepIds = new Set(chests.map((c) => c.id));
+    for (const cid of Array.from(this.chestSprites.keys())) {
+      if (!keepIds.has(cid)) this.removeTreasureChest(cid);
+    }
+    for (const ch of chests) {
+      this.renderTreasureChest(ch);
+    }
+  }
+
+  renderTreasureChest(chest) {
+    if (!chest || !chest.id) return;
+    if (!this.chestSprites) this.chestSprites = new Map();
+    if (this.chestSprites.has(chest.id)) return;
+
+    const container = this.add.container(chest.x, chest.y).setDepth(Math.max(8, Math.round(chest.y)));
+    // Brilho dourado estático super leve (zero partículas pesadas para 60 FPS no mobile)
+    const aura = this.add.circle(0, 3, 18, 0xffd700, 0.24);
+    const ring = this.add.circle(0, 3, 19).setStrokeStyle(1.5, 0xf6e05e, 0.72);
+    let spriteObj;
+    if (this.textures.exists("treasure_chest_sprite")) {
+      this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);
+      spriteObj = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(34, 34).setOrigin(0.5);
+    } else {
+      // Fallback caso carregue sob demanda
+      spriteObj = this.add.rectangle(0, 0, 28, 24, 0x8b5a2b).setStrokeStyle(2, 0xf6e05e);
+      this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
+      this.load.once("filecomplete-image-treasure_chest_sprite", () => {
+        if (!container.scene || !container.active) return;
+        this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);
+        const img = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(34, 34).setOrigin(0.5);
+        container.replace(spriteObj, img, true);
+      });
+      this.load.start();
+    }
+    container.add([aura, ring, spriteObj]);
+    container.setSize(40, 40);
+    container.setInteractive({ useHandCursor: true });
+    container.on("pointerdown", (pointer, localX, localY, event) => {
+      if (event?.stopPropagation) event.stopPropagation();
+      if (this.socket) this.socket.emit("chest_open", { chestId: chest.id });
+    });
+
+    this.chestSprites.set(chest.id, { container, x: chest.x, y: chest.y });
+  }
+
+  removeTreasureChest(chestId) {
+    if (!this.chestSprites) return;
+    const entry = this.chestSprites.get(chestId);
+    if (entry?.container) {
+      entry.container.destroy(true);
+    }
+    this.chestSprites.delete(chestId);
+  }
+
+  renderOrUpdateEscortSheep(sheep) {
+    if (!sheep || !sheep.ownerId) return;
+    if (sheep.mapId && sheep.mapId !== this.currentMapId) {
+      this.removeEscortSheep(sheep.ownerId, false);
+      return;
+    }
+    if (!this.escortSheepSprites) this.escortSheepSprites = new Map();
+    let entry = this.escortSheepSprites.get(sheep.ownerId);
+    if (!entry) {
+      const container = this.add.container(sheep.x, sheep.y).setDepth(Math.max(10, Math.round(sheep.y)));
+      const aura = this.add.circle(0, 4, 18, 0xc89b3c, 0.25);
+      const icon = this.add.text(0, 0, "🐑", { fontSize: "26px", resolution: this.textResolution || 1.5 }).setOrigin(0.5);
+      const label = this.add.text(0, -24, "Ovelha 0/60s", {
+        fontSize: "11px",
+        fontFamily: "Cinzel, serif",
+        color: "#f6e05e",
+        stroke: "#000000",
+        strokeThickness: 3,
+        resolution: this.textResolution || 1.5
+      }).setOrigin(0.5);
+      const hpBg = this.add.rectangle(0, -14, 34, 4, 0x1a1a1a).setOrigin(0.5);
+      const hpFill = this.add.rectangle(-17, -14, 34, 4, 0x48bb78).setOrigin(0, 0.5);
+      container.add([aura, icon, hpBg, hpFill, label]);
+      entry = { container, label, hpFill };
+      this.escortSheepSprites.set(sheep.ownerId, entry);
+    }
+    entry.container.setPosition(sheep.x, sheep.y);
+    entry.container.setDepth(Math.max(10, Math.round(sheep.y)));
+    const hpPct = Math.max(0, Math.min(1, Number(sheep.hp || 0) / Math.max(1, Number(sheep.maxHp || 1))));
+    entry.hpFill.width = Math.round(34 * hpPct);
+    entry.hpFill.setFillStyle(hpPct > 0.4 ? 0x48bb78 : 0xe53e3e);
+    entry.label.setText(sheep.paused ? `⚠️ Pausa (${sheep.elapsedSec}s/60s)` : `🐑 ${sheep.elapsedSec}s/60s`);
+  }
+
+  removeEscortSheep(ownerId, success = false) {
+    if (!ownerId || !this.escortSheepSprites) return;
+    const entry = this.escortSheepSprites.get(ownerId);
+    if (entry?.container) {
+      if (success) {
+        const fx = this.add.circle(entry.container.x, entry.container.y, 26, 0xf6e05e, 0.65).setDepth(999);
+        this.tweens.add({ targets: fx, alpha: 0, scale: 2, duration: 450, onComplete: () => fx.destroy() });
+      }
+      entry.container.destroy(true);
+    }
+    this.escortSheepSprites.delete(ownerId);
   }
 
   showClickMarker(x, y) {
@@ -3737,6 +5176,11 @@ export class GameScene extends Phaser.Scene {
       mSprite.hpBar.setVisible(false);
     }
     if (mSprite.nameTag) mSprite.nameTag.setVisible(false);
+    if (mSprite.timerTag) {
+      mSprite.timerTag.destroy();
+      mSprite.timerTag = null;
+    }
+    mSprite._specialTimer = null;
 
     // 2. Desaparecimento rápido e limpo (220ms com colapso vertical suave)
     mSprite.setTint(0xff2222);
@@ -3791,8 +5235,8 @@ export class GameScene extends Phaser.Scene {
         this.targetSelectionSprite.setDepth(mon.depth ? mon.depth - 1 : 99);
       } else {
         this.targetSelectionSprite.setVisible(false);
-        this.selectedTargetId = null;
         if (this.combatTargetId === this.selectedTargetId) this.combatTargetId = null;
+        this.selectedTargetId = null;
       }
     } else {
       this.targetSelectionSprite.setVisible(false);
@@ -3914,6 +5358,43 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // Auto-mira visual no cliente quando o jogador não tem alvo travado: prioriza inimigo mais próximo na direção/cursor dentro do alcance
+    if (!activeTargetId && this.localPlayerSprite && this.monsters?.size > 0) {
+      const heroKey = this.localPlayer?.heroId || this.localPlayer?.sprite || "geralt";
+      const skillMeta = window.uiManager?.currentHeroSkills?.[slot - 1];
+      const searchR = Math.max(Number(skillMeta?.range) || ((heroKey === "lambert" && slot === 1) ? 380 : 240), 140) + 40;
+      const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+      const faceAng = fMap[this.localPlayer?.facing || "down"] ?? 0;
+      let bestId = null;
+      let bestMon = null;
+      let bestScore = Infinity;
+
+      for (const [mId, mon] of this.monsters.entries()) {
+        if (!mon || !mon.visible || mon.isDying) continue;
+        const dP = Math.hypot(mon.x - this.localPlayerSprite.x, mon.y - this.localPlayerSprite.y);
+        if (dP > searchR) continue;
+        const ang = Math.atan2(mon.y - this.localPlayerSprite.y, mon.x - this.localPlayerSprite.x);
+        let diff = Math.abs(ang - faceAng);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        const score = dP + (diff <= Math.PI * 0.45 ? 0 : 160);
+        if (score < bestScore) {
+          bestScore = score;
+          bestId = mId;
+          bestMon = mon;
+        }
+      }
+      if (bestId && bestMon) {
+        this.selectedTargetId = bestId;
+        activeTargetId = bestId;
+        aimX = bestMon.x;
+        aimY = bestMon.y;
+        if (this.targetSelectionSprite) {
+          this.targetSelectionSprite.setPosition(bestMon.x, bestMon.y + 14);
+          this.targetSelectionSprite.setVisible(true);
+        }
+      }
+    }
+
     if (this.localPlayerSprite) {
       if (aimX !== null && aimY !== null) {
         // Mira exata no alvo selecionado: calcula o ângulo direto até (target.x, target.y) e vira o sprite para o alvo
@@ -4024,7 +5505,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 1. Pose do Conjurador com avanço no sentido correto da mira
-    if (data.playerId === this.localPlayer?.id && this.localPlayerSprite) {
+    if (data.playerId === this.localPlayer?.id && this.localPlayerSprite && !this.isDead) {
       if (data.castAnim === "lunge" && !data.movedPlayer) {
         if (Number(data.slot) !== 1) {
           const facing = this.localPlayer.facing || "down";
@@ -4087,21 +5568,53 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 2. Executa Efeitos Visuais Procedurais em Tempo Real (VFXManager + SKILL_PROCEDURAL_VFX)
+    // 2. Executa Efeitos Visuais Procedurais (Slot 1 básico fica compacto e limpo no padrão MMO!)
     const lowerSkillId = (data.skillId || "").toLowerCase();
-    if (this.vfx && (Number(data.slot) !== 1 || SKILL_PROCEDURAL_VFX[lowerSkillId])) {
-      this.vfx.playSkillEffect(data);
-    }
-
-    // 2.1 Executa a Animação RPG Maker com parâmetros dinâmicos (Origem, Offset, Rotação, Escala, Estilo)
-    const animKey = data.animationId || "anim_slash";
-    const animCleanKey = animKey.replace(/^anim_/, "");
-    const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
+    const isBasicAttack = (Number(data.slot) === 1);
     const rawImpactX = data.targetX || data.x;
     const rawImpactY = data.targetY || data.y;
-    const isBasicAttack = (Number(data.slot) === 1);
+    if (this.vfx) {
+      if (isBasicAttack) {
+        // Ataque básico (Slot 1): projétil/golpe compacto e sutil (sem explosão gigante)
+        const sx = data.x || data.fromX || rawImpactX;
+        const sy = (data.y || data.fromY || rawImpactY) - 18;
+        const tx = data.targetX || sx;
+        const ty = (data.targetY || sy) - 18;
+        const isFireBasic = /triss|fire|igni|chama/i.test(`${lowerSkillId} ${data.skillName || ""} ${data.heroId || ""}`);
+        const isArcaneBasic = /yennefer|keira|filippa|fringilla|raio|arcan|magic/i.test(`${lowerSkillId} ${data.skillName || ""} ${data.heroId || ""}`);
+        const isRangedBasic = Math.hypot(tx - sx, ty - sy) > 55 || isFireBasic || isArcaneBasic;
+        if (isRangedBasic) {
+          const color = isFireBasic ? 0xff6b2b : (isArcaneBasic ? 0x9f7aea : 0xf6e05e);
+          const orb = this.add.circle(sx, sy, isFireBasic ? 6 : 5, color, 0.92).setDepth(500);
+          this.tweens.add({
+            targets: orb,
+            x: tx,
+            y: ty,
+            duration: 160,
+            ease: "Linear",
+            onComplete: () => {
+              orb.destroy();
+              const pop = this.add.circle(tx, ty, 9, color, 0.55).setDepth(500);
+              this.tweens.add({ targets: pop, alpha: 0, scale: 1.5, duration: 130, onComplete: () => pop.destroy() });
+            }
+          });
+        }
+      } else {
+        this.vfx.playSkillEffect(data);
+      }
+    }
 
-    if ((!isBasicAttack || animKey !== "anim_slash") && this.anims.exists(animKey)) {
+    // 2.1 Executa a Animação RPG Maker usando vfx_key do servidor (com fallback seguro, Slot 1 rápido e Slot 8 grandioso)
+    const rawAnimKey = data.vfx_key || data.animationId || "anim_slash";
+    const resolvedAnimKey = this.anims.exists(rawAnimKey)
+      ? rawAnimKey
+      : (this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null));
+    const animKey = resolvedAnimKey || rawAnimKey;
+    const animCleanKey = animKey.replace(/^anim_/, "");
+    const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
+    const isUltimateSlot = Number(data.slot) === 8;
+
+    if (resolvedAnimKey && this.anims.exists(resolvedAnimKey)) {
       // 1. Alinhamento de Altura: centro do tronco do alvo (displayHeight * 0.5) em vez dos pés
       let target = null;
       if (data.targetId) {
@@ -4170,10 +5683,13 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (isBasicAttack) {
-        targetScale *= 0.65;
+        targetScale *= 0.55;
+        if (animSprite.anims) animSprite.anims.timeScale = 1.65;
+      } else if (isUltimateSlot) {
+        targetScale *= 1.35;
       }
       animSprite.setScale(targetScale);
-      animSprite.play(animKey);
+      animSprite.play(resolvedAnimKey);
       animSprite.on("animationcomplete", () => animSprite.destroy());
 
       // 5. Suporte a Área de Aliados (origem em grupo)
@@ -4214,7 +5730,13 @@ export class GameScene extends Phaser.Scene {
           const isCurrentTarget = ev.targetId === this.selectedTargetId || ev.targetId === this.combatTargetId;
           const shouldShowDamage = Boolean(window.showAllDamageNumbers || isLocalCaster || isCurrentTarget || ev.targetId === this.localPlayer?.id);
 
-          if (ev.immune) {
+          if (ev.intangible) {
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "INTANGÍVEL!", "#b794f4", true);
+            if (mSprite) {
+              mSprite.setTint(0xb794f4);
+              this.time.delayedCall(160, () => mSprite.clearTint());
+            }
+          } else if (ev.immune) {
             if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "IMUNE", "#00d2ff", true);
             if (mSprite) {
               mSprite.setTint(0x00d2ff);
@@ -4269,6 +5791,82 @@ export class GameScene extends Phaser.Scene {
           if (ev.isDead) {
             this.handleMonsterDeath(ev.targetId, mSprite);
           }
+        } else if (ev.type === "keira_dome") {
+          const r = Math.max(120, Number(ev.radius || 135));
+          const dur = Math.max(4000, Number(ev.durationMs || 8000));
+          const cx = Number(ev.x ?? this.localPlayerSprite?.x ?? 0);
+          const cy = Number(ev.y ?? this.localPlayerSprite?.y ?? 0);
+          const dome = this.add.circle(cx, cy - 12, r, 0x63b3ed, 0.14).setDepth(95);
+          dome.setStrokeStyle(3, 0x90cdf4, 0.85);
+          const domeTween = this.tweens.add({
+            targets: dome,
+            alpha: { from: 0.9, to: 0.45 },
+            duration: 700,
+            yoyo: true,
+            repeat: -1
+          });
+          this.time.delayedCall(dur, () => {
+            domeTween?.stop?.();
+            dome?.destroy?.();
+          });
+        } else if (ev.type === "ground_zone_spawn") {
+          const r = Math.max(40, Number(ev.radius || 105));
+          const dur = Math.max(1000, Number(ev.durationMs || 9000));
+          const cx = Number(ev.x ?? this.localPlayerSprite?.x ?? 0);
+          const cy = Number(ev.y ?? this.localPlayerSprite?.y ?? 0);
+          const outer = this.add.circle(cx, cy, r, 0x9f7aea, 0.18).setDepth(92);
+          outer.setStrokeStyle(3, 0xd6bcfa, 0.9);
+          const inner = this.add.circle(cx, cy, Math.round(r * 0.65), 0x805ad5, 0.08).setDepth(92);
+          inner.setStrokeStyle(2, 0xb794f4, 0.75);
+          const yrdenTween = this.tweens.add({
+            targets: [outer, inner],
+            alpha: { from: 0.95, to: 0.45 },
+            duration: 650,
+            yoyo: true,
+            repeat: -1
+          });
+          if (!Array.isArray(this._groundZones)) this._groundZones = [];
+          const entry = { outer, inner, tween: yrdenTween };
+          this._groundZones.push(entry);
+          this.time.delayedCall(dur, () => {
+            yrdenTween?.stop?.();
+            outer?.destroy?.();
+            inner?.destroy?.();
+            if (Array.isArray(this._groundZones)) {
+              this._groundZones = this._groundZones.filter((z) => z !== entry);
+            }
+          });
+        } else if (ev.type === "debuff_applied") {
+          const tgt = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
+          if (tgt) {
+            const dbMap = {
+              poison: { label: "☠️ ENVENENADO!", color: "#48bb78", tint: 0x48bb78 },
+              bleed: { label: "🩸 SANGRANDO!", color: "#fc8181", tint: 0xe53e3e },
+              burn: { label: "🔥 QUEIMANDO!", color: "#f6ad55", tint: 0xed8936 },
+              slow: { label: "❄️ LENTO!", color: "#63b3ed", tint: 0x63b3ed }
+            };
+            const st = dbMap[ev.effect] || { label: `⚠️ ${String(ev.effect || "DEBUFF").toUpperCase()}`, color: "#fc8181", tint: 0xe53e3e };
+            this.showFloatingText(tgt.x, tgt.y - 52, st.label, st.color, true);
+            tgt.setTint?.(st.tint);
+            this.time.delayedCall(600, () => {
+              if (tgt?.active && !this.isDead) tgt.clearTint?.();
+            });
+          }
+        } else if (ev.type === "player_dot") {
+          const tgt = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
+          if (tgt) {
+            const dotMap = {
+              poison: { icon: "☠️", color: "#48bb78", tint: 0x48bb78 },
+              bleed: { icon: "🩸", color: "#fc8181", tint: 0xe53e3e },
+              burn: { icon: "🔥", color: "#f6ad55", tint: 0xed8936 }
+            };
+            const st = dotMap[ev.effect] || dotMap.poison;
+            this.showFloatingText(tgt.x, tgt.y - 42, `-${ev.damage} ${st.icon}`, st.color, false);
+            tgt.setTint?.(st.tint);
+            this.time.delayedCall(350, () => {
+              if (tgt?.active && !this.isDead) tgt.clearTint?.();
+            });
+          }
         } else if (ev.type === "heal") {
           const healTarget = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : (this.otherPlayers.get(ev.playerId) || { x: data.x, y: data.y });
           if (healTarget) {
@@ -4282,14 +5880,23 @@ export class GameScene extends Phaser.Scene {
           }
         } else if (ev.type === "player_transformed") {
           const targetSprite = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
-          if (targetSprite && ev.sprite && this.isSlicedSpriteReady(ev.sprite)) {
-            targetSprite.setTexture(ev.sprite, 0);
-            if (window.enableHeroMipmap) window.enableHeroMipmap(ev.sprite);
-            const scale = this.getHeroScale(ev.sprite);
-            targetSprite.setScale(scale);
+          if (targetSprite && ev.sprite) {
+            const baseKey = targetSprite._preTransformHeroKey || targetSprite.heroKey || this.localPlayer?.heroId || "geralt";
+            targetSprite._preTransformHeroKey = baseKey;
+            targetSprite.heroKey = ev.sprite;
+            this.applyHeroAppearance(targetSprite, ev.sprite, this.localPlayer?.facing || "down");
             this.showFloatingText(targetSprite.x, targetSprite.y - 45, "TRANSFORMAÇÃO!", "#ff5555", true);
             targetSprite.setTint(0xff2222);
             this.time.delayedCall(300, () => targetSprite.clearTint());
+            const dur = Math.max(1000, Number(ev.durationMs || 15000));
+            this.time.delayedCall(dur, () => {
+              if (targetSprite?.active && targetSprite._preTransformHeroKey) {
+                const restoreKey = targetSprite._preTransformHeroKey;
+                targetSprite._preTransformHeroKey = null;
+                targetSprite.heroKey = restoreKey;
+                this.applyHeroAppearance(targetSprite, restoreKey, this.localPlayer?.facing || "down");
+              }
+            });
           }
         }
       }
@@ -4347,7 +5954,8 @@ export class GameScene extends Phaser.Scene {
             ease: "Quad.easeOut"
           });
         }
-        const clawAnim = this.anims.exists("anim_claw") ? "anim_claw" : (this.anims.exists("anim_hit") ? "anim_hit" : "anim_slash");
+        const skillVfx = (evt.vfx && this.anims.exists(evt.vfx)) ? evt.vfx : null;
+        const clawAnim = skillVfx || (this.anims.exists("anim_claw") ? "anim_claw" : (this.anims.exists("anim_hit") ? "anim_hit" : "anim_slash"));
         if (clawAnim && this.anims.exists(clawAnim)) {
           const claw = this.add.sprite(targetSprite.x, targetSprite.y - 20, clawAnim)
             .setOrigin(0.5, 0.5)
@@ -4469,13 +6077,14 @@ export class GameScene extends Phaser.Scene {
     this.isAttacking = false;
     this.autoAttackTargetId = null;
     this.clickMoveTarget = null;
-    // Remove duplicatas residuais em otherPlayers
-    if (nextPlayer?.id && this.otherPlayers?.has(nextPlayer.id)) {
-      const dup = this.otherPlayers.get(nextPlayer.id);
-      if (dup.nameTag) dup.nameTag.destroy();
-      if (dup.shadow) dup.shadow.destroy();
-      dup.destroy();
-      this.otherPlayers.delete(nextPlayer.id);
+    // Remove duplicatas residuais (tanto do ID antigo quanto do novo) em otherPlayers e _worldPlayersCache
+    const idsToPurge = [this.localPlayer?.id, nextPlayer?.id].filter(Boolean);
+    for (const pid of idsToPurge) {
+      this._worldPlayersCache?.delete(pid);
+      if (this.otherPlayers?.has(pid)) {
+        this._destroyOtherPlayerSprite(this.otherPlayers.get(pid));
+        this.otherPlayers.delete(pid);
+      }
     }
   }
 

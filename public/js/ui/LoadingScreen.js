@@ -18,6 +18,8 @@ export class LoadingScreen {
     ];
     this.tipIndex = 0;
     this.tipTimer = null;
+    this.failsafeTimer = null;
+    this._showToken = 0;
     this.injectStyles();
     this.initDOM();
   }
@@ -182,6 +184,7 @@ export class LoadingScreen {
               <div class="sword-wolf-runner">🐺</div>
             </div>
             <div id="loading-percent" class="loading-percent-text">15%</div>
+            <button id="loading-retry-btn" class="hidden" style="margin-top:16px; padding:10px 24px; background:linear-gradient(135deg,#8b6220,#c59b46); border:1px solid #ecc94b; border-radius:6px; color:#111; font-family:'Cinzel',serif; font-weight:700; font-size:0.95rem; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,0.6);">🔄 Tentar Novamente</button>
           </div>
 
           <div class="loading-tips-box">
@@ -199,12 +202,37 @@ export class LoadingScreen {
     this.titleEl = el.querySelector("#loading-title");
     this.subtitleEl = el.querySelector("#loading-subtitle");
     this.tipEl = el.querySelector("#loading-tip-text");
+    this.progressWrapEl = el.querySelector(".sword-progress-container");
+    this.tipsBoxEl = el.querySelector(".loading-tips-box");
+    this.retryBtnEl = el.querySelector("#loading-retry-btn");
   }
 
-  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo..." } = {}) {
+  _armFailsafe(token = this._showToken) {
+    if (this.failsafeTimer) {
+      clearTimeout(this.failsafeTimer);
+      this.failsafeTimer = null;
+    }
+    const ms = Number(this._failsafeMs);
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    this.failsafeTimer = setTimeout(() => {
+      if (this._showToken === token) {
+        this.hide(true, token);
+      }
+    }, ms);
+  }
+
+  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 60000 } = {}) {
+    this._showToken = (this._showToken || 0) + 1;
+    const token = this._showToken;
+    this._failsafeMs = failsafeMs;
+    if (this._hideTimer) {
+      clearTimeout(this._hideTimer);
+      this._hideTimer = null;
+    }
+    this._shownAt = Date.now();
     if (this.titleEl) this.titleEl.innerText = title;
     if (this.subtitleEl) this.subtitleEl.innerText = subtitle;
-    this.progress(10);
+    this.progress(0);
     this.container.classList.remove("hidden");
 
     if (this.tipTimer) clearInterval(this.tipTimer);
@@ -212,12 +240,18 @@ export class LoadingScreen {
       this.tipIndex = (this.tipIndex + 1) % this.tips.length;
       if (this.tipEl) this.tipEl.innerText = this.tips[this.tipIndex];
     }, 4500);
+
+    this._armFailsafe(token);
+    return token;
   }
 
   progress(percent) {
     const p = Math.max(0, Math.min(100, Math.round(percent)));
     if (this.progressBarFill) this.progressBarFill.style.width = `${p}%`;
     if (this.progressPercent) this.progressPercent.innerText = `${p}%`;
+    if (p > 0 && p < 100 && this.container && !this.container.classList.contains("hidden")) {
+      this._armFailsafe(this._showToken);
+    }
   }
 
   setText(title, subtitle) {
@@ -225,15 +259,67 @@ export class LoadingScreen {
     if (this.subtitleEl && subtitle) this.subtitleEl.innerText = subtitle;
   }
 
-  hide() {
+  showMaintenance(message = "Em Manutenção...", onRetry = null) {
+    this._maintenanceActive = true;
+    this._showToken = (this._showToken || 0) + 1;
+    if (this._hideTimer) { clearTimeout(this._hideTimer); this._hideTimer = null; }
+    if (this.failsafeTimer) { clearTimeout(this.failsafeTimer); this.failsafeTimer = null; }
+    if (this.tipTimer) { clearInterval(this.tipTimer); this.tipTimer = null; }
+    if (this.titleEl) this.titleEl.innerText = "Aviso do Continente";
+    if (this.subtitleEl) this.subtitleEl.innerText = message || "Em Manutenção...";
+    if (this.progressWrapEl) this.progressWrapEl.style.display = "none";
+    if (this.progressPercent) this.progressPercent.style.display = "none";
+    if (this.tipsBoxEl) this.tipsBoxEl.style.display = "none";
+    if (this.retryBtnEl) {
+      this.retryBtnEl.classList.remove("hidden");
+      this.retryBtnEl.onclick = async () => {
+        if (typeof onRetry === "function") await onRetry();
+      };
+    }
+    document.getElementById("auth-screen")?.classList.add("hidden");
+    document.getElementById("character-screen")?.classList.add("hidden");
+    this.container?.classList.remove("hidden");
+  }
+
+  hideMaintenance() {
+    this._maintenanceActive = false;
+    if (this.progressWrapEl) this.progressWrapEl.style.display = "";
+    if (this.progressPercent) this.progressPercent.style.display = "";
+    if (this.tipsBoxEl) this.tipsBoxEl.style.display = "";
+    if (this.retryBtnEl) this.retryBtnEl.classList.add("hidden");
+  }
+
+  hide(force = false, token = undefined) {
+    if (this._maintenanceActive) return;
+    if (token !== undefined && token !== null && token !== this._showToken && !force) {
+      return;
+    }
+    const hideToken = this._showToken;
+    if (this._hideTimer) {
+      clearTimeout(this._hideTimer);
+      this._hideTimer = null;
+    }
+    if (this.failsafeTimer) {
+      clearTimeout(this.failsafeTimer);
+      this.failsafeTimer = null;
+    }
     this.progress(100);
-    setTimeout(() => {
+    const elapsed = Date.now() - (this._shownAt || 0);
+    const waitMs = force ? 0 : Math.max(0, 600 - elapsed);
+    const finishHide = () => {
+      this._hideTimer = null;
+      if (!force && hideToken !== this._showToken) return;
       this.container.classList.add("hidden");
       if (this.tipTimer) {
         clearInterval(this.tipTimer);
         this.tipTimer = null;
       }
-    }, 400);
+    };
+    if (waitMs > 0) {
+      this._hideTimer = setTimeout(finishHide, waitMs);
+    } else {
+      finishHide();
+    }
   }
 }
 

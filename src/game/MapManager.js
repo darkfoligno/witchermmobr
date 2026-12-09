@@ -13,16 +13,17 @@ export class MapManager {
   async loadAllMaps() {
     try {
       const res = await db.execute("SELECT * FROM maps");
-      this.maps.clear();
+      const nextMaps = new Map();
 
       for (const row of res.rows) {
-        let parsed = null;
         try {
-          // REGRA DE OURO: O jogo vivo lê EXCLUSIVAMENTE published_data (nunca mistura draft_data nem inventa spawns)
-          parsed = row.published_data ? JSON.parse(row.published_data) : { spawns: [], events: [], collisions: [], safeZones: [] };
-        } catch {
-          parsed = { spawns: [], events: [], collisions: [], safeZones: [] };
-        }
+          let parsed = null;
+          try {
+            // REGRA DE OURO: O jogo vivo lê EXCLUSIVAMENTE published_data (nunca mistura draft_data nem inventa spawns)
+            parsed = row.published_data ? JSON.parse(row.published_data) : { spawns: [], events: [], collisions: [], safeZones: [] };
+          } catch {
+            parsed = { spawns: [], events: [], collisions: [], safeZones: [] };
+          }
 
         const mapScale = Number(row.map_scale) || 1.0;
         let baseW = row.width > 200 ? row.width : (row.width * 32 || 1024);
@@ -137,7 +138,7 @@ export class MapManager {
           }
         }
 
-        this.maps.set(row.id, {
+        nextMaps.set(row.id, {
           id: row.id,
           name: row.name,
           width: wPx,
@@ -163,8 +164,12 @@ export class MapManager {
           safeZones: scaledSafeZones,
           data: parsed
         });
+        } catch (mapErr) {
+          console.error(`[MapManager] Erro ao processar mapa '${row?.id}':`, mapErr.message);
+        }
       }
 
+      this.maps = nextMaps;
       console.log(`[MapManager] ${this.maps.size} mapas carregados do banco Turso.`);
       this.populateMonstersFromMaps();
       await this.loadNpcsFromDB();
@@ -204,14 +209,18 @@ export class MapManager {
   }
 
   getDefaultMap() {
-    for (const [id, m] of this.maps.entries()) {
-      if (m.isDefaultSpawn || (m.name && m.name.toLowerCase().includes("pomar"))) {
-        return m;
-      }
+    for (const m of this.maps.values()) {
+      if (m.isDefaultSpawn) return m;
     }
     if (this.maps.has("pomarbranco")) return this.maps.get("pomarbranco");
     if (this.maps.has("pomar_branco")) return this.maps.get("pomar_branco");
-    return this.getMap("pomarbranco");
+    for (const m of this.maps.values()) return m;
+    return null;
+  }
+
+  getMapStrict(mapId) {
+    if (!mapId) return null;
+    return this.maps.get(mapId) || null;
   }
 
   getMap(mapId) {
@@ -264,26 +273,36 @@ export class MapManager {
     };
   }
 
-  populateMonstersFromMaps() {
-    this.engine.monsters.clear();
+  populateMonstersFromMaps(onlyMapId = null) {
+    for (const [mId, m] of this.engine.monsters.entries()) {
+      if (onlyMapId && m.mapId !== onlyMapId) continue;
+      if (m.isWorldBoss || m.isTemporarySummon || String(mId).startsWith("barao_duel_")) continue;
+      this.engine.monsters.delete(mId);
+    }
     let count = 1;
+    const targetMaps = onlyMapId
+      ? (this.maps.has(onlyMapId) ? [[onlyMapId, this.maps.get(onlyMapId)]] : [])
+      : Array.from(this.maps.entries());
 
-    for (const [mapId, mapInfo] of this.maps.entries()) {
+    for (const [mapId, mapInfo] of targetMaps) {
       if (!mapInfo.data || !Array.isArray(mapInfo.data.spawns) || mapInfo.data.spawns.length === 0) continue;
 
       const mapScale = mapInfo.mapScale || 1.0;
       for (const sp of mapInfo.data.spawns) {
         if (!sp || !sp.monsterId) continue; // Pula NPCs que estão nos spawns
-        const monCount = Math.max(1, Number(sp.count) || 1);
         const template = gameData.monsters.get(sp.monsterId);
+        if (!template) continue;
+        const monCount = Math.max(1, Number(sp.count) || 1);
 
         const roamTiles = Math.max(0, Number(sp.roamRadius ?? sp.roam_radius ?? (sp.moveMode === "roam" ? (sp.radius ?? 0) : 0)) || 0);
         const moveMode = sp.moveMode || (roamTiles > 0 ? "roam" : "stationary");
         const roamRadiusPx = moveMode === "roam" ? Math.round(roamTiles * 32 * mapScale) : 0;
         const spawnBehavior = sp.behavior || null;
 
-        const baseX = Math.round((sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x) * 32 + 16))) * mapScale);
-        const baseY = Math.round((sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y) * 32 + 16))) * mapScale);
+        const rawBaseX = Number.isFinite(Number(sp.tileX)) ? (Number(sp.tileX) * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 0) * 32 + 16));
+        const rawBaseY = Number.isFinite(Number(sp.tileY)) ? (Number(sp.tileY) * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 0) * 32 + 16));
+        const baseX = Math.round(rawBaseX * mapScale);
+        const baseY = Math.round(rawBaseY * mapScale);
 
         for (let i = 0; i < monCount; i++) {
           const monId = `mon_${mapId}_${count++}`;
@@ -310,7 +329,7 @@ export class MapManager {
     if (this.engine?.socketAoiState) {
       this.engine.socketAoiState.clear();
     }
-    console.log(`[MapManager] ${this.engine.monsters.size} instâncias de monstros criadas nos mapas.`);
+    console.log(`[MapManager] ${this.engine.monsters.size} instâncias de monstros ativas nos mapas${onlyMapId ? ` (mapa ${onlyMapId})` : ""}.`);
   }
 
   tileToWorld(mapId, tileX, tileY) {
@@ -341,6 +360,35 @@ export class MapManager {
       }
     }
     return false;
+  }
+
+  findNearestWalkableTile(mapId, x, y, maxRadiusPx = 512) {
+    const map = this.getMap(mapId);
+    if (!map || !map.collisionGrid) {
+      return { x: Math.round(x), y: Math.round(y) };
+    }
+    const clampedX = Math.max(24, Math.min(map.width - 24, Number(x) || map.spawnX || 400));
+    const clampedY = Math.max(24, Math.min(map.height - 24, Number(y) || map.spawnY || 400));
+    const isSafeWithMargin = (px, py) => {
+      if (this.isBlocked(mapId, px, py)) return false;
+      const m = 14;
+      return !this.isBlocked(mapId, px - m, py) && !this.isBlocked(mapId, px + m, py)
+        && !this.isBlocked(mapId, px, py - m) && !this.isBlocked(mapId, px, py + m);
+    };
+    if (isSafeWithMargin(clampedX, clampedY)) {
+      return { x: Math.round(clampedX), y: Math.round(clampedY) };
+    }
+    for (let r = 16; r <= maxRadiusPx; r += 16) {
+      const steps = Math.max(8, Math.round((2 * Math.PI * r) / 16));
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        const nx = Math.round(clampedX + Math.cos(ang) * r);
+        const ny = Math.round(clampedY + Math.sin(ang) * r);
+        if (nx < 24 || nx > map.width - 24 || ny < 24 || ny > map.height - 24) continue;
+        if (isSafeWithMargin(nx, ny)) return { x: nx, y: ny };
+      }
+    }
+    return this.findNearestWalkable(mapId, clampedX, clampedY, 24);
   }
 
   findNearestWalkable(mapId, worldX, worldY, maxRadiusTiles = 12, options = {}) {
@@ -399,7 +447,7 @@ export class MapManager {
 
   async loadNpcsFromDB() {
     try {
-      this.npcs.clear();
+      const nextNpcs = new Map();
       // Fase 3 (3.2): Definição vem da tabela `npcs`; colocação (mapId, x, y) vem EXCLUSIVAMENTE do JSON do mapa.
       const res = await db.execute("SELECT * FROM npcs WHERE is_active = 1");
       const npcDefs = new Map();
@@ -414,15 +462,19 @@ export class MapManager {
       for (const [mapId, mapInfo] of this.maps.entries()) {
         if (!Array.isArray(mapInfo.data?.spawns)) continue;
         const mapScale = mapInfo.mapScale || 1.0;
+        let npcSeq = 1;
         for (const sp of mapInfo.data.spawns) {
           if (sp.type === "npc" || sp.npcId) {
             const defId = sp.npcId || sp.id;
             const def = npcDefs.get(defId) || null;
-            const entityKey = def ? def.id : (sp.id || defId);
-            const sx = Math.round((sp.tileX !== undefined ? (sp.tileX * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 15) * 32 + 16))) * mapScale);
-            const sy = Math.round((sp.tileY !== undefined ? (sp.tileY * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 15) * 32 + 16))) * mapScale);
+            const spawnId = sp.id || defId || `npc_${npcSeq++}`;
+            const entityKey = `${mapId}:${spawnId}`;
+            const rawSx = Number.isFinite(Number(sp.tileX)) ? (Number(sp.tileX) * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 15) * 32 + 16));
+            const rawSy = Number.isFinite(Number(sp.tileY)) ? (Number(sp.tileY) * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 15) * 32 + 16));
+            const sx = Math.round(rawSx * mapScale);
+            const sy = Math.round(rawSy * mapScale);
 
-            this.npcs.set(entityKey, {
+            nextNpcs.set(entityKey, {
               id: entityKey,
               npcId: def ? def.id : defId,
               name: def?.name || sp.name || "NPC",
@@ -454,6 +506,7 @@ export class MapManager {
         }
       }
 
+      this.npcs = nextNpcs;
       console.log(`[MapManager] ${this.npcs.size} entidades de NPC ativas no motor autoritativo (colocação via JSON do mapa).`);
     } catch (err) {
       console.error("[MapManager] Erro ao carregar NPCs:", err.message);
@@ -473,7 +526,7 @@ export class MapManager {
       }
       if (type === "monsters" || type === "spawns" || type === "all") {
         await gameData.loadAll();
-        this.populateMonstersFromMaps();
+        this.populateMonstersFromMaps(mapId || null);
       }
       if (type === "npcs" || type === "all") {
         await this.loadNpcsFromDB();
@@ -498,31 +551,36 @@ export class MapManager {
   checkMapReachability(mapId) {
     const map = this.maps.get(mapId);
     if (!map) return { ok: false, error: `Mapa '${mapId}' não encontrado.` };
-    const w = Math.max(1, Number(map.data?.width || Math.round((map.width || 1024) / 32)));
-    const h = Math.max(1, Number(map.data?.height || Math.round((map.height || 1024) / 32)));
+    const mapScale = map.mapScale || 1.0;
+    const w = Math.max(1, map.collisionGridWidth || Math.ceil((map.width || 1024) / 32));
+    const h = Math.max(1, map.collisionGridHeight || Math.ceil((map.height || 1024) / 32));
     const tileW = 32;
-    const rawCols = map.data?.layers?.collision || [];
     const cols = new Uint8Array(w * h);
-    for (let i = 0; i < Math.min(rawCols.length, cols.length); i++) {
-      if (rawCols[i] === 1) cols[i] = 1;
-    }
-    const hdBoxes = map.data?.collisions || [];
-    for (const box of hdBoxes) {
-      const bw = box.w !== undefined ? box.w : (box.width !== undefined ? box.width : 32);
-      const bh = box.h !== undefined ? box.h : (box.height !== undefined ? box.height : 32);
-      const minTx = Math.max(0, Math.floor((Number(box.x) || 0) / tileW));
-      const maxTx = Math.min(w - 1, Math.floor(((Number(box.x) || 0) + bw) / tileW));
-      const minTy = Math.max(0, Math.floor((Number(box.y) || 0) / tileW));
-      const maxTy = Math.min(h - 1, Math.floor(((Number(box.y) || 0) + bh) / tileW));
-      for (let ty = minTy; ty <= maxTy; ty++) {
-        for (let tx = minTx; tx <= maxTx; tx++) {
-          cols[ty * w + tx] = 1;
+    if (Array.isArray(map.collisionGrid) && map.collisionGrid.length >= w * h) {
+      for (let i = 0; i < w * h; i++) {
+        if (map.collisionGrid[i] === 1) cols[i] = 1;
+      }
+    } else {
+      const hdBoxes = map.data?.collisions || [];
+      for (const box of hdBoxes) {
+        const bw = (box.w !== undefined ? box.w : (box.width !== undefined ? box.width : 32)) * mapScale;
+        const bh = (box.h !== undefined ? box.h : (box.height !== undefined ? box.height : 32)) * mapScale;
+        const bx = (Number(box.x) || 0) * mapScale;
+        const by = (Number(box.y) || 0) * mapScale;
+        const minTx = Math.max(0, Math.floor(bx / tileW));
+        const maxTx = Math.min(w - 1, Math.floor((bx + bw) / tileW));
+        const minTy = Math.max(0, Math.floor(by / tileW));
+        const maxTy = Math.min(h - 1, Math.floor((by + bh) / tileW));
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          for (let tx = minTx; tx <= maxTx; tx++) {
+            cols[ty * w + tx] = 1;
+          }
         }
       }
     }
 
-    const rawSpawnX = Number(map.data?.playerSpawn?.x ?? map.spawnX ?? (w * tileW) / 2);
-    const rawSpawnY = Number(map.data?.playerSpawn?.y ?? map.spawnY ?? (h * tileW) / 2);
+    const rawSpawnX = Number(map.spawnX ?? ((map.data?.playerSpawn?.x ?? (w * tileW) / 2) * mapScale));
+    const rawSpawnY = Number(map.spawnY ?? ((map.data?.playerSpawn?.y ?? (h * tileW) / 2) * mapScale));
     const safeSpawn = this.findNearestWalkable(mapId, rawSpawnX, rawSpawnY) || { x: rawSpawnX, y: rawSpawnY };
     const startTx = Math.max(0, Math.min(w - 1, Math.floor(safeSpawn.x / tileW)));
     const startTy = Math.max(0, Math.min(h - 1, Math.floor(safeSpawn.y / tileW)));

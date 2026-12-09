@@ -113,7 +113,7 @@ const MIGRATIONS = [
         await client.execute({
           sql: `INSERT INTO game_settings (key, value) VALUES ('start_map', ?)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-          args: [JSON.stringify(defaultMap)]
+          args: [String(defaultMap)]
         });
       }
 
@@ -704,11 +704,117 @@ const MIGRATIONS = [
         args: []
       });
     }
+  },
+  {
+    version: "021_b1_b4_save_ts_and_unique_indexes",
+    description: "B1/B4: Adiciona save_ts em characters, limpa duplicatas e cria índices únicos de characters/friends.",
+    up: async (client) => {
+      try {
+        await client.execute("ALTER TABLE characters ADD COLUMN save_ts INTEGER DEFAULT 0");
+      } catch {}
+
+      const dupChars = await client.execute(`
+        SELECT id, name FROM characters
+        WHERE rowid NOT IN (
+          SELECT MIN(rowid) FROM characters GROUP BY LOWER(name)
+        )
+      `).catch(() => ({ rows: [] }));
+      for (const row of dupChars.rows || []) {
+        const suffix = String(row.id || "").slice(-4) || Math.floor(Math.random() * 9999);
+        await client.execute({
+          sql: "UPDATE characters SET name = ? WHERE id = ?",
+          args: [`${row.name}_${suffix}`, row.id]
+        }).catch(() => {});
+      }
+
+      await client.execute(`
+        DELETE FROM friends
+        WHERE rowid NOT IN (
+          SELECT MIN(rowid) FROM friends GROUP BY character_id, friend_id
+        )
+      `).catch(() => {});
+
+      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_name_nocase ON characters(name COLLATE NOCASE)");
+      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_friends_pair ON friends(character_id, friend_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_friends_friend_id ON friends(friend_id)");
+    }
   }
 ];
 
 export async function runMigrations() {
   await enableForeignKeys();
+
+  try {
+    const charCols = new Set((await db.execute("PRAGMA table_info(characters)")).rows.map((r) => String(r.name)));
+    if (!charCols.has("save_ts")) {
+      await db.execute("ALTER TABLE characters ADD COLUMN save_ts INTEGER DEFAULT 0");
+    }
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao garantir save_ts em characters:", err.message);
+  }
+
+  try {
+    const skillCols = new Set((await db.execute("PRAGMA table_info(skills)")).rows.map((r) => String(r.name)));
+    if (!skillCols.has("max_targets")) {
+      await db.execute("ALTER TABLE skills ADD COLUMN max_targets INTEGER DEFAULT 1");
+      await db.execute("UPDATE skills SET max_targets = 3 WHERE target_mode = 'line'");
+      await db.execute("UPDATE skills SET max_targets = 4 WHERE target_mode IN ('area_target', 'aoe_self', 'aoe_enemies')");
+      await db.execute("UPDATE skills SET max_targets = 5 WHERE slot = 8 AND target_mode IN ('area_target', 'aoe_self', 'aoe_enemies', 'line')");
+    }
+    await db.execute(
+      skillCols.has("aoe_radius")
+        ? "UPDATE skills SET target_mode = 'single', max_targets = 1, radius = 0, aoe_radius = 0 WHERE slot = 1"
+        : "UPDATE skills SET target_mode = 'single', max_targets = 1, radius = 0 WHERE slot = 1"
+    );
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao garantir max_targets em skills:", err.message);
+  }
+
+  try {
+    const seCols = new Set((await db.execute("PRAGMA table_info(status_effects)")).rows.map((r) => String(r.name)));
+    const seAdds = [
+      ["category", "TEXT DEFAULT 'buff'"],
+      ["default_duration_ms", "INTEGER DEFAULT 6000"],
+      ["tick_interval_ms", "INTEGER DEFAULT 1000"],
+      ["potency_pct", "REAL DEFAULT 0"],
+      ["blocks_move", "INTEGER DEFAULT 0"],
+      ["blocks_attack", "INTEGER DEFAULT 0"],
+      ["blocks_skill", "INTEGER DEFAULT 0"],
+      ["icon_url", "TEXT DEFAULT ''"],
+      ["tint_color", "TEXT DEFAULT ''"],
+      ["chat_message", "TEXT DEFAULT ''"]
+    ];
+    for (const [col, def] of seAdds) {
+      if (!seCols.has(col)) await db.execute(`ALTER TABLE status_effects ADD COLUMN ${col} ${def}`);
+    }
+    await db.execute("UPDATE status_effects SET icon_url = '/assets/icons/status/' || id || '.svg' WHERE icon_url IS NULL OR icon_url = ''");
+    await db.execute("UPDATE status_effects SET category = COALESCE(NULLIF(category,''), type, 'buff')");
+    await db.execute("UPDATE status_effects SET default_duration_ms = COALESCE(NULLIF(default_duration_ms,0), duration_ms, 6000)");
+    await db.execute("UPDATE status_effects SET tick_interval_ms = COALESCE(NULLIF(tick_interval_ms,0), tick_ms, 1000)");
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao garantir schema status_effects:", err.message);
+  }
+
+  try {
+    const curRows = await db.execute("SELECT inv.id, inv.character_id, inv.quantity FROM inventory inv LEFT JOIN items it ON inv.item_id = it.id WHERE inv.item_id = 'item_gold' OR inv.item_id LIKE 'coroa%' OR it.type = 'currency'");
+    for (const r of curRows.rows) {
+      const addG = Math.max(1, Number(r.quantity || 1));
+      await db.execute({ sql: "UPDATE characters SET gold = COALESCE(gold, 0) + ? WHERE id = ?", args: [addG, r.character_id] });
+      await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [r.id] });
+    }
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao converter moedas antigas da mochila:", err.message);
+  }
+
+  try {
+    await db.execute("CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT)");
+    await db.execute({
+      sql: "INSERT OR IGNORE INTO server_settings (key, value) VALUES (?, ?)",
+      args: ["maintenance_mode", JSON.stringify({ offline: false, preset: "beta", message: "Próxima etapa da fase Beta não está liberada ainda..." })]
+    });
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao criar server_settings:", err.message);
+  }
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -726,7 +832,7 @@ export async function runMigrations() {
     console.log(`[Migrations] Aplicando migração ${mig.version}: ${mig.description}`);
     await mig.up(db);
     await db.execute({
-      sql: "INSERT INTO schema_migrations (version, description) VALUES (?, ?)",
+      sql: "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
       args: [mig.version, mig.description]
     });
     console.log(`[Migrations] Migração ${mig.version} aplicada com sucesso.`);

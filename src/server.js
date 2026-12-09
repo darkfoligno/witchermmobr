@@ -13,6 +13,8 @@ import { runMigrations } from "./db/migrations.js";
 import { PersistenceManager } from "./db/persistence.js";
 import { GameEngine } from "./game/GameEngine.js";
 import { executeGracefulShutdown } from "./game/shutdown.js";
+import { setRestartPerformer } from "./game/restartCoordinator.js";
+import { loadServerStatus, getServerStatus } from "./game/serverStatus.js";
 import { registerSocketHandlers } from "./network/socketHandlers.js";
 import { createAdminRouter } from "./routes/adminRoutes.js";
 import { getStorageStatus, logStorageBootStatus, reconcileMediaManifest } from "./storage/mediaStorage.js";
@@ -25,11 +27,13 @@ process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled Promise Rejection:", reason);
 });
 process.on("uncaughtException", (err) => {
-  console.error("[Process] Uncaught Exception fatal — iniciando shutdown gracioso:", err);
-  if (typeof shutdownHandler === "function") {
-    shutdownHandler("uncaughtException", 1);
-  } else {
-    process.exit(1);
+  console.error("[Process] Uncaught Exception:", err);
+  if (err?.code === "EADDRINUSE" || err?.code === "EACCES" || err?.fatal) {
+    if (typeof shutdownHandler === "function") {
+      shutdownHandler("uncaughtException", 1);
+    } else {
+      process.exit(1);
+    }
   }
 });
 
@@ -67,62 +71,106 @@ app.set("trust proxy", trustProxyVal);
 
 const server = http.createServer(app);
 
-// Configuração do Socket.io para baixa latência e baixo uso de RAM em hospedagem gratuita (Item 2.13)
+// Configuração do Socket.io compatível com localhost e domínios externos HTTPS (*.trycloudflare.com)
 const io = new Server(server, {
   cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
+    origin: true,
+    methods: ["GET", "POST"],
+    credentials: true
   },
-  transports: ["websocket"],
+  transports: ["websocket", "polling"],
+  allowEIO3: true,
   perMessageDeflate: false,
-  pingInterval: 25000,
-  pingTimeout: 20000,
+  pingInterval: 15000,
+  pingTimeout: 45000,
   maxHttpBufferSize: 1e5 // 100 KB
 });
 
-app.use(cors());
+const allowedCorsOrigins = new Set(
+  String(process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin) return cb(null, true);
+    if (allowedCorsOrigins.has(origin)) return cb(null, true);
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+    return cb(new Error("Origem não permitida pelo CORS"), false);
+  },
+  credentials: true
+}));
 app.use(cookieParser());
 
-// Fase 1.6 (Item E.4): Helmet com CSP em modo report-only + endpoint /api/csp-report
+// Fase 1.6 (Item E.4): Helmet com CSP em modo report-only + compatibilidade com HTTPS/WSS externos
 const cspViolations = [];
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: false,
   contentSecurityPolicy: {
     reportOnly: true,
     directives: {
-      defaultSrc: ["'self'"],
+      defaultSrc: ["'self'", "https:", "data:", "blob:"],
       scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-      imgSrc: ["'self'", "data:", "blob:"],
-      connectSrc: ["'self'", "ws:", "wss:"],
+      imgSrc: ["'self'", "https:", "data:", "blob:"],
+      connectSrc: ["'self'", "https:", "ws:", "wss:"],
       mediaSrc: ["'self'", "blob:", "data:"],
       objectSrc: ["'none'"],
+      upgradeInsecureRequests: null,
       reportUri: ["/api/csp-report"]
     }
   }
 }));
-app.post("/api/csp-report", express.json({ type: ["application/csp-report", "application/json"], limit: "32kb" }), (req, res) => {
+app.post("/api/csp-report", express.json({ type: ["application/csp-report", "application/json"], limit: "16kb" }), (req, res) => {
   const report = req.body?.["csp-report"] || req.body;
-  if (report && cspViolations.length < 200) {
+  if (report && typeof report === "object" && !Array.isArray(report) && cspViolations.length < 200) {
     cspViolations.push({
       ts: new Date().toISOString(),
-      violatedDirective: report["violated-directive"] || report.effectiveDirective,
-      blockedUri: report["blocked-uri"] || report.blockedURL,
-      documentUri: report["document-uri"] || report.documentURL
+      violatedDirective: String(report["violated-directive"] || report.effectiveDirective || "").slice(0, 120),
+      blockedUri: String(report["blocked-uri"] || report.blockedURL || "").slice(0, 200),
+      documentUri: String(report["document-uri"] || report.documentURL || "").slice(0, 200)
     });
   }
   res.status(204).end();
 });
-app.get("/api/csp-report", (_req, res) => {
+app.get("/api/csp-report", (req, res) => {
+  const providedKey = String(req.headers["x-admin-key"] || req.query?.key || "");
+  if (!CONFIG.ADMIN_KEY || providedKey !== CONFIG.ADMIN_KEY) {
+    return res.status(403).json({ ok: false, error: "Acesso restrito." });
+  }
   res.json({ count: cspViolations.length, violations: cspViolations });
 });
 
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb" }));
+
+function computeClientBuildId(pubDir) {
+  let maxMtime = 0;
+  const walk = (p) => {
+    try {
+      const st = fs.statSync(p);
+      if (st.isDirectory()) {
+        for (const ent of fs.readdirSync(p)) {
+          walk(path.join(p, ent));
+        }
+      } else if (st.mtimeMs > maxMtime) {
+        maxMtime = st.mtimeMs;
+      }
+    } catch {}
+  };
+  walk(path.join(pubDir, "js"));
+  walk(path.join(pubDir, "css"));
+  walk(path.join(pubDir, "index.html"));
+  return String(Math.floor(maxMtime || Date.now()));
+}
+
+const CLIENT_BUILD_ID = computeClientBuildId(path.join(rootDir, "public"));
 
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
-// Imagens de mapas e uploads nunca ficam em cache antigo para refletir retoques ao vivo
+// Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para auto-relogin
 app.use(express.static(path.join(rootDir, "public"), {
   setHeaders: (res, filePath) => {
     const norm = String(filePath || "").replace(/\\/g, "/");
@@ -130,6 +178,8 @@ app.use(express.static(path.join(rootDir, "public"), {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
+    } else if (!norm.includes("/lib/") && (norm.endsWith(".html") || norm.endsWith(".js") || norm.endsWith(".css"))) {
+      res.setHeader("Cache-Control", "no-cache");
     }
   }
 }));
@@ -144,6 +194,7 @@ app.use("/api/maps", (_req, res, next) => {
 
 // Inicialização das Migrações, Engine Autoritativa e Rede
 await runMigrations();
+await loadServerStatus();
 // Fase 2 (Item 2.2): Zera is_online de sessões órfãs após crash/restart anterior
 await PersistenceManager.resetAllOnlineFlags();
 // Fase 2 (Item 2.5c): Limpeza de retenção (14 dias / máx 5.000 linhas) no boot
@@ -158,6 +209,20 @@ registerSocketHandlers(io, gameEngine);
 gameEngine.start();
 
 // Rotas de API e Health Check leve para keep-alive (Fase 2 - Item 2.12)
+// Rotas de API e Health Check leve para keep-alive (Fase 2 - Item 2.12)
+app.get("/api/server-status", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(getServerStatus());
+});
+
+app.use(["/api/auth/login", "/api/auth/register"], (_req, res, next) => {
+  const st = getServerStatus();
+  if (st.offline) {
+    return res.status(503).json({ error: st.message, maintenance: true });
+  }
+  next();
+});
+
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
@@ -170,19 +235,24 @@ app.get("/api/health", (_req, res) => {
     maxPlayers: CONFIG.MAX_PLAYERS,
     storage: getStorageStatus().mode,
     autosaveWrites: PersistenceManager.metrics.totalWrites,
+    clientBuild: CLIENT_BUILD_ID,
     timestamp: new Date().toISOString()
   });
 });
 
-// Helper rápido para ler dimensões de cabeçalho PNG sem bibliotecas externas
+// Helper rápido com cache em memória para ler dimensões de cabeçalho PNG sem bibliotecas externas
+const pngDimsCache = new Map();
 function getPngDimensions(filePath) {
+  if (pngDimsCache.has(filePath)) return pngDimsCache.get(filePath);
   try {
     const buf = Buffer.alloc(24);
     const fd = fs.openSync(filePath, "r");
     fs.readSync(fd, buf, 0, 24, 0);
     fs.closeSync(fd);
     if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
-      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+      const dims = { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+      pngDimsCache.set(filePath, dims);
+      return dims;
     }
   } catch (e) {}
   return null;
@@ -274,7 +344,12 @@ app.get("/api/status", (req, res) => {
 app.get("/api/game/bootstrap", async (req, res) => {
   try {
     const { gameData } = await import("./game/GameData.js");
-    const heroes = Array.from(gameData.heroes.values());
+    const LOCKED_STARTERS = new Set([
+      "vlodimir", "cerys", "filippa", "priscilla", "shani", "syanna", "fringilla",
+      "olgierd", "dijkstra", "dettlaff", "hjalmar", "letho", "morkvarg", "regis"
+    ]);
+    const allHeroes = Array.from(gameData.heroes.values());
+    const heroes = allHeroes.filter((h) => !LOCKED_STARTERS.has(String(h.id || "").toLowerCase()));
     const skills = {};
     for (const h of heroes) {
       skills[h.id] = gameData.getSkillsForHero(h.id);
@@ -344,35 +419,107 @@ app.get("/api/patch-notes", async (req, res) => {
   }
 });
 
-// Mapas Prontos e Jogáveis para Viagem Rápida (Fast Travel) — Fase 3 (3.1): lê monstros do JSON do mapa, sem tabela spawns
+// Mapas Prontos e Jogáveis para Atlas [M] (cache estático em memória + respawn ao vivo)
+let mapsReadyStaticCache = null;
+let mapsReadyCacheAt = 0;
+const MAPS_READY_CACHE_TTL_MS = 15000;
+function invalidateMapsReadyCache() {
+  mapsReadyStaticCache = null;
+  mapsReadyCacheAt = 0;
+}
+
 app.get("/api/maps/ready", async (req, res) => {
   try {
-    const result = await db.execute("SELECT id, name, width, height, ambient_theme, published_data, draft_data, is_default_spawn, map_scale FROM maps");
-    const monstersRes = await db.execute("SELECT id, code, name FROM monsters").catch(() => ({ rows: [] }));
-    const monsterNameByKey = new Map();
-    for (const mon of monstersRes.rows) {
-      monsterNameByKey.set(mon.id, mon.name);
-      monsterNameByKey.set(mon.code, mon.name);
-    }
-    const bossesRes = await db.execute("SELECT map_id, monster_id, interval_min FROM world_bosses WHERE enabled = 1").catch(() => ({ rows: [] }));
+    const now = Date.now();
+    if (!mapsReadyStaticCache || (now - mapsReadyCacheAt) >= MAPS_READY_CACHE_TTL_MS) {
+      const result = await db.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
+      const monstersRes = await db.execute("SELECT id, code, name, level, respawn_sec, is_boss FROM monsters").catch(() => ({ rows: [] }));
+      const lootRes = await db.execute(`
+        SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+        FROM loot_tables lt
+        LEFT JOIN items i ON i.id = lt.item_id
+        ORDER BY lt.drop_chance_percent DESC
+      `).catch(() => ({ rows: [] }));
 
+      const monsterByKey = new Map();
+      for (const mon of monstersRes.rows) {
+        monsterByKey.set(mon.id, mon);
+        if (mon.code) monsterByKey.set(mon.code, mon);
+      }
+
+      const dropsByMonsterKey = new Map();
+      for (const lr of lootRes.rows) {
+        const mRec = monsterByKey.get(lr.monster_id);
+        const keys = new Set([lr.monster_id]);
+        if (mRec?.id) keys.add(mRec.id);
+        if (mRec?.code) keys.add(mRec.code);
+        const dropObj = {
+          itemId: lr.item_id,
+          name: lr.item_name || lr.item_id,
+          chance: Math.round(Number(lr.drop_chance_percent || 0) * 10) / 10,
+          rarity: lr.rarity || "common"
+        };
+        for (const k of keys) {
+          if (!dropsByMonsterKey.has(k)) dropsByMonsterKey.set(k, []);
+          const arr = dropsByMonsterKey.get(k);
+          if (!arr.some((d) => d.itemId === dropObj.itemId)) arr.push(dropObj);
+        }
+      }
+
+      const bossesRes = await db.execute("SELECT map_id, monster_id, interval_min FROM world_bosses WHERE enabled = 1").catch(() => ({ rows: [] }));
+      mapsReadyStaticCache = { maps: result.rows, monsterByKey, dropsByMonsterKey, bosses: bossesRes.rows || [] };
+      mapsReadyCacheAt = now;
+    }
+
+    const { maps: mapRows, monsterByKey, dropsByMonsterKey, bosses } = mapsReadyStaticCache;
     const seenIds = new Set();
     const seenNames = new Set();
     const uniqueMaps = [];
 
-    for (const m of result.rows) {
+    for (const m of mapRows) {
       const normName = (m.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
       if (seenIds.has(m.id) || seenNames.has(normName)) continue;
       seenIds.add(m.id);
       seenNames.add(normName);
 
       let pData = {};
-      try { pData = JSON.parse(m.published_data || m.draft_data || "{}"); } catch (e) {}
-      const mapMonsters = (Array.isArray(pData.spawns) ? pData.spawns : [])
-        .filter((s) => s.monsterId)
-        .map((s) => monsterNameByKey.get(s.monsterId) || s.monsterId);
-      const uniqueMonsters = [...new Set(mapMonsters)];
-      const mapBoss = (bossesRes.rows || []).find((b) => b.map_id === m.id);
+      try { pData = JSON.parse(m.published_data || "{}"); } catch (e) {}
+      const rawSpawns = Array.isArray(pData.spawns) ? pData.spawns.filter((s) => s.monsterId) : [];
+      const uniqueMonsterKeys = [...new Set(rawSpawns.map((s) => s.monsterId))];
+      const uniqueMonsters = uniqueMonsterKeys.map((k) => monsterByKey.get(k)?.name || k);
+
+      // Estado ao vivo das instâncias deste mapa no GameEngine (respawn countdown + vivos/total)
+      const liveInMap = [];
+      for (const inst of gameEngine.monsters.values()) {
+        if (inst.mapId === m.id && !inst.isTemporarySummon) liveInMap.push(inst);
+      }
+
+      const monsterDetails = uniqueMonsterKeys.map((k) => {
+        const tpl = monsterByKey.get(k) || { id: k, code: k, name: k, level: 1, respawn_sec: 45, is_boss: 0 };
+        const matching = liveInMap.filter((inst) => inst.templateId === k || inst.template?.code === k || inst.template?.id === tpl.id);
+        const totalCount = matching.length || rawSpawns.filter((s) => s.monsterId === k).reduce((acc, s) => acc + Math.max(1, Number(s.count || 1)), 0);
+        const aliveCount = matching.filter((inst) => inst.state !== "DEAD").length;
+        let nextRespawnInSec = 0;
+        const deadInsts = matching.filter((inst) => inst.state === "DEAD" && inst.respawnAt > now);
+        if (deadInsts.length > 0) {
+          const soonest = Math.min(...deadInsts.map((inst) => inst.respawnAt));
+          nextRespawnInSec = Math.max(1, Math.ceil((soonest - now) / 1000));
+        }
+        const drops = dropsByMonsterKey.get(tpl.code) || dropsByMonsterKey.get(tpl.id) || dropsByMonsterKey.get(k) || [];
+        return {
+          code: tpl.code || k,
+          name: tpl.name || k,
+          level: Number(tpl.level || 1),
+          isBoss: Boolean(tpl.is_boss),
+          respawnSec: Number(tpl.respawn_sec || 45),
+          aliveCount,
+          totalCount,
+          nextRespawnInSec,
+          drops
+        };
+      }).sort((a, b) => (b.isBoss ? 1 : 0) - (a.isBoss ? 1 : 0) || a.level - b.level);
+
+      const mapBoss = bosses.find((b) => b.map_id === m.id);
 
       uniqueMaps.push({
         id: m.id,
@@ -384,7 +531,8 @@ app.get("/api/maps/ready", async (req, res) => {
         map_scale: Number(m.map_scale) || 1.0,
         bgImage: pData.bgImage || pData.backgroundImage || null,
         monsters: uniqueMonsters,
-        boss: mapBoss ? { name: monsterNameByKey.get(mapBoss.monster_id) || mapBoss.monster_id, respawn_time: `${mapBoss.interval_min || 60}m` } : null
+        monsterDetails,
+        boss: mapBoss ? { name: monsterByKey.get(mapBoss.monster_id)?.name || mapBoss.monster_id, respawn_time: `${mapBoss.interval_min || 60}m` } : null
       });
     }
     res.json(uniqueMaps);
@@ -393,12 +541,12 @@ app.get("/api/maps/ready", async (req, res) => {
   }
 });
 
-// Endpoint público sem cache para recarga ao vivo de um mapa publicado
+// Endpoint público sem draft_data para recarga ao vivo de um mapa publicado
 app.get("/api/maps/:id", async (req, res) => {
   try {
     const mapId = String(req.params.id || "").trim();
     const rs = await db.execute({
-      sql: "SELECT id, name, width, height, spawn_x, spawn_y, map_scale, version, ambient_theme, bgm_url, published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
+      sql: "SELECT id, name, width, height, spawn_x, spawn_y, map_scale, version, ambient_theme, bgm_url, published_data FROM maps WHERE id = ? LIMIT 1",
       args: [mapId]
     });
     if (rs.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
@@ -462,8 +610,13 @@ app.get(["/api/public/npcs/:mapId", "/api/npcs/map/:mapId"], async (req, res) =>
   }
 });
 
-// Rota e Painel Administrativo estilo RPG Maker
-app.use("/api/admin", createAdminRouter(gameEngine));
+// Rota e Painel Administrativo estilo RPG Maker (limite 50mb apenas para uploads admin)
+app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
+  if (req.method !== "GET" && req.path.includes("map")) {
+    res.on("finish", invalidateMapsReadyCache);
+  }
+  next();
+}, createAdminRouter(gameEngine));
 app.get("/admin", (req, res) => {
   res.sendFile(path.join(rootDir, "public", "admin.html"));
 });
@@ -498,6 +651,7 @@ async function gracefulShutdown(signal, exitCode = 0) {
 }
 
 shutdownHandler = gracefulShutdown;
+setRestartPerformer((sig, code) => gracefulShutdown(sig, code));
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM", 0));
 process.on("SIGINT", () => gracefulShutdown("SIGINT", 0));
 // No Windows, child.kill('SIGINT') faz TerminateProcess sem disparar handlers JS;
@@ -508,13 +662,21 @@ if (typeof process.send === "function") {
   });
 }
 
-// Inicialização do Servidor HTTP
-server.listen(CONFIG.PORT, () => {
-  console.log("=================================================");
-  console.log(`🐺 THE WITCHER MMO 2D - SERVIDOR ONLINE`);
-  console.log(`📡 URL Local          : http://localhost:${CONFIG.PORT}`);
-  console.log(`🎮 Capacidade Máxima  : ${CONFIG.MAX_PLAYERS} Jogadores Simultâneos`);
-  console.log(`⚙️  Tick Rate          : ${CONFIG.TICK_RATE} Hz (Loop Autoritativo)`);
-  console.log(`🛡️  Banco de Dados    : Turso / libSQL`);
-  console.log("=================================================");
-});
+// Inicialização do Servidor HTTP (com índices únicos COLLATE NOCASE para evitar colisão de nomes)
+(async () => {
+  try {
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_nocase ON users(username COLLATE NOCASE)");
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_name_nocase ON characters(name COLLATE NOCASE)");
+  } catch (idxErr) {
+    console.error("[Boot] Erro ao criar índices COLLATE NOCASE:", idxErr.message);
+  }
+  server.listen(CONFIG.PORT, "0.0.0.0", () => {
+    console.log("=================================================");
+    console.log(`🐺 THE WITCHER MMO 2D - SERVIDOR ONLINE`);
+    console.log(`📡 URL Local          : http://localhost:${CONFIG.PORT}`);
+    console.log(`🎮 Capacidade Máxima  : ${CONFIG.MAX_PLAYERS} Jogadores Simultâneos`);
+    console.log(`⚙️  Tick Rate          : ${CONFIG.TICK_RATE} Hz (Loop Autoritativo)`);
+    console.log(`🛡️  Banco de Dados    : Turso / libSQL`);
+    console.log("=================================================");
+  });
+})();

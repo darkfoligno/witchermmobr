@@ -22,12 +22,22 @@ const PURE_SUPPORT_EFFECTS = new Set([
   "cleanse_and_atk_buff",
   "cleanse_and_energy",
   "lifesteal_buff",
-  "blood_transfusion",
   "buff_atk_speed",
+  "buff_crit_cd",
+  "damage_reduction",
   "speed_buff",
   "magic_weapon_buff",
   "poison_weapon_buff",
   "buff",
+  "bodyguard_pact",
+  "spectral_form",
+  "summon_ally",
+  "def_up",
+  "evasion_up",
+  "crit_dmg_up",
+  "accuracy_up",
+  "mp_regen",
+  "dwarf_frenzy",
   "meditate",
   "teleport",
   "transform"
@@ -36,6 +46,8 @@ const PURE_SUPPORT_EFFECTS = new Set([
 const MOBILITY_EFFECTS = new Set([
   "blink",
   "dash",
+  "dash_stun",
+  "dash_shield",
   "dash_crit_ready",
   "leap_slow",
   "retreat_slow",
@@ -55,18 +67,52 @@ export class CombatSystem {
   isFriendlyTarget(attacker, target) {
     if (!attacker || !target) return false;
     if (attacker.id === target.id) return true;
+    // Arena 3v3: checa Arena ANTES de partyId
+    if (attacker.arenaRoomId || target.arenaRoomId) {
+      return Boolean(attacker.arenaRoomId && attacker.arenaRoomId === target.arenaRoomId && attacker.arenaTeam === target.arenaTeam);
+    }
     if (attacker.partyId && target.partyId && attacker.partyId === target.partyId) {
       return true;
     }
     return false;
   }
 
+  _isEnemyPlayerTarget(attacker, other) {
+    return Boolean(
+      attacker?.mapId === "drakkar" &&
+      attacker?.arenaRoomId &&
+      other &&
+      other.id !== attacker.id &&
+      other.mapId === "drakkar" &&
+      !other.isDead &&
+      other.hp > 0 &&
+      !this.isFriendlyTarget(attacker, other)
+    );
+  }
+
   /**
    * Executa qualquer habilidade (Slots 1 a 8 dos 23 heróis) de forma 100% autoritativa no servidor.
    */
   handlePlayerSkillCast(player, slot, targetData = {}) {
+    if (!["number", "string"].includes(typeof slot)) {
+      return { success: false, reason: "Slot inválido" };
+    }
+    const td = targetData && typeof targetData === "object" ? targetData : {};
+    const tdX = Number(td.x);
+    const tdY = Number(td.y);
+    const hasValidCursor = Number.isFinite(tdX) && Number.isFinite(tdY);
+
     const slotNum = Number(slot);
     let skill = gameData.getSkill(player.heroId, slotNum);
+    if (skill && player.heroId === "morkvarg" && player.transformedSprite === "morkvaglobisomen" && player.transformationExpiry > Date.now() && [2, 3, 4, 5].includes(slotNum)) {
+      const wolfOverrides = {
+        2: { name: "Mordida Dilacerante (Lobisomem)", damage_multiplier: Number(skill.damage_multiplier || 1.65) * 1.25, effect_type: "drain" },
+        3: { name: "Uivo Aterrorizante (Lobisomem)", damage_multiplier: Number(skill.damage_multiplier || 1.2) * 1.2, effect_type: "mark", state_id: "mark" },
+        4: { name: "Salto Feroz (Lobisomem)", damage_multiplier: Number(skill.damage_multiplier || 1.7) * 1.25, effect_type: "dash_stun", state_id: "stun" },
+        5: { name: "Frenesi de Garras (Lobisomem)", damage_multiplier: Number(skill.damage_multiplier || 2.2) * 1.3, effect_type: "bleed", state_id: "bleed" }
+      };
+      skill = { ...skill, ...wolfOverrides[slotNum] };
+    }
 
     if (!skill && slotNum === 1) {
       skill = {
@@ -89,8 +135,19 @@ export class CombatSystem {
       return { success: false, reason: `Habilidade inválida para o slot ${slotNum}!` };
     }
 
+    // Bloqueia ataques ofensivos dentro de Zona Segura (exceto Arena drakkar ou habilidades de suporte puro)
+    const effLower = String(skill.effect_type || "").toLowerCase();
+    const isFriendlySkill = PURE_SUPPORT_EFFECTS.has(effLower) || /medit/i.test(String(skill.name || ""));
+    if (!isFriendlySkill && !player._inBaraoDuel && player.mapId !== "drakkar" && this.engine.mapManager?.isInSafeZone?.(player.mapId, player.x, player.y)) {
+      return { success: false, reason: "🛡️ Combate bloqueado em Zona Segura." };
+    }
+
     if (player._gaunterImmortalUntil && Date.now() < player._gaunterImmortalUntil && slotNum > 1) {
       return { success: false, reason: "A forma de Aparição bloqueia suas habilidades — use apenas ataque básico!" };
+    }
+
+    if (effLower === "meditate" && (Date.now() - Number(player.lastCombatTime || 0)) < 5000) {
+      return { success: false, reason: "Você não pode meditar no calor do combate!" };
     }
 
     const check = player.canCastSkill(skill);
@@ -119,10 +176,42 @@ export class CombatSystem {
     if (player.buffs.has("buff_atk_speed")) {
       effectiveCd *= 0.78;
     }
+    if (player._arenaMods?.cdPct > 0) {
+      effectiveCd *= (1 - Math.min(0.5, player._arenaMods.cdPct / 100));
+    }
+    if (player.cdrPct > 0 && player.cdrUntil > Date.now()) {
+      effectiveCd *= (1 - Math.min(0.5, player.cdrPct / 100));
+    }
     effectiveCd = Math.max(350, Math.round(effectiveCd));
-    player.triggerCooldown(slotNum, effectiveCd);
+    player.triggerCooldown(String(slotNum), effectiveCd);
 
     const events = [];
+    // Desgaste suave de durabilidade da arma equipada ao atacar (25% de chance por uso; sem destruir o item)
+    if (!PURE_SUPPORT_EFFECTS.has(skill.effect_type) && Math.random() < 0.25) {
+      const wep = (player.inventory || []).find((it) => {
+        if (it.equipped !== 1) return false;
+        const sl = String(it.equip_slot || "").toLowerCase();
+        return String(it.type || "").toLowerCase() === "weapon" || sl.includes("weapon") || sl.includes("arma") || sl.includes("sword") || sl.includes("espada");
+      });
+      if (wep) {
+        const curDur = Number(wep.durability ?? 100);
+        if (curDur > 0) {
+          const nextDur = Math.max(0, curDur - (slotNum === 1 ? 1 : 2));
+          wep.durability = nextDur;
+          import("../db/client.js").then(({ db }) => {
+            db.execute({ sql: "UPDATE inventory SET durability = ? WHERE id = ?", args: [nextDur, wep.id] }).catch(() => {});
+          }).catch(() => {});
+          if (nextDur === 0) {
+            player.recalculateStats();
+            this.engine?.io?.to(player.socketId).emit("system_event", {
+              category: "combat",
+              text: `⚠️ Sua arma "${wep.name}" atingiu 0% de durabilidade e perdeu os bônus de ATK/MAT! Repare com Hattori em Pomar Branco.`
+            });
+            this.engine?.io?.to(player.socketId).emit("self_stats", player.toSelfStats());
+          }
+        }
+      }
+    }
     const fromX = player.x;
     const fromY = player.y;
     let movedPlayer = false;
@@ -131,12 +220,14 @@ export class CombatSystem {
     if (!isBasicAttack) {
       if (stanceMods.castShieldPct) {
         const shAmt = Math.max(20, Math.round(player.maxHp * Number(stanceMods.castShieldPct)));
-        const curSh = player.buffs.get("shield")?.amount || 0;
+        const curSh = player.buffs.get("shield");
+        const curAmt = (curSh && curSh.expiresAt > Date.now()) ? Number(curSh.amount || 0) : 0;
+        const nextExp = Math.max(curSh?.expiresAt || 0, Date.now() + 3500);
         player.buffs.set("shield", {
-          expiresAt: Date.now() + 3500,
-          amount: Math.max(curSh, shAmt)
+          expiresAt: nextExp,
+          amount: Math.max(curAmt, shAmt)
         });
-        events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shAmt });
+        events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: Math.max(curAmt, shAmt) });
       }
       if (stanceMods.castEnergyRefund) {
         player.energy = Math.min(player.maxEnergy, player.energy + Number(stanceMods.castEnergyRefund));
@@ -154,14 +245,70 @@ export class CombatSystem {
     let resolvedTargetId = null;
 
     const rangeMult = Number(stanceMods.rangeMult) || 1.0;
-    const baseSkillRange = Math.round((Number(skill.range) || 85) * rangeMult);
+    const tonicRangeBonus = player.buffs.has("range_boost") ? Number(player.buffs.get("range_boost").bonusPx || 60) : 0;
+    const rawSkillRange = Math.round((Number(skill.range) || 0) * rangeMult) + (Number(skill.range) > 0 ? tonicRangeBonus : 0);
+    const baseSkillRange = Math.min(240, Math.max(65, rawSkillRange));
 
     let lockedTarget = null;
-    if (targetData.targetId) {
-      const candidate = this.engine.monsters.get(targetData.targetId);
-      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
-        lockedTarget = candidate;
+    if (td.targetId) {
+      const candidate = this.engine.monsters.get(td.targetId);
+      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && candidate.hp > 0 && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
+        const distCand = Math.hypot(candidate.x - player.x, candidate.y - player.y);
+        if (distCand <= baseSkillRange + 40) {
+          lockedTarget = candidate;
+        }
+      } else if (player.mapId === "drakkar" && player.arenaRoomId) {
+        for (const pCand of this.engine.players.values()) {
+          if (String(pCand.id) === String(td.targetId) && this._isEnemyPlayerTarget(player, pCand)) {
+            if (Math.hypot(pCand.x - player.x, pCand.y - player.y) <= baseSkillRange + 40) {
+              lockedTarget = pCand;
+            }
+            break;
+          }
+        }
       }
+    }
+
+    // Auto-mira inteligente: se não houver alvo travado, seleciona o inimigo válido mais próximo na direção/cursor/alcance
+    if (!lockedTarget && !PURE_SUPPORT_EFFECTS.has(skill.effect_type)) {
+      const searchRange = Math.max(baseSkillRange + 40, 140);
+      const facingAngle = this.facingToAngle(
+        (td.facing && ["up", "down", "left", "right"].includes(td.facing)) ? td.facing : player.facing
+      );
+      const hasCursor = hasValidCursor;
+      let bestMon = null;
+      let bestScore = Infinity;
+
+      const scoreCandidate = (cand) => {
+        const dPlayer = Math.hypot(cand.x - player.x, cand.y - player.y);
+        if (dPlayer > searchRange) return;
+        let score = dPlayer;
+        if (hasCursor) {
+          const dCursor = Math.hypot(cand.x - tdX, cand.y - tdY);
+          score = dCursor * 0.7 + dPlayer * 0.3;
+        } else {
+          const ang = Math.atan2(cand.y - player.y, cand.x - player.x);
+          let diff = Math.abs(ang - facingAngle);
+          if (diff > Math.PI) diff = Math.PI * 2 - diff;
+          score = dPlayer + (diff <= Math.PI * 0.45 ? 0 : 180);
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          bestMon = cand;
+        }
+      };
+
+      for (const mon of this.engine.monsters.values()) {
+        if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.hp <= 0) continue;
+        if (mon.ownerPlayerId && mon.ownerPlayerId !== player.id) continue;
+        scoreCandidate(mon);
+      }
+      if (player.mapId === "drakkar" && player.arenaRoomId) {
+        for (const other of this.engine.players.values()) {
+          if (this._isEnemyPlayerTarget(player, other)) scoreCandidate(other);
+        }
+      }
+      if (bestMon) lockedTarget = bestMon;
     }
 
     if (lockedTarget) {
@@ -175,14 +322,14 @@ export class CombatSystem {
       }
       impactX = lockedTarget.x;
       impactY = lockedTarget.y;
-      resolvedTargetId = lockedTarget.instanceId;
+      resolvedTargetId = lockedTarget.instanceId ?? lockedTarget.id;
     } else {
-      if (targetData.facing && ["up", "down", "left", "right"].includes(targetData.facing)) {
-        player.facing = targetData.facing;
+      if (td.facing && ["up", "down", "left", "right"].includes(td.facing)) {
+        player.facing = td.facing;
       }
-      if (skill.target_mode === "area_target" && Number.isFinite(Number(targetData.x)) && Number.isFinite(Number(targetData.y))) {
-        const dx = Number(targetData.x) - player.x;
-        const dy = Number(targetData.y) - player.y;
+      if (skill.target_mode === "area_target" && hasValidCursor) {
+        const dx = tdX - player.x;
+        const dy = tdY - player.y;
         const dist = Math.hypot(dx, dy);
         aimAngle = dist > 1 ? Math.atan2(dy, dx) : this.facingToAngle(player.facing);
         const clampedDist = Math.min(baseSkillRange, dist);
@@ -197,21 +344,65 @@ export class CombatSystem {
     }
 
     const eff = skill.effect_type || "damage";
-    const targetMode = skill.target_mode || "nearest";
+    const targetMode = Number(skill.slot) === 1 ? "single" : (skill.target_mode || "nearest");
     const baseDur = Number(skill.duration_ms) || 3000;
     const buffDur = Math.round(baseDur * (Number(stanceMods.buffDurationMult) || 1.0));
 
-    // Caso especial Eskel Slot 1 ("Quen: Égide do Lobo"): ergue escudo E golpeia se houver inimigo próximo
+    // Caso especial Eskel Slot 1 ("Quen: Égide do Lobo"): ergue escudo curto E golpeia se houver inimigo próximo
     if (skill.id === "eskel_1") {
       const shVal = Math.max(35, Math.round(this.computeSupportPower(skill, player, stanceMods) * 0.65));
-      player.buffs.set("shield", { expiresAt: Date.now() + 5000, amount: shVal });
-      events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shVal });
+      const eskelShieldMs = Math.min(2500, buffDur || 2200);
+      const curSh = player.buffs.get("shield");
+      const curShAmt = (curSh && curSh.expiresAt > Date.now()) ? Number(curSh.amount || 0) : 0;
+      if (shVal >= curShAmt) {
+        player.buffs.set("shield", { expiresAt: Math.max(curSh?.expiresAt || 0, Date.now() + eskelShieldMs), amount: shVal });
+      }
+      events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: Math.max(shVal, curShAmt) });
       const nearTargets = lockedTarget && Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y) <= 135
         ? [lockedTarget]
         : this.findMonstersInRange(player, 105).slice(0, 1);
+      let eskelDmg = 0;
       for (const mon of nearTargets) {
-        this.dealSkillDamageToMonster(player, mon, skill, stanceMods, events);
+        eskelDmg += this.dealSkillDamageToMonster(player, mon, skill, stanceMods, events);
       }
+      if (eskelDmg > 0) {
+        player.lastCombatTime = Date.now();
+        let lsRatio = Number(stanceMods.lifestealPct) || 0;
+        if (player.buffs.has("lifesteal_buff")) lsRatio += 0.25;
+        if (lsRatio > 0) {
+          const vHeal = Math.max(1, Math.round(eskelDmg * lsRatio));
+          player.heal(vHeal);
+          this.engine?.onGaunterPlayerHeal?.(player);
+          events.push({ type: "heal", playerId: player.id, amount: vHeal });
+        }
+      }
+      if (eff === "fear" || skill.state_id === "fear") {
+      player.aggroIsolationUntil = Date.now() + 7000;
+      if (player.socketId) {
+        this.engine?.io?.to(player.socketId).emit("system_event", {
+          category: "combat",
+          text: "👁️ Intimidação: nenhum outro inimigo entrará na luta por 7s!"
+        });
+      }
+    }
+    if (skill.id === "lambert_5") {
+      const zRad = Number(skill.radius) || 105;
+      const zDur = Number(skill.duration_ms) || 9000;
+      const zx = Math.round(impactX);
+      const zy = Math.round(impactY);
+      this.engine?.spawnGroundZone?.({
+        type: "yrden",
+        mapId: player.mapId,
+        x: zx,
+        y: zy,
+        radius: zRad,
+        durationMs: zDur,
+        ownerId: player.id
+      });
+      events.push({ type: "ground_zone_spawn", zoneType: "yrden", x: zx, y: zy, radius: zRad, durationMs: zDur });
+    }
+
+    this.applyCustomStateIfAny(skill, player, events);
       return this.buildSkillResult(skill, effectiveCd, impactX, impactY, aimAngle, player, resolvedTargetId, events, fromX, fromY, false);
     }
 
@@ -219,7 +410,7 @@ export class CombatSystem {
     const isLineInvulnDash = (eff === "invulnerable" && targetMode === "line");
 
     // 4. Habilidades Puramente de Suporte / Cura / Buff / Escudo / Utilitárias
-    if (PURE_SUPPORT_EFFECTS.has(eff) || (eff === "invulnerable" && !isLineInvulnDash)) {
+    if ((PURE_SUPPORT_EFFECTS.has(eff) && skill.id !== "ciri_4") || (eff === "invulnerable" && !isLineInvulnDash)) {
       impactX = player.x;
       impactY = player.y;
       const supportPower = this.computeSupportPower(skill, player, stanceMods);
@@ -228,17 +419,41 @@ export class CombatSystem {
         case "shield":
         case "shield_cc_immune":
         case "cleanse_and_shield": {
+          const isKeiraDome = skill.id === "keira_4" || (player.heroId === "keira" && /esfera|prote/i.test(String(skill.name || "")));
+          const effectiveDur = isKeiraDome ? Math.max(5000, buffDur) : buffDur;
           const shieldAmt = Math.max(45, supportPower);
-          const allyRadius = targetMode === "ally" ? Math.max(150, baseSkillRange) : 0;
+          const auraR = Number(skill.radius) || baseSkillRange;
+          const allyRadius = isKeiraDome
+            ? Math.max(135, Math.min(180, auraR || 150))
+            : ((targetMode === "ally" || targetMode === "aoe_self" || Number(skill.radius) > 0) ? Math.min(180, Math.max(130, auraR)) : 0);
           if (eff === "cleanse_and_shield") player.cleanseDebuffs();
           if (eff === "shield_cc_immune") {
-            player.buffs.set("cc_immune", { expiresAt: Date.now() + buffDur });
+            player.buffs.set("cc_immune", { expiresAt: Date.now() + effectiveDur });
           }
-          player.buffs.set("shield", { expiresAt: Date.now() + buffDur, amount: shieldAmt });
-          events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shieldAmt });
+          player.buffs.set("shield", { expiresAt: Date.now() + effectiveDur, amount: shieldAmt });
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shieldAmt, durationMs: effectiveDur });
+          if (isKeiraDome) {
+            events.push({ type: "keira_dome", playerId: player.id, x: player.x, y: player.y, radius: allyRadius, durationMs: effectiveDur });
+          }
           if (allyRadius > 0) {
-            this.shieldAlliesInRadius(player, allyRadius, Math.round(shieldAmt * 0.85), buffDur, eff === "cleanse_and_shield", events);
+            this.shieldAlliesInRadius(player, allyRadius, Math.round(shieldAmt * 0.85), effectiveDur, eff === "cleanse_and_shield", events);
           }
+          break;
+        }
+
+        case "buff_crit_cd": {
+          player.buffs.set("crit_chance_buff", { expiresAt: Date.now() + buffDur, bonusPct: 15 });
+          const cd2 = player.cooldowns.get("2");
+          if (cd2 && cd2 > Date.now()) {
+            player.cooldowns.set("2", Date.now() + Math.round((cd2 - Date.now()) * 0.5));
+          }
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "crit_chance_buff" });
+          break;
+        }
+
+        case "damage_reduction": {
+          player.buffs.set("damage_reduction", { expiresAt: Date.now() + buffDur });
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "damage_reduction" });
           break;
         }
 
@@ -283,9 +498,8 @@ export class CombatSystem {
         case "heal_buff":
         case "cleanse_and_heal":
         case "cleanse_heal_aoe":
-        case "mass_heal_immunity":
-        case "blood_transfusion": {
-          const healAmt = eff === "blood_transfusion" ? Math.round(supportPower * 1.35) : supportPower;
+        case "mass_heal_immunity": {
+          const healAmt = supportPower;
           const shouldCleanse = ["cleanse_and_heal", "cleanse_heal_aoe", "mass_heal_immunity"].includes(eff);
           if (shouldCleanse) player.cleanseDebuffs();
           if (eff === "heal_buff") {
@@ -295,13 +509,22 @@ export class CombatSystem {
             player.buffs.set("cc_immune", { expiresAt: Date.now() + buffDur });
             player.buffs.set("shield", { expiresAt: Date.now() + buffDur, amount: Math.round(healAmt * 0.5) });
           }
+          const applyRegen = skill.id === "triss_6" || skill.buff_key === "regen";
+          const regenHpPerSec = applyRegen ? Math.max(12, Math.round((healAmt * 0.65) / Math.max(2, buffDur / 1000))) : 0;
+          if (applyRegen) {
+            player.buffs.set("regen", { expiresAt: Date.now() + buffDur, hpPerSec: regenHpPerSec });
+            events.push({ type: "buff_applied", playerId: player.id, buffName: "regen", durationMs: buffDur });
+          }
           player.heal(healAmt);
+          this.engine?.onGaunterPlayerHeal?.(player);
           events.push({ type: "heal", playerId: player.id, amount: healAmt });
 
-          const radius = targetMode === "ally" ? Math.max(180, baseSkillRange) : 160;
+          const radius = Math.min(180, Math.max(140, Number(skill.radius) || baseSkillRange));
           this.healAlliesInRadius(player, radius, Math.round(healAmt * 0.85), false, events, {
             cleanse: shouldCleanse,
-            ccImmuneMs: eff === "mass_heal_immunity" ? buffDur : 0
+            ccImmuneMs: eff === "mass_heal_immunity" ? buffDur : 0,
+            regenMs: applyRegen ? buffDur : 0,
+            regenHpPerSec
           });
           break;
         }
@@ -312,10 +535,11 @@ export class CombatSystem {
           const hpPerSec = Math.max(12, Math.round(totalHot / durSec));
           player.buffs.set("heal_over_time", { expiresAt: Date.now() + buffDur, hpPerSec });
           events.push({ type: "buff_applied", playerId: player.id, buffName: "heal_over_time" });
-          if (targetMode === "ally") {
+          if (targetMode === "ally" || targetMode === "aoe_self" || Number(skill.radius) > 0) {
+            const hotR = Math.min(180, Math.max(140, Number(skill.radius) || baseSkillRange));
             for (const ally of this.engine.players.values()) {
-              if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
-                if (Math.hypot(ally.x - player.x, ally.y - player.y) <= Math.max(180, baseSkillRange)) {
+              if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
+                if (Math.hypot(ally.x - player.x, ally.y - player.y) <= hotR) {
                   ally.buffs.set("heal_over_time", { expiresAt: Date.now() + buffDur, hpPerSec });
                   events.push({ type: "buff_applied", playerId: ally.id, buffName: "heal_over_time" });
                 }
@@ -327,6 +551,7 @@ export class CombatSystem {
 
         case "heal_and_atk_buff": {
           player.heal(supportPower);
+          this.engine?.onGaunterPlayerHeal?.(player);
           player.buffs.set("atk_buff", { expiresAt: Date.now() + buffDur });
           events.push({ type: "heal", playerId: player.id, amount: supportPower });
           events.push({ type: "buff_applied", playerId: player.id, buffName: "atk_buff" });
@@ -336,6 +561,7 @@ export class CombatSystem {
         case "heal_and_cc_immune": {
           player.cleanseDebuffs();
           player.heal(supportPower);
+          this.engine?.onGaunterPlayerHeal?.(player);
           player.buffs.set("cc_immune", { expiresAt: Date.now() + buffDur });
           events.push({ type: "heal", playerId: player.id, amount: supportPower });
           events.push({ type: "buff_applied", playerId: player.id, buffName: "cc_immune" });
@@ -354,6 +580,7 @@ export class CombatSystem {
           const enGain = Math.round(player.maxEnergy * 0.45);
           player.energy = Math.min(player.maxEnergy, player.energy + enGain);
           player.heal(Math.round(supportPower * 0.45));
+          this.engine?.onGaunterPlayerHeal?.(player);
           events.push({ type: "buff_applied", playerId: player.id, buffName: "cleanse_and_energy" });
           break;
         }
@@ -370,10 +597,14 @@ export class CombatSystem {
         case "buff_atk_speed": {
           player.buffs.set("buff_atk_speed", { expiresAt: Date.now() + buffDur });
           player.buffs.set("atk_buff", { expiresAt: Date.now() + buffDur });
+          if (skill.id === "vlodimir_6") {
+            player.cdrPct = 20;
+            player.cdrUntil = Date.now() + buffDur;
+          }
           events.push({ type: "buff_applied", playerId: player.id, buffName: "buff_atk_speed" });
           if (targetMode === "ally") {
             for (const ally of this.engine.players.values()) {
-              if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
+              if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
                 if (Math.hypot(ally.x - player.x, ally.y - player.y) <= Math.max(180, baseSkillRange)) {
                   ally.buffs.set("buff_atk_speed", { expiresAt: Date.now() + buffDur });
                   ally.buffs.set("atk_buff", { expiresAt: Date.now() + buffDur });
@@ -397,19 +628,80 @@ export class CombatSystem {
           break;
         }
 
-        case "buff": {
-          if (skill.buff_key) {
-            player.buffs.set(skill.buff_key, { expiresAt: Date.now() + buffDur });
-          } else {
-            player.buffs.set("atk_buff", { expiresAt: Date.now() + buffDur });
+        case "buff":
+        case "def_up":
+        case "evasion_up":
+        case "crit_dmg_up":
+        case "accuracy_up":
+        case "mp_regen":
+        case "dwarf_frenzy": {
+          const bKey = skill.buff_key || (eff !== "buff" ? eff : "atk_buff");
+          player.applyCC(bKey, buffDur);
+          if (skill.id === "dijkstra_6") {
+            player.nextSkillBonusPct = 50;
+            player.nextSkillBonusUntil = Date.now() + buffDur;
           }
-          events.push({ type: "buff_applied", playerId: player.id, buffName: skill.name });
+          events.push({ type: "buff_applied", playerId: player.id, buffName: bKey });
+          break;
+        }
+        case "bodyguard_pact": {
+          let linkedAlly = null;
+          let bestDist = Math.max(120, Number(skill.range) || 200);
+          for (const ally of this.engine.players.values()) {
+            if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
+              const d = Math.hypot(ally.x - player.x, ally.y - player.y);
+              if (d <= bestDist) {
+                bestDist = d;
+                linkedAlly = ally;
+              }
+            }
+          }
+          if (linkedAlly) {
+            player.damageShareTargetId = linkedAlly.id;
+            player.damageShareUntil = Date.now() + buffDur;
+            linkedAlly.applyCC("shield", buffDur);
+            events.push({ type: "buff_applied", playerId: linkedAlly.id, buffName: "shield" });
+          }
+          player.applyCC("shield", buffDur);
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "bodyguard_pact" });
+          break;
+        }
+        case "spectral_form": {
+          player.applyCC("invisibility", buffDur);
+          player.applyCC("mp_regen", buffDur);
+          player.intangibleUntil = Date.now() + 3000;
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "invisibility" });
+          break;
+        }
+        case "summon_ally": {
+          const isOwl = skill.id === "filippa_5";
+          const tpl = isOwl ? "coruja_arcana" : "aparicao";
+          const sName = isOwl ? "Coruja Arcana" : "Aparição Aliada";
+          this.engine?.spawnTemporaryAllySummon?.(player, {
+            templateId: tpl,
+            spriteKey: isOwl ? "coruja_arcana" : "aparicao",
+            allyRole: isOwl ? "coruja_arcana" : "ally_summon",
+            name: sName,
+            durationSec: 25
+          });
+          if (isOwl) {
+            player.applyCC("int_up", 25000);
+          }
+          events.push({ type: "buff_applied", playerId: player.id, buffName: sName });
           break;
         }
 
         case "teleport": {
-          const destX = Number(targetData.x) || impactX;
-          const destY = Number(targetData.y) || impactY;
+          let destX = hasValidCursor ? tdX : impactX;
+          let destY = hasValidCursor ? tdY : impactY;
+          const maxRange = Math.max(40, Number(baseSkillRange) || 260);
+          const tdx = destX - player.x;
+          const tdy = destY - player.y;
+          const tdist = Math.hypot(tdx, tdy);
+          if (tdist > maxRange && tdist > 0) {
+            destX = player.x + (tdx / tdist) * maxRange;
+            destY = player.y + (tdy / tdist) * maxRange;
+          }
           movedPlayer = this.movePlayerSafely(player, destX, destY, events);
           impactX = player.x;
           impactY = player.y;
@@ -429,7 +721,33 @@ export class CombatSystem {
         }
       }
 
-      this.applyCustomStateIfAny(skill, player, events);
+      if (eff === "fear" || skill.state_id === "fear") {
+      player.aggroIsolationUntil = Date.now() + 7000;
+      if (player.socketId) {
+        this.engine?.io?.to(player.socketId).emit("system_event", {
+          category: "combat",
+          text: "👁️ Intimidação: nenhum outro inimigo entrará na luta por 7s!"
+        });
+      }
+    }
+    if (skill.id === "lambert_5") {
+      const zRad = Number(skill.radius) || 105;
+      const zDur = Number(skill.duration_ms) || 9000;
+      const zx = Math.round(impactX);
+      const zy = Math.round(impactY);
+      this.engine?.spawnGroundZone?.({
+        type: "yrden",
+        mapId: player.mapId,
+        x: zx,
+        y: zy,
+        radius: zRad,
+        durationMs: zDur,
+        ownerId: player.id
+      });
+      events.push({ type: "ground_zone_spawn", zoneType: "yrden", x: zx, y: zy, radius: zRad, durationMs: zDur });
+    }
+
+    this.applyCustomStateIfAny(skill, player, events);
       return this.buildSkillResult(skill, effectiveCd, impactX, impactY, aimAngle, player, resolvedTargetId, events, fromX, fromY, movedPlayer);
     }
 
@@ -454,7 +772,7 @@ export class CombatSystem {
     } else if (eff === "knockback_and_party_def") {
       player.buffs.set("party_def_buff", { expiresAt: Date.now() + buffDur });
       for (const ally of this.engine.players.values()) {
-        if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
+        if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
           if (Math.hypot(ally.x - player.x, ally.y - player.y) <= 240) {
             ally.buffs.set("party_def_buff", { expiresAt: Date.now() + buffDur });
             events.push({ type: "buff_applied", playerId: ally.id, buffName: "party_def_buff" });
@@ -488,32 +806,55 @@ export class CombatSystem {
       movedPlayer = this.movePlayerSafely(player, destX, destY, events);
     } else if (
       eff === "dash" ||
+      eff === "dash_stun" ||
+      eff === "dash_shield" ||
       eff === "dash_crit_ready" ||
-      isLineInvulnDash ||
-      (targetMode === "line" && skill.cast_anim === "lunge" && ["cerys_4", "letho_8", "zoltan_4", "olgierd_4", "vlodimir_3"].includes(skill.id))
+      isLineInvulnDash
     ) {
-      const dashDist = Math.min(baseSkillRange, 210);
+      const dashDist = Math.min(baseSkillRange, 180);
       const destX = player.x + Math.cos(aimAngle) * dashDist;
       const destY = player.y + Math.sin(aimAngle) * dashDist;
       movedPlayer = this.movePlayerSafely(player, destX, destY, events);
+      if (eff === "dash_shield") {
+        const shAmt = Math.max(45, this.computeSupportPower(skill, player, stanceMods));
+        player.buffs.set("shield", { expiresAt: Date.now() + buffDur, amount: shAmt });
+        events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shAmt, durationMs: buffDur });
+      }
     } else if (eff === "leap_slow" || skill.id === "dettlaff_5") {
       movedPlayer = this.movePlayerSafely(player, impactX, impactY, events);
-    } else if (eff === "multi_blink_crit" && targets.length > 0) {
+    } else if ((eff === "multi_blink_crit" || skill.id === "ciri_4") && targets.length > 0) {
       movedPlayer = this.movePlayerSafely(player, targets[0].x - Math.cos(aimAngle) * 24, targets[0].y - Math.sin(aimAngle) * 24, events);
     }
 
     // Se se moveu para cima de novos inimigos num dash/salto, inclui inimigos no ponto final também
-    if (movedPlayer && ["dash", "leap_slow", "blink", "multi_blink_crit"].includes(eff)) {
+    if (movedPlayer && (["dash", "dash_stun", "dash_shield", "leap_slow", "blink", "multi_blink_crit"].includes(eff) || skill.id === "ciri_4")) {
       const arrivalTargets = this.findMonstersInRange(player, Math.max(95, Number(skill.radius) || 95));
       for (const m of arrivalTargets) {
         if (!targets.includes(m)) targets.push(m);
       }
     }
 
+    // Keira S7 (-4s CD se inimigo < 80px), Triss S7 (-50% CD Escudo se >= 2 alvos/Boss), Yennefer S8 (zera CD S4)
+    if (skill.id === "keira_7") {
+      const nearEnemy = this.findMonstersInRange(player, 80).length > 0;
+      if (nearEnemy) {
+        const curCd = player.cooldowns.get("7");
+        if (curCd) player.cooldowns.set("7", Math.max(Date.now(), curCd - 4000));
+      }
+    }
+    if (skill.id === "triss_7" && (targets.length >= 2 || targets.some(t => t.isBoss || t.template?.is_boss))) {
+      const cd4 = player.cooldowns.get("4");
+      if (cd4 && cd4 > Date.now()) player.cooldowns.set("4", Date.now() + Math.round((cd4 - Date.now()) * 0.5));
+    }
+    if (skill.id === "yennefer_8") {
+      player.cooldowns.delete("4");
+    }
+
     // 5.4 Cura híbrida acoplada em habilidades de dano+cura (Dandelion 6 / Priscilla 5)
     if (eff === "heal_and_aoe_damage") {
       const healVal = this.computeSupportPower(skill, player, stanceMods);
       player.heal(healVal);
+      this.engine?.onGaunterPlayerHeal?.(player);
       events.push({ type: "heal", playerId: player.id, amount: healVal });
       this.healAlliesInRadius(player, Math.max(220, baseSkillRange), Math.round(healVal * 0.85), false, events);
     }
@@ -548,6 +889,14 @@ export class CombatSystem {
         }
       }
 
+      if (totalDamageDealt > 0 && player.buffs.has("ekimmu_hit_cd")) {
+        const ek = player.buffs.get("ekimmu_hit_cd");
+        player.energy = Math.min(player.maxEnergy, player.energy + (ek.energyOnHit || 12));
+        for (const [sl, exp] of player.cooldowns.entries()) {
+          player.cooldowns.set(sl, Math.max(Date.now(), exp - (ek.cdReduceMs || 2000)));
+        }
+      }
+
       // Ricochete elétrico (Chain Lightning / Keira Stance)
       const baseBounces = eff === "chain_lightning_4" ? 3 : (eff === "chain_lightning" ? 1 : 0);
       const extraBounce = Number(stanceMods.extraChainBounce) || 0;
@@ -574,10 +923,12 @@ export class CombatSystem {
       const zoneX = impactX;
       const zoneY = impactY;
       const mapAtCast = player.mapId;
+      const heroAtCast = player.heroId;
       for (let tickIdx = 1; tickIdx <= 2; tickIdx++) {
         setTimeout(() => {
           try {
-            if (!player || player.isDead || player.mapId !== mapAtCast) return;
+            if (!player || player.isDead || player.mapId !== mapAtCast || player.heroId !== heroAtCast || !this.engine.players.has(player.socketId)) return;
+            if (!player._inBaraoDuel && mapAtCast !== "drakkar" && this.engine.mapManager?.isInSafeZone?.(mapAtCast, player.x, player.y)) return;
             const zoneMonsters = this.findMonstersInRange(player, 140, zoneX, zoneY);
             for (const zm of zoneMonsters) {
               if (zm.state === "DEAD") continue;
@@ -596,36 +947,84 @@ export class CombatSystem {
       }
     }
 
-    // 5.7 Sustentação Vampírica / Roubo de Vida Pós-Dano
+    // 5.7 Sustentação Vampírica / Roubo de Vida Pós-Dano + Transfusão Sanguínea (Régis S7)
     if (totalDamageDealt > 0) {
+      if (eff === "blood_transfusion") {
+        const allies = Array.from(this.engine.players.values()).filter(
+          (a) => a.mapId === player.mapId && a.hp > 0 && !a.isDead && this.isFriendlyTarget(player, a) && Math.hypot(a.x - player.x, a.y - player.y) <= 240
+        );
+        allies.sort((a, b) => (a.hp / Math.max(1, a.maxHp)) - (b.hp / Math.max(1, b.maxHp)));
+        const lowestAlly = allies[0] || player;
+        const transHeal = Math.max(10, Math.round(totalDamageDealt * 0.80));
+        lowestAlly.heal(transHeal);
+        this.engine?.onGaunterPlayerHeal?.(lowestAlly);
+        events.push({ type: "heal", playerId: lowestAlly.id, amount: transHeal });
+      }
       let lifestealRatio = Number(stanceMods.lifestealPct) || 0;
       if (player.buffs.has("lifesteal_buff")) lifestealRatio += 0.25;
-      if (eff === "drain") lifestealRatio = Math.max(lifestealRatio, 0.45);
+      if (player.buffs.has("transformation")) {
+        if (player.heroId === "morkvarg") lifestealRatio += 0.15;
+        else if (player.heroId === "dettlaff") lifestealRatio += 0.20;
+      }
+      if (eff === "drain") {
+        const yenneferFullDrain = skill.id === "yennefer_7" && (player.hp < player.maxHp * 0.45 || targets.some(t => t.ccEffects?.size > 0));
+        lifestealRatio = Math.max(lifestealRatio, yenneferFullDrain ? 1.0 : (skill.id === "dettlaff_6" ? 0.60 : 0.45));
+      }
       if (eff === "lifesteal_aoe") {
-        lifestealRatio = Math.max(lifestealRatio, 0.40);
+        lifestealRatio = Math.max(lifestealRatio, 0.35);
         player.buffs.set("lifesteal_buff", { expiresAt: Date.now() + buffDur });
       }
       if (eff === "lifesteal_party_aoe") {
-        lifestealRatio = Math.max(lifestealRatio, 0.40);
-        const allyVampHeal = Math.max(15, Math.round(totalDamageDealt * 0.30));
-        this.healAlliesInRadius(player, 260, allyVampHeal, false, events);
+        lifestealRatio = Math.max(lifestealRatio, 0.25);
+        const allyVampHeal = Math.max(15, Math.round(totalDamageDealt * 0.25));
+        this.healAlliesInRadius(player, 180, allyVampHeal, false, events);
       }
       if (lifestealRatio > 0) {
         const vampHeal = Math.max(1, Math.round(totalDamageDealt * lifestealRatio));
         player.heal(vampHeal);
+        this.engine?.onGaunterPlayerHeal?.(player);
         events.push({ type: "heal", playerId: player.id, amount: vampHeal });
       }
     }
 
-    // 5.8 Recuo Tático Pós-Disparo (Dandelion 4, Lambert 3, Shani 7)
+    // 5.8 Recuo Tático Pós-Disparo (Dandelion 4, Lambert 3, Shani 4, Dijkstra 6)
     if (eff === "retreat_slow" || eff === "retreat_cleanse" || eff === "knockback_and_retreat") {
       if (eff === "retreat_cleanse") {
         player.cleanseDebuffs();
+        player.buffs.set("speed_buff", { expiresAt: Date.now() + buffDur });
       }
-      const backAngle = aimAngle + Math.PI;
-      const destX = fromX + Math.cos(backAngle) * 115;
-      const destY = fromY + Math.sin(backAngle) * 115;
-      movedPlayer = this.movePlayerSafely(player, destX, destY, events) || movedPlayer;
+      if (Number(skill.range || 0) > 0) {
+        const backAngle = aimAngle + Math.PI;
+        const destX = fromX + Math.cos(backAngle) * 115;
+        const destY = fromY + Math.sin(backAngle) * 115;
+        movedPlayer = this.movePlayerSafely(player, destX, destY, events) || movedPlayer;
+      }
+    }
+
+    if (eff === "fear" || skill.state_id === "fear") {
+      player.aggroIsolationUntil = Date.now() + 7000;
+      if (player.socketId) {
+        this.engine?.io?.to(player.socketId).emit("system_event", {
+          category: "combat",
+          text: "👁️ Intimidação: nenhum outro inimigo entrará na luta por 7s!"
+        });
+      }
+    }
+    if (skill.id === "lambert_5") {
+      const zRad = Number(skill.radius) || 105;
+      const zDur = Number(skill.duration_ms) || 9000;
+      const zx = Math.round(impactX);
+      const zy = Math.round(impactY);
+      this.engine?.spawnGroundZone?.({
+        type: "yrden",
+        mapId: player.mapId,
+        x: zx,
+        y: zy,
+        radius: zRad,
+        durationMs: zDur,
+        ownerId: player.id
+      });
+      events.push({ type: "ground_zone_spawn", zoneType: "yrden", x: zx, y: zy, radius: zRad, durationMs: zDur });
     }
 
     this.applyCustomStateIfAny(skill, player, events);
@@ -637,6 +1036,34 @@ export class CombatSystem {
     const hitScale = opts.hitScale ?? 1.0;
     const applySecondary = opts.applySecondary !== false;
     const targetCount = opts.targetCount || 1;
+    const isPvpPlayer = Boolean(mon && mon.socketId !== undefined && this._isEnemyPlayerTarget(player, mon));
+
+    if (isPvpPlayer) {
+      if (this.isFriendlyTarget(player, mon)) return 0;
+      const isMagic = Boolean(skill.is_magic || /mat|magic/i.test(String(skill.formula || "")));
+      const baseDmg = this.evaluateFormula(skill.formula, player, mon) * hitScale;
+      const dmg = Math.max(1, Math.round(baseDmg * (Number(stanceMods?.dmgMult) || 1) * 0.55));
+      const pvpRes = mon.takeDamage(dmg, isMagic, { attacker: player });
+      const dealt = Number(pvpRes?.damageTaken || 0);
+      events.push({
+        type: "combat_hit",
+        targetId: mon.id,
+        targetType: "player",
+        damage: dealt,
+        isDead: Boolean(pvpRes?.isDead || mon.hp <= 0),
+        x: mon.x,
+        y: mon.y,
+        effect: eff
+      });
+      if (dealt > 0 && player._arenaMods?.lifestealPct > 0) {
+        player.heal(Math.max(1, Math.round(dealt * (player._arenaMods.lifestealPct / 100))));
+      }
+      if (pvpRes?.isDead || mon.hp <= 0) {
+        this.engine.arenaManager?.onPlayerKilledInArena?.(mon, player.arenaTeam);
+        this.engine.handlePlayerDeath?.(mon);
+      }
+      return dealt;
+    }
 
     if (stanceMods.revealStealth || eff === "reveal_and_shred") {
       mon.isInvisible = false;
@@ -660,24 +1087,63 @@ export class CombatSystem {
       player.buffs.delete("crit_boost");
     }
 
-    const isCrit = forceCrit || this.rollCritical(player, extraCrit, mon);
+    const arenaCritAdd = Math.min(0.50, Number(player._arenaMods?.critPct || 0) / 100);
+    const monCritResPct = Number(mon.critResistance || mon.template?.crit_resistance || 0);
+    const monCritImmune = monCritResPct >= 100 || (Array.isArray(mon.specialBehaviors?.immunities) && mon.specialBehaviors.immunities.includes("crit"));
+    const isCrit = !monCritImmune && (forceCrit || this.rollCritical(player, extraCrit + arenaCritAdd, mon));
+
+    // Cegueira no jogador (50% de chance de errar ataque por 20s)
+    if (player.buffs.has("blind") && Math.random() < 0.50) {
+      events.push({
+        type: "combat_hit",
+        targetId: mon.instanceId,
+        damage: 0,
+        isCrit: false,
+        isDead: false,
+        missed: true,
+        x: mon.x,
+        y: mon.y,
+        effect: "blind_miss"
+      });
+      return 0;
+    }
 
     let rawDmg;
     if (skill.formula && skill.formula.trim() && skill.formula.trim() !== "0") {
-      rawDmg = this.evaluateFormula(skill.formula, player, mon);
+      // Ponderação de fórmulas híbridas (ATK + MATK ambos >= 1.8x): evita escalonamento dobrado no Lv 99
+      const fStr = skill.formula;
+      const isHeavyHybrid = /a\.atk\s*\*\s*(?:[2-9]|1\.[89])/.test(fStr) && /a\.mat\s*\*\s*(?:[2-9]|1\.[89])/.test(fStr);
+      if (isHeavyHybrid) {
+        const pAtk = Number(player.physAtk || player.attack || 10);
+        const mAtk = Number(player.magicAtk || 10);
+        const weightedAttacker = {
+          ...player,
+          physAtk: pAtk >= mAtk ? pAtk : Math.round(pAtk * 0.55),
+          attack: pAtk >= mAtk ? pAtk : Math.round(pAtk * 0.55),
+          magicAtk: mAtk > pAtk ? mAtk : Math.round(mAtk * 0.55)
+        };
+        rawDmg = this.evaluateFormula(fStr, weightedAttacker, mon);
+      } else {
+        rawDmg = this.evaluateFormula(fStr, player, mon);
+      }
     } else {
       rawDmg = Math.round(player.attack * (Number(skill.damage_multiplier) || 1.2));
     }
     if (!rawDmg || rawDmg <= 0) {
       rawDmg = Math.max(14, Math.round((player.attack || 25) * 1.15 + (player.magicAtk || 0) * 0.35));
     }
+    const baseSkillDmg = Math.max(1, rawDmg);
 
     rawDmg *= hitScale;
 
-    // Escalonamento de Diferença de Nível
+    // Escalonamento de Diferença de Nível:
+    // Se monstro > jogador: -4% dano por nível acima (até -40%)
+    // Se jogador >= monstro: até +5% por nível acima (teto 2.5x)
     const monLvl = Number(mon.level || mon.template?.level || 1);
     const plyLvl = Number(player.level || 1);
-    const lvlMult = Math.max(0.25, Math.min(2.5, 1 + (plyLvl - monLvl) * 0.05));
+    const lvlMult = monLvl > plyLvl
+      ? (1 - Math.min(10, monLvl - plyLvl) * 0.04)
+      : Math.min(2.5, 1 + (plyLvl - monLvl) * 0.05);
     rawDmg *= lvlMult;
 
     // Multiplicadores de Postura Exclusiva
@@ -702,25 +1168,51 @@ export class CombatSystem {
     if (eff === "decoy_explosion" && stanceMods.cloneDmgMult) {
       rawDmg *= Number(stanceMods.cloneDmgMult);
     }
+    if (player.heroId === "syanna" && typeof player.getActiveDebuffCount === "function") {
+      const debCnt = player.getActiveDebuffCount();
+      if (debCnt > 0) rawDmg *= (1 + Math.min(0.45, debCnt * 0.15));
+    }
+    if (player.heroId === "vlodimir" && player._vlodimirVengeanceStacks > 0 && player._vlodimirVengeanceUntil > Date.now()) {
+      rawDmg *= (1 + 0.20 * Math.min(2, player._vlodimirVengeanceStacks));
+    }
+    if (player.nextSkillBonusPct > 0 && player.nextSkillBonusUntil > Date.now() && Number(skill.slot) !== 1 && skill.id !== "dijkstra_6") {
+      rawDmg *= (1 + player.nextSkillBonusPct / 100);
+      if (opts._isLastTarget !== false) {
+        player.nextSkillBonusPct = 0;
+        player.nextSkillBonusUntil = 0;
+      }
+    }
     if ((eff === "summon_minions" || skill.id === "dijkstra_5") && stanceMods.trapMinionDmgMult) {
       rawDmg *= Number(stanceMods.trapMinionDmgMult);
     }
 
-    // Multiplicadores Especiais por Efeito da Habilidade
-    if (eff === "giant_slayer" && (mon.isBoss || mon.template?.is_boss || mon.maxHp >= 600)) {
-      rawDmg *= 1.50;
-    }
-    if (eff === "execute" && (mon.hp / Math.max(1, mon.maxHp)) <= 0.35) {
-      rawDmg *= 1.75;
-    }
-    if (eff === "bleed_amp" && mon.ccEffects.has("bleed")) {
-      rawDmg *= 1.50;
-    }
-    if (eff === "crit_bonus_poisoned" && (mon.ccEffects.has("poison") || mon.ccEffects.has("bleed"))) {
-      rawDmg *= 1.35;
+    // Multiplicadores Especiais por Efeito e Condicionais das 184 Skills
+    const isBossTarget = Boolean(mon.isBoss || mon.template?.is_boss);
+    if (eff === "giant_slayer" && isBossTarget) rawDmg *= 1.50;
+    if (eff === "execute" && (mon.hp / Math.max(1, mon.maxHp)) <= 0.35) rawDmg *= 1.60;
+    if (eff === "bleed_amp" && (mon.ccEffects.has("bleed") || player.hp < player.maxHp * 0.50)) rawDmg *= 1.50;
+    if (skill.id === "shani_3" && (mon.ccEffects.has("poison") || mon.dotEffects.has("poison"))) rawDmg *= 1.35;
+    if (skill.id === "shani_5" && (mon.ccEffects.has("bleed") || mon.dotEffects.has("bleed"))) rawDmg *= 1.35;
+    if (eff === "crit_bonus_poisoned") {
+      const debCnt = Math.min(3, mon.ccEffects.size);
+      if (debCnt > 0) rawDmg *= (1 + debCnt * 0.15);
     }
     if (eff === "detonate_traps" && (mon.ccEffects.has("root") || mon.ccEffects.has("slow") || mon.ccEffects.has("burn") || mon.ccEffects.has("poison"))) {
-      rawDmg *= 1.55;
+      rawDmg *= 1.45;
+    }
+    if (eff === "blood_transfusion" && (mon.ccEffects.has("bleed") || !isBossTarget)) rawDmg *= 1.45;
+    if (skill.id === "cerys_7" && isBossTarget) rawDmg *= 1.35;
+    if (skill.id === "ciri_3" && player.moveSpeed > Number(mon.moveSpeed || mon.template?.move_speed || 100)) rawDmg *= 1.25;
+    if (skill.id === "ciri_7" && player.hp < player.maxHp * 0.40) rawDmg *= 2.0;
+    if (skill.id === "dettlaff_7" && mon.ccEffects.has("bleed")) rawDmg *= 1.40;
+    if (skill.id === "dijkstra_7" && (mon.ccEffects.has("vulnerability") || monLvl < plyLvl)) rawDmg *= 1.50;
+    if (skill.id === "fringilla_7" && (player.buffs.has("stealth") || mon.hp > mon.maxHp * 0.70)) rawDmg *= 1.35;
+    if (skill.id === "hjalmar_7" && player.hp < player.maxHp * 0.35) rawDmg *= 1.60;
+    if (skill.id === "priscilla_7" && ((mon.template?.magic_attack || 0) >= 30 || isBossTarget)) rawDmg *= 1.40;
+    if (skill.id === "zoltan_7" && Number(mon.moveSpeed || mon.template?.move_speed || 100) > player.moveSpeed) rawDmg *= 1.35;
+    if (skill.id === "zoltan_2" && (mon.shield > 0 || mon.buffs?.has?.("shield"))) {
+      mon.shield = 0;
+      mon.buffs?.delete?.("shield");
     }
 
     // Buffs Ativos do Conjurador
@@ -741,35 +1233,103 @@ export class CombatSystem {
     }
 
     if (isCrit) {
-      const targetCritRes = (mon.critResistance || mon.template?.crit_resistance || 0) / 100;
-      const baseCritMult = 1.85 + (Number(stanceMods.critDmgAdd) || 0);
+      let targetCritRes = (mon.critResistance || mon.template?.crit_resistance || 0) / 100;
+      if (eff === "multi_blink_crit") targetCritRes *= 0.70;
+      const heroCritDmgMult = Math.max(1.25, Number(player.critDamage || 165) / 100);
+      const ekhBonus = (isMagic && player.buffs.has("ekhidna_magic_crit")) ? Number(player.buffs.get("ekhidna_magic_crit").critDmgBonus || 0.35) : 0;
+      const syannaBonus = (skill.id === "syanna_7" && (player.buffs.has("stealth") || mon.ccEffects.has("poison") || mon.ccEffects.has("bleed"))) ? 0.30 : 0;
+      const baseCritMult = heroCritDmgMult + (Number(stanceMods.critDmgAdd) || 0) + ekhBonus + syannaBonus;
       const critMult = Math.max(1.25, baseCritMult * (1 - targetCritRes * 0.5));
       rawDmg *= critMult;
     }
 
-    rawDmg = Math.max(1, Math.round(rawDmg));
+    // Passivas dos novos consumíveis & equipamentos (Tópico 2B)
+    const eqPassives = player.getEquippedPassives ? player.getEquippedPassives() : {};
+    if (player.buffs.has("random_dmg_boost")) {
+      const rb = player.buffs.get("random_dmg_boost");
+      const pct = (rb.minPct || 10) + Math.random() * ((rb.maxPct || 100) - (rb.minPct || 10));
+      rawDmg *= (1 + pct / 100);
+    }
+    if (player.buffs.has("aretuza_glass")) rawDmg *= 2.0;
+    if (player.buffs.has("full_hp_buff") && player.hp >= player.maxHp * 0.99) rawDmg *= 1.35;
+    if (eqPassives.fullHpBonus && player.hp >= player.maxHp * 0.99) rawDmg *= 1.20;
+    if (eqPassives.bossBonus && (mon.isBoss || mon.template?.is_boss)) rawDmg *= 1.20;
+    if (eqPassives.aerondight && Number(player.aerondightStacks || 0) > 0) {
+      rawDmg *= (1 + Math.min(0.40, Number(player.aerondightStacks) * 0.02));
+    }
+    if (eqPassives.tlareg2PctHp) rawDmg += Math.round((mon.maxHp || 200) * 0.02);
+    if (eqPassives.dagonHitkill1Pct && !(mon.isBoss || mon.template?.is_boss) && Math.random() < 0.01) {
+      rawDmg = Math.max(rawDmg, (mon.hp || 9999) + 999);
+    }
+    if (eqPassives.bloodsword && Math.random() < 0.20) {
+      mon.applyCC?.("bleed", 4000, { dps: Math.max(6, Math.round(rawDmg * 0.12)), attacker: player });
+      player.heal(Math.max(2, Math.round(rawDmg * 0.05)));
+    }
+    // 2) Quanto mais distante o alvo (> 200px), maior a chance de erro do disparo à distância (até 45%)
+    const distToMon = Math.hypot(mon.x - player.x, mon.y - player.y);
+    const isLambertRanged = player?.heroId === "lambert" && Number(skill?.range || 0) >= 120;
+    const isRangedShot = isLambertRanged || Number(skill.range || 0) >= 170;
+    if (isRangedShot && distToMon > 200) {
+      const longRangeMissChance = Math.min(0.45, ((distToMon - 200) / 260) * 0.45);
+      if (Math.random() < longRangeMissChance) {
+        events.push({
+          type: "combat_hit",
+          targetId: mon.instanceId,
+          damage: 0,
+          isCrit: false,
+          isDead: false,
+          dodged: true,
+          missed: true,
+          x: mon.x,
+          y: mon.y,
+          effect: "range_miss"
+        });
+        return 0;
+      }
+    }
+
+    // Teto global de multiplicador combinado por golpe (<= 4.5x dano base da skill), exceto hitkill / % HP máximo
+    const isPctOrHitkill = eff === "hitkill" || /\b(?:[ab]\.)?(?:maxHp|hp_base)\b/i.test(String(skill.formula || ""));
+    if (!isPctOrHitkill) {
+      const maxCombinedDmg = Math.max(10, Math.round(baseSkillDmg * 4.5));
+      rawDmg = Math.min(maxCombinedDmg, Math.max(1, Math.round(rawDmg)));
+    } else {
+      rawDmg = Math.max(1, Math.round(rawDmg));
+    }
     const boostedDmg = WitcherItemEffects.onDealDamage(player, mon, rawDmg, skill);
 
-    const ignoreDef = eff === "pierce_crit" || skill.formula?.includes("+ 40") || skill.formula?.includes("+ 85");
-    const armorPenPct = Number(stanceMods.armorPenPct) || 0;
+    const formulaUsesDef = /\bb\.(?:def|mdef|mdf|defense)\b/i.test(String(skill.formula || ""));
+    const ignoreDef = eff === "pierce_crit" && !formulaUsesDef;
+    let armorPenPct = Number(stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40 }[skill.id] ?? 0);
+    if (armorPenPct > 1) armorPenPct /= 100;
+    const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {
       ignoreDef,
-      armorPenPct
+      armorPenPct,
+      isCrit,
+      isFire,
+      levelScaled: true
     });
 
+    // Garantia de morte definitiva: clone errado nunca dispara handleMonsterDeath nem entrega XP/loot
+    const diedNow = !res.wrongClone && Boolean(res.isDead || (mon.hp <= 0 && mon.state === "DEAD"));
+
     // Aplicação de CCs, DoTs, Shreds, Empurrões e Puxões
-    if (applySecondary && !res.immune && mon.state !== "DEAD") {
+    if (applySecondary && !res.immune && !diedNow && mon.state !== "DEAD") {
       this.applySecondarySkillEffectsToMonster(player, mon, skill, stanceMods, res.damageTaken, events, opts);
     }
 
-    if (res.immune) {
+    if (res.immune || res.blocked || res.dodged || res.intangible) {
       events.push({
         type: "combat_hit",
         targetId: mon.instanceId,
         damage: 0,
         isCrit: false,
         isDead: false,
-        immune: true,
+        immune: Boolean(res.immune),
+        blocked: Boolean(res.blocked),
+        dodged: Boolean(res.dodged),
+        intangible: Boolean(res.intangible),
         x: mon.x,
         y: mon.y
       });
@@ -779,7 +1339,7 @@ export class CombatSystem {
         targetId: mon.instanceId,
         damage: res.damageTaken,
         isCrit,
-        isDead: res.isDead,
+        isDead: diedNow,
         x: mon.x,
         y: mon.y,
         effect: eff
@@ -797,8 +1357,12 @@ export class CombatSystem {
       });
     }
 
-    if (res.isDead) {
-      this.engine.handleMonsterDeath(mon, player);
+    if (diedNow) {
+      if (skill.id === "letho_8") {
+        const cd8 = player.cooldowns.get("8");
+        if (cd8) player.cooldowns.set("8", Math.max(Date.now(), cd8 - 10000));
+      }
+      this.engine.handleMonsterDeath(mon, player).catch((err) => console.error("[DEATH ERR]", err));
     }
 
     return res.damageTaken || 0;
@@ -806,7 +1370,16 @@ export class CombatSystem {
 
   applySecondarySkillEffectsToMonster(player, mon, skill, stanceMods, damageDealt, events, opts = {}) {
     const eff = skill.effect_type || "damage";
+    const rawChance = skill.effect_chance;
+    if (rawChance !== null && rawChance !== undefined && rawChance !== "") {
+      const nChance = Number(rawChance);
+      const prob = nChance > 1 ? nChance / 100 : nChance;
+      if (Number.isFinite(prob) && prob >= 0 && prob < 1 && Math.random() >= prob) {
+        return;
+      }
+    }
     const debuffRes = mon.debuffResistance || mon.template?.debuff_resistance || 0;
+    if (debuffRes >= 100) return; // Imunidade total a debuffs/CCs
     const debuffMult = (Number(stanceMods.debuffDurationMult) || 1.0) * Math.max(0.35, 1 - debuffRes / 160);
     let dur = Math.max(600, Math.round((Number(skill.duration_ms) || 3000) * debuffMult));
     if ((eff === "stun" || eff === "shield_and_stun") && stanceMods.stunDurationMult) {
@@ -814,18 +1387,43 @@ export class CombatSystem {
     }
 
     const baseDotDps = Math.max(8, Math.round(damageDealt * 0.22));
+    const HARD_CC_SET = new Set(["stun", "freeze", "root", "fear", "silence", "blind", "sleep", "paralyze"]);
     const applyMonCC = (ccName, customDur = dur, extra = {}) => {
       if ((Math.random() * 100) < debuffRes * 0.65 && !["taunt", "armor_shred", "magic_shred", "vulnerability"].includes(ccName)) {
         return;
       }
-      mon.applyCC(ccName, customDur, { ...extra, attacker: player });
+      let finalDur = customDur;
+      // Diminishing Returns (DR) para CCs repetidos no mesmo alvo em janela de 10s (impede stun-lock infinito)
+      if (HARD_CC_SET.has(ccName)) {
+        const nowCc = Date.now();
+        if (!mon._ccDrHistory) mon._ccDrHistory = new Map();
+        const rec = mon._ccDrHistory.get(ccName);
+        if (!rec || nowCc - rec.windowStart > 10000) {
+          mon._ccDrHistory.set(ccName, { count: 1, windowStart: nowCc });
+        } else {
+          rec.count += 1;
+          if (rec.count === 2) finalDur = Math.max(400, Math.round(customDur * 0.70));
+          else if (rec.count === 3) finalDur = Math.max(300, Math.round(customDur * 0.50));
+          else return; // 4ª+ aplicação em 10s: imunidade temporária até encerrar janela DR
+        }
+      }
+      mon.applyCC(ccName, finalDur, { ...extra, attacker: player });
     };
 
     switch (eff) {
       case "stun":
-      case "shield_and_stun":
-        applyMonCC("stun");
+      case "dash_stun":
+      case "giant_slayer":
+      case "shield_and_stun": {
+        const isNonBoss = !(mon.isBoss || mon.template?.is_boss);
+        const stunDur = (skill.id === "dijkstra_4" && isNonBoss) ? 3000 : ((skill.id === "geralt_7" && isNonBoss) ? 2500 : dur);
+        applyMonCC("stun", stunDur);
+        if (skill.id === "geralt_7") {
+          applyMonCC("slow", 3000);
+          applyMonCC("weaken", 4000);
+        }
         break;
+      }
       case "freeze":
         applyMonCC("freeze");
         break;
@@ -836,21 +1434,52 @@ export class CombatSystem {
       case "leap_slow":
       case "retreat_slow":
         applyMonCC("slow");
+        if (skill.id === "zoltan_7" && Number(mon.moveSpeed || mon.template?.move_speed || 100) > player.moveSpeed) {
+          applyMonCC("root", 1500);
+        }
         break;
       case "blind":
         applyMonCC("blind");
+        if (skill.id === "dijkstra_3") {
+          const stolenKeys = [];
+          if (mon.buffs?.size > 0) {
+            const nowB = Date.now();
+            for (const [bk, bexp] of mon.buffs.entries()) {
+              if (!bexp || bexp > nowB) stolenKeys.push(bk);
+            }
+          }
+          applyMonCC("dispel");
+          const stealMap = { buff_speed: "speed_up", buff_defense: "def_up", shield: "shield", atk_up: "atk_up", fury: "fury" };
+          const stolen = stolenKeys.length > 0 ? (stealMap[stolenKeys[0]] || "atk_up") : null;
+          if (stolen) {
+            player.applyCC(stolen, 8000);
+            events.push({ type: "buff_applied", playerId: player.id, buffName: stolen });
+          }
+        }
         break;
       case "silence":
         applyMonCC("silence");
         break;
       case "fear":
-        applyMonCC("fear");
+        // Fear de habilidades de heróis ativa isolamento de aggro no jogador (não faz o monstro fugir)
         break;
       case "taunt":
         applyMonCC("taunt", dur, { tauntedByPlayerId: player.id });
         break;
       case "weaken":
         applyMonCC("weaken");
+        break;
+      case "atk_down":
+        applyMonCC("atk_down");
+        break;
+      case "mark":
+        applyMonCC("mark");
+        break;
+      case "dispel":
+        applyMonCC("dispel");
+        break;
+      case "blood_transfusion":
+        if (skill.state_id === "mark") applyMonCC("mark");
         break;
       case "armor_shred":
       case "reveal_and_shred":
@@ -861,6 +1490,16 @@ export class CombatSystem {
         break;
       case "vulnerability":
         applyMonCC("vulnerability");
+        break;
+      case "pierce_crit":
+        if (skill.id === "olgierd_8") {
+          applyMonCC("bleed", 4000, { dps: baseDotDps });
+        }
+        break;
+      case "crit_bonus_poisoned":
+        if (skill.id === "syanna_8") {
+          applyMonCC("poison", 5000, { dps: baseDotDps });
+        }
         break;
       case "burn": {
         const dps = Math.round(baseDotDps * (Number(stanceMods.burnDmgMult) || 1.0));
@@ -932,26 +1571,62 @@ export class CombatSystem {
   }
 
   resolveTargetsForSkill(player, skill, lockedTarget, impactX, impactY, baseRange) {
-    const mode = skill.target_mode || "nearest";
+    const isSlot1 = Number(skill.slot) === 1;
+    const mode = isSlot1 ? "single" : (skill.target_mode || "nearest");
     const effectiveRange = Math.max(baseRange, 75);
+    const maxTargets = isSlot1 ? 1 : Math.max(
+      1,
+      Number(skill.max_targets || (mode === "single" || mode === "nearest" || mode === "self" ? 1 : (mode === "line" ? 3 : 4)))
+    );
 
-    if (mode === "aoe_enemies") {
-      const list = this.findMonstersInRange(player, effectiveRange);
+    const finalizeList = (list, cx, cy) => {
+      const unique = [];
+      const seen = new Set();
+      for (const t of list) {
+        const key = t?.instanceId ?? t?.id;
+        if (!t || seen.has(key)) continue;
+        seen.add(key);
+        unique.push(t);
+      }
+      unique.sort((a, b) => {
+        if (lockedTarget && a === lockedTarget) return -1;
+        if (lockedTarget && b === lockedTarget) return 1;
+        return Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy);
+      });
+      return unique.slice(0, maxTargets);
+    };
+
+    if (mode === "aoe_self" || mode === "aoe_enemies") {
+      const aoeR = mode === "aoe_self"
+        ? Math.min(180, Math.max(95, Number(skill.radius) || effectiveRange))
+        : Math.min(240, effectiveRange);
+      const list = this.findMonstersInRange(player, aoeR);
       if (lockedTarget && !list.includes(lockedTarget)) {
         const d = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
-        if (d <= effectiveRange + 55) list.unshift(lockedTarget);
+        if (d <= aoeR + 35) list.unshift(lockedTarget);
       }
-      return list;
+      return finalizeList(list, player.x, player.y);
     }
 
     if (mode === "area_target") {
-      const aoeRadius = Math.max(95, Number(skill.radius) || 120);
-      const list = this.findMonstersInRange(player, aoeRadius, impactX, impactY);
-      if (lockedTarget && !list.includes(lockedTarget)) {
-        const d = Math.hypot(lockedTarget.x - impactX, lockedTarget.y - impactY);
-        if (d <= aoeRadius + 40) list.unshift(lockedTarget);
+      const aoeRadius = Math.min(175, Math.max(95, Number(skill.radius) || 120));
+      let tx = impactX;
+      let ty = impactY;
+      const dxImp = tx - player.x;
+      const dyImp = ty - player.y;
+      const distImp = Math.hypot(dxImp, dyImp);
+      if (distImp > effectiveRange + 40 && distImp > 0) {
+        const ratio = (effectiveRange + 40) / distImp;
+        tx = player.x + dxImp * ratio;
+        ty = player.y + dyImp * ratio;
       }
-      return list;
+      const list = this.findMonstersInRange(player, aoeRadius, tx, ty);
+      if (lockedTarget && !list.includes(lockedTarget)) {
+        const dImpact = Math.hypot(lockedTarget.x - tx, lockedTarget.y - ty);
+        const dPlayer = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
+        if (dImpact <= aoeRadius + 40 && dPlayer <= effectiveRange + aoeRadius + 40) list.unshift(lockedTarget);
+      }
+      return finalizeList(list, tx, ty);
     }
 
     if (mode === "line") {
@@ -960,13 +1635,13 @@ export class CombatSystem {
         const d = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
         if (d <= effectiveRange + 55) lineTargets.unshift(lockedTarget);
       }
-      return lineTargets;
+      return finalizeList(lineTargets, player.x, player.y);
     }
 
     // Default: "nearest" (alvo único)
     if (lockedTarget) {
       const dist = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
-      if (dist <= effectiveRange + 90) {
+      if (dist <= effectiveRange + 40) {
         return [lockedTarget];
       }
     }
@@ -980,10 +1655,11 @@ export class CombatSystem {
   }
 
   movePlayerSafely(player, destX, destY, events) {
+    if (!Number.isFinite(destX) || !Number.isFinite(destY)) return false;
     const dx = destX - player.x;
     const dy = destY - player.y;
     const dist = Math.hypot(dx, dy);
-    if (dist < 4) return false;
+    if (!Number.isFinite(dist) || dist < 4) return false;
 
     let finalX = destX;
     let finalY = destY;
@@ -996,7 +1672,7 @@ export class CombatSystem {
       const clampX = (v) => Math.max(20, Math.min(maxW - 20, v));
       const clampY = (v) => Math.max(20, Math.min(maxH - 20, v));
 
-      const steps = Math.max(1, Math.ceil(dist / 8));
+      const steps = Math.min(64, Math.max(1, Math.ceil(dist / 8)));
       const stepX = dx / steps;
       const stepY = dy / steps;
       let curX = player.x;
@@ -1043,30 +1719,37 @@ export class CombatSystem {
   computeSupportPower(skill, player, stanceMods) {
     let val = 0;
     if (skill.formula && skill.formula.trim()) {
-      val = this.evaluateFormula(skill.formula, player, player);
+      const evaluated = this.evaluateFormula(skill.formula, player, player);
+      val = Number.isFinite(Number(evaluated)) ? Number(evaluated) : 0;
     }
-    if (!val || val <= 0) {
-      val = Math.round(player.maxHp * 0.32);
+    if (!Number.isFinite(val) || val <= 0) {
+      val = Math.round((Number(player.maxHp) || 100) * 0.32);
     }
-    if (stanceMods?.healMult) {
+    if (stanceMods?.healMult && Number.isFinite(Number(stanceMods.healMult))) {
       val = Math.round(val * Number(stanceMods.healMult));
     }
-    return Math.max(30, Math.round(val));
+    return Math.max(30, Math.round(Number.isFinite(val) ? val : 30));
   }
 
   healAlliesInRadius(player, radius, amount, includeSelf = false, events = [], extra = {}) {
     if (includeSelf) {
       player.heal(amount);
+      this.engine?.onGaunterPlayerHeal?.(player);
       events.push({ type: "heal", playerId: player.id, amount });
     }
     for (const ally of this.engine.players.values()) {
       if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
+        if (!this.isFriendlyTarget(player, ally)) continue;
         if (Math.hypot(ally.x - player.x, ally.y - player.y) <= radius) {
           if (extra.cleanse && typeof ally.cleanseDebuffs === "function") {
             ally.cleanseDebuffs();
           }
           if (extra.ccImmuneMs > 0) {
             ally.buffs.set("cc_immune", { expiresAt: Date.now() + extra.ccImmuneMs });
+          }
+          if (extra.regenMs > 0) {
+            ally.buffs.set("regen", { expiresAt: Date.now() + extra.regenMs, hpPerSec: extra.regenHpPerSec || 18 });
+            events.push({ type: "buff_applied", playerId: ally.id, buffName: "regen", durationMs: extra.regenMs });
           }
           ally.heal(amount);
           events.push({ type: "heal", playerId: ally.id, amount });
@@ -1078,6 +1761,7 @@ export class CombatSystem {
   shieldAlliesInRadius(player, radius, shieldAmt, durationMs, cleanse = false, events = []) {
     for (const ally of this.engine.players.values()) {
       if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead) {
+        if (!this.isFriendlyTarget(player, ally)) continue;
         if (Math.hypot(ally.x - player.x, ally.y - player.y) <= radius) {
           if (cleanse && typeof ally.cleanseDebuffs === "function") {
             ally.cleanseDebuffs();
@@ -1091,20 +1775,34 @@ export class CombatSystem {
 
   applyCustomStateIfAny(skill, player, events) {
     if (!skill.state_id) return;
-    const stDef = gameData.getStatusEffect?.(skill.state_id);
-    if (stDef && stDef.type === "buff") {
-      const durMs = Math.max(500, Number(stDef.duration_ms || 5000));
-      player.buffs.set(stDef.id, {
-        expiresAt: Date.now() + durMs,
-        statusEffect: stDef
-      });
+    const { id: canonId, def: stDef } = gameData.resolveStatusEffect?.(skill.state_id) || { id: skill.state_id, def: gameData.getStatusEffect?.(skill.state_id) };
+    if (!stDef) return;
+    const cat = String(stDef.category || stDef.type || "").toLowerCase();
+    if (cat === "buff" || cat === "utility") {
+      const durMs = Math.max(500, Number(skill.duration_ms || stDef.default_duration_ms || stDef.duration_ms || 5000));
+      player.applyCC(canonId, durMs);
       events.push({
         type: "status_applied",
         targetId: player.id,
-        stateId: stDef.id,
+        stateId: canonId,
         name: stDef.name,
         durationMs: durMs
       });
+      const r = Number(skill.radius || 0);
+      if ((skill.target_mode === "aoe_self" || skill.target_mode === "ally") && r > 0) {
+        const maxAllies = Math.max(1, Number(skill.max_targets || 4));
+        let count = 0;
+        for (const ally of this.engine.players.values()) {
+          if (count >= maxAllies) break;
+          if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
+            if (Math.hypot(ally.x - player.x, ally.y - player.y) <= r) {
+              ally.applyCC(canonId, durMs);
+              events.push({ type: "status_applied", targetId: ally.id, stateId: canonId, name: stDef.name, durationMs: durMs });
+              count += 1;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -1113,6 +1811,7 @@ export class CombatSystem {
       success: true,
       skillName: skill.name,
       skillId: skill.id,
+      vfx_key: skill.animation_id || "anim_slash",
       animationId: skill.animation_id || "anim_slash",
       castAnim: skill.cast_anim || "lunge",
       cooldownMs,
@@ -1137,14 +1836,22 @@ export class CombatSystem {
 
   rollCritical(player, extraBonus = 0, target = null) {
     if (player.buffs.has("crit_boost") || player.buffs.has("dwarf_fury")) return true;
-    let critChance = player.heroId === "ciri" ? 0.30 : 0.15;
+    let critChance = Math.max(0.01, Math.min(0.95, Number(player.critChance || 15) / 100));
+    if (player.buffs.has("crit_chance_buff")) {
+      critChance += Number(player.buffs.get("crit_chance_buff").bonusPct || 15) / 100;
+    }
+    const streakBuff = player.buffs.get("streak_buff");
+    if (streakBuff && streakBuff.expiresAt > Date.now() && streakBuff.stacks > 0) {
+      critChance += (Number(streakBuff.stacks) * Number(streakBuff.critPerStack || 5)) / 100;
+    }
     critChance += extraBonus;
     if (player.buffs.has("tavern_luck")) critChance *= 2.0;
 
     const targetCritRes = (target && (target.critResistance || (target.template && target.template.crit_resistance)))
-      ? ((target.critResistance || target.template.crit_resistance) / 100)
+      ? Number(target.critResistance || target.template.crit_resistance)
       : 0;
-    critChance = Math.max(0.02, critChance * (1 - targetCritRes * 0.7));
+    if (targetCritRes >= 100) return false; // Imunidade total a críticos
+    critChance = Math.max(0.02, critChance * (1 - (targetCritRes / 100) * 0.7));
     return Math.random() < critChance;
   }
 
@@ -1157,7 +1864,7 @@ export class CombatSystem {
     const inLine = [];
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD" || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const mx = mon.x - player.x;
       const my = mon.y - player.y;
       const proj = mx * dirX + my * dirY;
@@ -1166,6 +1873,17 @@ export class CombatSystem {
         const hitWidth = width + (mon.scale ? mon.scale * 40 : 25);
         if (perp <= hitWidth) {
           inLine.push({ monster: mon, distance: Math.max(0, proj) });
+        }
+      }
+    }
+    if (player.mapId === "drakkar" && player.arenaRoomId) {
+      for (const other of this.engine.players.values()) {
+        if (!this._isEnemyPlayerTarget(player, other)) continue;
+        const mx = other.x - player.x;
+        const my = other.y - player.y;
+        const proj = mx * dirX + my * dirY;
+        if (proj >= -20 && proj <= maxRange + 30 && Math.abs(mx * dirY - my * dirX) <= width + 25) {
+          inLine.push({ monster: other, distance: Math.max(0, proj) });
         }
       }
     }
@@ -1178,26 +1896,41 @@ export class CombatSystem {
     return all.length > 0 ? [all[0]] : [];
   }
 
-  findMonstersInRange(player, range, originX = null, originY = null) {
+  findMonstersInRange(player, range, originX = null, originY = null, maxTargets = null) {
     const inRange = [];
     const ox = originX !== null ? originX : player.x;
     const oy = originY !== null ? originY : player.y;
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD" || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const dist = Math.hypot(mon.x - ox, mon.y - oy);
       if (dist <= range) {
         inRange.push(mon);
       }
     }
-    return inRange;
+    if (player.mapId === "drakkar" && player.arenaRoomId) {
+      for (const other of this.engine.players.values()) {
+        if (this._isEnemyPlayerTarget(player, other) && Math.hypot(other.x - ox, other.y - oy) <= range) {
+          inRange.push(other);
+        }
+      }
+    }
+    inRange.sort((a, b) => Math.hypot(a.x - ox, a.y - oy) - Math.hypot(b.x - ox, b.y - oy));
+    return (Number.isFinite(maxTargets) && maxTargets > 0) ? inRange.slice(0, maxTargets) : inRange;
   }
 
   evaluateFormula(formula, a, b) {
     try {
-      return evaluateSafeFormula(formula, a, b);
+      const norm = String(formula || "")
+        .replace(/\b([ab])\.hp_base\b/g, "$1.maxHp")
+        .replace(/\bhp_base\b/g, "a.maxHp");
+      const val = evaluateSafeFormula(norm, a, b);
+      if (Number.isFinite(val)) {
+        return val <= 0 ? 1 : val;
+      }
     } catch {
-      return Math.max(1, Math.round((a.attack || 10) * 1.5));
+      // Fallback para fórmulas inválidas
     }
+    return Math.max(1, Math.round((a.attack || 10) * 1.5));
   }
 }

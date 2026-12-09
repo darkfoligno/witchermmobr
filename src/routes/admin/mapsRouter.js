@@ -2,56 +2,66 @@ import fs from "fs";
 import path from "path";
 import { db } from "../../db/client.js";
 import { saveUploadedMedia, upsertMediaManifest } from "../../storage/mediaStorage.js";
-import { MapDataSchema, validateWithSchema } from "../../security/schemas.js";
+import { MapDataSchema, SafeIdParamSchema, validateWithSchema } from "../../security/schemas.js";
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
+import { resolveSafeSpawn } from "../../game/spawnUtils.js";
 
 // =========================================================================
 // HELPER PARA DETECTAR DIMENSÕES DE IMAGENS DE PARALLAX (PNG, WEBP, JPEG)
 // =========================================================================
 function getImageDimensions(filePath) {
+  let fd = null;
   try {
-    const buf = fs.readFileSync(filePath);
+    fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(65536);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    const slice = buf.subarray(0, bytesRead);
     // PNG: 0x89 50 4E 47
-    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
-      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    if (slice[0] === 0x89 && slice[1] === 0x50 && slice[2] === 0x4E && slice[3] === 0x47) {
+      return { width: slice.readUInt32BE(16), height: slice.readUInt32BE(20) };
     }
     // WebP: RIFF .... WEBP
-    if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
-      const type = buf.toString("ascii", 12, 16);
+    if (slice.toString("ascii", 0, 4) === "RIFF" && slice.toString("ascii", 8, 12) === "WEBP") {
+      const type = slice.toString("ascii", 12, 16);
       if (type === "VP8X") {
-        const width = 1 + buf.readUIntLE(24, 3);
-        const height = 1 + buf.readUIntLE(27, 3);
+        const width = 1 + slice.readUIntLE(24, 3);
+        const height = 1 + slice.readUIntLE(27, 3);
         return { width, height };
       }
       if (type === "VP8 ") {
-        const width = buf.readUInt16LE(26) & 0x3fff;
-        const height = buf.readUInt16LE(28) & 0x3fff;
+        const width = slice.readUInt16LE(26) & 0x3fff;
+        const height = slice.readUInt16LE(28) & 0x3fff;
         return { width, height };
       }
       if (type === "VP8L") {
-        const b1 = buf[21];
-        const b2 = buf[22];
-        const b3 = buf[23];
-        const b4 = buf[24];
+        const b1 = slice[21];
+        const b2 = slice[22];
+        const b3 = slice[23];
+        const b4 = slice[24];
         const width = 1 + (((b2 & 0x3f) << 8) | b1);
         const height = 1 + (((b4 & 0xf) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6));
         return { width, height };
       }
     }
     // JPEG: 0xFF 0xD8
-    if (buf[0] === 0xFF && buf[1] === 0xD8) {
+    if (slice[0] === 0xFF && slice[1] === 0xD8) {
       let offset = 2;
-      while (offset < buf.length) {
-        if (buf[offset] !== 0xFF) break;
-        const marker = buf[offset + 1];
+      while (offset + 9 < slice.length) {
+        if (slice[offset] !== 0xFF) break;
+        const marker = slice[offset + 1];
         if (marker === 0xC0 || marker === 0xC2) {
-          return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+          return { height: slice.readUInt16BE(offset + 5), width: slice.readUInt16BE(offset + 7) };
         }
-        const len = buf.readUInt16BE(offset + 2);
+        const len = slice.readUInt16BE(offset + 2);
+        if (len < 2) break;
         offset += 2 + len;
       }
     }
-  } catch (e) {}
+  } catch (e) {} finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
   return { width: 1024, height: 1024 };
 }
 
@@ -151,7 +161,7 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
 
       const targetFilename = `${cleanId}${upCheck.ext}`;
       const stored = await saveUploadedMedia({
-        category: "maps",
+        subdir: "maps",
         filename: targetFilename,
         buffer: upCheck.buffer,
         contentType: upCheck.mime || "image/png"
@@ -186,7 +196,7 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
               VALUES (?, ?, 'PATCH_MAP_IMAGE', ?, ?, ?)`,
         args: [
           `aud_patch_${ts}_${Math.floor(Math.random() * 10000)}`,
-          String(req.adminActor?.username || "admin_key"),
+          String(req.adminUser?.username || req.adminUser?.userId || "admin_key"),
           mapId,
           JSON.stringify({ bgImage: versionedUrl, backup: backupFilename, width: dims.width, height: dims.height }),
           String(req.ip || "127.0.0.1")
@@ -265,16 +275,37 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         return res.status(500).json({ ok: false, error: "Arquivo JSON de metadados do mapa não foi gerado." });
       }
       const mapMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-      const pixelW = Math.max(64, Number(mapMeta.pixelWidth) || Number(mapMeta.width) * 32 || 1024);
-      const pixelH = Math.max(64, Number(mapMeta.pixelHeight) || Number(mapMeta.height) * 32 || 768);
+      const pixelW = Math.max(64, Math.min(12800, Number(mapMeta.pixelWidth) || Number(mapMeta.width) * 32 || 1024));
+      const pixelH = Math.max(64, Math.min(12800, Number(mapMeta.pixelHeight) || Number(mapMeta.height) * 32 || 768));
       const spawnX = Math.max(16, Math.min(pixelW - 16, Number(mapMeta.playerSpawn?.x) || Math.floor(pixelW / 2)));
       const spawnY = Math.max(16, Math.min(pixelH - 16, Number(mapMeta.playerSpawn?.y) || Math.floor(pixelH / 2)));
       const ambient = String(mapMeta.ambient || "temeria_forest").slice(0, 64);
 
-      const existing = await db.execute({ sql: "SELECT version FROM maps WHERE id = ? LIMIT 1", args: [cleanId] });
-      const nextVersion = existing.rows.length > 0 ? Number(existing.rows[0].version || 1) + 1 : 1;
+      const existing = await db.execute({ sql: "SELECT version, published_data FROM maps WHERE id = ? LIMIT 1", args: [cleanId] });
+      if (existing.rows.length > 0 && existing.rows[0].published_data) {
+        const curV = Number(existing.rows[0].version || 1);
+        await db.execute({
+          sql: "INSERT INTO map_versions (id, map_id, version, data, created_by) VALUES (?, ?, ?, ?, ?)",
+          args: [`mv_${cleanId}_bak_${Date.now()}`, cleanId, curV, existing.rows[0].published_data, req.adminUser?.username || "admin_key"]
+        }).catch(() => {});
+      }
+      const maxVRes = await db.execute({ sql: "SELECT COALESCE(MAX(version), 0) as mv FROM map_versions WHERE map_id = ?", args: [cleanId] });
+      const nextVersion = Math.max(existing.rows.length > 0 ? Number(existing.rows[0].version || 1) : 0, Number(maxVRes.rows?.[0]?.mv || 0)) + 1;
       mapMeta.version = nextVersion;
-      mapMeta.map_scale = Number(mapMeta.map_scale) || 1.0;
+      mapMeta.map_scale = Math.max(0.25, Math.min(4, Number(mapMeta.map_scale) || 1.0));
+      if (Array.isArray(mapMeta.spawns)) {
+        for (const sp of mapMeta.spawns) {
+          if (sp && sp.count !== undefined) sp.count = Math.max(1, Math.min(50, Number(sp.count) || 1));
+        }
+      }
+      const pngPath = safeResolveInside(mapsDir, `${cleanId}.png`);
+      if (pngPath && fs.existsSync(pngPath)) {
+        const upPng = await saveUploadedMedia({ subdir: "maps", filename: `${cleanId}.png`, buffer: fs.readFileSync(pngPath), contentType: "image/png" });
+        if (upPng?.url) {
+          mapMeta.bgImage = `${upPng.url}?v=${Date.now()}`;
+          mapMeta.backgroundImage = mapMeta.bgImage;
+        }
+      }
       const serialized = JSON.stringify(mapMeta);
 
       await db.execute({
@@ -380,12 +411,20 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
   router.put("/maps/:id/bgm", checkAdminAuth, async (req, res) => {
     try {
       const { bgm_url } = req.body;
-      const mapId = req.params.id;
+      const mapId = String(req.params.id || "").trim();
+      const idCheck = SafeIdParamSchema.safeParse(mapId);
+      if (!idCheck.success) {
+        return res.status(400).json({ ok: false, error: "ID de mapa inválido." });
+      }
+      const cleanBgm = String(bgm_url || "").trim();
+      if (cleanBgm && !cleanBgm.startsWith("/assets/") && !cleanBgm.startsWith("https://")) {
+        return res.status(400).json({ ok: false, error: "URL de BGM inválida (use /assets/... ou https://...)." });
+      }
 
       // Atualiza na tabela maps do SQLite
       await db.execute({
         sql: "UPDATE maps SET bgm_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        args: [bgm_url || null, mapId]
+        args: [cleanBgm || null, mapId]
       });
 
       // Atualiza também dentro dos JSONs draft_data e published_data se existirem
@@ -395,8 +434,8 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         let pubObj = {};
         try { draftObj = JSON.parse(mapRes.rows[0].draft_data || "{}"); } catch(e) {}
         try { pubObj = JSON.parse(mapRes.rows[0].published_data || "{}"); } catch(e) {}
-        draftObj.bgm = bgm_url || "";
-        pubObj.bgm = bgm_url || "";
+        draftObj.bgm = cleanBgm;
+        pubObj.bgm = cleanBgm;
         await db.execute({
           sql: "UPDATE maps SET draft_data = ?, published_data = ? WHERE id = ?",
           args: [JSON.stringify(draftObj), JSON.stringify(pubObj), mapId]
@@ -404,11 +443,11 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       }
 
       // Atualiza no arquivo JSON estático do mapa se existir
-      const mapJsonPath = path.join(rootDir, "public", "assets", "maps", `${mapId}.json`);
-      if (fs.existsSync(mapJsonPath)) {
+      const mapJsonPath = safeResolveInside(path.join(rootDir, "public", "assets", "maps"), `${mapId}.json`);
+      if (mapJsonPath && fs.existsSync(mapJsonPath)) {
         try {
           const mJson = JSON.parse(fs.readFileSync(mapJsonPath, "utf8"));
-          mJson.bgm = bgm_url || "";
+          mJson.bgm = cleanBgm;
           fs.writeFileSync(mapJsonPath, JSON.stringify(mJson, null, 2), "utf8");
         } catch (e) {}
       }
@@ -416,9 +455,9 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       // Recarrega MapManager autoritativo
       await gameEngine.mapManager.loadAllMaps();
 
-      res.json({ ok: true, mapId, bgm_url, message: "Música de fundo (BGM) atualizada com sucesso!" });
+      res.json({ ok: true, mapId, bgm_url: cleanBgm, message: "Música de fundo (BGM) atualizada com sucesso!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      res.status(500).json({ ok: false, error: "Erro interno ao atualizar BGM." });
     }
   });
 
@@ -503,40 +542,36 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
     }
   });
 
-  // Atualizar Propriedades, Renomear ou Salvar Dados Completos do Mapa
+  // Atualizar Propriedades, Renomear ou Salvar Rascunho (sem sobrescrever published_data)
   router.put("/maps/:id", checkAdminAuth, async (req, res) => {
     try {
-      const { name, ambient_theme, draft_data, mapData, publish, data } = req.body;
+      const { name, ambient_theme, draft_data, mapData, data } = req.body;
       const targetData = draft_data || mapData || data;
-      
+
       if (targetData) {
-        // 1.2 Validação Zod do JSON de mapa (rejeita com 400 se inválido ou muito profundo)
         const mapCheck = validateWithSchema(MapDataSchema, targetData, 4 * 1024 * 1024);
         if (!mapCheck.ok) {
           return res.status(400).json({ ok: false, error: `Dados de mapa inválidos: ${mapCheck.error}` });
         }
         const dataObj = mapCheck.value || {};
-      // Sincroniza x/y com tileX/tileY em spawns e events para nunca divergir após mover/colar no /admin
-      if (Array.isArray(dataObj.spawns)) {
-        for (const sp of dataObj.spawns) {
-          if (sp && Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y)) && Number(sp.x) <= 200 && Number(sp.y) <= 200) {
-            sp.tileX = Number(sp.x);
-            sp.tileY = Number(sp.y);
+        if (Array.isArray(dataObj.spawns)) {
+          for (const sp of dataObj.spawns) {
+            if (!sp) continue;
+            if (Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y)) && Number(sp.x) <= 400 && Number(sp.y) <= 400) {
+              sp.tileX = Number(sp.x);
+              sp.tileY = Number(sp.y);
+            }
+            if (sp.count !== undefined) sp.count = Math.max(1, Math.min(50, Number(sp.count) || 1));
           }
         }
-      }
-        const mapScale = req.body.map_scale !== undefined ? parseFloat(req.body.map_scale) : (dataObj.map_scale !== undefined ? parseFloat(dataObj.map_scale) : null);
-        if (mapScale !== null && !isNaN(mapScale)) {
-          dataObj.map_scale = mapScale;
-        }
-        const rawW = dataObj.width ? dataObj.width : null;
-        const rawH = dataObj.height ? dataObj.height : null;
-        const widthPx = rawW ? (rawW > 200 ? rawW : rawW * 32) : null;
-        const heightPx = rawH ? (rawH > 200 ? rawH : rawH * 32) : null;
+        const rawScale = req.body.map_scale !== undefined ? parseFloat(req.body.map_scale) : (dataObj.map_scale !== undefined ? parseFloat(dataObj.map_scale) : null);
+        const mapScale = (rawScale !== null && Number.isFinite(rawScale)) ? Math.max(0.25, Math.min(4, rawScale)) : null;
+        if (mapScale !== null) dataObj.map_scale = mapScale;
 
-        const prevRes = await db.execute({ sql: "SELECT spawn_x, spawn_y FROM maps WHERE id = ? LIMIT 1", args: [req.params.id] });
-        const prevSpawnX = Number(prevRes.rows[0]?.spawn_x || 0);
-        const prevSpawnY = Number(prevRes.rows[0]?.spawn_y || 0);
+        const rawW = dataObj.width ? Number(dataObj.width) : null;
+        const rawH = dataObj.height ? Number(dataObj.height) : null;
+        const widthPx = rawW ? Math.min(12800, rawW > 400 ? rawW : rawW * 32) : null;
+        const heightPx = rawH ? Math.min(12800, rawH > 400 ? rawH : rawH * 32) : null;
 
         const rawSpawn = dataObj.playerSpawn || dataObj.spawn || null;
         let spawnX = rawSpawn?.x !== undefined ? Math.round(Number(rawSpawn.x)) : (rawSpawn?.tileX !== undefined ? Math.round(Number(rawSpawn.tileX) * 32 + 16) : (dataObj.spawn_x ? parseInt(dataObj.spawn_x, 10) : null));
@@ -550,99 +585,36 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
           dataObj.playerSpawn = canonicalSpawn;
           dataObj.spawn = { ...canonicalSpawn };
         }
-        const imgVersion = Date.now();
-        if (publish !== false) {
-          const rawBg = String(dataObj.bgImage || dataObj.backgroundImage || `/assets/maps/${req.params.id}.png`).split("?")[0];
-          const versionedBg = `${rawBg}?v=${imgVersion}`;
-          dataObj.bgImage = versionedBg;
-          dataObj.backgroundImage = versionedBg;
-          dataObj.image_version = imgVersion;
-        }
         const dataStr = JSON.stringify(dataObj);
 
-        // Sempre publica se publish for true ou omitido para garantir sincronização total com o MMO
-        if (publish !== false) {
-          await db.execute({
-            sql: `UPDATE maps 
-                  SET name = COALESCE(?, name),
-                      ambient_theme = COALESCE(?, ambient_theme),
-                      map_scale = COALESCE(?, map_scale),
-                      draft_data = ?,
-                      published_data = ?,
-                      width = COALESCE(?, width),
-                      height = COALESCE(?, height),
-                      spawn_x = COALESCE(?, spawn_x),
-                      spawn_y = COALESCE(?, spawn_y),
-                      updated_at = CURRENT_TIMESTAMP 
-                  WHERE id = ?`,
-            args: [name || null, ambient_theme || null, mapScale || null, dataStr, dataStr, widthPx, heightPx, spawnX, spawnY, req.params.id]
-          });
-        } else {
-          await db.execute({
-            sql: `UPDATE maps 
-                  SET name = COALESCE(?, name),
-                      ambient_theme = COALESCE(?, ambient_theme),
-                      map_scale = COALESCE(?, map_scale),
-                      draft_data = ?,
-                      width = COALESCE(?, width),
-                      height = COALESCE(?, height),
-                      spawn_x = COALESCE(?, spawn_x),
-                      spawn_y = COALESCE(?, spawn_y),
-                      updated_at = CURRENT_TIMESTAMP 
-                  WHERE id = ?`,
-            args: [name || null, ambient_theme || null, mapScale || null, dataStr, widthPx, heightPx, spawnX, spawnY, req.params.id]
-          });
-        }
-        req._spawnChanged = publish !== false && Number.isFinite(spawnX) && Number.isFinite(spawnY) && (spawnX !== prevSpawnX || spawnY !== prevSpawnY);
+        await db.execute({
+          sql: `UPDATE maps
+                SET name = COALESCE(?, name),
+                    ambient_theme = COALESCE(?, ambient_theme),
+                    map_scale = COALESCE(?, map_scale),
+                    draft_data = ?,
+                    width = COALESCE(?, width),
+                    height = COALESCE(?, height),
+                    spawn_x = COALESCE(?, spawn_x),
+                    spawn_y = COALESCE(?, spawn_y),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?`,
+          args: [name || null, ambient_theme || null, mapScale, dataStr, widthPx, heightPx, spawnX, spawnY, req.params.id]
+        });
       } else {
-        const mapScale = req.body.map_scale !== undefined ? parseFloat(req.body.map_scale) : null;
+        const rawScale = req.body.map_scale !== undefined ? parseFloat(req.body.map_scale) : null;
+        const mapScale = (rawScale !== null && Number.isFinite(rawScale)) ? Math.max(0.25, Math.min(4, rawScale)) : null;
         if (!name && mapScale === null) return res.status(400).json({ ok: false, error: "Nome do mapa obrigatório." });
         await db.execute({
           sql: "UPDATE maps SET name = COALESCE(?, name), ambient_theme = COALESCE(?, ambient_theme), map_scale = COALESCE(?, map_scale), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          args: [name || null, ambient_theme || null, mapScale || null, req.params.id]
+          args: [name || null, ambient_theme || null, mapScale, req.params.id]
         });
       }
 
-      if (gameEngine && gameEngine.mapManager) {
-        await gameEngine.mapManager.syncWorldDataFromDB("publish", req.params.id);
-      }
-      const updatedMap = gameEngine?.mapManager?.getMap(req.params.id);
-      if (req._spawnChanged && updatedMap) {
-        await db.execute({
-          sql: "UPDATE characters SET pos_x = ?, pos_y = ? WHERE map_id = ?",
-          args: [updatedMap.spawnX, updatedMap.spawnY, req.params.id]
-        });
-        if (gameEngine?.players) {
-          for (const p of gameEngine.players.values()) {
-            if (p.mapId === req.params.id) {
-              p.x = updatedMap.spawnX;
-              p.y = updatedMap.spawnY;
-              p.resetMovementBudget?.();
-              p.markDirty?.("position");
-              if (gameEngine.io && p.socketId) {
-                gameEngine.io.to(p.socketId).emit("correct_position", { x: updatedMap.spawnX, y: updatedMap.spawnY });
-              }
-            }
-          }
-        }
-      }
-      if (gameEngine?.io && updatedMap) {
-        const livePayload = gameEngine.mapManager.buildLiveMapPayload(req.params.id);
-        if (livePayload) {
-          gameEngine.io.to(req.params.id).emit("map_live_updated", livePayload);
-        }
-        gameEngine.io.emit("map_collision_updated", {
-          mapId: req.params.id,
-          map: updatedMap.data,
-          mapScale: updatedMap.mapScale || 1.0,
-          nativeWidth: updatedMap.nativeWidth,
-          nativeHeight: updatedMap.nativeHeight,
-          safeZones: updatedMap.data?.safeZones || []
-        });
-      }
-      res.json({ ok: true, message: `Mapa '${name || req.params.id}' salvo e sincronizado com sucesso!` });
+      res.json({ ok: true, message: `Rascunho do mapa '${name || req.params.id}' salvo com sucesso! Use /publish para publicar.` });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Maps] Erro em PUT /maps/:id:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar rascunho do mapa." });
     }
   });
 
@@ -737,8 +709,14 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
           else if (Number.isFinite(Number(ps.tileY))) prevSpawnY = Math.round(Number(ps.tileY) * 32 + 16);
         }
       } catch (_) {}
-      const newVersion = (row.version || 1) + 1;
+      const maxVRes = await db.execute({ sql: "SELECT COALESCE(MAX(version), 0) as mv FROM map_versions WHERE map_id = ?", args: [mapId] });
+      const newVersion = Math.max(Number(row.version || 0), Number(maxVRes.rows?.[0]?.mv || 0)) + 1;
       const imgVersion = Date.now();
+
+      const draftCheck = validateWithSchema(MapDataSchema, row.draft_data || "{}", 4 * 1024 * 1024);
+      if (!draftCheck.ok) {
+        return res.status(400).json({ ok: false, error: `Rascunho inválido para publicação: ${draftCheck.error}` });
+      }
 
       let widthPx = null;
       let heightPx = null;
@@ -781,6 +759,11 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         dObj.backgroundImage = versionedBg;
         dObj.image_version = imgVersion;
         dObj.version = newVersion;
+        // Sincroniza estruturas de colisão (remove colisões legadas duplicadas para que tiles apagados não voltem)
+        if (dObj.layers && Array.isArray(dObj.layers.collision)) {
+          delete dObj.collisions;
+          delete dObj.collisionGrid;
+        }
         publishedStr = JSON.stringify(dObj);
       } catch (e) {}
 
@@ -813,9 +796,21 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
 
       if (gameEngine && gameEngine.mapManager) {
         await gameEngine.mapManager.syncWorldDataFromDB("publish", mapId);
+        await repairMapSpawn(mapId).catch((e) => console.warn("[Publish] Aviso ao reparar spawn:", e.message));
       }
 
       const updatedMap = gameEngine?.mapManager?.getMap(mapId);
+      const cleanCollisionLayer = Array.isArray(updatedMap?.collisionGrid)
+        ? Array.from(updatedMap.collisionGrid)
+        : (Array.isArray(updatedMap?.data?.layers?.collision) ? updatedMap.data.layers.collision : null);
+      if (cleanCollisionLayer && gameEngine?.io) {
+        gameEngine.io.to(mapId).emit("map_collisions_updated", {
+          mapId,
+          collision: cleanCollisionLayer,
+          width: updatedMap?.collisionGridWidth || null,
+          height: updatedMap?.collisionGridHeight || null
+        });
+      }
       const spawnChanged = Number.isFinite(spawnX) && Number.isFinite(spawnY) && (spawnX !== prevSpawnX || spawnY !== prevSpawnY);
       let updatedCharactersCount = 0;
 
@@ -911,22 +906,43 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         return res.status(404).json({ ok: false, error: "Versão do mapa não encontrada para rollback." });
       }
       const snap = verRes.rows[0];
-      // Restaura exatamente o snapshot salvo (sem ressuscitar entidades extras)
       const restoredDataStr = snap.data || "{}";
+      let snapObj = {};
+      try { snapObj = JSON.parse(restoredDataStr); } catch {}
+      const maxVRes = await db.execute({ sql: "SELECT COALESCE(MAX(version), 0) as mv FROM map_versions WHERE map_id = ?", args: [mapId] });
+      const curMapRes = await db.execute({ sql: "SELECT version FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+      const nextVersion = Math.max(Number(curMapRes.rows?.[0]?.version || 0), Number(maxVRes.rows?.[0]?.mv || 0)) + 1;
+      const rScale = Math.max(0.25, Math.min(4, Number(snapObj.map_scale || 1.0)));
+      const rawW = Number(snapObj.pixelWidth || snapObj.width || 0);
+      const rawH = Number(snapObj.pixelHeight || snapObj.height || 0);
+      const rWidth = rawW > 0 ? Math.min(12800, rawW > 400 ? rawW : rawW * 32) : null;
+      const rHeight = rawH > 0 ? Math.min(12800, rawH > 400 ? rawH : rawH * 32) : null;
+      const rSpawnX = Number.isFinite(Number(snapObj.playerSpawn?.x)) ? Number(snapObj.playerSpawn.x) : null;
+      const rSpawnY = Number.isFinite(Number(snapObj.playerSpawn?.y)) ? Number(snapObj.playerSpawn.y) : null;
+      const rBgm = snapObj.bgm || null;
 
       await db.execute({
-        sql: `UPDATE maps SET draft_data = ?, published_data = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        args: [restoredDataStr, restoredDataStr, snap.version, mapId]
+        sql: `UPDATE maps
+              SET draft_data = ?, published_data = ?, version = ?,
+                  width = COALESCE(?, width), height = COALESCE(?, height),
+                  spawn_x = COALESCE(?, spawn_x), spawn_y = COALESCE(?, spawn_y),
+                  map_scale = ?, bgm_url = COALESCE(?, bgm_url),
+                  updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?`,
+        args: [restoredDataStr, restoredDataStr, nextVersion, rWidth, rHeight, rSpawnX, rSpawnY, rScale, rBgm, mapId]
       });
+      await db.execute({
+        sql: "INSERT INTO map_versions (id, map_id, version, data, created_by) VALUES (?, ?, ?, ?, ?)",
+        args: [`mv_${mapId}_rb_${nextVersion}_${Date.now()}`, mapId, nextVersion, restoredDataStr, req.adminUser?.username || "admin_key"]
+      }).catch(() => {});
       if (gameEngine && gameEngine.mapManager) {
         await gameEngine.mapManager.syncWorldDataFromDB("publish", mapId);
         await gameEngine.mapManager.syncWorldDataFromDB("npcs", mapId);
       }
 
-      // Fase 2.5 (Item F): Transmite colisão/spawns atualizados ao vivo e realoca jogadores dentro de bloco via findNearestWalkable
-      const updatedMap = gameEngine?.mapManager?.getMap(mapId);
+      const updatedMap = gameEngine?.mapManager?.getMapStrict(mapId);
       if (gameEngine?.io && updatedMap) {
-        gameEngine.io.emit("map_collision_updated", {
+        gameEngine.io.to(mapId).emit("map_collision_updated", {
           mapId,
           map: updatedMap.data,
           mapScale: updatedMap.mapScale || 1.0
@@ -936,7 +952,7 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       if (gameEngine?.players && gameEngine?.mapManager) {
         for (const p of gameEngine.players.values()) {
           if (p.mapId === mapId && gameEngine.mapManager.isBlocked(mapId, p.x, p.y)) {
-            const safe = gameEngine.mapManager.findNearestWalkable(mapId, p.x, p.y, 20);
+            const safe = gameEngine.mapManager.findNearestWalkableTile(mapId, p.x, p.y, 160);
             p.x = safe.x;
             p.y = safe.y;
             if (typeof p.resetMovementBudget === "function") p.resetMovementBudget();
@@ -952,9 +968,10 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         ok: true,
         mapId,
         restoredVersion: snap.version,
+        newVersion: nextVersion,
         versionId: snap.id,
         relocatedPlayers: relocatedCount,
-        message: `Mapa '${mapId}' restaurado para a versão ${snap.version}!${relocatedCount > 0 ? ` (${relocatedCount} jogador(es) realocado(s))` : ""}`
+        message: `Mapa '${mapId}' restaurado para snapshot v${snap.version} (nova versão v${nextVersion})!${relocatedCount > 0 ? ` (${relocatedCount} jogador(es) realocado(s))` : ""}`
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -1010,59 +1027,94 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
     }
   });
 
+  async function repairMapSpawn(targetMapId, { dry = false } = {}) {
+    const map = gameEngine?.mapManager?.getMapStrict?.(targetMapId);
+    if (!map) return { mapId: targetMapId, ok: false, reason: "NOT_FOUND" };
+    const mapScale = Number(map.mapScale || map.data?.map_scale || 1.0);
+    const wTiles = (map.data && map.data.width) || Math.ceil((map.width || 1600) / (32 * mapScale));
+    const hTiles = (map.data && map.data.height) || Math.ceil((map.height || 1280) / (32 * mapScale));
+    const maxW = (map.width && map.width > 200) ? map.width : Math.round(wTiles * 32 * mapScale);
+    const maxH = (map.height && map.height > 200) ? map.height : Math.round(hTiles * 32 * mapScale);
+    const curX = Number(map.spawnX || 0);
+    const curY = Number(map.spawnY || 0);
+    const outOfBounds = !Number.isFinite(curX) || !Number.isFinite(curY) || curX < 16 || curX >= maxW - 16 || curY < 16 || curY >= maxH - 16;
+    const blocked = !outOfBounds && Boolean(gameEngine.mapManager?.isBlocked?.(targetMapId, curX, curY));
+    const needsRepair = outOfBounds || blocked;
+    if (!needsRepair) {
+      return { mapId: targetMapId, ok: true, needsRepair: false, repaired: false, before: { x: curX, y: curY }, after: { x: curX, y: curY } };
+    }
+    const next = resolveSafeSpawn(gameEngine.mapManager, map);
+    if (!dry) {
+      const rs = await db.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [targetMapId] });
+      const row = rs.rows?.[0];
+      const patchSpawnJson = (raw) => {
+        if (!raw) return raw;
+        try {
+          const obj = JSON.parse(raw);
+          const sp = { x: next.x, y: next.y, tileX: Math.floor(next.x / 32), tileY: Math.floor(next.y / 32) };
+          obj.playerSpawn = sp;
+          obj.spawn = { ...sp };
+          return JSON.stringify(obj);
+        } catch {
+          return raw;
+        }
+      };
+      const nextPub = patchSpawnJson(row?.published_data);
+      const nextDraft = patchSpawnJson(row?.draft_data);
+      await db.execute({
+        sql: "UPDATE maps SET spawn_x = ?, spawn_y = ?, published_data = COALESCE(?, published_data), draft_data = COALESCE(?, draft_data), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [next.x, next.y, nextPub, nextDraft, targetMapId]
+      });
+      map.spawnX = next.x;
+      map.spawnY = next.y;
+    }
+    return { mapId: targetMapId, ok: true, needsRepair: true, repaired: !dry, before: { x: curX, y: curY }, after: next };
+  }
+
+  router.post("/maps/repair-spawns", checkAdminAuth, async (req, res) => {
+    try {
+      const { mapId = null, dry = false } = req.body || {};
+      const targetIds = mapId
+        ? [String(mapId)]
+        : Array.from(gameEngine?.mapManager?.maps?.keys() || []);
+      const results = [];
+      for (const id of targetIds) {
+        results.push(await repairMapSpawn(id, { dry: Boolean(dry) }));
+      }
+      res.json({ ok: true, dry: Boolean(dry), repairedCount: results.filter((r) => r.repaired).length, results });
+    } catch (err) {
+      console.error("[RepairSpawns] Erro:", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // Forçar Teletransporte de TODOS os jogadores online para um mapa específico
   router.post("/maps/:id/teleport-all", checkAdminAuth, async (req, res) => {
     try {
       const mapId = req.params.id;
-      const targetMap = gameEngine.mapManager.getMap(mapId);
+      const targetMap = gameEngine.mapManager.getMapStrict(mapId);
       if (!targetMap) {
         return res.status(404).json({ ok: false, error: `Mapa '${mapId}' não encontrado.` });
       }
 
-      // Calcula centro ou spawn livre de colisão
-      const w = (targetMap.data && targetMap.data.width) || Math.ceil((targetMap.width || 1600) / 32);
-      const h = (targetMap.data && targetMap.data.height) || Math.ceil((targetMap.height || 1280) / 32);
-      const cols = (targetMap.data && targetMap.data.layers && targetMap.data.layers.collision) || [];
-
-      let centerTx = Math.floor(w / 2);
-      let centerTy = Math.floor(h / 2);
-
-      let foundX = centerTx;
-      let foundY = centerTy;
-      let found = false;
-      for (let r = 0; r < Math.max(w, h); r++) {
-        for (let dx = -r; dx <= r; dx++) {
-          for (let dy = -r; dy <= r; dy++) {
-            const tx = centerTx + dx;
-            const ty = centerTy + dy;
-            if (tx >= 1 && tx < w - 1 && ty >= 1 && ty < h - 1) {
-              const idx = ty * w + tx;
-              if (cols[idx] === 0 || cols[idx] === undefined) {
-                foundX = tx;
-                foundY = ty;
-                found = true;
-                break;
-              }
-            }
-          }
-          if (found) break;
-        }
-        if (found) break;
-      }
-
-      const maxMapW = (targetMap.width && targetMap.width > 200) ? targetMap.width : (w * 32);
-      const maxMapH = (targetMap.height && targetMap.height > 200) ? targetMap.height : (h * 32);
-      const spawnX = (targetMap.spawnX && targetMap.spawnX >= 16 && targetMap.spawnX < maxMapW) ? targetMap.spawnX : (foundX * 32 + 16);
-      const spawnY = (targetMap.spawnY && targetMap.spawnY >= 16 && targetMap.spawnY < maxMapH) ? targetMap.spawnY : (foundY * 32 + 16);
+      const safeSpawn = gameEngine.mapManager.findNearestWalkableTile(
+        targetMap.id,
+        targetMap.spawnX || 400,
+        targetMap.spawnY || 400,
+        160
+      );
+      const spawnX = safeSpawn?.x || targetMap.spawnX || 400;
+      const spawnY = safeSpawn?.y || targetMap.spawnY || 400;
 
       let count = 0;
+      const dbBatch = [];
       if (gameEngine.players && gameEngine.players.size > 0) {
         for (const [socketId, player] of gameEngine.players.entries()) {
           const oldMapId = player.mapId;
           const socket = gameEngine.io ? gameEngine.io.sockets.sockets.get(socketId) : null;
           if (socket) {
             socket.leave(oldMapId);
-            socket.to(oldMapId).emit("player_left", player.id);
+            gameEngine.io.to(oldMapId).emit("player_left", player.id);
           }
 
           player.mapId = targetMap.id;
@@ -1083,24 +1135,21 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
             });
           }
 
-          try {
-            await db.execute({
-              sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
-              args: [targetMap.id, spawnX, spawnY, player.id]
-            });
-          } catch (e) {
-            console.error("[TeleportAll] Erro ao persistir posição:", e);
-          }
+          dbBatch.push({
+            sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
+            args: [targetMap.id, spawnX, spawnY, player.id]
+          });
           count++;
         }
       }
+      if (dbBatch.length > 0) {
+        await db.batch(dbBatch, "write");
+      }
 
       if (gameEngine.io) {
-        gameEngine.io.emit("chat_message", {
-          sender: "[ADMIN]",
-          text: `⚡ Todos os jogadores foram reunidos e teletransportados para ${targetMap.name}!`,
-          channel: "system",
-          time: new Date().toLocaleTimeString()
+        gameEngine.io.to(targetMap.id).emit("system_event", {
+          category: "system",
+          text: `⚡ Todos os jogadores foram reunidos e teletransportados para ${targetMap.name}!`
         });
       }
 

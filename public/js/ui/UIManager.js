@@ -19,6 +19,7 @@ export class UIManager {
     this.initAuthScreen();
     this.initChat();
     this.initQuestTracker();
+    this.initQuestSocketEvents();
     this.initModals();
     this.initRegionalMaps();
     this.initMobileControls();
@@ -285,7 +286,7 @@ export class UIManager {
         if (r.loot && r.loot.length > 0) {
           lootHtml = r.loot.map(item => `
             <span class="boss-loot-chip" title="${escapeHtml(item.name || 'Drop')} (x${Number(item.quantity) || 1})">
-              <img src="${escapeHtml(item.icon || '/assets/icons/it_brain.png')}" alt="${escapeHtml(item.name || 'Loot')}">
+              ${this.renderItemIconHtml(item.icon || item.icon_url || '🦴', item.name || 'Loot', 20)}
               <span>x${Number(item.quantity) || 1}</span>
             </span>
           `).join("");
@@ -320,11 +321,19 @@ export class UIManager {
       document.getElementById("modal-boss-ranking")?.classList.add("hidden");
     });
 
+    this.socket.off("toast");
+    this.socket.on("toast", (d) => {
+      this.showGameToast(d?.text || d?.message || String(d || ""));
+    });
+
     this.socket.on("self_stats", (stats) => {
       if (this.localPlayerState) {
         Object.assign(this.localPlayerState, stats);
         this.updatePlayerHUD(this.localPlayerState);
       }
+      window.dispatchEvent(new CustomEvent("local_player_effects_updated", {
+        detail: { effects: stats?.activeEffects || stats?.buffs || [] }
+      }));
     });
 
     // 0.1 Troca Rápida de Herói In-Game com Cooldown de 10s
@@ -332,8 +341,49 @@ export class UIManager {
       this.renderSwitchHeroModal(data);
     });
 
+    this.socket.on("join_success", () => {
+      if (this._joinTimeout) {
+        clearTimeout(this._joinTimeout);
+        this._joinTimeout = null;
+      }
+    });
+
+    this.socket.on("map_changed", () => {
+      if (this._joinTimeout) {
+        clearTimeout(this._joinTimeout);
+        this._joinTimeout = null;
+      }
+      if (this._switchHeroTimeout) {
+        clearTimeout(this._switchHeroTimeout);
+        this._switchHeroTimeout = null;
+      }
+    });
+
+    this.socket.on("player_stance_changed", (stData = {}) => {
+      if (!stData || !this.localPlayerState || stData.playerId !== this.localPlayerState.id) return;
+      const heroKey = String(this.localPlayerState.heroId || this.localPlayerState.sprite || this.selectedHeroId || "geralt").toLowerCase();
+      const mode = stData.stance || stData.mode || "mode_a";
+      this.localPlayerState.activeStance = mode;
+      this.syncHeroStanceUI(heroKey, mode);
+      if (stData.stanceName) {
+        this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, stData.desc || "", stData.color || "#ecc94b");
+      }
+    });
+
     this.socket.on("switch_hero_success", (data) => {
+      if (this._switchHeroTimeout) {
+        clearTimeout(this._switchHeroTimeout);
+        this._switchHeroTimeout = null;
+      }
+      if (this._joinTimeout) {
+        clearTimeout(this._joinTimeout);
+        this._joinTimeout = null;
+      }
+      const swBtn = document.getElementById("btn-switch-hero");
+      if (swBtn) swBtn.disabled = false;
       this.closeModal("modal-switch-hero");
+      this.characterQuestProgress = {};
+      this.socket?.emit("quest_sync");
       if (data.player) {
         this.localPlayerState = data.player;
         this.updatePlayerHUD(data.player);
@@ -343,6 +393,7 @@ export class UIManager {
         }
         if (data.inventory) {
           this.inventory = data.inventory;
+          this.cachedInventory = data.inventory;
           this.renderInventory(data.inventory);
         }
       }
@@ -351,10 +402,24 @@ export class UIManager {
     });
 
     this.socket.on("switch_hero_error", (msg) => {
+      if (this._switchHeroTimeout) {
+        clearTimeout(this._switchHeroTimeout);
+        this._switchHeroTimeout = null;
+      }
       if (window.WitcherLoading) window.WitcherLoading.hide();
       this.showGameToast(msg, "warning");
       const btn = document.getElementById("btn-switch-hero");
       if (btn) btn.disabled = false;
+    });
+
+    this.socket.on("bestiary_updated", (payload = {}) => {
+      if (payload.flags && this.localPlayerState) {
+        this.localPlayerState.flags = { ...(this.localPlayerState.flags || {}), ...payload.flags };
+      }
+      const bestModal = document.getElementById("modal-bestiary");
+      if (bestModal && !bestModal.classList.contains("hidden") && typeof this.loadBestiary === "function") {
+        this.loadBestiary();
+      }
     });
 
     window.addEventListener("world_entities_update", (e) => {
@@ -380,50 +445,98 @@ export class UIManager {
       }
     });
 
-    // Teclas de atalho para abrir modais
-    window.addEventListener("keydown", (e) => {
-      // Se ainda estiver na tela de autenticação ou seleção de personagem, não aciona atalhos do jogo
+    // Teclas de atalho consolidadas (handler único)
+    if (this._globalKeyHandler) {
+      window.removeEventListener("keydown", this._globalKeyHandler);
+    }
+    this._globalKeyHandler = (e) => {
       const authScreen = document.getElementById("auth-screen");
       const selectScreen = document.getElementById("select-screen");
       if ((authScreen && !authScreen.classList.contains("hidden")) || (selectScreen && !selectScreen.classList.contains("hidden"))) {
         return;
       }
+      const inInput = Boolean(document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName));
 
-      if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
-      if (!e.key) return;
+      if (e.key === "Escape") {
+        const npcDialog = document.getElementById("modal-npc-dialog");
+        if (npcDialog && !npcDialog.classList.contains("hidden")) {
+          e.preventDefault();
+          this.closeNpcDialog();
+          return;
+        }
+        const openModal = document.querySelector(".witcher-modal:not(.hidden)");
+        if (openModal) {
+          openModal.classList.add("hidden");
+          this.updateTopNavActiveState();
+          return;
+        }
+        if (!inInput) {
+          this.toggleModal("modal-config");
+        }
+        return;
+      }
+
+      if (inInput || !e.key || e.repeat) return;
 
       const key = e.key.toLowerCase();
       if (key === "r") {
         if (this.hotbarItemBindings && this.hotbarItemBindings[7]) this.useBoundItem(7, this.hotbarItemBindings[7]);
         else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
-      }
-      if (key === "t") {
+      } else if (key === "f") {
+        if (this.hotbarItemBindings && this.hotbarItemBindings[8]) this.useBoundItem(8, this.hotbarItemBindings[8]);
+        else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+      } else if (key === "t") {
         if (this.hotbarItemBindings && this.hotbarItemBindings[9]) this.useBoundItem(9, this.hotbarItemBindings[9]);
         else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
-      }
-      if (key === "i") this.toggleModal("modal-inventory");
-      if (key === "c") this.toggleModal("modal-character");
-      if (key === "k") this.toggleModal("modal-skills");
-      if (key === "p") this.toggleModal("modal-market");
-      if (key === "j") this.toggleModal("modal-quests");
-      if (key === "m") this.toggleModal("modal-map");
-      if (key === "escape") {
-        const openModal = document.querySelector(".witcher-modal:not(.hidden)");
-        if (openModal) {
-          openModal.classList.add("hidden");
-        } else {
-          this.toggleModal("modal-config");
-        }
-      }
-      if (key === "y") this.toggleModal("modal-achievements");
-      if (key === "f") this.toggleModal("modal-party");
-      if (key === "l") this.toggleModal("modal-mailbox");
-      if (key === "b") this.toggleModal("modal-grimoire");
-      if (key === "g") {
+      } else if (key === "h" && typeof this._toggleHotbarCollapse === "function") {
+        this._toggleHotbarCollapse();
+      } else if (key === "z" && typeof this._toggleSwordStance === "function") {
+        this._toggleSwordStance();
+      } else if (key === "i") this.toggleModal("modal-inventory");
+      else if (key === "c") this.toggleModal("modal-character");
+      else if (key === "k") this.toggleModal("modal-skills");
+      else if (key === "j") this.toggleModal("modal-quests");
+      else if (key === "m") this.toggleModal("modal-map");
+      else if (key === "y") this.toggleModal("modal-achievements");
+      else if (key === "p") {
+        e.preventDefault();
+        this.toggleModal("modal-party");
+      } else if (key === "l") this.toggleModal("modal-mailbox");
+      else if (key === "b") this.toggleModal("modal-grimoire");
+      else if (key === "g") {
         this.showGameToast("🛡️ Sistema de Guildas em breve!", "info");
         this.toggleModal("modal-guild");
       }
-    });
+    };
+    window.addEventListener("keydown", this._globalKeyHandler);
+
+    // Garante criação única do botão Destravar na inicialização da HUD
+    const initCoordsEl = document.getElementById("minimap-coords");
+    if (initCoordsEl?.parentElement && !document.getElementById("btn-hud-unstuck")) {
+      const btnUnstuck = document.createElement("button");
+      btnUnstuck.type = "button";
+      btnUnstuck.id = "btn-hud-unstuck";
+      btnUnstuck.title = "Destravar personagem";
+      btnUnstuck.textContent = "🧭 Destravar";
+      btnUnstuck.style.cssText = "margin-top:4px;padding:3px 8px;font-size:0.68rem;font-weight:700;background:#231a12;color:#ecc94b;border:1px solid #c89b3c;border-radius:4px;cursor:pointer;width:100%;";
+      btnUnstuck.addEventListener("click", () => {
+        const now = Date.now();
+        if (this._unstuckCdUntil && now < this._unstuckCdUntil) {
+          const left = Math.ceil((this._unstuckCdUntil - now) / 1000);
+          this.showGameToast(`⏳ Aguarde ${left}s para destravar novamente.`, "warning");
+          return;
+        }
+        this._unstuckCdUntil = now + 10000;
+        btnUnstuck.disabled = true;
+        btnUnstuck.style.opacity = "0.55";
+        this.socket?.emit("player_unstuck");
+        setTimeout(() => {
+          btnUnstuck.disabled = false;
+          btnUnstuck.style.opacity = "1";
+        }, 10000);
+      });
+      initCoordsEl.parentElement.appendChild(btnUnstuck);
+    }
 
     // Eventos disparados pelo GameScene
     window.addEventListener("player_clicked", (e) => {
@@ -442,8 +555,12 @@ export class UIManager {
     });
 
     window.addEventListener("open_market_dialog", () => {
-      this.toggleModal("modal-market");
-      this.socket.emit("market_browse");
+      if (document.getElementById("modal-market")?.classList.contains("hidden")) {
+        this.toggleModal("modal-market");
+      } else {
+        this.renderMarketBrowse(this._marketListings || []);
+        this.socket.emit("market_browse");
+      }
     });
 
     window.addEventListener("open_npc_shop_dialog", (e) => {
@@ -750,17 +867,28 @@ export class UIManager {
         document.getElementById("btn-quick-cached")?.addEventListener("click", () => {
           clearError();
           document.getElementById("auth-username").value = cachedUser;
-          const cachedPwd = localStorage.getItem("witcher_cached_pwd") || "";
-          if (cachedPwd) document.getElementById("auth-password").value = cachedPwd;
-          const textSpan = btnSubmit?.querySelector(".btn-text");
-          if (textSpan) textSpan.textContent = `ENTRANDO COMO ${cachedUser.toUpperCase()}...`;
-          if (btnSubmit) btnSubmit.disabled = true;
-          this.socket.emit("auth_login", { username: cachedUser, password: cachedPwd });
+          document.getElementById("auth-password")?.focus();
         });
       } else {
         quickStrip.classList.add("hidden");
       }
     }
+
+    this.socket.on("server_maintenance", (data) => {
+      const msg = data?.message || "Em Manutenção...";
+      window.WitcherLoading?.showMaintenance(msg, async () => {
+        try {
+          const res = await fetch("/api/server-status", { cache: "no-store" });
+          const st = await res.json();
+          if (st && !st.offline) {
+            window.WitcherLoading?.hideMaintenance();
+            window.location.reload();
+          } else if (st?.message) {
+            window.WitcherLoading?.showMaintenance(st.message);
+          }
+        } catch {}
+      });
+    });
 
     this.socket.on("auth_error", (msg) => {
       showError(msg);
@@ -791,8 +919,7 @@ export class UIManager {
       this.token = data.token;
       if (data.token) localStorage.setItem("witcher_token", data.token);
       localStorage.setItem("witcher_cached_user", data.username);
-      const curPwd = document.getElementById("auth-password")?.value;
-      if (curPwd) localStorage.setItem("witcher_cached_pwd", curPwd);
+      localStorage.removeItem("witcher_cached_pwd");
 
       // Encerra áudio ambiente de login suavemente ao ingressar
       this.fadeAmbientAudio();
@@ -806,10 +933,22 @@ export class UIManager {
     });
 
     this.socket.on("join_error", (msg) => {
+      if (this._joinTimeout) {
+        clearTimeout(this._joinTimeout);
+        this._joinTimeout = null;
+      }
       if (window.WitcherLoading) {
         window.WitcherLoading.hide();
       }
       showError(msg);
+      if (typeof this.showGameToast === "function") {
+        this.showGameToast(`⚠️ ${msg}`, "error");
+      }
+      const btnConfirm = document.getElementById("btn-confirm-hero");
+      if (btnConfirm) {
+        btnConfirm.disabled = false;
+        btnConfirm.style.opacity = "1";
+      }
       document.getElementById("select-screen")?.classList.remove("hidden");
       document.getElementById("hud-overlay")?.classList.add("hidden");
     });
@@ -1066,60 +1205,66 @@ export class UIManager {
     const titleEl = document.getElementById("showcase-hero-title");
     if (titleEl) titleEl.textContent = h.title || "";
 
+    const archLabel = h.subclass ? `${h.archetype || "Herói"} • ${h.subclass}` : (h.archetype || "Herói de Teméria");
     const archEl = document.getElementById("showcase-hero-archetype");
-    if (archEl) archEl.textContent = `⚔️ ${h.archetype || "Herói de Teméria"}`;
+    if (archEl) archEl.textContent = `⚔️ ${archLabel}`;
 
-    const hp = Number(h.hp || h.base_hp || 500);
-    const energy = Number(h.energy || h.base_energy || 200);
-    const attack = Number(h.attack || h.base_attack || 45);
-    const defense = Number(h.defense || h.base_defense || 20);
-    const speed = Math.round(Number(h.speed || h.base_speed || 120) * 0.58);
+    const classBadgeEl = document.getElementById("showcase-class-badge");
+    if (classBadgeEl) classBadgeEl.textContent = `⚔️ ${archLabel}`;
+
+    const st = h.lv1Stats || {};
+    const hp = Number(st.hp ?? h.hp ?? h.base_hp ?? 220);
+    const attack = Number(st.attack ?? h.attack ?? h.base_attack ?? 32);
+    const magicAttack = Number(st.magicAttack ?? st.magic_attack ?? h.magic_attack ?? Math.round(attack * 0.5));
+    const defense = Number(st.defense ?? h.defense ?? h.base_defense ?? 14);
+    const speed = Math.round(Number(st.speed ?? h.move_speed ?? h.speed ?? h.base_speed ?? 125));
 
     const valHp = document.getElementById("val-hero-hp");
     const barHp = document.getElementById("bar-hero-hp");
-    if (valHp) valHp.textContent = hp;
-    if (barHp) barHp.style.width = `${Math.min(100, Math.round((hp / 750) * 100))}%`;
-
-    const valEn = document.getElementById("val-hero-energy");
-    const barEn = document.getElementById("bar-hero-energy");
-    if (valEn) valEn.textContent = energy;
-    if (barEn) barEn.style.width = `${Math.min(100, Math.round((energy / 400) * 100))}%`;
+    if (valHp) valHp.textContent = `${hp}`;
+    if (barHp) barHp.style.width = `${Math.min(100, Math.max(8, Math.round((hp / 360) * 100)))}%`;
 
     const valAtk = document.getElementById("val-hero-attack");
     const barAtk = document.getElementById("bar-hero-attack");
-    if (valAtk) valAtk.textContent = attack;
-    if (barAtk) barAtk.style.width = `${Math.min(100, Math.round((attack / 80) * 100))}%`;
+    if (valAtk) valAtk.textContent = `${attack}`;
+    if (barAtk) barAtk.style.width = `${Math.min(100, Math.max(8, Math.round((attack / 55) * 100)))}%`;
+
+    const valMatk = document.getElementById("val-hero-matk");
+    const barMatk = document.getElementById("bar-hero-matk");
+    if (valMatk) valMatk.textContent = `${magicAttack}`;
+    if (barMatk) barMatk.style.width = `${Math.min(100, Math.max(8, Math.round((magicAttack / 55) * 100)))}%`;
 
     const valDef = document.getElementById("val-hero-defense");
     const barDef = document.getElementById("bar-hero-defense");
-    if (valDef) valDef.textContent = defense;
-    if (barDef) barDef.style.width = `${Math.min(100, Math.round((defense / 35) * 100))}%`;
+    if (valDef) valDef.textContent = `${defense}`;
+    if (barDef) barDef.style.width = `${Math.min(100, Math.max(8, Math.round((defense / 35) * 100)))}%`;
 
     const valSpd = document.getElementById("val-hero-speed");
     const barSpd = document.getElementById("bar-hero-speed");
-    if (valSpd) valSpd.textContent = `${speed} px/s`;
-    if (barSpd) barSpd.style.width = `${Math.min(100, Math.round((speed / 100) * 100))}%`;
+    if (valSpd) valSpd.textContent = `${speed}`;
+    if (barSpd) barSpd.style.width = `${Math.min(100, Math.max(8, Math.round((speed / 160) * 100)))}%`;
 
     const descEl = document.getElementById("showcase-hero-desc");
     if (descEl) descEl.textContent = h.description || "Personagem explorando os reinos do Continente.";
 
-    // Habilidades de Classe
+    // Habilidades de Classe (prioriza skills reais do banco)
     const skillsList = document.getElementById("showcase-skills-list");
     if (skillsList) {
       skillsList.innerHTML = "";
+      const dbSkills = Array.isArray(h.skills) && h.skills.length > 0 ? h.skills.slice(0, 6).map(s => s.name).filter(Boolean) : null;
       const heroSkillsMap = {
-        geralt: ["Aard", "Igni", "Quen", "Yrden", "Axii", "Torvelinho", "Corte Pesado", "Meditação"],
-        triss: ["Bola de Fogo", "Chuva de Meteoros", "Cura Arcana", "Escudo de Chamas", "Chama Vital", "Explosão Ígnea"],
-        ciri: ["Lampejo Dimensional", "Corte Temporal", "Fúria das Deusas", "Salto Etéreo", "Execução Relâmpago"],
-        yennefer: ["Raios de Alzur", "Tempestade do Caos", "Corvos Espectrais", "Teletransporte", "Barreira Mística"],
-        keira: ["Espinhos Arcanos", "Ilusão Hipnótica", "Névoa Protetora", "Brilho Cegante", "Vinhas Venenosas"],
-        dandelion: ["Balada Heroica", "Canção Desorientadora", "Harmonia Curativa", "Grito de Provocação", "Ritmo Acelerado"],
-        lambert: ["Disparo Preciso", "Virote Perfurante", "Bomba de Fragmentação", "Armadilha de Espinhos", "Investida Brutal"],
-        eskel: ["Postura Defensiva", "Poção Fortalecedora", "Contra-Ataque Brutal", "Golpe Sísmico", "Pele de Ferro"],
-        zoltan: ["Golpe de Machado", "Ira dos Anões", "Grito de Batalha", "Pancada com Escudo", "Resistência Anã"]
+        geralt: ["Aard", "Igni", "Quen", "Yrden", "Axii", "Torvelinho"],
+        triss: ["Bola de Fogo", "Chuva de Meteoros", "Escudo de Chamas", "Chama Vital"],
+        ciri: ["Lampejo Dimensional", "Corte Temporal", "Fúria das Deusas", "Salto Etéreo"],
+        yennefer: ["Raios de Alzur", "Tempestade do Caos", "Corvos Espectrais", "Teletransporte"],
+        keira: ["Espinhos Arcanos", "Ilusão Hipnótica", "Névoa Protetora", "Brilho Cegante"],
+        dandelion: ["Balada Heroica", "Canção Desorientadora", "Harmonia Curativa", "Ritmo Acelerado"],
+        lambert: ["Disparo Preciso", "Virote Perfurante", "Bomba de Fragmentação", "Armadilha"],
+        eskel: ["Postura Defensiva", "Égide do Lobo", "Contra-Ataque Brutal", "Golpe Sísmico"],
+        zoltan: ["Golpe de Machado", "Ira dos Anões", "Grito de Batalha", "Pancada com Escudo"]
       };
 
-      const skillNames = heroSkillsMap[h.id] || ["Golpe Básico", "Habilidade Especial", "Ataque Pesado"];
+      const skillNames = dbSkills || heroSkillsMap[h.id] || ["Golpe Básico", "Habilidade Especial", "Ataque Pesado"];
       skillNames.forEach(skName => {
         const chip = document.createElement("span");
         chip.className = "showcase-skill-chip";
@@ -1139,8 +1284,11 @@ export class UIManager {
     container.innerHTML = "";
     selectScreen.classList.remove("hidden");
 
+    // Layout em grade compacta de retratos + filtro Desbloqueados vs Bloqueados (Gaunter O'Dimm)
+    const unlockedCount = heroes.filter((h) => !h.isLocked).length;
+    const lockedCount = heroes.length - unlockedCount;
     const rosterTitle = document.getElementById("roster-header-title");
-    if (rosterTitle) rosterTitle.textContent = `PERSONAGENS DISPONÍVEIS (${heroes.length})`;
+    if (rosterTitle) rosterTitle.textContent = `HERÓIS (${unlockedCount} DESBLOQUEADOS • ${lockedCount} GAUNTER)`;
 
     if (btnBack) {
       btnBack.onclick = () => {
@@ -1149,62 +1297,118 @@ export class UIManager {
       };
     }
 
-    let firstCard = null;
+    // Ordena desbloqueados primeiro e bloqueados (Gaunter) depois
+    const sortedHeroes = [...heroes].sort((a, b) => (a.isLocked ? 1 : 0) - (b.isLocked ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    this._heroSelectFilter = this._heroSelectFilter || "all";
 
-    heroes.forEach((h, idx) => {
-      const card = document.createElement("div");
-      card.className = "hero-card";
-      card.dataset.heroId = h.id;
+    const filterBar = document.createElement("div");
+    filterBar.style.cssText = "display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; grid-column: 1 / -1;";
+    const filters = [
+      { key: "all", label: `Todos (${heroes.length})` },
+      { key: "unlocked", label: `🔓 Desbloqueados (${unlockedCount})` },
+      { key: "locked", label: `🔒 Gaunter (${lockedCount})` }
+    ];
 
-      const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
-      const portraitSrc = `/assets/portraits/${spriteKey}_bust.png`;
-      const fallbackSrc = `/sprites_padronizados/${spriteKey}.png`;
+    const gridWrap = document.createElement("div");
+    gridWrap.style.cssText = "display:grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap:8px; width:100%;";
 
-      card.innerHTML = `
-        <div class="hero-card-header">
-          <div class="hero-avatar">
+    const selectHeroCard = (h, cardEl) => {
+      gridWrap.querySelectorAll(".hero-card").forEach((c) => c.classList.remove("selected"));
+      if (cardEl) cardEl.classList.add("selected");
+      this.selectedHeroId = h.id;
+      this.currentHero = h;
+      this.updateHeroShowcase(h);
+      if (btnConfirm) {
+        const textSpan = btnConfirm.querySelector(".btn-text");
+        if (h.isLocked) {
+          btnConfirm.disabled = true;
+          btnConfirm.style.opacity = "0.55";
+          if (textSpan) textSpan.textContent = "🔒 DESBLOQUEIE COM GAUNTER O'DIMM";
+        } else {
+          btnConfirm.disabled = false;
+          btnConfirm.style.opacity = "1";
+          if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+        }
+      }
+    };
+
+    const renderGrid = () => {
+      gridWrap.innerHTML = "";
+      const visible = sortedHeroes.filter((h) => {
+        if (this._heroSelectFilter === "unlocked") return !h.isLocked;
+        if (this._heroSelectFilter === "locked") return Boolean(h.isLocked);
+        return true;
+      });
+      let firstUnlockedCard = null;
+      let firstUnlockedHero = null;
+
+      visible.forEach((h) => {
+        const card = document.createElement("div");
+        card.className = `hero-card${h.isLocked ? " hero-card-locked" : ""}`;
+        card.dataset.heroId = h.id;
+        card.style.cssText = `padding:8px; display:flex; flex-direction:column; align-items:center; text-align:center; gap:5px; position:relative; ${h.isLocked ? "opacity:0.72; border-color:rgba(160,120,60,0.45);" : ""}`;
+
+        const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
+        const portraitSrc = `/assets/portraits/${spriteKey}_bust.png`;
+        const fallbackSrc = `/sprites_padronizados/${spriteKey}.png`;
+
+        card.innerHTML = `
+          ${h.isLocked ? `<span style="position:absolute; top:4px; right:5px; font-size:0.65rem; background:rgba(20,12,8,0.88); color:#f6ad55; border:1px solid #c89b3c; border-radius:4px; padding:1px 4px;">🔒 Gaunter</span>` : ""}
+          <div class="hero-avatar" style="width:54px; height:54px; ${h.isLocked ? "filter:grayscale(0.75) brightness(0.75);" : ""}">
             <img src="${portraitSrc}" data-fallback="${fallbackSrc}" alt="${escapeHtml(h.name)}">
           </div>
-          <div class="hero-info">
-            <h3 style="margin: 0; font-size: 0.95rem; color: #f0e6d2;">${escapeHtml(h.name)}</h3>
-            <span style="font-size: 0.75rem; color: #c89b3c;">${escapeHtml(h.archetype || h.title)}</span>
-            <div style="font-size: 0.7rem; color: #48bb78; margin-top: 2px;">Nível 1 • Disponível</div>
+          <div class="hero-info" style="width:100%;">
+            <h3 style="margin:0; font-size:0.84rem; color:#f0e6d2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.name)}</h3>
+            <span style="font-size:0.68rem; color:#c89b3c; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.archetype || h.title || "")}</span>
+            <div style="font-size:0.64rem; color:${h.isLocked ? "#f6ad55" : "#48bb78"}; margin-top:2px;">
+              ${h.isLocked ? "Troca com Gaunter O'Dimm" : "Nv. 1 • Disponível"}
+            </div>
           </div>
-        </div>
-      `;
+        `;
 
-      card.addEventListener("click", () => {
-        document.querySelectorAll(".hero-card").forEach((c) => c.classList.remove("selected"));
-        card.classList.add("selected");
-        this.selectedHeroId = h.id;
-        this.currentHero = h;
-        this.updateHeroShowcase(h);
-        if (btnConfirm) {
-          btnConfirm.disabled = false;
-          const textSpan = btnConfirm.querySelector(".btn-text");
-          if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+        card.addEventListener("click", () => selectHeroCard(h, card));
+        gridWrap.appendChild(card);
+
+        if (!firstUnlockedCard && !h.isLocked) {
+          firstUnlockedCard = card;
+          firstUnlockedHero = h;
         }
       });
 
-      container.appendChild(card);
-
-      if (idx === 0) {
-        firstCard = card;
+      const defaultHero = firstUnlockedHero || visible[0];
+      const defaultCard = firstUnlockedCard || gridWrap.querySelector(".hero-card");
+      if (defaultHero && defaultCard) {
+        selectHeroCard(defaultHero, defaultCard);
       }
+    };
+
+    filters.forEach((f) => {
+      const fBtn = document.createElement("button");
+      fBtn.type = "button";
+      const updateStyle = () => {
+        const active = this._heroSelectFilter === f.key;
+        fBtn.style.cssText = `padding:4px 8px; border-radius:4px; font-size:0.72rem; cursor:pointer; border:1px solid ${active ? "#ecc94b" : "#4a3828"}; background:${active ? "#3a2816" : "rgba(20,16,12,0.85)"}; color:${active ? "#fff5d6" : "#cbd5e0"}; font-weight:${active ? "bold" : "normal"};`;
+      };
+      fBtn.textContent = f.label;
+      updateStyle();
+      fBtn.onclick = () => {
+        this._heroSelectFilter = f.key;
+        Array.from(filterBar.children).forEach((b, idx) => {
+          const active = this._heroSelectFilter === filters[idx].key;
+          b.style.borderColor = active ? "#ecc94b" : "#4a3828";
+          b.style.background = active ? "#3a2816" : "rgba(20,16,12,0.85)";
+          b.style.color = active ? "#fff5d6" : "#cbd5e0";
+          b.style.fontWeight = active ? "bold" : "normal";
+        });
+        renderGrid();
+      };
+      filterBar.appendChild(fBtn);
     });
 
-    // Seleciona o primeiro herói automaticamente para popular a vitrine
-    if (firstCard && heroes.length > 0) {
-      firstCard.classList.add("selected");
-      this.selectedHeroId = heroes[0].id;
-      this.currentHero = heroes[0];
-      this.updateHeroShowcase(heroes[0]);
-      if (btnConfirm) {
-        btnConfirm.disabled = false;
-        const textSpan = btnConfirm.querySelector(".btn-text");
-        if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
-      }
-    }
+    container.style.display = "block";
+    container.appendChild(filterBar);
+    container.appendChild(gridWrap);
+    renderGrid();
 
     if (btnConfirm) {
       btnConfirm.onclick = () => {
@@ -1226,24 +1430,31 @@ export class UIManager {
           if (window.WitcherLoading && !document.getElementById("witcher-loading-screen")?.classList.contains("hidden")) {
             window.WitcherLoading.hide();
             selectScreen.classList.remove("hidden");
-            if (typeof this.showAuthError === "function") {
-              this.showAuthError("Tempo limite de resposta do servidor ao carregar o mundo. Tente novamente.");
-            } else {
-              console.error("[UIManager] Tempo limite de resposta do servidor ao carregar o mundo.");
-            }
+            btnConfirm.disabled = false;
+            btnConfirm.style.opacity = "1";
+            const msg = "Tempo limite de resposta do servidor ao carregar o mundo. Tente novamente.";
+            if (typeof this.showGameToast === "function") this.showGameToast(`⚠️ ${msg}`, "error");
+            else if (typeof this.showAuthError === "function") this.showAuthError(msg);
           }
-        }, 12000);
+        }, 60000);
 
         const urlParams = new URLSearchParams(window.location.search);
         const testMapParam = urlParams.get("testMap") || urlParams.get("map") || undefined;
-
-        this.socket.emit("join_game", {
+        const payload = {
           token: this.token || localStorage.getItem("witcher_token"),
           userId: this.userId,
           charName: this.username,
           heroId: this.selectedHeroId,
           testMap: testMapParam
-        });
+        };
+
+        const emitJoin = () => this.socket.emit("join_game", payload);
+        if (this.socket.connected) {
+          emitJoin();
+        } else {
+          this.socket.connect();
+          this.socket.once("connect", emitJoin);
+        }
       };
     }
   }
@@ -1255,7 +1466,10 @@ export class UIManager {
     if (signsBox) signsBox.innerHTML = "";
 
     this.currentHeroSkills = skills;
-    const playerLvl = this.localPlayerState?.level || 1;
+    const rawLvl = Number(this.localPlayerState?.level || 1);
+    const maxUnlockedLvl = Number(this.localPlayerState?.flags?.max_unlocked_level || rawLvl);
+    const playerLvl = Math.max(rawLvl, maxUnlockedLvl);
+    this._lastHotbarLevel = playerLvl;
 
     // 8 Slots na Roda HUD Medieval (Slots 1 a 8 de Habilidades do Herói)
     for (let slot = 1; slot <= 8; slot++) {
@@ -1277,7 +1491,7 @@ export class UIManager {
       if (sk) {
         const sName = (sk.name || "").toLowerCase();
         if (sName.includes("igni") || sName.includes("fogo")) signClass = "type-igni sign-igni";
-        else if (sName.includes("aard") || sName.includes("ar") || sName.includes("vento")) signClass = "type-aard sign-aard";
+        else if (sName.includes("aard") || /\bar\b/.test(sName) || sName.includes("vento")) signClass = "type-aard sign-aard";
         else if (sName.includes("quen") || sName.includes("escudo")) signClass = "type-quen sign-quen";
         else if (sName.includes("yrden") || sName.includes("armadilha") || sName.includes("caos")) signClass = "type-yrden sign-yrden";
         else if (sName.includes("axii") || sName.includes("mente") || sName.includes("veneno")) signClass = "type-axii sign-axii";
@@ -1300,8 +1514,7 @@ export class UIManager {
         this.hotbarSlotSkillMapping = this.hotbarSlotSkillMapping || {};
         this.hotbarSlotSkillMapping[slot] = sk.slot || sk.slot_index || slot;
 
-        const defaultReqLevels = [1, 2, 5, 15, 25, 35, 45, 50];
-        const reqLevel = Number(sk.required_level || sk.unlockLevel || sk.unlock_level || defaultReqLevels[slot - 1] || 1);
+        const reqLevel = Number(sk.required_level ?? sk.unlockLevel ?? sk.unlock_level ?? 1);
         const isLocked = Number(playerLvl) < reqLevel;
         const iconSrc = sk.icon_url || `/assets/icons/hud_slot_${keyLabel}.png`;
 
@@ -1332,9 +1545,19 @@ export class UIManager {
             <span class="skill-key-badge">${keyLabel}</span>
             <div class="skill-cooldown-overlay hidden" id="cd-${slot}"></div>
           `;
-          slotDiv.addEventListener("click", () => {
+          const fireSkill = (e) => {
+            if (e) {
+              if (e.type === "touchstart") e.preventDefault();
+              e.stopPropagation();
+            }
+            this.hideFloatingTooltip?.();
+            const now = Date.now();
+            if (slotDiv._lastFireAt && now - slotDiv._lastFireAt < 180) return;
+            slotDiv._lastFireAt = now;
             window.dispatchEvent(new CustomEvent("cast_skill_intent", { detail: { slot, targetSlot: sk.slot || sk.slot_index || slot } }));
-          });
+          };
+          slotDiv.addEventListener("touchstart", fireSkill, { passive: false });
+          slotDiv.addEventListener("click", fireSkill);
           const costStr = sk.energy_cost > 0 ? `${sk.energy_cost} Vigor` : "Livre de Vigor";
           const cdStr = `Recarga: ${((sk.cooldown_ms || 1000) / 1000).toFixed(1)}s`;
           slotDiv.addEventListener("mouseenter", (e) => {
@@ -1443,8 +1666,7 @@ export class UIManager {
       const bound7 = this.hotbarItemBindings[7];
       if (bound7) {
         slotR.title = `${bound7.name} [Tecla R / 7]\nItem Consumível Vinculado`;
-        const img = slotR.querySelector("img");
-        if (img && bound7.icon_url) img.src = bound7.icon_url;
+        this.applyItemIconToSlot(slotR, bound7.icon_url || bound7.icon, "/assets/icons/witcher3/icon_tw3_pocion_001.png", 28);
       }
       slotR.onclick = () => {
         if (this.hotbarItemBindings[7]) this.useBoundItem(7, this.hotbarItemBindings[7]);
@@ -1456,8 +1678,7 @@ export class UIManager {
       const bound8 = this.hotbarItemBindings[8];
       if (bound8) {
         slotF.title = `${bound8.name} [Tecla F / 8]\nItem Consumível Vinculado`;
-        const img = slotF.querySelector("img");
-        if (img && bound8.icon_url) img.src = bound8.icon_url;
+        this.applyItemIconToSlot(slotF, bound8.icon_url || bound8.icon, "/assets/icons/witcher3/icon_tw3_aceite_001.png", 28);
       }
       slotF.onclick = () => {
         if (this.hotbarItemBindings[8]) this.useBoundItem(8, this.hotbarItemBindings[8]);
@@ -1469,8 +1690,7 @@ export class UIManager {
       const bound9 = this.hotbarItemBindings[9];
       if (bound9) {
         slotT.title = `${bound9.name} [Tecla T / 9]\nItem Consumível Vinculado`;
-        const img = slotT.querySelector("img");
-        if (img && bound9.icon_url) img.src = bound9.icon_url;
+        this.applyItemIconToSlot(slotT, bound9.icon_url || bound9.icon, "/assets/icons/witcher3/icon_tw3_pocion_001.png", 28);
       }
       slotT.onclick = () => {
         if (this.hotbarItemBindings[9]) this.useBoundItem(9, this.hotbarItemBindings[9]);
@@ -1487,20 +1707,46 @@ export class UIManager {
 
   updateConsumableQuantities() {
     if (!this.inventory) return;
-    const swallow = (this.inventory || []).filter(i => (i.item_id || "").includes("swallow") || (i.item_id || "").includes("potion_red"));
-    const qtyR = swallow.reduce((acc, i) => acc + (i.quantity || 1), 0);
-    const rEl = document.getElementById("consumable-qty-r");
-    if (rEl) rEl.innerText = qtyR > 0 ? qtyR : (this.hotbarItemBindings[7]?.quantity || 1);
-
-    const vigor = (this.inventory || []).filter(i => (i.item_id || "").includes("energy") || (i.item_id || "").includes("potion_blue"));
-    const qtyF = vigor.reduce((acc, i) => acc + (i.quantity || 1), 0);
-    const fEl = document.getElementById("consumable-qty-f");
-    if (fEl) fEl.innerText = qtyF > 0 ? qtyF : (this.hotbarItemBindings[8]?.quantity || 1);
-
-    const food = (this.inventory || []).filter(i => (i.item_id || "").includes("bread") || (i.item_id || "").includes("meat") || (i.item_id || "").includes("comida"));
-    const qtyT = food.reduce((acc, i) => acc + (i.quantity || 1), 0);
-    const tEl = document.getElementById("consumable-qty-t");
-    if (tEl) tEl.innerText = qtyT > 0 ? qtyT : (this.hotbarItemBindings[9]?.quantity || 1);
+    const inv = this.inventory || [];
+    const slotDefaultIcons = {
+      7: { defIcon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", title: "Poção / Consumível [Tecla R / 7]", qtyId: "consumable-qty-r", slotId: "slot-r" },
+      8: { defIcon: "/assets/icons/witcher3/icon_tw3_aceite_001.png", title: "Óleo / Consumível [Tecla F / 8]", qtyId: "consumable-qty-f", slotId: "slot-f" },
+      9: { defIcon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", title: "Comida / Consumível [Tecla T / 9]", qtyId: "consumable-qty-t", slotId: "slot-t" }
+    };
+    this.hotbarItemBindings = this.hotbarItemBindings || {};
+    for (const sl of [7, 8, 9]) {
+      const bound = this.hotbarItemBindings[sl];
+      const meta = slotDefaultIcons[sl];
+      const qtyEl = document.getElementById(meta.qtyId);
+      const slotEl = document.getElementById(meta.slotId);
+      if (bound) {
+        const totalBoundQty = inv
+          .filter((i) => i.item_id === bound.item_id)
+          .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+        if (totalBoundQty <= 0) {
+          delete this.hotbarItemBindings[sl];
+          if (qtyEl) qtyEl.innerText = "0";
+          if (slotEl) {
+            slotEl.title = meta.title;
+            this.applyItemIconToSlot(slotEl, meta.defIcon, meta.defIcon, 28);
+          }
+        } else {
+          bound.quantity = totalBoundQty;
+          if (qtyEl) qtyEl.innerText = totalBoundQty;
+        }
+      } else if (qtyEl) {
+        if (sl === 7) {
+          const q = inv.filter((i) => (i.item_id || "").includes("swallow") || (i.item_id || "").includes("potion_red")).reduce((a, i) => a + Number(i.quantity || 0), 0);
+          qtyEl.innerText = q;
+        } else if (sl === 8) {
+          const q = inv.filter((i) => (i.item_id || "").includes("energy") || (i.item_id || "").includes("potion_blue")).reduce((a, i) => a + Number(i.quantity || 0), 0);
+          qtyEl.innerText = q;
+        } else {
+          const q = inv.filter((i) => (i.item_id || "").includes("bread") || (i.item_id || "").includes("meat") || (i.item_id || "").includes("comida")).reduce((a, i) => a + Number(i.quantity || 0), 0);
+          qtyEl.innerText = q;
+        }
+      }
+    }
   }
 
   showCombatNotice(title, desc, color = "#ecc94b") {
@@ -1553,15 +1799,10 @@ export class UIManager {
       toggleBtn.title = isCollapsed ? "Expandir Roda de Habilidades [Tecla H]" : "Recolher Roda de Habilidades [Tecla H]";
     };
 
+    this._toggleHotbarCollapse = toggle;
     toggleBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       toggle();
-    });
-
-    window.addEventListener("keydown", (e) => {
-      if (e.code === "KeyH" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
-        toggle();
-      }
     });
 
     window.addEventListener("player_entered_combat", () => {
@@ -1636,16 +1877,16 @@ export class UIManager {
       const normalized = (targetMode === "mode_b" || targetMode === "silver" || targetMode === "strong") ? "mode_b" : "mode_a";
       const cfg = getHeroStanceConfig(heroKey, normalized);
 
-      this.syncHeroStanceUI(heroKey, normalized);
-      if (this.localPlayerState) {
-        this.localPlayerState.activeStance = normalized;
-      }
-
       if (interactive) {
-        this.showCombatNotice(`${cfg.icon} ${cfg.name}`, cfg.desc, cfg.color);
         if (this.socket) {
           this.socket.emit("player_toggle_stance", { stance: normalized });
         }
+        return;
+      }
+
+      this.syncHeroStanceUI(heroKey, normalized);
+      if (this.localPlayerState) {
+        this.localPlayerState.activeStance = normalized;
       }
 
       window.dispatchEvent(new CustomEvent("combat_stance_toggled", {
@@ -1666,18 +1907,11 @@ export class UIManager {
       }
     };
 
+    this._toggleSwordStance = () => activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
     steelBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
     silverBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
     agileBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
     strongBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
-
-    window.addEventListener("keydown", (e) => {
-      if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-      if (e.repeat || !e.key) return;
-      if (e.key.toLowerCase() === "z") {
-        activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
-      }
-    });
   }
 
   bindItemToHotbar(slot, itemData) {
@@ -1685,9 +1919,67 @@ export class UIManager {
     this.setupHotbar(this.currentSkills, this.selectedHeroId);
   }
 
+  isBombItem(item) {
+    if (!item) return false;
+    return String(item.type || "").toLowerCase() === "bomb" || String(item.item_id || "").toLowerCase().startsWith("bomb_");
+  }
+
+  triggerItemUseOrBombAim(itemRow, fromHotbar = false) {
+    if (!itemRow) return;
+    if (this.isBombItem(itemRow)) {
+      document.getElementById("modal-inventory")?.classList.add("hidden");
+      window.dispatchEvent(new CustomEvent("start_bomb_aim", { detail: itemRow }));
+      this.showCombatNotice("💣 MIRA DE BOMBA", `Clique no mapa para lançar ${itemRow.name} (ESC cancela)`, "#f6ad55");
+      if (!fromHotbar) this.promptQuickbarShortcut(itemRow);
+      return;
+    }
+    this.socket.emit("use_item", { inventoryId: itemRow.id });
+    if (!fromHotbar) this.promptQuickbarShortcut(itemRow);
+  }
+
+  promptQuickbarShortcut(itemRow) {
+    if (!itemRow || !itemRow.item_id) return;
+    const t = String(itemRow.type || "").toLowerCase();
+    if (!["consumable", "potion", "elixir", "bomb", "oil"].includes(t)) return;
+    this.hotbarItemBindings = this.hotbarItemBindings || {};
+    const alreadyBound = Object.values(this.hotbarItemBindings).some((b) => b && b.item_id === itemRow.item_id);
+    if (alreadyBound) return;
+
+    let pop = document.getElementById("modal-quickbar-prompt");
+    if (!pop) {
+      pop = document.createElement("div");
+      pop.id = "modal-quickbar-prompt";
+      pop.style.cssText = "position:fixed;bottom:110px;left:50%;transform:translateX(-50%);z-index:9998;background:linear-gradient(180deg,#1a140e,#0e0a07);border:2px solid #c89b3c;border-radius:8px;padding:12px 16px;box-shadow:0 8px 28px rgba(0,0,0,0.85);color:#f5ebd6;text-align:center;min-width:280px;";
+      document.body.appendChild(pop);
+    }
+    pop.innerHTML = `
+      <div style="font-size:0.82rem;font-weight:700;color:#f6e05e;margin-bottom:4px;">Quer atribuir a algum atalho?</div>
+      <div style="font-size:0.72rem;color:#cbd5e0;margin-bottom:10px;">${escapeHtml(itemRow.name || itemRow.item_id)}</div>
+      <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap;">
+        <button type="button" class="qb-pick-btn" data-slot="7" style="padding:5px 10px;background:#2b2116;color:#f6e05e;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;font-weight:700;">[1 / R]</button>
+        <button type="button" class="qb-pick-btn" data-slot="8" style="padding:5px 10px;background:#2b2116;color:#f6e05e;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;font-weight:700;">[2 / F]</button>
+        <button type="button" class="qb-pick-btn" data-slot="9" style="padding:5px 10px;background:#2b2116;color:#f6e05e;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;font-weight:700;">[3 / T]</button>
+        <button type="button" id="qb-pick-dismiss" style="padding:5px 10px;background:#2d3748;color:#cbd5e0;border:none;border-radius:5px;cursor:pointer;">Agora não</button>
+      </div>
+    `;
+    pop.style.display = "block";
+    pop.querySelectorAll(".qb-pick-btn").forEach((b) => {
+      b.onclick = () => {
+        const sl = Number(b.dataset.slot);
+        this.hotbarItemBindings[sl] = { ...itemRow };
+        this.setupHotbar(this.currentSkills, this.selectedHeroId);
+        this.updateConsumableQuantities?.();
+        pop.style.display = "none";
+        this.showCombatNotice("⚡ Atalho Atribuído", `${itemRow.name} vinculado ao slot ${sl === 7 ? "R" : (sl === 8 ? "F" : "T")}!`, "#68d391");
+      };
+    });
+    pop.querySelector("#qb-pick-dismiss").onclick = () => { pop.style.display = "none"; };
+  }
+
   useBoundItem(slot, boundItem) {
-    if (this.socket) {
-      this.socket.emit("use_item", { inventoryId: boundItem.id, slotIndex: boundItem.slot_index });
+    if (this.socket && boundItem) {
+      const liveRow = (this.inventory || []).find((i) => i.id === boundItem.id || i.item_id === boundItem.item_id) || boundItem;
+      this.triggerItemUseOrBombAim(liveRow, true);
     }
   }
 
@@ -1799,13 +2091,22 @@ export class UIManager {
       return;
     }
     if (this.socket) {
+      const btn = document.getElementById("btn-switch-hero");
+      if (btn) btn.disabled = true;
+      if (this._switchHeroTimeout) clearTimeout(this._switchHeroTimeout);
       if (window.WitcherLoading) {
         window.WitcherLoading.show({
           title: "Trocando de Personagem...",
-          subtitle: "Carregando personagem e mapa..."
+          subtitle: "Carregando spritesheet do herói..."
         });
-        window.WitcherLoading.progress(25);
       }
+      this._switchHeroTimeout = setTimeout(() => {
+        this._switchHeroTimeout = null;
+        if (window.WitcherLoading) window.WitcherLoading.hide();
+        const b = document.getElementById("btn-switch-hero");
+        if (b) b.disabled = false;
+        this.showGameToast("⚠️ O servidor não respondeu à troca de herói. Tente novamente.", "warning");
+      }, 30000);
       this.socket.emit("switch_hero_in_game", { heroId });
     }
   }
@@ -2092,7 +2393,7 @@ export class UIManager {
             ctx.fillStyle = i % 2 === 0 ? "#ffdd00" : "#ff4500";
             ctx.fillRect(tx + Math.cos(a) * p * 18, ty - 8 + Math.sin(a) * p * 18, 3, 3);
           }
-        } else if (skName.includes("aard") || skName.includes("ar") || skId.includes("aard")) {
+        } else if (skName.includes("aard") || /\bar\b/.test(skName) || skId.includes("aard")) {
           // Aard / Pulso de Ar
           ctx.strokeStyle = `rgba(180, 230, 255, ${0.9 * (1 - p)})`;
           ctx.lineWidth = 4;
@@ -2194,6 +2495,12 @@ export class UIManager {
     const cdEl = document.getElementById(`cd-${slot}`);
     if (!cdEl) return;
 
+    this._slotCooldownTimers = this._slotCooldownTimers || {};
+    if (this._slotCooldownTimers[slot]) {
+      clearInterval(this._slotCooldownTimers[slot]);
+      this._slotCooldownTimers[slot] = null;
+    }
+
     cdEl.classList.remove("hidden");
     const startTime = Date.now();
     const interval = 100;
@@ -2204,16 +2511,50 @@ export class UIManager {
 
       if (elapsed >= durationMs) {
         clearInterval(timer);
+        if (this._slotCooldownTimers[slot] === timer) this._slotCooldownTimers[slot] = null;
         cdEl.classList.add("hidden");
         cdEl.innerText = "";
       } else {
         cdEl.innerText = remainingSec;
       }
     }, interval);
+    this._slotCooldownTimers[slot] = timer;
   }
 
   updateHUD(player) {
     return this.updatePlayerHUD(player);
+  }
+
+  renderHudStatusEffects(effects = [], fromTicker = false) {
+    const container = document.getElementById("hud-status-effects");
+    if (!container) return;
+    if (!fromTicker) {
+      this._lastHudEffects = Array.isArray(effects)
+        ? effects.map((e) => ({ ...e }))
+        : [];
+      if (!this._hudEffectsTimer) {
+        this._hudEffectsTimer = setInterval(() => {
+          if (!Array.isArray(this._lastHudEffects) || this._lastHudEffects.length === 0) return;
+          this._lastHudEffects = this._lastHudEffects
+            .map((e) => ({ ...e, remainingMs: Math.max(0, Number(e.remainingMs || 0) - 1000) }))
+            .filter((e) => e.remainingMs > 0);
+          this.renderHudStatusEffects(this._lastHudEffects, true);
+        }, 1000);
+      }
+    }
+    const list = (Array.isArray(effects) ? effects : []).filter((e) => Number(e?.remainingMs ?? 1) > 0);
+    if (list.length === 0) {
+      if (container.innerHTML) container.innerHTML = "";
+      return;
+    }
+    container.innerHTML = list.map((ef) => {
+      const cls = ef.isDebuff ? "is-debuff" : "is-buff";
+      const label = escapeHtml(ef.label || ef.name || ef.key || "Efeito");
+      const keySlug = String(ef.key || "shield").replace(/[^a-z0-9_]/gi, "");
+      const iconUrl = escapeHtml(ef.iconUrl || `/assets/icons/status/${keySlug}.svg`);
+      const sec = Math.max(1, Math.ceil(Number(ef.remainingMs || 0) / 1000));
+      return `<span class="hud-effect-badge ${cls}" title="${label} (${sec}s)"><img src="${iconUrl}" alt="${label}" style="width:20px;height:20px;object-fit:contain;display:block;"><span class="hud-effect-time">${sec}s</span></span>`;
+    }).join("");
   }
 
   updatePlayerHUD(player) {
@@ -2225,13 +2566,7 @@ export class UIManager {
       portraitEl.style.backgroundSize = "contain";
     }
 
-    if (window.location.search.includes("test_hud_50=1")) {
-      player.hp = Math.round(player.maxHp * 0.5);
-      player.energy = Math.round(player.maxEnergy * 0.5);
-      player.exp = Math.round((player.expToNext || 100) * 0.5);
-    }
-
-    const displayName = player.heroName || player.hero?.name || player.name || "Geralt de Rívia";
+    const displayName = player.heroName || player.hero?.name || player.name || "—";
     const nameEl = document.getElementById("hud-player-name");
     if (nameEl) nameEl.innerText = displayName;
     document.getElementById("hud-player-level").innerText = `Lv. ${player.level || 1}`;
@@ -2244,6 +2579,7 @@ export class UIManager {
     const legacyHpFill = document.getElementById("hud-hp-fill");
     if (legacyHpFill) legacyHpFill.style.width = `${hpPercent}%`;
     document.getElementById("hud-hp-text").innerText = `${player.hp} / ${player.maxHp}`;
+    this.renderHudStatusEffects(player.activeEffects || player.buffs || []);
 
     // Recurso Secundário Dinâmico por Classe / Herói (The Witcher 1)
     const heroKey = (player.sprite || player.heroId || this.selectedHeroId || "geralt").toLowerCase();
@@ -2328,7 +2664,8 @@ export class UIManager {
       this.lastKnownExp = Number(player.exp);
     }
     const curExp = this.lastKnownExp !== undefined ? this.lastKnownExp : (Number(player.exp) || 0);
-    const maxExp = player.expToNext || Math.floor(100 * Math.pow(lvl, 1.6) + (lvl - 1) * 25);
+    const maxExp = Math.max(1, Number(player.expToNext || this.lastKnownExpToNext || 100));
+    if (player.expToNext) this.lastKnownExpToNext = Number(player.expToNext);
     const expPercent = Math.max(0, Math.min(100, (curExp / maxExp) * 100));
     const svgExpFill = document.getElementById("svg-exp-fill");
     if (svgExpFill) {
@@ -2349,11 +2686,32 @@ export class UIManager {
     if (player.gold !== undefined && player.gold !== null) {
       this.cachedGold = Number(player.gold);
     }
-    const stableGold = this.cachedGold !== undefined ? this.cachedGold : (Number(player.gold) || 50);
+    const stableGold = player.gold != null ? Number(player.gold) : (this.cachedGold !== undefined ? this.cachedGold : 0);
 
+    this.currentGold = Number(stableGold || 0);
     const goldEl = document.getElementById("player-gold-amount");
     if (goldEl) {
       goldEl.innerText = stableGold;
+    }
+    const shopGoldEl = document.getElementById("npc-shop-gold");
+    if (shopGoldEl) {
+      shopGoldEl.innerHTML = `<span class="tw-coin-dot"></span> ${Number(stableGold || 0).toLocaleString()} Coroas`;
+    }
+
+    // Padroniza ícones de moeda reais em todos os cabeçalhos/badges da UI
+    if (!this._coinIconsPatched) {
+      this._coinIconsPatched = true;
+      document.querySelectorAll(".coin-icon-img").forEach((img) => {
+        img.src = "/assets/icons/witcher3/icon_tw3_misc_251.png";
+        img.style.width = "16px";
+        img.style.height = "16px";
+        img.style.verticalAlign = "middle";
+      });
+      document.querySelectorAll(".tw3-modal-stat-badge.gold").forEach((badge) => {
+        if (badge.innerHTML.includes("🪙")) {
+          badge.innerHTML = badge.innerHTML.replace("🪙", `<span class="tw-coin-dot"></span>`);
+        }
+      });
     }
 
     // Atualiza Badges de Status nos Cabeçalhos dos Modais (The Witcher 3)
@@ -2363,11 +2721,15 @@ export class UIManager {
     document.querySelectorAll(".val-level").forEach(el => {
       el.innerText = `Nv. ${player.level || 1}`;
     });
+    const gsLive = window.__witcherGame?.scene?.getScene?.("GameScene");
+    if (gsLive?.localPlayer && player.level) {
+      gsLive.localPlayer.level = Math.max(Number(gsLive.localPlayer.level || 1), Number(player.level || 1));
+    }
     document.querySelectorAll(".val-exp-fill").forEach(el => {
       el.style.width = `${expPercent}%`;
     });
 
-    // Buffs badges
+    // Buffs e Debuffs visuais nítidos na HUD (com ícone e contagem regressiva)
     const buffsContainer = document.getElementById("hud-buffs-container");
     if (buffsContainer && player.buffs) {
       buffsContainer.innerHTML = "";
@@ -2375,7 +2737,18 @@ export class UIManager {
         buffsContainer.innerHTML += `<span class="buff-badge">🧘 Meditando</span>`;
       }
       player.buffs.forEach((b) => {
-        buffsContainer.innerHTML += `<span class="buff-badge">✨ ${b}</span>`;
+        const isObj = b && typeof b === "object";
+        const key = isObj ? (b.key || b.name || "buff") : String(b);
+        const label = isObj ? (b.name || key) : key;
+        const isArminhoAura = String(key).startsWith("aura_");
+        const icon = isArminhoAura
+          ? `<img src="/assets/icons/witcher3/icon_tw3_misc_013.png" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:3px;">`
+          : (isObj ? (b.icon || (b.isDebuff ? "⚠️" : "✨")) : "✨");
+        const sec = isObj && b.remainingMs ? ` ${Math.ceil(Number(b.remainingMs) / 1000)}s` : "";
+        const isDebuff = isObj && Boolean(b.isDebuff);
+        const bg = isDebuff ? "rgba(120,24,24,0.9)" : "rgba(24,52,40,0.88)";
+        const brd = isDebuff ? "#fc8181" : "#68d391";
+        buffsContainer.innerHTML += `<span class="buff-badge" style="background:${bg}; border:1px solid ${brd}; padding:2px 6px; border-radius:4px; font-size:0.68rem; color:#f7fafc;">${icon} ${escapeHtml(label)}${sec}</span>`;
       });
     }
 
@@ -2383,10 +2756,18 @@ export class UIManager {
   }
 
   updatePlayerStats(player) {
+    const prevLvl = Number(this._lastHotbarLevel || 0);
     if (player) {
       this.localPlayerState = Object.assign(this.localPlayerState || {}, player);
     }
     this.updatePlayerHUD(player);
+    const rawLvl = Number(this.localPlayerState?.level || 1);
+    const maxUnlocked = Number(this.localPlayerState?.flags?.max_unlocked_level || rawLvl);
+    const effectiveLvl = Math.max(rawLvl, maxUnlocked);
+    if (effectiveLvl !== prevLvl && this.currentSkills) {
+      this._lastHotbarLevel = effectiveLvl;
+      this.setupHotbar(this.currentSkills, this.localPlayerState?.heroId || this.selectedHeroId);
+    }
   }
 
   updateBossBar(boss) {
@@ -2420,45 +2801,77 @@ export class UIManager {
       sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" data-fallback="/sprites_padronizados/${spriteKey}.png" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
     }
     const nameEl = document.getElementById("char-sheet-name");
-    const heroDisplayName = (this.currentHero && this.currentHero.name) || player.hero_name || player.heroName || player.hero?.name || "Keira Metz";
+    const heroDisplayName = (this.currentHero && this.currentHero.name) || player.hero_name || player.heroName || player.hero?.name || "—";
     if (nameEl) nameEl.innerText = heroDisplayName;
 
     const titleEl = document.getElementById("char-sheet-title");
     if (titleEl) {
-      const arch = player.archetype || "Aventureiro";
+      const arch = player.archetype || "—";
       const title = player.title ? ` - ${player.title}` : "";
       titleEl.innerText = `${arch}${title}`;
     }
 
     const descEl = document.getElementById("char-sheet-desc");
     if (descEl) {
-      descEl.innerText = player.description || "Personagem explorando os reinos do Continente.";
+      descEl.innerText = player.description || "—";
     }
 
     const lvlEl = document.getElementById("stat-level");
-    if (lvlEl) lvlEl.innerText = player.level;
+    if (lvlEl) lvlEl.innerText = player.level ?? 0;
 
     const hpEl = document.getElementById("stat-hp");
-    if (hpEl) hpEl.innerText = `${player.hp} / ${player.maxHp}`;
+    if (hpEl) hpEl.innerText = `${player.hp ?? 0} / ${player.maxHp ?? 0}`;
 
     const enEl = document.getElementById("stat-energy");
-    if (enEl) enEl.innerText = `${player.energy} / ${player.maxEnergy}`;
+    if (enEl) enEl.innerText = `${player.energy ?? 0} / ${player.maxEnergy ?? 0}`;
 
     const atkEl = document.getElementById("stat-attack");
-    if (atkEl) atkEl.innerText = player.attack || 48;
+    if (atkEl) atkEl.innerText = player.attack ?? 0;
 
     const defEl = document.getElementById("stat-defense");
-    if (defEl) defEl.innerText = player.defense || 25;
+    if (defEl) defEl.innerText = player.defense ?? 0;
 
     const spdEl = document.getElementById("stat-speed");
-    if (spdEl) spdEl.innerText = `${player.speed || 80} px/s`;
+    if (spdEl) spdEl.innerText = `${player.speed ?? 0} px/s`;
 
     const expEl = document.getElementById("stat-exp");
-    const charMaxExp = player.expToNext || Math.floor(100 * Math.pow(player.level || 1, 1.6) + ((player.level || 1) - 1) * 25);
+    const charMaxExp = Math.max(1, Number(player.expToNext || this.lastKnownExpToNext || 100));
     if (expEl) expEl.innerText = `${player.exp || 0} / ${charMaxExp} EXP`;
+
+    // Renderiza grade completa dos atributos avançados (16 atributos reais do personagem)
+    const expRow = expEl?.closest(".stat-row") || expEl?.parentElement;
+    const statsContainer = expRow?.parentElement;
+    if (statsContainer) {
+      let advGrid = document.getElementById("char-sheet-16-stats");
+      if (!advGrid) {
+        advGrid = document.createElement("div");
+        advGrid.id = "char-sheet-16-stats";
+        advGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(200,155,60,0.28);font-size:11px;color:#e2d5b5;";
+        statsContainer.appendChild(advGrid);
+      }
+      const rows16 = [
+        ["Poder Mágico", `${player.magicAtk ?? 0}`],
+        ["Defesa Mágica", `${player.magicDef ?? 0}`],
+        ["Chance Crít.", `${player.critChance ?? 0}%`],
+        ["Dano Crít.", `${player.critDamage ?? 0}%`],
+        ["Esquiva", `${player.evasion ?? 0}%`],
+        ["Regen. HP", `${player.hpRegen ?? 0}/s`],
+        ["Regen. Energia", `${player.energyRegen ?? 0}/s`],
+        ["Res. Física", `${player.physResistance ?? 0}%`],
+        ["Res. Elemental", `${player.elemResistance ?? 0}%`],
+        ["Res. Debuff", `${player.debuffResistance ?? 0}%`],
+        ["Res. Dano Crít.", `${player.critDamageResistance ?? player.critResistance ?? 0}%`]
+      ];
+      advGrid.innerHTML = rows16.map(([lbl, val]) =>
+        `<div style="display:flex;justify-content:space-between;gap:6px;"><span style="color:#a89b82;">${lbl}:</span><strong style="color:#f6e05e;">${val}</strong></div>`
+      ).join("");
+    }
   }
 
   updateMinimap(player) {
+    const nowMm = Date.now();
+    if (this._lastMinimapDrawAt && (nowMm - this._lastMinimapDrawAt) < 100) return;
+    this._lastMinimapDrawAt = nowMm;
     const canvas = document.getElementById("minimap-canvas");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -2502,14 +2915,17 @@ export class UIManager {
     // Escala do Radar: 1px de tela do minimapa = ~5px do mundo (alcance visível de ~350px)
     const worldScale = 0.18;
 
-    // 2. Áreas de Safe Zone do mapa atual (retângulo translúcido verde/azul-claro com borda sutil)
+    // 2. Áreas de Safe Zone do mapa atual (retângulo translúcido esmeralda + borda destacada + ícone 🛡️)
     const activeScene = window.gameScene || window.phaserGame?.scene?.getScene("GameScene");
     const safeZones = activeScene?.safeZones;
     if (Array.isArray(safeZones) && safeZones.length > 0) {
       ctx.save();
-      ctx.fillStyle = "rgba(56, 178, 172, 0.22)";
-      ctx.strokeStyle = "rgba(129, 230, 217, 0.65)";
-      ctx.lineWidth = 1.2;
+      ctx.fillStyle = "rgba(56, 178, 172, 0.28)";
+      ctx.strokeStyle = "rgba(104, 211, 145, 0.90)";
+      ctx.lineWidth = 1.6;
+      ctx.font = "9px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       for (const z of safeZones) {
         const zx = cx + (Number(z.x || 0) - player.x) * worldScale;
         const zy = cy + (Number(z.y || 0) - player.y) * worldScale;
@@ -2518,6 +2934,9 @@ export class UIManager {
         if (zw > 0 && zh > 0) {
           ctx.fillRect(zx, zy, zw, zh);
           ctx.strokeRect(zx, zy, zw, zh);
+          if (zw >= 12 && zh >= 12) {
+            ctx.fillText("🛡️", zx + zw / 2, zy + zh / 2);
+          }
         }
       }
       ctx.restore();
@@ -2554,14 +2973,43 @@ export class UIManager {
         const sym = qState === "turn_in" ? "?" : "!";
         ctx.strokeText(sym, nx, ny);
         ctx.fillText(sym, nx, ny);
+        // Seta direcional dourada na borda do radar para NPC de entrega fora do raio imediato
+        if (qState === "turn_in" && dist > radarR - 7) {
+          const ang = Math.atan2(dy, dx);
+          const pulse = 0.7 + 0.3 * Math.sin(Date.now() / 220);
+          ctx.save();
+          ctx.translate(cx + Math.cos(ang) * (radarR - 2), cy + Math.sin(ang) * (radarR - 2));
+          ctx.rotate(ang);
+          ctx.fillStyle = `rgba(255, 215, 0, ${pulse})`;
+          ctx.beginPath();
+          ctx.moveTo(4, 0);
+          ctx.lineTo(-3, -3.5);
+          ctx.lineTo(-3, 3.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.restore();
       }
     }
 
-    // 3. Monstros Próximos (Caveira pequena p/ comuns, Caveira vermelha gigante p/ Boss)
+    // 2.8 Coleta alvos de monstros de missões ativas para destaque dourado pulsante no radar
+    const activeQuestMonTargets = new Set();
+    const qProg = this.characterQuestProgress || {};
+    for (const q of (this.cachedQuestsList || [])) {
+      const cq = qProg[q.id];
+      if (cq && cq.status === "active" && Number(cq.progress || 0) < Number(cq.target_count || q.target_count || 1)) {
+        if (q.target_type) activeQuestMonTargets.add(String(q.target_type).toLowerCase());
+      }
+    }
+
+    // 3. Monstros Próximos (Caveira pequena p/ comuns, Caveira vermelha gigante p/ Boss, Dourado pulsante p/ Alvo de Missão)
     if (this.lastWorldEntities?.monsters) {
+      const questPulse = 0.65 + 0.35 * Math.sin(Date.now() / 240);
       for (const m of this.lastWorldEntities.monsters) {
         if (m.state === "DEAD") continue;
+        const mCode = String(m.code || m.templateId || "").toLowerCase();
+        const isQuestTarget = activeQuestMonTargets.has(mCode);
         const dx = (m.x - player.x) * worldScale;
         const dy = (m.y - player.y) * worldScale;
         const dist = Math.hypot(dx, dy);
@@ -2578,6 +3026,26 @@ export class UIManager {
 
         ctx.save();
         ctx.translate(mx, my);
+
+        if (isQuestTarget) {
+          ctx.strokeStyle = `rgba(255, 215, 0, ${questPulse})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, m.isBoss ? 9 : 6, 0, Math.PI * 2);
+          ctx.stroke();
+          if (isClamped) {
+            const ang = Math.atan2(dy, dx);
+            ctx.rotate(ang);
+            ctx.fillStyle = `rgba(255, 215, 0, ${questPulse})`;
+            ctx.beginPath();
+            ctx.moveTo(7, 0);
+            ctx.lineTo(1, -3.5);
+            ctx.lineTo(1, 3.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.rotate(-ang);
+          }
+        }
 
         if (m.isBoss) {
           // Boss do mapa: Caveira vermelha gigante destacada
@@ -2787,6 +3255,7 @@ export class UIManager {
       });
     });
 
+    this.socket.off("chat_broadcast");
     this.socket.on("chat_broadcast", (data) => {
       const msg = document.createElement("div");
       msg.className = `chat-msg ${data.channel || "general"}`;
@@ -2797,6 +3266,7 @@ export class UIManager {
       container.scrollTop = container.scrollHeight;
     });
 
+    this.socket.off("system_event");
     this.socket.on("system_event", (data) => {
       const msg = document.createElement("div");
       msg.className = `chat-msg ${data.category || "events"}`;
@@ -2805,6 +3275,505 @@ export class UIManager {
       container.appendChild(msg);
       this.filterChatMessages();
       container.scrollTop = container.scrollHeight;
+      if (data?.text && this.showGameToast) {
+        const lower = String(data.text).toLowerCase();
+        const isErr = /não pode|insuficiente|inválid|bloquead|erro|aproxime|desequipe|incompatível|volte até/.test(lower);
+        const isOk = /equipou|desequipou|vendido|compra concluída|concluíd|recompensa|desbloquead/.test(lower);
+        const tType = isErr ? "warning" : (isOk ? "success" : "info");
+        this.showGameToast(data.text, tType, isErr ? 4200 : 2800);
+      }
+    });
+
+    // Arena 3v3 Drakkar: Placar + Cronômetro 10 min + Modal de Escolha de 3 Cartas (Deck Builder)
+    this.socket.off("arena_state");
+    this.socket.on("arena_state", (st = {}) => {
+      if (st.status === "ended") {
+        document.getElementById("arena-drakkar-hud")?.remove();
+        return;
+      }
+      let hud = document.getElementById("arena-drakkar-hud");
+      if (!hud) {
+        hud = document.createElement("div");
+        hud.id = "arena-drakkar-hud";
+        hud.style.cssText = "position:fixed; top:50px; left:50%; transform:translateX(-50%); z-index:4500; background:rgba(14,11,8,0.92); border:1px solid #c89b3c; border-radius:8px; padding:6px 14px; display:flex; align-items:center; gap:12px; color:#f0e6d2; font-size:0.8rem; box-shadow:0 4px 18px rgba(0,0,0,0.75);";
+        document.body.appendChild(hud);
+      }
+      hud.style.display = "flex";
+      const m = Math.floor(Number(st.remainingSec || 0) / 60);
+      const s = Number(st.remainingSec || 0) % 60;
+      const clock = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      hud.innerHTML = `
+        <span style="color:#63b3ed; font-weight:bold;">🔵 Skellige: ${st.scoreA || 0}</span>
+        <span style="color:#ecc94b; font-weight:bold;">⏱️ ${clock}</span>
+        <span style="color:#fc8181; font-weight:bold;">🔴 Caçada: ${st.scoreB || 0}</span>
+        <span style="font-size:0.7rem; color:#a0aec0;">Time ${escapeHtml(st.myTeam || "A")} ${st.vsBots ? "(Bots IA)" : "(PvP)"}</span>
+        <button type="button" id="btn-arena-leave" style="padding:3px 8px; background:#742a2a; color:#fff; border:1px solid #fc8181; border-radius:4px; cursor:pointer; font-size:0.72rem;">Sair</button>
+      `;
+      hud.querySelector("#btn-arena-leave")?.addEventListener("click", () => {
+        this.socket.emit("arena_leave");
+      });
+    });
+
+    this.socket.off("arena_deck_offer");
+    this.socket.on("arena_deck_offer", (data = {}) => {
+      let overlay = document.getElementById("modal-arena-deck");
+      if (!overlay) {
+        overlay = document.createElement("div");
+        overlay.id = "modal-arena-deck";
+        overlay.className = "modal-overlay";
+        overlay.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.78); z-index:9350; display:flex; align-items:center; justify-content:center; padding:12px;";
+        document.body.appendChild(overlay);
+      }
+      overlay.style.display = "flex";
+      const choices = data.choices || [];
+      overlay.innerHTML = `
+        <div class="modal-window" style="width:96vw; max-width:640px; max-height:90dvh; overflow-y:auto; background:#14100c; border:2px solid #ecc94b; border-radius:8px; padding:16px; color:#f0e6d2; text-align:center;">
+          <h3 style="margin:0 0 6px 0; color:#ecc94b;">🃏 Deck Builder — Arena 3v3 Drakkar</h3>
+          <p style="margin:0 0 12px 0; font-size:0.78rem; color:#cbd5e0;">Escolha 1 das 3 cartas de buff/passiva (acumula durante a partida):</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+            ${choices.map((c) => `
+              <button type="button" class="arena-card-pick" data-card-id="${escapeHtml(c.id)}" style="background:rgba(30,22,14,0.95); border:1px solid #c89b3c; border-radius:6px; padding:12px 10px; color:#f0e6d2; cursor:pointer; text-align:center; min-height:110px;">
+                <div style="font-size:1.6rem;">${c.icon || "🃏"}</div>
+                <div style="font-weight:bold; color:#f6e05e; margin:4px 0; font-size:0.86rem;">${escapeHtml(c.name)}</div>
+                <div style="font-size:0.74rem; color:#cbd5e0;">${escapeHtml(c.desc)}</div>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+      overlay.querySelectorAll(".arena-card-pick").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          overlay.querySelectorAll(".arena-card-pick").forEach((b) => { b.disabled = true; });
+          this.socket.emit("arena_choose_card", { cardId: btn.dataset.cardId });
+        });
+      });
+    });
+
+    this.socket.off("arena_choose_card_result");
+    this.socket.on("arena_choose_card_result", (res = {}) => {
+      const overlay = document.getElementById("modal-arena-deck");
+      if (res.ok) {
+        if (overlay) overlay.style.display = "none";
+      } else if (overlay) {
+        overlay.querySelectorAll(".arena-card-pick").forEach((b) => { b.disabled = false; });
+      }
+    });
+
+    this.socket.off("arena_left");
+    this.socket.on("arena_left", () => {
+      const hud = document.getElementById("arena-drakkar-hud");
+      if (hud) hud.remove();
+      const deck = document.getElementById("modal-arena-deck");
+      if (deck) deck.style.display = "none";
+    });
+
+    this.socket.off("arena_rooms_data");
+    this.socket.on("arena_rooms_data", (data = {}) => {
+      this._arenaRoomsCache = Array.isArray(data.rooms) ? data.rooms : [];
+    });
+
+    this.socket.off("arena_match_ended");
+    this.socket.on("arena_match_ended", (res = {}) => {
+      const hud = document.getElementById("arena-drakkar-hud");
+      if (hud) hud.remove();
+      const deck = document.getElementById("modal-arena-deck");
+      if (deck) deck.style.display = "none";
+      this.showGameToast(`🏆 Arena 3v3: ${res.outcome || "Encerrada"} (${res.scoreA} × ${res.scoreB}) • Histórico: ${res.wins || 0}V / ${res.losses || 0}D`, "success");
+    });
+
+    // Banner Global de World Boss com botão de Teleporte para Kaer Morhen
+    this.socket.on("world_boss_announced", (data = {}) => {
+      const existing = document.getElementById("world-boss-global-banner");
+      if (existing) existing.remove();
+      const banner = document.createElement("div");
+      banner.id = "world-boss-global-banner";
+      banner.style.cssText = "position:fixed; top:54px; left:50%; transform:translateX(-50%); z-index:9400; background:linear-gradient(135deg, rgba(45,14,14,0.96), rgba(18,12,8,0.96)); border:2px solid #ecc94b; border-radius:8px; padding:10px 16px; max-width:92vw; display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:center; box-shadow:0 8px 30px rgba(0,0,0,0.85); color:#fff5d6;";
+      banner.innerHTML = `
+        <span style="font-weight:bold; font-size:0.88rem;">👑 ${escapeHtml(data.text || `World Boss ${data.bossName || ""} ativo em Kaer Morhen!`)}</span>
+        <button type="button" id="btn-wb-global-tp" style="padding:6px 12px; min-height:38px; background:#b7791f; color:#fff; border:1px solid #f6e05e; border-radius:5px; font-weight:bold; cursor:pointer; font-size:0.8rem;">⚔️ Ir para Kaer Morhen (TP)</button>
+        <button type="button" id="btn-wb-global-close" style="padding:4px 8px; background:transparent; color:#cbd5e0; border:1px solid #4a5568; border-radius:4px; cursor:pointer;">✕</button>
+      `;
+      document.body.appendChild(banner);
+      banner.querySelector("#btn-wb-global-tp")?.addEventListener("click", () => {
+        this.socket.emit("world_boss_teleport");
+        banner.remove();
+      });
+      banner.querySelector("#btn-wb-global-close")?.addEventListener("click", () => banner.remove());
+      setTimeout(() => banner.remove(), 45000);
+    });
+
+    // Modal Dedicado do Mestre Ferreiro Hattori — Layout MMO 2 Colunas (Lista à Esquerda + Detalhes/Ações à Direita)
+    this.openHattoriModal = () => {
+      this.closeNpcDialog?.();
+      this.socket.emit("hattori_open");
+    };
+    this.socket.off("hattori_result");
+    this.socket.on("hattori_result", (res = {}) => {
+      this.showGameToast(res.text || "Ação concluída.", res.ok ? "success" : "warning");
+    });
+    this.socket.off("hattori_data");
+    this.socket.on("hattori_data", (data = {}) => {
+      this.closeNpcDialog?.();
+      this._lastHattoriData = data;
+      let overlay = document.getElementById("modal-hattori-forge");
+      if (!overlay) {
+        overlay = document.createElement("div");
+        overlay.id = "modal-hattori-forge";
+        overlay.className = "modal-overlay";
+        overlay.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.78); z-index:9200; display:flex; align-items:center; justify-content:center; padding:10px;";
+        document.body.appendChild(overlay);
+      }
+      overlay.classList.remove("hidden");
+      overlay.style.display = "flex";
+      const weapons = data.weapons || [];
+      const allMats = data.materials || [];
+      if (!this._selectedHattoriId || !weapons.some((w) => w.inventoryId === this._selectedHattoriId)) {
+        this._selectedHattoriId = weapons[0]?.inventoryId || null;
+        this._hattoriSelectedMats = {};
+      }
+      this._hattoriSelectedMats = this._hattoriSelectedMats || {};
+
+      const isMatCompatible = (matId, cat) => {
+        if (matId === "mat_eter" || matId === "mat_vermillion") return true;
+        if (cat === "boots") return matId === "mat_vitriol";
+        if (cat === "accessory") return matId === "mat_rubedo";
+        if (cat === "armor") return matId === "mat_prata_meteorica";
+        return matId === "mat_lingote_aco_negro" || matId === "mat_lingote_meteorito";
+      };
+
+      const renderHattori = () => {
+        const sel = weapons.find((w) => w.inventoryId === this._selectedHattoriId) || weapons[0] || null;
+        const coin = `<span class="tw-coin-dot"></span>`;
+        const selCat = sel?.category || "weapon";
+
+        // Clamp selected quantities to owned bag counts & compatibility
+        let totalChance = 0;
+        const activeMatsList = [];
+        for (const m of allMats) {
+          const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
+          const curQty = compat ? Math.max(0, Math.min(Number(m.qty || 0), Number(this._hattoriSelectedMats[m.itemId] || 0))) : 0;
+          this._hattoriSelectedMats[m.itemId] = curQty;
+          if (curQty > 0) {
+            const addPct = curQty * Number(m.chancePerUnit || 0);
+            totalChance += addPct;
+            activeMatsList.push({ ...m, selectedQty: curQty, addPct });
+          }
+        }
+        totalChance = Math.min(100, totalChance);
+
+        const equipsHtml = weapons.length === 0
+          ? `<div style="padding:14px;text-align:center;color:#a0aec0;font-size:0.78rem;">Nenhum equipamento na mochila.</div>`
+          : weapons.map((w) => {
+              const active = sel && w.inventoryId === sel.inventoryId;
+              return `
+                <button type="button" class="hattori-select-row" data-id="${escapeHtml(w.inventoryId)}" style="width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:5px;border-radius:6px;text-align:left;cursor:pointer;background:${active ? "rgba(74,52,22,0.96)" : "rgba(18,14,10,0.9)"};border:1.5px solid ${active ? "#f6e05e" : "#4a3828"};">
+                  ${this.renderItemIconHtml(w.iconUrl || "⚔️", w.name, 32)}
+                  <div style="min-width:0;flex:1;">
+                    <div style="color:#f5ebd6;font-size:0.76rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.name)} ${w.upgradeLevel > 0 ? `<span style="color:#f6e05e;">+${w.upgradeLevel}</span>` : ""}</div>
+                    <div style="font-size:0.64rem;color:#a0aec0;">Dur: <b style="color:${w.durability <= 0 ? "#fc8181" : "#e2e8f0"};">${w.durability}/${w.maxDurability}</b> ${w.equipped ? `• <span style="color:#68d391;">Equipado</span>` : ""}</div>
+                  </div>
+                </button>
+              `;
+            }).join("");
+
+        const matsHtml = allMats.map((m) => {
+          const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
+          const owned = Number(m.qty || 0);
+          const curQ = Number(this._hattoriSelectedMats[m.itemId] || 0);
+          const disabled = !compat || owned <= 0;
+          return `
+            <div class="hattori-mat-row ${disabled ? "disabled" : ""}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;background:rgba(16,12,8,0.92);border:1px solid ${curQ > 0 ? "#f6e05e" : "#3d2e1e"};border-radius:5px;opacity:${compat ? 1 : 0.42};">
+              <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+                ${this.renderItemIconHtml(m.iconUrl || "⚗️", m.name, 26)}
+                <div style="min-width:0;">
+                  <div style="font-size:0.72rem;font-weight:700;color:#f5ebd6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
+                  <div style="font-size:0.64rem;color:${compat ? "#68d391" : "#a0aec0"};">+${m.chancePerUnit}%/un · Mochila: <b>${owned}</b></div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                <button type="button" class="hattori-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">-</button>
+                <span style="min-width:20px;text-align:center;font-size:0.75rem;font-weight:800;color:#f6e05e;">${curQ}</span>
+                <button type="button" class="hattori-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">+</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        let rightHtml = `<div style="padding:20px;text-align:center;color:#a0aec0;font-size:0.82rem;">Selecione um equipamento à esquerda para colocar na Bigorna.</div>`;
+        if (sel) {
+          const statLbl = sel.isArmorOrBoots ? "DEF / HP" : "ATK / MAT";
+          const curPct = sel.upgradeLevel * 12;
+          const nu = sel.nextUpgrade;
+          const hasGold = nu ? Number(data.gold || 0) >= Number(nu.gold || 0) : false;
+          const barColor = totalChance >= 80 ? "#48bb78" : (totalChance >= 40 ? "#ecc94b" : "#f56565");
+          rightHtml = `
+            <div style="display:flex;align-items:center;gap:12px;border-bottom:1px solid #3d2c1c;padding-bottom:10px;margin-bottom:10px;">
+              ${this.renderItemIconHtml(sel.iconUrl || "⚔️", sel.name, 48)}
+              <div>
+                <div style="color:#f6e05e;font-size:0.95rem;font-weight:800;">${escapeHtml(sel.name)} ${sel.upgradeLevel > 0 ? `+${sel.upgradeLevel}` : ""}</div>
+                <div style="font-size:0.72rem;color:#cbd5e0;">Raridade: <b>${escapeHtml(String(sel.rarity || "common").toUpperCase())}</b> • Durabilidade: <b>${sel.durability}/${sel.maxDurability}</b></div>
+              </div>
+            </div>
+            <div style="background:rgba(22,16,11,0.94);border:1px solid #4a3828;border-radius:6px;padding:10px;margin-bottom:10px;font-size:0.78rem;line-height:1.45;">
+              <div>Bônus atual: <b style="color:#68d391;">+${curPct}% ${statLbl}</b></div>
+              ${nu ? `
+                <div>Próximo nível (<b>+${sel.upgradeLevel} → +${nu.targetLevel}</b>): <b style="color:#f6e05e;">+${nu.bonusPreviewPct}% ${statLbl}</b></div>
+                <div style="margin-top:6px;">Custo da Forja: ${coin} <b style="color:${hasGold ? "#f6e05e" : "#fc8181"};">${nu.gold.toLocaleString()} Coroas</b></div>
+                <div style="margin-top:8px;">
+                  <div style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:3px;">
+                    <span>Chance de Sucesso:</span>
+                    <b style="color:${barColor};">${totalChance}%</b>
+                  </div>
+                  <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
+                    <div style="width:${totalChance}%;height:100%;background:${barColor};transition:width 0.15s ease;"></div>
+                  </div>
+                </div>
+                <div style="margin-top:8px;font-size:0.7rem;color:#cbd5e0;">
+                  ${activeMatsList.length > 0
+                    ? `Materiais na Bigorna: ${activeMatsList.map((m) => `<b>${m.selectedQty}x ${escapeHtml(m.name)}</b> (+${m.addPct}%)`).join(", ")}`
+                    : `<span style="color:#fc8181;">Adicione materiais compatíveis à esquerda para aumentar a chance até 100%.</span>`}
+                </div>
+              ` : `<div style="color:#68d391;font-weight:700;margin-top:4px;">✨ Equipamento no nível máximo (+10)!</div>`}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#b7791f;color:#fff;border:1px solid #f6e05e;border-radius:5px;cursor:pointer;opacity:${activeMatsList.length > 0 ? 1 : 0.45};">🔥 Aprimorar (${totalChance}%)</button>` : `<button type="button" disabled style="padding:8px 10px;font-size:0.78rem;background:#2d3748;color:#a0aec0;border:none;border-radius:5px;">✨ Máximo</button>`}
+              <button type="button" class="hattori-act" data-act="repair" data-id="${escapeHtml(sel.inventoryId)}" ${sel.repairCost <= 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#2b6cb0;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.repairCost > 0 ? 1 : 0.45};">🛠️ Reparar (${sel.repairCost}g)</button>
+              <button type="button" class="hattori-act" data-act="dismantle" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#744210;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">⚒️ Desmontar</button>
+              <button type="button" class="hattori-act" data-act="sell" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#9b2c2c;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">Vender (10%: <span class="tw-coin-dot"></span> ${sel.sellPrice}g)</button>
+            </div>
+          `;
+        }
+
+        overlay.innerHTML = `
+          <div class="modal-window" style="width:96vw;max-width:900px;max-height:92dvh;overflow-y:auto;background:#14100c;border:2px solid #c89b3c;border-radius:8px;padding:14px;color:#f0e6d2;">
+            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3d2c1c;padding-bottom:8px;margin-bottom:10px;">
+              <div>
+                <h3 style="margin:0;color:#ecc94b;font-size:1rem;">⚒️ Forja de Hattori — Mestre Ferreiro</h3>
+                <div style="font-size:0.78rem;color:#f6e05e;margin-top:2px;">${coin} <b>${Number(data.gold || 0).toLocaleString()} Coroas</b></div>
+              </div>
+              <button type="button" id="btn-close-hattori" style="min-width:36px;min-height:36px;background:#2d2015;color:#f0e6d2;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;">✕</button>
+            </div>
+            <div class="hattori-forge-split">
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="tw3-shop-panel-title">🛡️ Equipamentos da Mochila</div>
+                <div style="max-height:175px;overflow-y:auto;padding-right:4px;">${equipsHtml}</div>
+                <div class="tw3-shop-panel-title">⚗️ Materiais de Forja</div>
+                <div style="max-height:185px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px;">${matsHtml}</div>
+              </div>
+              <div style="background:rgba(12,9,6,0.92);border:1px solid #5a4228;border-radius:6px;padding:12px;">${rightHtml}</div>
+            </div>
+          </div>
+        `;
+        overlay.querySelector("#btn-close-hattori")?.addEventListener("click", () => {
+          overlay.classList.add("hidden");
+          overlay.style.display = "none";
+        });
+        overlay.querySelectorAll(".hattori-select-row").forEach((rBtn) => {
+          rBtn.addEventListener("click", () => {
+            this._selectedHattoriId = rBtn.dataset.id;
+            this._hattoriSelectedMats = {};
+            renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-mat-minus").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mid = btn.dataset.mat;
+            this._hattoriSelectedMats[mid] = Math.max(0, Number(this._hattoriSelectedMats[mid] || 0) - 1);
+            renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-mat-plus").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mid = btn.dataset.mat;
+            this._hattoriSelectedMats[mid] = Number(this._hattoriSelectedMats[mid] || 0) + 1;
+            renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-act").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const act = btn.dataset.act;
+            const inventoryId = btn.dataset.id;
+            if (act === "repair") this.socket.emit("hattori_repair_weapon", { inventoryId });
+            else if (act === "upgrade") {
+              const materials = Object.entries(this._hattoriSelectedMats || {})
+                .filter(([, q]) => Number(q) > 0)
+                .map(([itemId, qty]) => ({ itemId, qty: Number(qty) }));
+              this.socket.emit("hattori_upgrade_weapon", { inventoryId, materials });
+            }
+            else if (act === "dismantle") this.socket.emit("hattori_dismantle_weapon", { inventoryId });
+            else if (act === "sell") this.socket.emit("hattori_sell_weapon", { inventoryId });
+          });
+        });
+      };
+      renderHattori();
+    });
+
+    // Modal Dedicado do Laboratório Alquímico do Arminho — Layout TW3 2 Painéis
+    this.openArminhoLabModal = () => {
+      this.closeNpcDialog?.();
+      this.socket?.emit("arminho_lab_open");
+    };
+    this.socket.off("arminho_lab_result");
+    this.socket.on("arminho_lab_result", (res = {}) => {
+      this.showGameToast(res.text || "Síntese concluída.", res.ok ? "success" : "warning");
+    });
+    this.socket.off("arminho_lab_data");
+    this.socket.on("arminho_lab_data", (data = {}) => {
+      this.closeNpcDialog?.();
+      let overlay = document.getElementById("modal-arminho-lab");
+      if (!overlay) {
+        overlay = document.createElement("div");
+        overlay.id = "modal-arminho-lab";
+        overlay.className = "modal-overlay";
+        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9220;display:flex;align-items:center;justify-content:center;padding:10px;";
+        document.body.appendChild(overlay);
+      }
+      overlay.classList.remove("hidden");
+      overlay.style.display = "flex";
+
+      const mats = data.materials || [];
+      const recipes = data.recipes || [];
+      this._arminhoSelectedMats = this._arminhoSelectedMats || {};
+      if (!this._arminhoSelectedRecipeId && recipes[0]) {
+        this._arminhoSelectedRecipeId = recipes[0].id;
+      }
+
+      const renderLab = () => {
+        let somaPct = 0;
+        for (const m of mats) {
+          const clamped = Math.max(0, Math.min(Number(m.qty || 0), Number(this._arminhoSelectedMats[m.itemId] || 0)));
+          this._arminhoSelectedMats[m.itemId] = clamped;
+          somaPct += clamped * Number(m.pctPerUnit || 0);
+        }
+
+        const matsHtml = mats.map((m) => {
+          const owned = Number(m.qty || 0);
+          const curQ = Number(this._arminhoSelectedMats[m.itemId] || 0);
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;background:rgba(16,12,8,0.94);border:1px solid ${curQ > 0 ? "#22c55e" : "#3d2e1e"};border-radius:5px;opacity:${owned > 0 ? 1 : 0.45};">
+              <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+                ${this.renderItemIconHtml(m.iconUrl || "🧪", m.name, 26)}
+                <div style="min-width:0;">
+                  <div style="font-size:0.72rem;font-weight:700;color:#f5ebd6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
+                  <div style="font-size:0.64rem;color:#68d391;">+${m.pctPerUnit}%/un · Mochila: <b>${owned}</b></div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                <button type="button" class="arminho-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">-</button>
+                <span style="min-width:20px;text-align:center;font-size:0.74rem;font-weight:800;color:#f6e05e;">${curQ}</span>
+                <button type="button" class="arminho-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">+</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        const selRec = recipes.find((r) => r.id === this._arminhoSelectedRecipeId) || recipes[0];
+        const chancePct = selRec ? (somaPct >= selRec.costPct ? 100 : Math.min(99, Math.round((somaPct / selRec.costPct) * 100))) : 0;
+        const barCol = chancePct >= 80 ? "#48bb78" : (chancePct >= 40 ? "#ecc94b" : "#f56565");
+
+        const recipesHtml = recipes.map((r) => {
+          const active = selRec && selRec.id === r.id;
+          const isElixir = r.id === "elixir_elfico";
+          const recIconSrc = isElixir
+            ? "/assets/icons/witcher3/icon_tw3_misc_010.png"
+            : "/assets/icons/witcher3/icon_tw3_misc_013.png";
+          return `
+            <button type="button" class="arminho-rec-btn" data-rec="${escapeHtml(r.id)}" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:6px;text-align:left;cursor:pointer;background:${active ? "rgba(52,38,18,0.96)" : "rgba(18,14,10,0.9)"};border:1.5px solid ${active ? "#f6e05e" : "#4a3828"};">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <img src="${recIconSrc}" alt="${escapeHtml(r.name)}" style="width:24px;height:24px;object-fit:contain;vertical-align:middle;border-radius:4px;border:1.5px solid ${escapeHtml(r.color)};background:rgba(0,0,0,0.45);flex-shrink:0;">
+                <div style="min-width:0;">
+                  <div style="color:#f5ebd6;font-size:0.78rem;font-weight:800;">${escapeHtml(r.name)}</div>
+                  <div style="color:#a89b82;font-size:0.66rem;">${escapeHtml(r.effect)}</div>
+                </div>
+              </div>
+              <span style="font-size:0.72rem;font-weight:800;color:#f6e05e;flex-shrink:0;">${r.costPct}%</span>
+            </button>
+          `;
+        }).join("");
+
+        overlay.innerHTML = `
+          <div class="modal-window" style="width:96vw;max-width:900px;max-height:92dvh;overflow-y:auto;background:#14100c;border:2px solid #c89b3c;border-radius:8px;padding:14px;color:#f0e6d2;">
+            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3d2c1c;padding-bottom:8px;margin-bottom:10px;">
+              <div>
+                <h3 style="margin:0;color:#ecc94b;font-size:1rem;">🧪 Laboratório Alquímico do Arminho</h3>
+                <div style="font-size:0.74rem;color:#a89b82;margin-top:2px;">Combine materiais alquímicos da mochila para sintetizar Auras e o Elixir Élfico.</div>
+              </div>
+              <button type="button" id="btn-close-arminho" style="min-width:36px;min-height:36px;background:#2d2015;color:#f0e6d2;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;">✕</button>
+            </div>
+            <div class="tw3-shop-columns">
+              <div class="tw3-shop-panel">
+                <div class="tw3-shop-panel-title">🌿 Materiais Alquímicos (${somaPct}% acumulados)</div>
+                <div style="max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">${matsHtml}</div>
+              </div>
+              <div class="tw3-shop-panel">
+                <div class="tw3-shop-panel-title">⚗️ Fórmulas de Síntese</div>
+                <div style="display:flex;flex-direction:column;gap:6px;">${recipesHtml}</div>
+                ${selRec ? `
+                  <div style="margin-top:8px;padding:8px 10px;background:rgba(16,12,8,0.95);border:1px solid #4a3828;border-radius:5px;">
+                    <div style="display:flex;justify-content:space-between;font-size:0.75rem;margin-bottom:4px;">
+                      <span>Alvo: <b>${escapeHtml(selRec.name)}</b> (${somaPct}% / ${selRec.costPct}%)</span>
+                      <b style="color:${barCol};">${chancePct}% sucesso</b>
+                    </div>
+                    <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
+                      <div style="width:${chancePct}%;height:100%;background:${barCol};transition:width 0.15s ease;"></div>
+                    </div>
+                    <button type="button" id="btn-arminho-craft" class="witcher-btn primary-btn" ${somaPct <= 0 ? "disabled" : ""} style="width:100%;margin-top:8px;padding:8px;font-size:0.8rem;font-weight:800;">🧪 Sintetizar (${chancePct}%)</button>
+                  </div>
+                ` : ""}
+              </div>
+            </div>
+          </div>
+        `;
+
+        overlay.querySelector("#btn-close-arminho")?.addEventListener("click", () => {
+          overlay.classList.add("hidden");
+          overlay.style.display = "none";
+        });
+        overlay.querySelectorAll(".arminho-mat-minus").forEach((b) => {
+          b.addEventListener("click", () => {
+            const mid = b.dataset.mat;
+            this._arminhoSelectedMats[mid] = Math.max(0, Number(this._arminhoSelectedMats[mid] || 0) - 1);
+            renderLab();
+          });
+        });
+        overlay.querySelectorAll(".arminho-mat-plus").forEach((b) => {
+          b.addEventListener("click", () => {
+            const mid = b.dataset.mat;
+            this._arminhoSelectedMats[mid] = Number(this._arminhoSelectedMats[mid] || 0) + 1;
+            renderLab();
+          });
+        });
+        overlay.querySelectorAll(".arminho-rec-btn").forEach((b) => {
+          b.addEventListener("click", () => {
+            this._arminhoSelectedRecipeId = b.dataset.rec;
+            renderLab();
+          });
+        });
+        overlay.querySelector("#btn-arminho-craft")?.addEventListener("click", () => {
+          if (!selRec) return;
+          const materials = Object.entries(this._arminhoSelectedMats || {})
+            .filter(([, q]) => Number(q) > 0)
+            .map(([itemId, qty]) => ({ itemId, qty: Number(qty) }));
+          this.socket?.emit("arminho_lab_craft", { recipeId: selRec.id, materials });
+        });
+      };
+      renderLab();
+    });
+
+    this.socket.off("shop_buy_success");
+    this.socket.on("shop_buy_success", (bought) => {
+      if (!bought) return;
+      const shopModal = document.getElementById("modal-npc-shop");
+      if (shopModal && !shopModal.classList.contains("hidden")) {
+        this._renderTw3ShopLayout();
+      }
+      const t = String(bought.type || "").toLowerCase();
+      if (["consumable", "potion", "elixir", "bomb", "oil"].includes(t)) {
+        const invItem = (this.inventory || []).find((i) => i.item_id === bought.itemId) || {
+          id: bought.inventoryId, item_id: bought.itemId, name: bought.name, type: bought.type, icon_url: bought.icon_url, quantity: bought.quantity
+        };
+        this.promptQuickbarShortcut(invItem);
+      }
     });
 
     this.socket.on("fast_travel_error", (msgText) => {
@@ -2868,45 +3837,93 @@ export class UIManager {
       container.scrollTop = container.scrollHeight;
     });
 
+    // Atualização em tempo real do Bestiário ao abater qualquer criatura
+    this.socket.off("quest_progress_updated");
+    this.socket.on("quest_progress_updated", (data) => {
+      if (!data || !data.monsterCode) return;
+      const code = String(data.monsterCode).trim();
+      const killCount = Number(data.killCount ?? 0);
+      this.localPlayerState = this.localPlayerState || {};
+      this.localPlayerState.flags = this.localPlayerState.flags || {};
+      const prev = Number(this.localPlayerState.flags[`kills_${code}`] || 0);
+      this.localPlayerState.flags[`kills_${code}`] = killCount;
+
+      // Se a criatura ainda não estava no bestiaryData local, garante que a lista re-renderize imediatamente
+      if (Array.isArray(this.bestiaryData)) {
+        this.renderBestiaryCategories();
+        if (this.activeBestiaryCreature) {
+          this.selectBestiaryCreature(this.activeBestiaryCreature);
+        }
+      }
+      if (prev === 0) {
+        this.showGameToast?.(`📖 Bestiário atualizado: nova criatura registrada (${code})!`, "success");
+      }
+    });
+
     this.socket.on("exp_gained", (data) => {
       const msg = document.createElement("div");
       msg.className = "chat-msg exp";
       msg.dataset.channel = "loot";
       msg.innerText = `[EXP] +${data.amount} Pontos de Experiência obtidos!`;
+      if (this.localPlayerState) {
+        const prevLvl = Number(this.localPlayerState.level || 1);
+        if (data.level) this.localPlayerState.level = Number(data.level);
+        if (data.currentExp !== undefined) this.localPlayerState.exp = data.currentExp;
+        this.updatePlayerHUD(this.localPlayerState);
+        if (data.leveledUp || (data.level && Number(data.level) !== prevLvl)) {
+          if (this.currentSkills) {
+            this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState.heroId);
+          }
+          window.dispatchEvent(new CustomEvent("player_level_up", { detail: { level: Number(data.level) } }));
+        }
+      }
       if (data.leveledUp) {
         msg.innerHTML += ` <b style="color: #ecc94b;">⭐ SUBIU DE NÍVEL: Nv. ${data.level}! ⭐</b>`;
-        window.dispatchEvent(new CustomEvent("player_level_up", { detail: { level: data.level } }));
       }
       container.appendChild(msg);
       this.filterChatMessages();
       container.scrollTop = container.scrollHeight;
-
-      if (this.localPlayerState) {
-        if (data.level) this.localPlayerState.level = data.level;
-        if (data.currentExp !== undefined) this.localPlayerState.exp = data.currentExp;
-        this.updatePlayerHUD(this.localPlayerState);
-      }
     });
 
+    this.socket.off("inventory_data");
     this.socket.on("inventory_data", (data) => {
       const items = data.items || data;
       this.inventory = items;
-      if (data.gold !== undefined && this.localPlayerState) {
-        this.localPlayerState.gold = data.gold;
-        this.updatePlayerHUD(this.localPlayerState);
+      this.cachedInventory = items;
+      if (data.gold !== undefined) {
+        this.currentGold = Number(data.gold || 0);
+        if (this.localPlayerState) {
+          this.localPlayerState.gold = this.currentGold;
+          this.updatePlayerHUD(this.localPlayerState);
+        } else {
+          const shopGoldEl = document.getElementById("npc-shop-gold");
+          if (shopGoldEl) shopGoldEl.innerHTML = `<span class="tw-coin-dot"></span> ${this.currentGold.toLocaleString()} Coroas`;
+        }
       }
       this.renderInventory(items);
       this.populateMarketSellDropdown(items);
+      const shopModal = document.getElementById("modal-npc-shop");
+      if (shopModal && !shopModal.classList.contains("hidden")) {
+        this._renderTw3ShopLayout();
+      }
     });
 
     // Correio Socket Events
+    this.socket.off("mail_data");
     this.socket.on("mail_data", (mails) => {
       this.renderMailbox(mails);
     });
 
-    // Mercado Socket Events
-    this.socket.on("market_data", (data) => {
-      this.renderMarketBrowse(data.listings || []);
+    // Mercado / Casa de Leilões Socket Events
+    this.socket.off("market_data");
+    this.socket.on("market_data", (data = {}) => {
+      this._marketListings = Array.isArray(data.listings) ? data.listings : [];
+      this._marketServerNow = Number(data.serverNow || Date.now());
+      if (data.gold !== undefined) {
+        this.currentGold = Number(data.gold || 0);
+        if (this.localPlayerState) this.localPlayerState.gold = this.currentGold;
+      }
+      this.renderMarketBrowse(this._marketListings);
     });
   }
 
@@ -2936,11 +3953,23 @@ export class UIManager {
   initQuestTracker() {
     const btnToggle = document.getElementById("btn-toggle-quest");
     const content = document.getElementById("quest-content");
+    const trackerBox = document.getElementById("quest-tracker");
+    const isMobileViewport = window.innerWidth <= 920 || window.innerHeight <= 500 || ("ontouchstart" in window);
+
     if (btnToggle && content) {
-      btnToggle.addEventListener("click", () => {
+      if (isMobileViewport) {
+        content.classList.add("hidden");
+        btnToggle.innerText = "+";
+      }
+      const toggleFn = () => {
         content.classList.toggle("hidden");
         btnToggle.innerText = content.classList.contains("hidden") ? "+" : "−";
+      };
+      btnToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFn();
       });
+      trackerBox?.querySelector(".quest-tracker-header, .tw3-quest-header")?.addEventListener("click", toggleFn);
     }
     this.initQuestsModal();
     this.initBestiaryModal();
@@ -2993,9 +4022,13 @@ export class UIManager {
 
     const allQuests = this.cachedQuestsList || [];
     const activeCategory = this.currentQuestCategory || "missoes";
+    const progressMap = this.characterQuestProgress || {};
+    // Quadro de Avisos exibe SOMENTE missões realmente aceitas (active) ou concluídas (completed) pelo jogador!
     const filtered = allQuests.filter(q => {
-      if (activeCategory === "done") return q.status === "done";
-      return q.category === activeCategory && q.status !== "done";
+      const prog = progressMap[q.id];
+      if (!prog) return false;
+      if (activeCategory === "done") return prog.status === "completed" || prog.status === "done";
+      return q.category === activeCategory && prog.status === "active";
     });
 
     listContainer.innerHTML = "";
@@ -3009,84 +4042,7 @@ export class UIManager {
       return;
     }
 
-    if (!this._questSocketBound && this.socket) {
-      this._questSocketBound = true;
-      this.characterQuestProgress = this.characterQuestProgress || {};
-      this.socket.on("quest_sync_data", ({ quests } = {}) => {
-        this.characterQuestProgress = {};
-        for (const row of (quests || [])) {
-          this.characterQuestProgress[row.quest_id] = {
-            status: row.status || "active",
-            progress: Number(row.progress || 0),
-            target_count: Number(row.target_count || 1)
-          };
-        }
-        if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
-          this.renderQuestsList();
-        }
-      });
-      this.socket.on("quest_accepted", (payload = {}) => {
-        const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
-        if (!questId) return;
-        this.characterQuestProgress = this.characterQuestProgress || {};
-        this.characterQuestProgress[questId] = {
-          status: status || "active",
-          progress: Number(progress || 0),
-          target_count: Number(targetCount || 1)
-        };
-        if (!Array.isArray(this.noticeQuestsCache)) this.noticeQuestsCache = [];
-        let existing = this.noticeQuestsCache.find((q) => q.id === questId);
-        if (!existing && title) {
-          existing = {
-            id: questId,
-            title,
-            desc: description || title,
-            level: levelReq || "1+",
-            lore: lore || description || "",
-            rewards: `${Number(rewardGold || 0)} Coroas • ${Number(rewardExp || 0)} EXP`,
-            target_count: Number(targetCount || 1),
-            objectives: [{ text: description || title }],
-            tracked: true
-          };
-          this.noticeQuestsCache.unshift(existing);
-        }
-        if (existing) {
-          existing.tracked = true;
-          this.showQuestDetails(existing);
-        }
-        this.showGameToast(`📜 Missão aceita: ${existing?.title || questId}!`, "success");
-        if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
-          this.renderQuestsList();
-        }
-      });
-      this.socket.on("quest_progress", ({ questId, progress, targetCount } = {}) => {
-        if (!questId) return;
-        this.characterQuestProgress = this.characterQuestProgress || {};
-        const prev = this.characterQuestProgress[questId] || { status: "active" };
-        this.characterQuestProgress[questId] = {
-          ...prev,
-          progress: Number(progress || 0),
-          target_count: Number(targetCount || prev.target_count || 1)
-        };
-        if (this.selectedNotice?.id === questId) {
-          this.selectNoticeContract(this.selectedNotice);
-          this.showQuestDetails(this.selectedNotice);
-        }
-      });
-      this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
-        if (!questId) return;
-        this.characterQuestProgress = this.characterQuestProgress || {};
-        const prev = this.characterQuestProgress[questId] || {};
-        this.characterQuestProgress[questId] = {
-          ...prev,
-          status: "completed",
-          progress: Number(prev.target_count || 1),
-          target_count: Number(prev.target_count || 1)
-        };
-        this.showGameToast(`🎉 Missão entregue! +${Number(rewardGold || 0)} Coroas, +${Number(rewardExp || 0)} EXP`, "success");
-        this.renderQuestsList();
-      });
-    }
+    this.initQuestSocketEvents();
     if (this.socket && !this._questSyncRequested) {
       this._questSyncRequested = true;
       this.socket.emit("quest_sync");
@@ -3150,7 +4106,7 @@ export class UIManager {
     const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
     const isAccepted = Boolean(cq && cq.status === "active");
     const isCompleted = Boolean(cq && cq.status === "completed");
-    const canTurnIn = isAccepted && (progress >= targetCount || Boolean(q.target_item_id));
+    const canTurnIn = isAccepted && (progress >= targetCount || Boolean(q.target_item_id || cq?.target_item_id));
 
     const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
     if (lvlEl) lvlEl.textContent = `Nv. ${cleanLevel}`;
@@ -3176,10 +4132,12 @@ export class UIManager {
         trackBtn.textContent = "✓ MISSÃO CONCLUÍDA";
         trackBtn.onclick = null;
       } else if (canTurnIn) {
-        trackBtn.textContent = `📍 VOLTAR AO NPC PARA ENTREGAR (${progress}/${targetCount})`;
+        trackBtn.textContent = `🎁 ENTREGAR MISSÃO (${progress}/${targetCount})`;
         trackBtn.onclick = () => {
-          const npcHint = q.npc_id ? `Fale com ${q.npc_id} em Pomar Branco` : "Volte até o NPC que entregou esta missão";
-          this.showGameToast(`📜 ${npcHint} para validar a conclusão e resgatar a recompensa!`, "info");
+          if (trackBtn.disabled) return;
+          trackBtn.disabled = true;
+          this.socket?.emit("quest_turn_in", { questId: q.id, npcId: q.npc_id || null });
+          setTimeout(() => { trackBtn.disabled = false; }, 1800);
         };
       } else if (isAccepted) {
         trackBtn.textContent = `★ EM PROGRESSO (${progress}/${targetCount}) — RASTREAR`;
@@ -3215,21 +4173,38 @@ export class UIManager {
     const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
     const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
     const titleText = `${q.title} (NV. ${cleanLevel})`.toUpperCase();
-    const mainObj = (q.desc || "Completar os objetivos deste contrato.").toUpperCase();
-    const subObjectives = (q.objectives && q.objectives.length > 0) ? q.objectives : [{ text: q.desc, done: false }];
     const progBadge = cq ? ` (${progress}/${targetCount})` : "";
+
+    // Atualiza título curto no cabeçalho do rastreador para modo colapsado no mobile
+    const questHeaderTitle = document.querySelector("#quest-tracker .quest-tracker-title, #quest-tracker .tw3-quest-header-title");
+    if (questHeaderTitle) {
+      questHeaderTitle.textContent = `${q.title}${progBadge}`;
+    }
+
+    // Evita duplicação da descrição: exibe apenas título + objetivos únicos (sem repetir q.desc em negrito + bolinha)
+    const rawObjectives = (q.objectives && q.objectives.length > 0)
+      ? q.objectives
+      : [{ text: q.desc || "Completar os objetivos deste contrato.", done: false }];
+    const seenTexts = new Set();
+    const uniqueObjectives = rawObjectives.filter((obj) => {
+      const txt = String(typeof obj === "object" ? obj.text : obj || "").trim();
+      const norm = txt.toLowerCase();
+      if (!txt || seenTexts.has(norm)) return false;
+      seenTexts.add(norm);
+      return true;
+    });
 
     tracker.innerHTML = `
       <div class="tw3-quest-active-item">
         <div class="tw3-quest-title">${escapeHtml(titleText)}${escapeHtml(progBadge)}</div>
-        <div class="tw3-quest-main-objective">${escapeHtml(mainObj)}</div>
         <div class="tw3-quest-sub-objectives">
-          ${subObjectives.map(obj => {
+          ${uniqueObjectives.map(obj => {
             const isDone = (typeof obj === 'object' ? obj.done : false) || (cq && cq.status === "completed");
-            const text = typeof obj === 'object' ? obj.text : obj;
+            const rawText = String(typeof obj === 'object' ? obj.text : obj || "");
+            const shortText = rawText.length > 90 ? `${rawText.slice(0, 87)}...` : rawText;
             return `
               <div class="tw3-quest-sub-step ${isDone ? 'done' : ''}">
-                <span class="step-bullet">${isDone ? '✓' : '○'}</span> ${escapeHtml(text)}
+                <span class="step-bullet">${isDone ? '✓' : '○'}</span> ${escapeHtml(shortText)}${cq ? ` <strong style="color:#ecc94b;">(${progress}/${targetCount})</strong>` : ""}
               </div>
             `;
           }).join('')}
@@ -3390,13 +4365,17 @@ export class UIManager {
       const listDiv = document.createElement("div");
       listDiv.className = "bestiary-cat-list";
 
+      const playerFlags = this.localPlayerState?.flags || {};
+
       creatures.forEach((creature, idx) => {
+        const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
+        const unlocked = kills >= 1;
         const itemEl = document.createElement("div");
         itemEl.className = `bestiary-entry-item ${creature.id === (this.activeBestiaryCreature?.id || "afogador") ? "active" : ""}`;
         itemEl.dataset.creatureId = creature.id;
         itemEl.innerHTML = `
-          <img src="${escapeHtml(creature.icon)}" alt="${escapeHtml(creature.name)}" class="bestiary-entry-icon" />
-          <span>${escapeHtml(creature.name)}</span>
+          <img src="${escapeHtml(creature.icon)}" alt="${escapeHtml(unlocked ? creature.name : "???")}" class="bestiary-entry-icon" style="${unlocked ? "" : "filter: brightness(0.15) contrast(1.4); opacity: 0.7;"}" />
+          <span>${escapeHtml(unlocked ? creature.name : "???")}</span>
         `;
 
         itemEl.addEventListener("click", () => {
@@ -3423,6 +4402,11 @@ export class UIManager {
     if (!creature) return;
     this.activeBestiaryCreature = creature;
 
+    const playerFlags = this.localPlayerState?.flags || {};
+    const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
+    const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
+    const unlocked = kills >= 1;
+
     const spriteEl = document.getElementById("bestiary-creature-sprite");
     const dangerEl = document.getElementById("bestiary-creature-danger");
     const catEl = document.getElementById("bestiary-creature-category");
@@ -3433,23 +4417,32 @@ export class UIManager {
 
     if (spriteEl) {
       spriteEl.src = creature.sprite || creature.icon;
-      spriteEl.alt = creature.name;
+      spriteEl.alt = unlocked ? creature.name : "???";
+      spriteEl.style.filter = unlocked ? "" : "brightness(0.12) contrast(1.4)";
     }
-    if (dangerEl) dangerEl.textContent = creature.danger;
+    if (dangerEl) {
+      dangerEl.textContent = unlocked
+        ? `${creature.danger} · ⚔️ Abates: ${kills} · 💀 Derrotas: ${deaths}`
+        : `DESCONHECIDO · ⚔️ Abates: 0 · 💀 Derrotas: ${deaths}`;
+    }
     if (catEl) catEl.textContent = creature.category.toUpperCase();
-    if (nameEl) nameEl.textContent = creature.name;
-    if (quoteEl) quoteEl.textContent = `"${creature.quote}"`;
-    if (descEl) descEl.textContent = creature.lore;
+    if (nameEl) nameEl.textContent = unlocked ? creature.name : "???";
+    if (quoteEl) quoteEl.textContent = unlocked ? `"${creature.quote}"` : `"??? (Derrote esta criatura para desbloquear)"`;
+    if (descEl) descEl.textContent = unlocked ? creature.lore : "Registro bloqueado. Derrote esta criatura ao menos uma vez com este personagem para revelar sua história e fraquezas.";
 
     if (weakListEl) {
-      weakListEl.innerHTML = (creature.weaknesses || []).map(w => `
-        <div class="weakness-item-card" title="${escapeHtml(w.name)}">
-          <div class="weakness-icon-box">
-            <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" />
+      if (!unlocked) {
+        weakListEl.innerHTML = `<div style="font-size:0.78rem; color:#9e8d70; font-style:italic;">??? (Derrote esta criatura para desbloquear fraquezas)</div>`;
+      } else {
+        weakListEl.innerHTML = (creature.weaknesses || []).map(w => `
+          <div class="weakness-item-card" title="${escapeHtml(w.name)}">
+            <div class="weakness-icon-box">
+              <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" />
+            </div>
+            <span class="weakness-label">${escapeHtml(w.name)}</span>
           </div>
-          <span class="weakness-label">${escapeHtml(w.name)}</span>
-        </div>
-      `).join('');
+        `).join('');
+      }
     }
   }
 
@@ -3475,6 +4468,7 @@ export class UIManager {
     });
 
     // Convite de grupo recebido
+    this.socket?.off("party_invite_received");
     this.socket?.on("party_invite_received", async (data) => {
       const accept = await window.customConfirm(
         `⚔️ ${data.fromName} (${data.fromHero}, Nv. ${data.fromLevel}) convidou você para o grupo de caça.\n\nDeseja aceitar e compartilhar EXP e Missões?`,
@@ -3486,6 +4480,7 @@ export class UIManager {
     });
 
     // Atualização de Membros do Grupo
+    this.socket?.off("party_update");
     this.socket?.on("party_update", (members) => {
       this.partyMembers = members || [];
       this.updatePartyHUD(members);
@@ -3520,6 +4515,7 @@ export class UIManager {
       this.socket.emit("friends_list");
     });
 
+    this.socket?.off("friends_data");
     this.socket?.on("friends_data", (friends) => {
       const friendsView = document.getElementById("friends-list-view");
       if (!friendsView) return;
@@ -3586,6 +4582,34 @@ export class UIManager {
           this.socket.emit("friend_reject", { friendUserId: b.dataset.uid });
           setTimeout(() => this.socket.emit("friends_list"), 200);
         });
+      });
+    });
+
+    this.socket.on("friend_request_received", ({ fromUserId, fromName } = {}) => {
+      if (!fromUserId) return;
+      let box = document.getElementById("friend-request-popup");
+      if (box) box.remove();
+      box = document.createElement("div");
+      box.id = "friend-request-popup";
+      box.style.cssText = "position:fixed;top:76px;right:18px;z-index:9999;background:#14100c;border:2px solid #c89b3c;border-radius:8px;padding:12px 14px;color:#f0e6d2;box-shadow:0 8px 24px rgba(0,0,0,0.85);max-width:300px;font-family:'Inter','Segoe UI',sans-serif;";
+      box.innerHTML = `
+        <div style="font-weight:800;color:#ecc94b;font-size:0.86rem;margin-bottom:4px;">🤝 Convite de Amizade</div>
+        <div style="font-size:0.8rem;color:#cbd5e0;margin-bottom:10px;"><b>${escapeHtml(fromName || "Bruxo")}</b> quer adicionar você como amigo.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="btn-pop-friend-reject" class="witcher-btn" style="padding:5px 10px;font-size:0.74rem;">Recusar</button>
+          <button type="button" id="btn-pop-friend-accept" class="witcher-btn primary-btn" style="padding:5px 12px;font-size:0.74rem;">Aceitar</button>
+        </div>
+      `;
+      document.body.appendChild(box);
+      box.querySelector("#btn-pop-friend-accept")?.addEventListener("click", () => {
+        this.socket.emit("friend_accept", { friendUserId: fromUserId });
+        this.socket.emit("friends_list");
+        box.remove();
+      });
+      box.querySelector("#btn-pop-friend-reject")?.addEventListener("click", () => {
+        this.socket.emit("friend_reject", { friendUserId: fromUserId });
+        this.socket.emit("friends_list");
+        box.remove();
       });
     });
   }
@@ -3705,7 +4729,12 @@ export class UIManager {
     });
     document.getElementById("btn-menu-skills")?.addEventListener("click", () => this.toggleModal("modal-skills"));
     document.getElementById("btn-menu-quests")?.addEventListener("click", () => this.toggleModal("modal-quests"));
-    document.getElementById("btn-menu-map")?.addEventListener("click", () => this.toggleModal("modal-map"));
+    document.getElementById("btn-menu-map")?.addEventListener("click", () => {
+      this.toggleModal("modal-map");
+      if (!document.getElementById("modal-map")?.classList.contains("hidden")) {
+        this.loadAndRenderWorldMapFastTravel?.();
+      }
+    });
     document.getElementById("btn-menu-guild")?.addEventListener("click", () => {
       this.showGameToast("🛡️ Sistema de Guildas em breve!", "info");
       this.toggleModal("modal-guild");
@@ -3789,12 +4818,12 @@ export class UIManager {
       zoomSelect.addEventListener("change", (e) => {
         const val = parseFloat(e.target.value) || 2.0;
         localStorage.setItem("witcher_cam_zoom", val);
-        window.dispatchEvent(new CustomEvent("camera_zoom_changed", { detail: { zoom: val } }));
+        window.dispatchEvent(new CustomEvent("set_game_zoom", { detail: { zoom: val } }));
       });
       const savedZoom = localStorage.getItem("witcher_cam_zoom");
       if (savedZoom) {
         zoomSelect.value = savedZoom;
-        window.dispatchEvent(new CustomEvent("camera_zoom_changed", { detail: { zoom: parseFloat(savedZoom) } }));
+        window.dispatchEvent(new CustomEvent("set_game_zoom", { detail: { zoom: parseFloat(savedZoom) } }));
       }
     }
 
@@ -3820,6 +4849,9 @@ export class UIManager {
       const ok = await window.customConfirm("Deseja realmente sair do mundo e voltar à tela inicial?", "Desconectar do Continente");
       if (ok) {
         localStorage.removeItem("witcher_token");
+        localStorage.removeItem("witcher_cached_user");
+        localStorage.removeItem("witcher_cached_pwd");
+        sessionStorage.clear();
         window.location.reload();
       }
     });
@@ -3892,7 +4924,8 @@ export class UIManager {
 
     document.getElementById("ctx-btn-party")?.addEventListener("click", () => {
       if (this.contextPlayer) {
-        this.socket.emit("send_chat", { text: `[Convite] Convidou ${this.contextPlayer.name} para o grupo!`, channel: "general" });
+        this.socket.emit("party_invite", { targetName: this.contextPlayer.name });
+        this.showGameToast?.(`👥 Convite de grupo enviado para ${this.contextPlayer.name}!`, "info");
       }
       document.getElementById("player-context-menu")?.classList.add("hidden");
     });
@@ -3905,15 +4938,187 @@ export class UIManager {
     });
   }
 
+  initQuestSocketEvents() {
+    if (this._questSocketBound || !this.socket) return;
+    this._questSocketBound = true;
+    this.characterQuestProgress = this.characterQuestProgress || {};
+
+    this.socket.off("quest_sync_data");
+    this.socket.on("quest_sync_data", ({ quests, npcIndicators } = {}) => {
+      this.characterQuestProgress = {};
+      for (const row of (quests || [])) {
+        this.characterQuestProgress[row.quest_id] = {
+          status: row.status || "active",
+          progress: Number(row.progress || 0),
+          target_count: Number(row.target_count || 1),
+          title: row.title || row.quest_id,
+          description: row.description || "",
+          npc_id: row.npc_id || "",
+          target_item_id: row.target_item_id || ""
+        };
+      }
+      const gs = window.__witcherGame?.scene?.getScene?.("GameScene");
+      if (gs && npcIndicators) {
+        gs.npcQuestIndicators = npcIndicators;
+        gs.updateNpcQuestIndicators?.(npcIndicators);
+      }
+      this.renderMiniQuestTracker();
+      if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+        this.renderQuestsList();
+      }
+    });
+
+    this.socket.off("quest_accepted");
+    this.socket.on("quest_accepted", (payload = {}) => {
+      const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
+      if (!questId) return;
+      this.characterQuestProgress = this.characterQuestProgress || {};
+      if (!Array.isArray(this.noticeQuestsCache)) this.noticeQuestsCache = [];
+      let existing = this.noticeQuestsCache.find((q) => q.id === questId);
+      if (!existing && title) {
+        existing = {
+          id: questId,
+          title,
+          desc: description || title,
+          level: levelReq || "1+",
+          lore: lore || description || "",
+          rewards: `${Number(rewardGold || 0)} Coroas • ${Number(rewardExp || 0)} EXP`,
+          target_count: Number(targetCount || 1),
+          objectives: [{ text: description || title }],
+          tracked: true
+        };
+        this.noticeQuestsCache.unshift(existing);
+      }
+      const resolvedTitle = title || existing?.title || questId;
+      const resolvedDesc = description || existing?.desc || "";
+      this.characterQuestProgress[questId] = {
+        status: status || "active",
+        progress: Number(progress || 0),
+        target_count: Number(targetCount || 1),
+        title: resolvedTitle,
+        description: resolvedDesc
+      };
+      if (existing) {
+        existing.tracked = true;
+      }
+      this.renderMiniQuestTracker();
+      this.showGameToast(`📜 Missão aceita: ${resolvedTitle}!`, "success");
+      this.socket?.emit("quest_sync");
+      if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+        this.renderQuestsList();
+      }
+    });
+
+    this.socket.off("quest_progress");
+    this.socket.on("quest_progress", ({ questId, progress, targetCount } = {}) => {
+      if (!questId) return;
+      this.characterQuestProgress = this.characterQuestProgress || {};
+      const prev = this.characterQuestProgress[questId] || { status: "active" };
+      this.characterQuestProgress[questId] = {
+        ...prev,
+        progress: Number(progress || 0),
+        target_count: Number(targetCount || prev.target_count || 1)
+      };
+      this.renderMiniQuestTracker();
+      if (Number(progress || 0) >= Number(targetCount || 1)) {
+        this.socket?.emit("quest_sync");
+      }
+      if (this.selectedNotice?.id === questId && !document.getElementById("modal-quests")?.classList.contains("hidden")) {
+        this.selectNoticeContract(this.selectedNotice);
+      }
+    });
+
+    this.socket.off("quest_completed");
+    this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
+      this.socket?.emit("quest_sync");
+      if (!questId) return;
+      this.characterQuestProgress = this.characterQuestProgress || {};
+      const prev = this.characterQuestProgress[questId] || {};
+      this.characterQuestProgress[questId] = {
+        ...prev,
+        status: "completed",
+        progress: Number(prev.target_count || 1),
+        target_count: Number(prev.target_count || 1)
+      };
+      this.renderMiniQuestTracker();
+      this.showGameToast(`🎉 Missão entregue! +${Number(rewardGold || 0)} Coroas, +${Number(rewardExp || 0)} EXP`, "success");
+      if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+        this.renderQuestsList();
+      }
+    });
+  }
+
+  renderMiniQuestTracker() {
+    const tracker = document.getElementById("quest-tracker");
+    if (!tracker) return;
+    const progressMap = this.characterQuestProgress || {};
+    const allQ = [...(this.noticeQuestsCache || []), ...(this.cachedQuestsList || [])];
+    const activeEntries = Object.entries(progressMap).filter(([, p]) => p && p.status === "active");
+
+    let listEl = document.getElementById("mini-quest-scroll-list");
+    if (!listEl) {
+      listEl = document.createElement("div");
+      listEl.id = "mini-quest-scroll-list";
+      tracker.innerHTML = `<div style="width:100%; font-size:0.64rem; color:#ecc94b; font-weight:800; letter-spacing:0.03em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px; text-align:left;">📜 MISSÕES ATIVAS (${activeEntries.length})</div>`;
+      tracker.appendChild(listEl);
+    } else {
+      const hdr = tracker.firstElementChild;
+      if (hdr) hdr.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+    }
+    listEl.style.cssText = "width:100%; max-width:100%; box-sizing:border-box; max-height:118px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:4px; margin-top:4px; padding-right:2px; text-align:left;";
+
+    if (activeEntries.length === 0) {
+      listEl.innerHTML = `<div style="font-size:0.62rem; color:#a0998b; font-style:italic; white-space:normal;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = activeEntries.map(([qid, prog]) => {
+      const meta = allQ.find((q) => q.id === qid);
+      const title = prog.title || meta?.title || qid;
+      const done = prog.progress >= prog.target_count;
+      const rawDesc = prog.description || meta?.desc || meta?.description || "";
+      const objectiveText = done
+        ? "✓ Concluído! Volte ao NPC para entregar."
+        : (rawDesc || "Elimine o alvo indicado na missão.");
+      return `
+        <div style="width:100%; box-sizing:border-box; overflow:hidden; padding:4px 6px; border-radius:4px; background:rgba(16,12,8,0.88); border-left:2px solid ${done ? "#48bb78" : "#c89b3c"}; display:flex; flex-direction:column; gap:2px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; width:100%; min-width:0;">
+            <span style="font-size:0.65rem; font-weight:700; color:#f6e05e; min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(title)}</span>
+            <span style="font-size:0.63rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${prog.progress}/${prog.target_count}</span>
+          </div>
+          <div style="font-size:0.6rem; line-height:1.22; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:normal; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">• ${escapeHtml(objectiveText)}</div>
+        </div>
+      `;
+    }).join("");
+  }
+
   showPlayerContextMenu(player, screenX, screenY) {
     this.contextPlayer = player;
     const menu = document.getElementById("player-context-menu");
     const nameEl = document.getElementById("ctx-player-name");
     if (!menu || !nameEl) return;
 
+    if (!this._ctxExtraBound) {
+      this._ctxExtraBound = true;
+      document.getElementById("ctx-btn-friend")?.addEventListener("click", () => {
+        if (!this.contextPlayer) return;
+        this.socket?.emit("friend_add", { friendName: this.contextPlayer.name });
+        this.showGameToast?.(`⭐ Pedido de amizade enviado para ${this.contextPlayer.name}!`, "info");
+        menu.classList.add("hidden");
+      });
+      document.getElementById("ctx-btn-follow")?.addEventListener("click", () => {
+        if (!this.contextPlayer) return;
+        window.dispatchEvent(new CustomEvent("start_party_follow", {
+          detail: { targetId: this.contextPlayer.id, targetName: this.contextPlayer.name }
+        }));
+        this.showGameToast?.(`👣 Seguindo ${this.contextPlayer.name}...`, "info");
+        menu.classList.add("hidden");
+      });
+    }
+
     nameEl.innerText = `${player.name} (Nv. ${player.level || 1})`;
-    menu.style.left = `${Math.min(window.innerWidth - 180, screenX)}px`;
-    menu.style.top = `${Math.min(window.innerHeight - 180, screenY)}px`;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 190, screenX))}px`;
+    menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 230, screenY))}px`;
     menu.classList.remove("hidden");
   }
 
@@ -4046,38 +5251,28 @@ export class UIManager {
     const viewPane = document.getElementById("mailbox-view-pane");
     const badge = document.getElementById("mail-badge");
 
-    // Fallback de cartas medievais autênticas se a lista estiver vazia
-    const letterList = (Array.isArray(mails) && mails.length > 0) ? mails : [
-      {
-        id: "mail_temeria_welcome",
-        subject: "Boas-vindas a Vizima & Pomar Branco",
-        from_name: "Chancelaria Real de Teméria",
-        body: "Saudações, forasteiro. Em nome de Sua Majestade o Rei Foltest, sua presença nestas terras foi registrada. Que sua lâmina proteja os inocentes e sua coragem enfrente as feras do Continente.",
-        gold: 150,
-        items: [{ itemId: "Pão Rústico de Pomar", qty: 3 }, { itemId: "Poção Andorinha", qty: 1 }],
-        claimed: 0,
-        is_read: 0
-      },
-      {
-        id: "mail_dandelion_rumors",
-        subject: "Contos e Boatos dos Menestréis",
-        from_name: "Mestre Dandelion",
-        body: "Meu caro amigo! As tavernas de Vizima sussurram sobre criaturas famintas à beira d'água e contratos generosos no Quadro de Avisos. Visite os estalajadeiros e prepare suas poções!",
-        gold: 50,
-        items: [{ itemId: "Cerveja de Teméria", qty: 2 }],
-        claimed: 1,
-        is_read: 1
-      }
-    ];
+    const letterList = Array.isArray(mails) ? mails : [];
+    const unclaimedCount = letterList.filter((m) => !Number(m.claimed || 0)).length;
 
     if (badge) {
-      badge.textContent = "0";
-      badge.classList.add("hidden");
-      badge.style.display = "none";
+      badge.textContent = String(unclaimedCount);
+      if (unclaimedCount > 0) {
+        badge.classList.remove("hidden");
+        badge.style.display = "inline-flex";
+      } else {
+        badge.classList.add("hidden");
+        badge.style.display = "none";
+      }
     }
 
     if (!listEl || !viewPane) return;
     listEl.innerHTML = "";
+
+    if (letterList.length === 0) {
+      listEl.innerHTML = `<p class="empty-tip" style="padding:16px;text-align:center;color:#a89f91;">Nenhuma correspondência na caixa de entrada.</p>`;
+      viewPane.innerHTML = `<p class="empty-tip">Sua caixa de correio está vazia.</p>`;
+      return;
+    }
 
     letterList.forEach((m, idx) => {
       const itemEl = document.createElement("div");
@@ -4117,77 +5312,343 @@ export class UIManager {
 
         <div style="background: rgba(15, 11, 8, 0.7); border: 1.5px solid #6b5329; padding: 10px 14px; border-radius: 4px;">
           <h4 style="color: #ffd700; font-family: 'Cinzel', serif; font-size: 0.75rem; margin: 0 0 6px 0;">📦 ANEXOS DA CORRESPONDÊNCIA:</h4>
-          <p style="font-size: 0.75rem; color: #f7d88c; margin: 2px 0;">🪙 Coroas de Ouro: <b>${mail.gold || 0}</b></p>
+          <p style="font-size: 0.75rem; color: #f7d88c; margin: 2px 0;">🪙 Coroas de Ouro: <b>${Number(mail.gold) || 0}</b></p>
           <p style="font-size: 0.75rem; color: #cbd5e0; margin: 2px 0;">🎒 Itens: ${itemsText}</p>
         </div>
       </div>
 
-      <div style="margin-top: 14px; display: flex; justify-content: space-between; align-items: center;">
-        <button class="witcher-btn danger-btn btn-sm" id="btn-delete-mail" style="font-size: 0.72rem;">🗑️ Excluir Carta</button>
+      <div style="margin-top: 14px; display: flex; justify-content: flex-end; align-items: center;">
         ${mail.claimed
           ? `<span style="color: #68d391; font-size: 0.8rem; font-weight: bold;">✓ Anexos Resgatados</span>`
           : `<button class="witcher-btn primary-btn" id="btn-claim-mail" style="font-size: 0.75rem;">🎁 COLETAR ANEXOS</button>`}
       </div>
     `;
 
-    document.getElementById("btn-claim-mail")?.addEventListener("click", () => {
-      mail.claimed = 1;
+    const claimBtn = document.getElementById("btn-claim-mail");
+    claimBtn?.addEventListener("click", () => {
+      claimBtn.disabled = true;
+      claimBtn.textContent = "Resgatando...";
       if (this.socket) this.socket.emit("mail_claim", { mailId: mail.id });
-      this.renderMailDetail(mail);
-    });
-
-    document.getElementById("btn-delete-mail")?.addEventListener("click", () => {
-      this.showGameToast("Carta excluída da Caixa de Correio.", "info");
-      const card = document.querySelector(".mail-letter-card.selected");
-      if (card) card.remove();
-      viewPane.innerHTML = `<p class="empty-tip">Selecione uma correspondência para inspecionar os anexos.</p>`;
     });
   }
 
   renderMarketBrowse(listings) {
-    const tbody = document.getElementById("market-listings-tbody");
-    if (!tbody) return;
-    tbody.innerHTML = "";
+    const modal = document.getElementById("modal-market");
+    const winEl = modal?.querySelector(".modal-window, .witcher-window");
+    if (!modal || !winEl) return;
 
-    if (listings.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-tip">Nenhum item à venda no momento na Casa de Leilões.</td></tr>`;
-      return;
+    winEl.style.maxWidth = "980px";
+    winEl.style.width = "96vw";
+
+    this._marketListings = Array.isArray(listings) ? listings : (this._marketListings || []);
+    this._marketTab = this._marketTab || "explore";
+    this._marketSearch = this._marketSearch || "";
+    this._marketCategory = this._marketCategory || "all";
+    this._marketPage = Math.max(1, Number(this._marketPage || 1));
+
+    const myId = this.localPlayerState?.id || this.localPlayerState?.characterId || "";
+    const liveGold = Number(this.localPlayerState?.gold ?? this.currentGold ?? 0);
+    const inv = (Array.isArray(this.inventory) && this.inventory.length > 0)
+      ? this.inventory
+      : (Array.isArray(this.cachedInventory) ? this.cachedInventory : []);
+    const sellableInv = inv.filter((i) => !Number(i.equipped || i.is_equipped || 0) && Number(i.quantity || 0) > 0);
+
+    const rarColors = {
+      common: "#9ca3af",
+      uncommon: "#22c55e",
+      rare: "#3b82f6",
+      epic: "#a855f7",
+      legendary: "#f59e0b"
+    };
+    const rarLabels = {
+      common: "Comum",
+      uncommon: "Incomum",
+      rare: "Raro",
+      epic: "Épico",
+      legendary: "Lendário"
+    };
+
+    const getCat = (l) => {
+      const id = String(l.item_id || "").toLowerCase();
+      const t = String(l.type || "").toLowerCase();
+      const s = String(l.equip_slot || "").toLowerCase();
+      if (id.startsWith("gwent_") || t === "quest") return "gwent";
+      if (t === "weapon" || s.includes("weapon") || s.includes("arma")) return "weapons";
+      if (t === "boots" || s === "botas" || s === "boots") return "boots";
+      if (t === "accessory" || s.includes("acessorio") || s === "accessory") return "amulets";
+      if (t === "armor" || s === "armor" || s === "vestimenta") return "armors";
+      if (["potion", "elixir", "consumable", "food", "oil", "bomb", "ammo"].includes(t)) return "consumables";
+      if (t === "material") return "materials";
+      return "other";
+    };
+
+    const formatRemaining = (endsAtMs) => {
+      const diffMs = Math.max(0, Number(endsAtMs || 0) - Date.now());
+      const minsTotal = Math.floor(diffMs / 60000);
+      const h = Math.floor(minsTotal / 60);
+      const m = minsTotal % 60;
+      return `Termina em ${h}h ${m}m`;
+    };
+
+    let filtered = this._marketListings.slice();
+    if (this._marketTab === "watching") {
+      filtered = filtered.filter((l) => Boolean(l.is_watching));
+    } else if (this._marketTab === "my_bids") {
+      filtered = filtered.filter((l) => Number(l.my_bid || 0) > 0 || l.highest_bidder_id === myId || l.bidder_character_id === myId);
+    } else if (this._marketTab === "my_listings") {
+      filtered = filtered.filter((l) => l.seller_character_id === myId);
     }
 
-    listings.forEach((l) => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td><b style="color: var(--witcher-gold);">${escapeHtml(l.name)}</b></td>
-        <td>${Number(l.qty) || 1}</td>
-        <td>${escapeHtml(l.seller_name)}</td>
-        <td><span style="color: #faf089; font-weight: bold;">💰 ${Number(l.buyout_price || l.min_price) || 0} Coroas</span></td>
-        <td>
-          <button class="witcher-btn primary-btn btn-buyout" data-listing-id="${escapeHtml(l.id)}" style="padding: 4px 8px; font-size: 0.68rem;">Comprar</button>
-        </td>
+    if (this._marketTab === "explore") {
+      const q = this._marketSearch.trim().toLowerCase();
+      if (q) {
+        filtered = filtered.filter((l) => String(l.name || "").toLowerCase().includes(q));
+      }
+      if (this._marketCategory && this._marketCategory !== "all") {
+        filtered = filtered.filter((l) => getCat(l) === this._marketCategory);
+      }
+    }
+
+    const pageSize = 8;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    if (this._marketPage > totalPages) this._marketPage = totalPages;
+    const pageRows = filtered.slice((this._marketPage - 1) * pageSize, this._marketPage * pageSize);
+
+    const tabs = [
+      { id: "explore", label: "Explorar" },
+      { id: "watching", label: "Acompanhando" },
+      { id: "my_bids", label: "Meus lances" },
+      { id: "sell", label: "Vender" },
+      { id: "my_listings", label: "Meus anúncios" }
+    ];
+
+    const renderCard = (l) => {
+      const rKey = String(l.rarity || "common").toLowerCase();
+      const rCol = rarColors[rKey] || "#9ca3af";
+      const rLbl = rarLabels[rKey] || rKey;
+      const bidCount = Number(l.bid_count || 0);
+      const curBid = Number(l.current_bid || 0);
+      const displayPrice = curBid > 0 ? curBid : Number(l.min_price || 1);
+      const minNextBid = curBid > 0 ? curBid + 1 : Number(l.min_price || 1);
+      const isMine = l.seller_character_id === myId;
+      const isHighest = (l.highest_bidder_id || l.bidder_character_id) === myId && curBid > 0;
+      const priceLabel = curBid > 0 ? "Lance atual" : "Lance inicial";
+
+      return `
+        <div class="ah-card" data-listing-card="${escapeHtml(l.id)}">
+          <div class="ah-card-left">
+            <div class="ah-card-icon" style="border-color:${rCol};">
+              ${this.renderItemIconHtml(l.icon_url || "/assets/icons/witcher3/icon_tw3_misc_010.png", l.name, 40)}
+            </div>
+            <div style="min-width:0;">
+              <div style="font-size:0.9rem;font-weight:800;color:${rCol};">
+                ${escapeHtml(l.name)} <span style="color:#f6e05e;font-size:0.78rem;">x${Number(l.qty || 1)}</span>
+              </div>
+              <div style="font-size:0.74rem;color:#cbd5e0;margin-top:2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="color:${rCol};font-weight:700;">${escapeHtml(rLbl)}</span>
+                <span>•</span>
+                <span>${priceLabel}: <img src="/assets/icons/witcher3/icon_tw3_misc_251.png" alt="" style="width:15px;height:15px;vertical-align:middle;"> <b style="color:#f6e05e;">${displayPrice.toLocaleString("pt-BR")}</b></span>
+                <span>•</span>
+                <span>${bidCount} ${bidCount === 1 ? "lance" : "lances"}</span>
+                <span>•</span>
+                <span style="color:#a89b82;">${formatRemaining(l.ends_at_ms)}</span>
+              </div>
+              <div style="font-size:0.68rem;color:#8c827a;margin-top:2px;">
+                Vendedor: <b>${escapeHtml(l.seller_name || "Bruxo")}</b>
+                ${isHighest ? `<span style="color:#68d391;font-weight:700;margin-left:8px;">✓ Seu lance está vencendo</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="ah-card-right">
+            <button type="button" class="ah-info-btn" data-ah-info="${escapeHtml(l.id)}" title="Detalhes do item">i</button>
+            <button type="button" class="witcher-btn btn-sm" data-ah-watch="${escapeHtml(l.id)}" style="padding:5px 8px;font-size:0.72rem;" title="Acompanhar leilão">${l.is_watching ? "★" : "☆"}</button>
+            ${isMine ? `
+              ${bidCount === 0
+                ? `<button type="button" class="witcher-btn danger-btn" data-ah-cancel="${escapeHtml(l.id)}" style="padding:6px 10px;font-size:0.74rem;">Cancelar</button>`
+                : `<span style="font-size:0.72rem;color:#a89b82;padding:4px 8px;">Em disputa (${bidCount} lances)</span>`}
+            ` : `
+              <input type="number" class="ah-bid-input" data-ah-bid-input="${escapeHtml(l.id)}" min="${minNextBid}" value="${minNextBid}" placeholder="Seu lance (Coroas)">
+              <button type="button" class="witcher-btn primary-btn" data-ah-bid="${escapeHtml(l.id)}" style="padding:6px 12px;font-size:0.76rem;font-weight:800;">Dar lance</button>
+            `}
+          </div>
+        </div>
       `;
+    };
 
-      tr.querySelector(".btn-buyout")?.addEventListener("click", async () => {
-        const ok = await window.customConfirm(`Deseja arrematar ${l.qty}x ${l.name} por ${l.buyout_price || l.min_price} Coroas?`, "Casa de Leilões");
-        if (ok) {
-          this.socket.emit("market_buyout", { listingId: l.id });
-        }
+    const sellSectionHtml = `
+      <div class="ah-sell-box">
+        <div class="ah-sell-field" style="grid-column:1/-1;">
+          <label for="ah-sell-item">Item da Mochila:</label>
+          <select id="ah-sell-item">
+            <option value="">Selecione um item não equipado...</option>
+            ${sellableInv.map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name)} (x${Number(it.quantity || 1)} disponíveis)</option>`).join("")}
+          </select>
+        </div>
+        <div class="ah-sell-field">
+          <label for="ah-sell-qty">Quantidade:</label>
+          <input type="number" id="ah-sell-qty" min="1" max="999" value="1">
+        </div>
+        <div class="ah-sell-field">
+          <label for="ah-sell-min">Lance Inicial (Coroas):</label>
+          <input type="number" id="ah-sell-min" min="1" max="10000000" value="100">
+        </div>
+        <div class="ah-sell-field">
+          <label for="ah-sell-dur">Duração:</label>
+          <select id="ah-sell-dur">
+            <option value="6">6 horas</option>
+            <option value="12">12 horas</option>
+            <option value="24" selected>24 horas</option>
+            <option value="48">48 horas</option>
+            <option value="72">72 horas</option>
+          </select>
+        </div>
+        <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
+          <span style="font-size:0.74rem;color:#a89b82;">Taxa de listagem: 5% · Máximo de 5 anúncios ativos simultâneos.</span>
+          <button type="button" id="ah-btn-publish" class="witcher-btn primary-btn" style="padding:8px 16px;font-size:0.8rem;">Criar Anúncio</button>
+        </div>
+      </div>
+    `;
+
+    winEl.innerHTML = `
+      <div class="ah-shell">
+        <div class="ah-header">
+          <div>
+            <h2>Casa de Leilões</h2>
+            <div class="ah-subtitle">Equipamentos, cartas de Gwent e materiais • Maior lance vence</div>
+          </div>
+          <button type="button" id="ah-btn-close" class="witcher-btn" style="padding:6px 12px;font-size:0.78rem;">Fechar</button>
+        </div>
+
+        <div class="ah-tabs">
+          ${tabs.map((t) => `<button type="button" class="ah-tab-btn ${this._marketTab === t.id ? "active" : ""}" data-ah-tab="${t.id}">${t.label}</button>`).join("")}
+        </div>
+
+        ${this._marketTab === "explore" ? `
+          <div class="ah-search-bar">
+            <input type="text" id="ah-search-input" value="${escapeHtml(this._marketSearch)}" placeholder="Buscar item">
+            <select id="ah-cat-select">
+              <option value="all" ${this._marketCategory === "all" ? "selected" : ""}>Todos os itens</option>
+              <option value="weapons" ${this._marketCategory === "weapons" ? "selected" : ""}>Armas</option>
+              <option value="armors" ${this._marketCategory === "armors" ? "selected" : ""}>Armaduras</option>
+              <option value="boots" ${this._marketCategory === "boots" ? "selected" : ""}>Botas</option>
+              <option value="amulets" ${this._marketCategory === "amulets" ? "selected" : ""}>Amuletos</option>
+              <option value="consumables" ${this._marketCategory === "consumables" ? "selected" : ""}>Consumíveis</option>
+              <option value="materials" ${this._marketCategory === "materials" ? "selected" : ""}>Materiais</option>
+              <option value="gwent" ${this._marketCategory === "gwent" ? "selected" : ""}>Cartas de Gwent</option>
+            </select>
+            <button type="button" id="ah-btn-search" class="witcher-btn primary-btn" style="padding:6px 14px;font-size:0.78rem;">Buscar</button>
+          </div>
+        ` : ""}
+
+        ${this._marketTab === "sell" ? sellSectionHtml : `
+          <div class="ah-list">
+            ${pageRows.length === 0
+              ? `<div style="text-align:center;padding:34px 12px;color:#8c827a;font-size:0.82rem;">Nenhum anúncio encontrado nesta aba.</div>`
+              : pageRows.map(renderCard).join("")}
+          </div>
+        `}
+
+        <div class="ah-footer">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" id="ah-page-prev" class="witcher-btn" ${this._marketPage <= 1 ? "disabled" : ""} style="padding:4px 10px;font-size:0.74rem;">Voltar</button>
+            <span style="color:#f0e6d2;font-weight:700;padding:0 6px;">${this._marketPage} / ${totalPages}</span>
+            <button type="button" id="ah-page-next" class="witcher-btn" ${this._marketPage >= totalPages ? "disabled" : ""} style="padding:4px 10px;font-size:0.74rem;">Mais anúncios</button>
+          </div>
+          <div style="color:#a89b82;">Até 5 anúncios ao mesmo tempo</div>
+          <div style="font-weight:800;color:#f6e05e;"><span class="tw-coin-dot"></span> ${liveGold.toLocaleString("pt-BR")} Coroas</div>
+        </div>
+      </div>
+    `;
+
+    winEl.querySelector("#ah-btn-close")?.addEventListener("click", () => this.closeModal("modal-market"));
+
+    winEl.querySelectorAll("[data-ah-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._marketTab = btn.dataset.ahTab;
+        this._marketPage = 1;
+        if (this._marketTab === "sell") this.socket?.emit("get_inventory");
+        else this.socket?.emit("market_browse");
+        this.renderMarketBrowse(this._marketListings);
       });
+    });
 
-      tbody.appendChild(tr);
+    const applySearch = () => {
+      this._marketSearch = winEl.querySelector("#ah-search-input")?.value || "";
+      this._marketCategory = winEl.querySelector("#ah-cat-select")?.value || "all";
+      this._marketPage = 1;
+      this.renderMarketBrowse(this._marketListings);
+    };
+    winEl.querySelector("#ah-btn-search")?.addEventListener("click", applySearch);
+    winEl.querySelector("#ah-search-input")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") applySearch();
+    });
+    winEl.querySelector("#ah-cat-select")?.addEventListener("change", applySearch);
+
+    winEl.querySelector("#ah-page-prev")?.addEventListener("click", () => {
+      if (this._marketPage > 1) {
+        this._marketPage--;
+        this.renderMarketBrowse(this._marketListings);
+      }
+    });
+    winEl.querySelector("#ah-page-next")?.addEventListener("click", () => {
+      if (this._marketPage < totalPages) {
+        this._marketPage++;
+        this.renderMarketBrowse(this._marketListings);
+      }
+    });
+
+    winEl.querySelector("#ah-btn-publish")?.addEventListener("click", () => {
+      const invId = winEl.querySelector("#ah-sell-item")?.value;
+      const qty = parseInt(winEl.querySelector("#ah-sell-qty")?.value || "1", 10);
+      const minPrice = parseInt(winEl.querySelector("#ah-sell-min")?.value || "1", 10);
+      const durationHours = parseInt(winEl.querySelector("#ah-sell-dur")?.value || "24", 10);
+      if (!invId) return this.showGameToast("Selecione um item da mochila para anunciar.", "warning");
+      this.socket?.emit("market_list_item", { inventoryId: invId, qty, minPrice, durationHours });
+      this._marketTab = "my_listings";
+    });
+
+    winEl.querySelectorAll("[data-ah-watch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.socket?.emit("market_watch", { listingId: btn.dataset.ahWatch });
+      });
+    });
+
+    winEl.querySelectorAll("[data-ah-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.socket?.emit("market_cancel", { listingId: btn.dataset.ahCancel });
+      });
+    });
+
+    winEl.querySelectorAll("[data-ah-bid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const lid = btn.dataset.ahBid;
+        const input = winEl.querySelector(`[data-ah-bid-input="${CSS.escape(lid)}"]`);
+        const bidAmount = parseInt(input?.value || "0", 10);
+        if (!bidAmount || bidAmount <= 0) return this.showGameToast("Informe um lance válido em Coroas.", "warning");
+        this.socket?.emit("market_bid", { listingId: lid, bidAmount });
+      });
+    });
+
+    winEl.querySelectorAll("[data-ah-info]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const l = this._marketListings.find((x) => x.id === btn.dataset.ahInfo);
+        if (!l) return;
+        let sb = {};
+        try { sb = typeof l.stat_bonus === "string" ? JSON.parse(l.stat_bonus || "{}") : (l.stat_bonus || {}); } catch {}
+        const statsTxt = Object.entries(sb).filter(([, v]) => Number(v) !== 0).map(([k, v]) => `${k}: ${v > 0 ? "+" : ""}${v}`).join(" · ");
+        await window.customAlert?.(
+          `${l.name} (x${l.qty || 1})\nRaridade: ${String(l.rarity || "common").toUpperCase()}\n\n${l.description || "Sem descrição."}${statsTxt ? `\n\nAtributos: ${statsTxt}` : ""}`,
+          "Detalhes do Item"
+        );
+      });
     });
   }
 
-  populateMarketSellDropdown(items) {
-    const select = document.getElementById("market-sell-item-select");
-    if (!select) return;
-    select.innerHTML = `<option value="">Selecione um item do alforje...</option>`;
-
-    items.forEach((it) => {
-      const opt = document.createElement("option");
-      opt.value = it.id;
-      opt.innerText = `${it.name} (${it.quantity} disponíveis)`;
-      select.appendChild(opt);
-    });
+  populateMarketSellDropdown() {
+    const modal = document.getElementById("modal-market");
+    if (modal && !modal.classList.contains("hidden") && this._marketTab === "sell") {
+      this.renderMarketBrowse(this._marketListings || []);
+    }
   }
 
   openModal(modalId) {
@@ -4212,7 +5673,10 @@ export class UIManager {
         this.updateCharacterSheet(this.localPlayerState);
       }
       if (modalId === "modal-market") {
+        el.querySelector("#ah-btn-close")?.addEventListener("click", () => this.closeModal("modal-market"));
+        this.renderMarketBrowse(this._marketListings || []);
         this.socket.emit("market_browse");
+        this.socket.emit("get_inventory");
       }
       if (modalId === "modal-map" && typeof this.loadAndRenderWorldMapFastTravel === "function") {
         this.loadAndRenderWorldMapFastTravel();
@@ -4297,8 +5761,8 @@ export class UIManager {
       };
     });
 
-    const maxSlots = 60;
-    const count = Array.isArray(items) ? items.length : 0;
+    const maxSlots = Number(this.localPlayerState?.maxInventorySlots || 60);
+    const count = Array.isArray(items) ? items.filter((i) => !Number(i.equipped)).length : 0;
     document.querySelectorAll(".val-slots").forEach(el => {
       el.innerText = `${count}/${maxSlots}`;
     });
@@ -4318,32 +5782,43 @@ export class UIManager {
     };
 
     // 1. Mapeamento e Renderização dos 9 Slots de Equipamentos Universais de RPG
-    const isAcc = (slot) => ["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "helm", "medallion", "amulet", "trophy", "ring"].includes(slot);
-    const equippedAccessories = items.filter(i => i.equipped === 1 && isAcc(i.equip_slot));
+    const isEquipSlot = (slot, type) => {
+      const s = String(slot || "").toLowerCase();
+      const t = String(type || "").toLowerCase();
+      if (s && !["none", "consumable", "material", "currency", "quest"].includes(s)) return true;
+      return ["weapon", "armor", "boots", "gloves", "accessory"].includes(t);
+    };
+    const isAccSlot = (slot) => ["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "amulet", "ring"].includes(String(slot || "").toLowerCase());
+    const usedGearIds = new Set();
+    const pickGearItem = (predicate) => {
+      const found = items.find((i) => Number(i.equipped) === 1 && !usedGearIds.has(i.id) && predicate(i));
+      if (found) usedGearIds.add(found.id);
+      return found || null;
+    };
 
     const slotDefinitions = [
-      { id: "slot-accessory-1", slotKey: "acessorio_1", match: (i) => i.id === equippedAccessories[0]?.id || i.equip_slot === "acessorio_1" || (isAcc(i.equip_slot) && !equippedAccessories.some(ea => ea.id === i.id)), defaultIcon: "/assets/icons/slot_acessorio_1.png", label: "Acessório I" },
-      { id: "slot-armor", slotKey: "vestimenta", match: (i) => ["vestimenta", "armor"].includes(i.equip_slot), defaultIcon: "/assets/icons/slot_vestimenta.png", label: "Vestimenta" },
-      { id: "slot-gloves", slotKey: "luvas", match: (i) => ["luvas", "gloves"].includes(i.equip_slot), defaultIcon: "/assets/icons/slot_luvas.png", label: "Luvas" },
-      { id: "slot-boots", slotKey: "botas", match: (i) => ["botas", "boots"].includes(i.equip_slot), defaultIcon: "/assets/icons/slot_botas.png", label: "Botas" },
-      { id: "slot-steel-sword", slotKey: "arma_primaria", match: (i) => i.equip_slot === "arma_primaria" || i.equip_slot === "steel_sword" || (i.equip_slot === "weapon" && (i.code || i.id || "").includes("steel")), defaultIcon: "/assets/icons/slot_arma_primaria.png", label: "Arma Principal" },
-      { id: "slot-silver-sword", slotKey: "arma_secundaria", match: (i) => i.equip_slot === "arma_secundaria" || i.equip_slot === "silver_sword" || (i.equip_slot === "weapon" && !(i.code || i.id || "").includes("steel")), defaultIcon: "/assets/icons/slot_arma_secundaria.png", label: "Arma Secundária" },
-      { id: "slot-crossbow", slotKey: "arma_alcance", match: (i) => ["arma_alcance", "crossbow"].includes(i.equip_slot), defaultIcon: "/assets/icons/slot_arma_alcance.png", label: "Longo Alcance" },
-      { id: "slot-medallion", slotKey: "acessorio_2", match: (i) => i.id === equippedAccessories[1]?.id || i.equip_slot === "acessorio_2", defaultIcon: "/assets/icons/slot_acessorio_2.png", label: "Acessório II" },
-      { id: "slot-trophy", slotKey: "acessorio_3", match: (i) => i.id === equippedAccessories[2]?.id || i.equip_slot === "acessorio_3", defaultIcon: "/assets/icons/slot_acessorio_3.png", label: "Acessório III" }
+      { id: "slot-armor", slotKey: "vestimenta", match: (i) => ["vestimenta", "armor"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_vestimenta.png", label: "Vestimenta" },
+      { id: "slot-gloves", slotKey: "luvas", match: (i) => ["luvas", "gloves"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_luvas.png", label: "Luvas" },
+      { id: "slot-boots", slotKey: "botas", match: (i) => ["botas", "boots"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_botas.png", label: "Botas" },
+      { id: "slot-steel-sword", slotKey: "arma_primaria", match: (i) => ["arma_primaria", "mainhand", "steel_sword", "weapon"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_arma_primaria.png", label: "Arma Principal" },
+      { id: "slot-silver-sword", slotKey: "arma_secundaria", match: (i) => ["arma_secundaria", "offhand", "silver_sword"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_arma_secundaria.png", label: "Arma Secundária" },
+      { id: "slot-crossbow", slotKey: "arma_alcance", match: (i) => ["arma_alcance", "ranged", "crossbow"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_arma_alcance.png", label: "Longo Alcance" },
+      { id: "slot-medallion", slotKey: "acessorio_2", match: (i) => ["acessorio_2", "medallion", "helm"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_acessorio_2.png", label: "Medalhão / Elmo" },
+      { id: "slot-trophy", slotKey: "acessorio_3", match: (i) => ["acessorio_3", "trophy"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_acessorio_3.png", label: "Troféu" },
+      { id: "slot-accessory-1", slotKey: "acessorio_1", match: (i) => isAccSlot(i.equip_slot), defaultIcon: "/assets/icons/slot_acessorio_1.png", label: "Acessório I" }
     ];
+
+    const isProtectedDrop = (it) => !it || String(it.type || "").toLowerCase() === "quest" || Boolean(it.is_quest) || Number(it.tradeable) === 0;
 
     slotDefinitions.forEach(slotDef => {
       const slotEl = document.getElementById(slotDef.id);
       if (!slotEl) return;
-      const equippedItem = items.find(i => i.equipped === 1 && slotDef.match(i));
-      const img = slotEl.querySelector(".gear-slot-img");
+      const equippedItem = pickGearItem(slotDef.match);
 
       if (equippedItem) {
         slotEl.classList.add("active");
-        if (img) {
-          img.src = equippedItem.icon_url || typeToDefaultIcon[equippedItem.type] || slotDef.defaultIcon;
-        }
+        const iconVal = equippedItem.icon_url || equippedItem.icon || typeToDefaultIcon[equippedItem.type] || slotDef.defaultIcon;
+        this.applyItemIconToSlot(slotEl, iconVal, slotDef.defaultIcon, 34, ".gear-slot-img");
         slotEl.title = `${equippedItem.name} (Equipado)\nClique para inspecionar • Duplo clique para desequipar`;
         slotEl.onclick = () => {
           document.querySelectorAll(".gear-slot, .inv-slot").forEach(s => s.classList.remove("selected"));
@@ -4351,14 +5826,14 @@ export class UIManager {
           this.selectedInventoryItem = equippedItem;
           this.renderItemDetailsAndComparison(equippedItem, null);
           if (btnEquip) { btnEquip.disabled = false; btnEquip.textContent = "Desequipar"; }
-          if (btnDrop) { btnDrop.disabled = false; }
+          if (btnDrop) { btnDrop.disabled = isProtectedDrop(equippedItem); }
         };
         slotEl.ondblclick = () => {
           this.socket.emit("unequip_item", { inventoryId: equippedItem.id });
         };
       } else {
         slotEl.classList.remove("active");
-        if (img) img.src = slotDef.defaultIcon;
+        this.applyItemIconToSlot(slotEl, slotDef.defaultIcon, slotDef.defaultIcon, 34, ".gear-slot-img");
         slotEl.title = `Slot Vazio: ${slotDef.label}`;
         slotEl.onclick = null;
         slotEl.ondblclick = null;
@@ -4400,23 +5875,34 @@ export class UIManager {
     };
 
     const bagItems = items.filter(i => !i.equipped && isMatchFilter(i));
-    for (let slot = 0; slot < 20; slot++) {
+    for (let slot = 0; slot < maxSlots; slot++) {
       const itemRow = bagItems[slot];
       const slotDiv = document.createElement("div");
       slotDiv.className = "inv-slot";
       slotDiv.dataset.slot = slot;
 
       if (itemRow) {
+        const rarityColors = {
+          common: "#9ca3af",
+          uncommon: "#22c55e",
+          rare: "#3b82f6",
+          epic: "#a855f7",
+          legendary: "#f59e0b"
+        };
+        const rKey = String(itemRow.rarity || "common").toLowerCase();
+        const rBorder = rarityColors[rKey] || "#9ca3af";
+        slotDiv.style.border = `2px solid ${rBorder}`;
+        slotDiv.style.boxShadow = `inset 0 0 8px ${rBorder}33`;
         slotDiv.draggable = true;
-        slotDiv.title = `${itemRow.name} (Qtd: ${itemRow.quantity || 1})\nClique para inspecionar • Duplo clique para ${itemRow.equip_slot ? "equipar" : "usar"}`;
+        slotDiv.title = `${itemRow.name} [${rKey.toUpperCase()}] (Qtd: ${itemRow.quantity || 1})\nClique para inspecionar • Duplo clique para ${isEquipSlot(itemRow.equip_slot, itemRow.type) ? "equipar" : "usar"}`;
 
         slotDiv.addEventListener("dragstart", (e) => {
           e.dataTransfer.setData("application/json", JSON.stringify(itemRow));
         });
 
-        const iconSrc = itemRow.icon_url || typeToDefaultIcon[itemRow.type] || "/assets/icons/it_potion_red.png";
+        const iconSrc = itemRow.icon_url || itemRow.icon || typeToDefaultIcon[itemRow.type] || "🧪";
         slotDiv.innerHTML = `
-          <img src="${escapeHtml(iconSrc)}" alt="${escapeHtml(itemRow.name)}" data-fallback="/assets/icons/it_potion_red.png">
+          ${this.renderItemIconHtml(iconSrc, itemRow.name, 34)}
           ${Number(itemRow.quantity) > 1 ? `<span class="inv-slot-qty">${Number(itemRow.quantity)}</span>` : ""}
         `;
 
@@ -4435,11 +5921,12 @@ export class UIManager {
           }
 
           this.renderItemDetailsAndComparison(itemRow, currentEquipped);
+          const canEquipThis = isEquipSlot(itemRow.equip_slot, itemRow.type);
           if (btnEquip) {
             btnEquip.disabled = false;
-            btnEquip.textContent = itemRow.equip_slot ? "Equipar" : "Consumir / Usar";
+            btnEquip.textContent = canEquipThis ? "Equipar" : "Consumir / Usar";
           }
-          if (btnDrop) { btnDrop.disabled = false; }
+          if (btnDrop) { btnDrop.disabled = isProtectedDrop(itemRow); }
 
           const allies = (this.partyMembers || []).filter(m => m.id !== this.localPlayerState?.id);
           if (btnSendParty) {
@@ -4454,10 +5941,10 @@ export class UIManager {
         });
 
         slotDiv.addEventListener("dblclick", () => {
-          if (itemRow.equip_slot) {
+          if (isEquipSlot(itemRow.equip_slot, itemRow.type)) {
             this.socket.emit("equip_item", { inventoryId: itemRow.id });
           } else {
-            this.socket.emit("use_item", { inventoryId: itemRow.id });
+            this.triggerItemUseOrBombAim(itemRow, false);
           }
         });
       }
@@ -4469,12 +5956,12 @@ export class UIManager {
     if (btnEquip) {
       btnEquip.onclick = () => {
         if (!this.selectedInventoryItem) return;
-        if (this.selectedInventoryItem.equipped === 1) {
+        if (Number(this.selectedInventoryItem.equipped) === 1) {
           this.socket.emit("unequip_item", { inventoryId: this.selectedInventoryItem.id });
-        } else if (this.selectedInventoryItem.equip_slot) {
+        } else if (isEquipSlot(this.selectedInventoryItem.equip_slot, this.selectedInventoryItem.type)) {
           this.socket.emit("equip_item", { inventoryId: this.selectedInventoryItem.id });
         } else {
-          this.socket.emit("use_item", { inventoryId: this.selectedInventoryItem.id });
+          this.triggerItemUseOrBombAim(this.selectedInventoryItem, false);
         }
       };
     }
@@ -4482,6 +5969,10 @@ export class UIManager {
     if (btnDrop) {
       btnDrop.onclick = async () => {
         if (!this.selectedInventoryItem) return;
+        if (isProtectedDrop(this.selectedInventoryItem)) {
+          this.showGameToast("Itens de missão ou vinculados não podem ser descartados.", "warning");
+          return;
+        }
         const ok = await window.customConfirm(`Deseja realmente largar "${this.selectedInventoryItem.name}" no chão do Continente?`, "Descartar Item");
         if (ok) {
           this.socket.emit("drop_item", { inventoryId: this.selectedInventoryItem.id });
@@ -4540,7 +6031,11 @@ export class UIManager {
     const selBonus = parseBonus(selectedItem.stat_bonus);
     const curBonus = currentEquipped ? parseBonus(currentEquipped.stat_bonus) : {};
 
-    let statsHtml = "";
+    const rawAllowed = String(selectedItem.allowed_heroes || "all").trim();
+    const allowedDisplay = (!rawAllowed || rawAllowed.toLowerCase() === "all" || rawAllowed === "*")
+      ? "Todos os Heróis"
+      : rawAllowed.split(",").map((h) => h.trim()).filter(Boolean).map((h) => h.charAt(0).toUpperCase() + h.slice(1)).join(", ");
+    let statsHtml = `<div style="font-size:11px;color:#90cdf4;margin-bottom:5px;"><b>Restrição:</b> ${escapeHtml(allowedDisplay)}</div>`;
     const statKeys = ["attack", "defense", "hp", "energy"];
     const statLabels = { attack: "Ataque", defense: "Defesa", hp: "Vida", energy: "Energia" };
 
@@ -4581,7 +6076,7 @@ export class UIManager {
         ${escapeHtml(selectedItem.description || "Item medieval de The Witcher.")}
       </div>
       <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #a89f91;">
-        <span>💰 Valor de Venda: <b style="color: #ffd700;">${Number(selectedItem.value) || 1} Coroas</b></span>
+        <span><span class="tw-coin-dot"></span> Valor de Venda (10%): <b style="color: #ffd700;">${Math.max(1, Math.floor(Number(selectedItem.value || 0) * 0.10))} Coroas</b></span>
         <span>${selectedItem.equipped ? "<b style='color: #48bb78;'>[EM USO]</b>" : "<span style='color: #a0aec0;'>[Na Mochila]</span>"}</span>
       </div>
       ${statsHtml}
@@ -4589,6 +6084,10 @@ export class UIManager {
   }
 
   showFloatingTooltip(e, title, subtitle, desc) {
+    // Nunca abre tooltip flutuante ao tocar em habilidades/HUD no celular (atrapalha o combate!)
+    if (window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 920 || ("ontouchstart" in window)) {
+      return;
+    }
     let tip = document.getElementById("tw3-floating-tooltip");
     if (!tip) {
       tip = document.createElement("div");
@@ -4636,15 +6135,10 @@ export class UIManager {
     if (!ctx) return;
 
     const state = p || this.localPlayerState || this.player || {};
-    const rawKey = ((state && (state.sprite || state.heroId)) || "geralt").toLowerCase();
+    const rawKey = String(state.sprite || state.heroId || this.selectedHeroId || "geralt").toLowerCase();
     const cleanKey = rawKey.replace(/^hero_/, "");
-
-    let spriteUrl = `/sprites_padronizados/${cleanKey}.png`;
-    if (window.SPRITES_MANIFEST && window.SPRITES_MANIFEST[rawKey] && window.SPRITES_MANIFEST[rawKey].url) {
-      spriteUrl = window.SPRITES_MANIFEST[rawKey].url;
-    } else if (window.SPRITES_MANIFEST && window.SPRITES_MANIFEST[cleanKey] && window.SPRITES_MANIFEST[cleanKey].url) {
-      spriteUrl = window.SPRITES_MANIFEST[cleanKey].url;
-    }
+    const meta = window.SPRITES_MANIFEST?.[cleanKey] || window.SPRITES_MANIFEST?.[rawKey] || null;
+    const spriteUrl = meta?.url || `/sprites_padronizados/${cleanKey}.png`;
 
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -4652,27 +6146,19 @@ export class UIManager {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingEnabled = false;
 
-      let fw = 32;
-      let fh = 48;
-      let idleCol = 0;
-      let idleRow = 0;
+      const cols = Number(meta?.cols) || (img.width === 96 ? 3 : 4);
+      const rows = Number(meta?.rows) || 4;
+      const fw = Number(meta?.frameWidth) || Math.floor(img.width / cols);
+      const fh = Number(meta?.frameHeight) || Math.floor(img.height / rows);
+      const idleCol = cols === 3 ? 1 : 0;
+      const idleRow = 0;
 
-      if (img.width === 96 || Math.abs(img.width / 3 - img.height / 4) < 1) {
-        fw = Math.floor(img.width / 3);
-        fh = Math.floor(img.height / 4);
-        idleCol = 1;
-        ctx.drawImage(img, idleCol * fw, idleRow * fh, fw, fh, 0, 0, canvas.width, canvas.height);
-      } else {
-        fw = Math.floor(img.width / 4);
-        fh = Math.floor(img.height / 4);
-        idleCol = 0;
-        // Para sprites HD (256x256), preserva proporção sem esticar verticalmente
-        const drawW = canvas.width;
-        const drawH = Math.min(canvas.height, Math.round(drawW * (fh / fw)));
-        const drawX = Math.round((canvas.width - drawW) / 2);
-        const drawY = canvas.height - drawH - 2;
-        ctx.drawImage(img, idleCol * fw, idleRow * fh, fw, fh, drawX, drawY, drawW, drawH);
-      }
+      const scale = Math.min(canvas.width / fw, canvas.height / fh);
+      const drawW = Math.round(fw * scale);
+      const drawH = Math.round(fh * scale);
+      const drawX = Math.round((canvas.width - drawW) / 2);
+      const drawY = Math.round(canvas.height - drawH);
+      ctx.drawImage(img, idleCol * fw, idleRow * fh, fw, fh, drawX, drawY, drawW, drawH);
     };
     img.onerror = () => {
       if (spriteUrl !== "/sprites_padronizados/geralt.png") {
@@ -4707,12 +6193,19 @@ export class UIManager {
       this.closeModal("modal-map");
       if (window.WitcherLoading) {
         window.WitcherLoading.show({
-          title: "Iniciando Viagem Rápida...",
-          subtitle: "Percorrendo os caminhos do Continente..."
+          title: "Viajando...",
+          subtitle: "Conectando ao novo mapa..."
         });
-        window.WitcherLoading.progress(25);
       }
       this.socket.emit("fast_travel_to_map", { targetMapId: mapId });
+    };
+
+    const formatRespawnTime = (sec) => {
+      const s = Math.max(0, Math.floor(Number(sec || 0)));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return rem > 0 ? `${m}m ${String(rem).padStart(2, "0")}s` : `${m}m`;
     };
 
     const updateIntelCard = (mapId) => {
@@ -4727,6 +6220,12 @@ export class UIManager {
       const bossWrap = document.getElementById("region-intel-boss-wrap");
       const monstersEl = document.getElementById("region-intel-monsters");
       const monstersWrap = document.getElementById("region-intel-monsters-wrap");
+      const travelBtn = document.getElementById("btn-travel-selected-region");
+
+      const isAdmin = Boolean(this.localPlayerState?.isAdmin);
+      if (travelBtn) {
+        travelBtn.style.display = isAdmin ? "inline-flex" : "none";
+      }
 
       if (titleEl) titleEl.innerText = map.name;
       if (lvlEl) lvlEl.innerText = meta.lvl || "Região";
@@ -4745,11 +6244,49 @@ export class UIManager {
       if (bossWrap) bossWrap.style.display = bossText ? "block" : "none";
       if (bossEl) bossEl.innerText = bossText;
 
-      const monstersText = Array.isArray(map.monsters) && map.monsters.length > 0
-        ? map.monsters.map((m) => m.name || m).join(", ")
-        : "";
-      if (monstersWrap) monstersWrap.style.display = monstersText ? "block" : "none";
-      if (monstersEl) monstersEl.innerText = monstersText;
+      // Guia de Criaturas, Respawn ao Vivo e Drops (loot_tables)
+      const details = Array.isArray(map.monsterDetails) ? map.monsterDetails : [];
+      if (monstersWrap) monstersWrap.style.display = (details.length > 0 || (map.monsters && map.monsters.length > 0)) ? "block" : "none";
+      if (monstersEl) {
+        if (details.length > 0) {
+          monstersEl.innerHTML = details.map((md) => {
+            const statusHtml = md.nextRespawnInSec > 0
+              ? `<span class="atlas-respawn-cd" data-respawn-sec="${md.nextRespawnInSec}" style="color:#f6ad55; font-weight:bold;">⏱️ Respawn em ${formatRespawnTime(md.nextRespawnInSec)}</span>`
+              : `<span style="color:#68d391; font-weight:bold;">🟢 Vivo (${md.aliveCount}/${md.totalCount})</span>`;
+            const dropsHtml = (md.drops && md.drops.length > 0)
+              ? md.drops.map((d) => `<span style="display:inline-block; background:rgba(200,155,60,0.16); border:1px solid rgba(200,155,60,0.38); border-radius:3px; padding:1px 5px; font-size:0.68rem; color:#f0e6d2; margin:2px 3px 0 0;">${escapeHtml(d.name)} <strong style="color:#ecc94b;">(${d.chance}%)</strong></span>`).join("")
+              : `<span style="font-size:0.68rem; color:#a0aec0; font-style:italic;">Sem drops cadastrados</span>`;
+            return `
+              <div style="background:rgba(15,12,9,0.75); border:1px solid ${md.isBoss ? "#c89b3c" : "#3d2c1c"}; border-radius:5px; padding:6px 8px; margin-top:5px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.75rem;">
+                  <strong style="color:${md.isBoss ? "#f6e05e" : "#f0e6d2"};">${md.isBoss ? "👑 " : "⚔️ "}${escapeHtml(md.name)} <span style="color:#a0aec0; font-weight:normal;">(Nv.${md.level})</span></strong>
+                  <span style="font-size:0.7rem; color:#cbd5e0;">Respawn: <strong>${formatRespawnTime(md.respawnSec)}</strong> • ${statusHtml}</span>
+                </div>
+                <div style="margin-top:3px; line-height:1.35;">${dropsHtml}</div>
+              </div>
+            `;
+          }).join("");
+        } else {
+          monstersEl.innerText = Array.isArray(map.monsters) ? map.monsters.map((m) => m.name || m).join(", ") : "";
+        }
+      }
+
+      if (this._atlasRespawnTimer) clearInterval(this._atlasRespawnTimer);
+      this._atlasRespawnTimer = setInterval(() => {
+        const modal = document.getElementById("modal-map");
+        if (!modal || modal.classList.contains("hidden")) return;
+        modal.querySelectorAll(".atlas-respawn-cd").forEach((el) => {
+          let sec = Number(el.dataset.respawnSec || 0);
+          if (sec > 1) {
+            sec -= 1;
+            el.dataset.respawnSec = String(sec);
+            el.textContent = `⏱️ Respawn em ${formatRespawnTime(sec)}`;
+          } else {
+            el.textContent = "🟢 Renascendo...";
+            el.style.color = "#68d391";
+          }
+        });
+      }, 1000);
     };
 
     const loadAndRenderMaps = async () => {
@@ -4796,14 +6333,30 @@ export class UIManager {
             const btn = document.createElement("button");
             btn.type = "button";
             const isActive = m.id === selectedMapId;
+            // Badge de Missão Ativa / Entregar Missão cruzando characterQuestProgress com o mapa
+            let questBadgeHtml = "";
+            const qProgMap = this.characterQuestProgress || {};
+            const mapMonCodes = new Set((m.monsterDetails || []).map((md) => String(md.code || "").toLowerCase()));
+            for (const q of (this.cachedQuestsList || [])) {
+              const cq = qProgMap[q.id];
+              if (!cq || cq.status !== "active") continue;
+              const isReady = Number(cq.progress || 0) >= Number(cq.target_count || q.target_count || 1);
+              const matchesMap = String(q.map_id || "") === m.id || mapMonCodes.has(String(q.target_type || "").toLowerCase()) || (isReady && m.id === "pomarbranco");
+              if (matchesMap) {
+                questBadgeHtml = isReady
+                  ? `<span style="background:#b7791f; color:#fff; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">⭐ Entregar</span>`
+                  : `<span style="background:rgba(236,201,75,0.22); color:#f6e05e; border:1px solid #ecc94b; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">📜 Missão</span>`;
+                if (isReady) break;
+              }
+            }
             btn.style.cssText = `
               display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left;
               padding:6px 8px; border-radius:4px; cursor:pointer; font-size:0.78rem;
               background:${isActive ? "#3a2816" : "rgba(26,20,14,0.85)"};
-              border:1px solid ${isActive ? "#ecc94b" : "#4a3828"};
+              border:1px solid ${isActive ? "#ecc94b" : (questBadgeHtml ? "#d69e2e" : "#4a3828")};
               color:${isActive ? "#fff5d6" : "#e2e8f0"};
             `;
-            btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
+            btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}${questBadgeHtml}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
             btn.onclick = () => {
               selectedMapId = m.id;
               loadAndRenderMaps();
@@ -4829,23 +6382,46 @@ export class UIManager {
     const thumb = document.getElementById("joystick-thumb");
     if (!joystickZone || !thumb) return;
 
-    let isTouching = false;
+    let activeTouchId = null;
     let startX = 0;
     let startY = 0;
     let lastEmitTime = 0;
-    const THROTTLE_MS = 60; // 60ms throttling para envio suave via Socket
+    const THROTTLE_MS = 50; // 50ms throttling suave para envio via Socket
     const DEADZONE = 8; // Zona morta de 8px contra toques acidentais
 
-    const handleStart = () => {
-      isTouching = true;
+    const resetJoystick = () => {
+      if (activeTouchId === null) return;
+      activeTouchId = null;
+      thumb.style.transform = "translate(0px, 0px)";
+      window.dispatchEvent(new CustomEvent("mobile_joystick_move", {
+        detail: { normX: 0, normY: 0 }
+      }));
+    };
+
+    const findTouchById = (touchList, id) => {
+      if (!touchList || id === null) return null;
+      for (let i = 0; i < touchList.length; i++) {
+        if (touchList[i].identifier === id) return touchList[i];
+      }
+      return null;
+    };
+
+    const handleStart = (e) => {
+      e.preventDefault();
+      if (activeTouchId !== null) return;
+      const touch = e.changedTouches ? e.changedTouches[0] : e;
+      if (!touch) return;
+      activeTouchId = touch.identifier !== undefined ? touch.identifier : "mouse";
       const rect = joystickZone.getBoundingClientRect();
       startX = rect.left + rect.width / 2;
       startY = rect.top + rect.height / 2;
     };
 
     const handleMove = (e) => {
-      if (!isTouching) return;
-      const touch = e.touches ? e.touches[0] : e;
+      if (activeTouchId === null) return;
+      const touch = e.touches ? (findTouchById(e.changedTouches, activeTouchId) || findTouchById(e.touches, activeTouchId)) : e;
+      if (!touch) return;
+      if (e.cancelable) e.preventDefault();
       const dx = touch.clientX - startX;
       const dy = touch.clientY - startY;
       const dist = Math.hypot(dx, dy);
@@ -4883,17 +6459,99 @@ export class UIManager {
       }
     };
 
-    const handleEnd = () => {
-      isTouching = false;
-      thumb.style.transform = "translate(0px, 0px)";
-      window.dispatchEvent(new CustomEvent("mobile_joystick_move", {
-        detail: { normX: 0, normY: 0 }
-      }));
+    const handleEnd = (e) => {
+      if (activeTouchId === null) return;
+      if (e.changedTouches) {
+        const ended = findTouchById(e.changedTouches, activeTouchId);
+        if (!ended && e.touches && e.touches.length > 0) return;
+      }
+      resetJoystick();
     };
 
     joystickZone.addEventListener("touchstart", handleStart, { passive: false });
     window.addEventListener("touchmove", handleMove, { passive: false });
     window.addEventListener("touchend", handleEnd);
+    window.addEventListener("touchcancel", handleEnd);
+    window.addEventListener("blur", resetJoystick);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) resetJoystick();
+    });
+
+    // Toggles mobile para Menus Completos, Mochila/Inventário, Chat e Rastreador de Missões
+    const btnToggleMenus = document.getElementById("btn-mobile-toggle-menus");
+    const btnFullscreen = document.getElementById("btn-mobile-fullscreen");
+    const menusDrawer = document.getElementById("mobile-menus-drawer");
+
+    if (btnFullscreen) {
+      btnFullscreen.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const docEl = document.documentElement;
+        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+          const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+          if (req) req.call(docEl).catch?.(() => {});
+          btnFullscreen.classList.add("active");
+        } else {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen;
+          if (exit) exit.call(document).catch?.(() => {});
+          btnFullscreen.classList.remove("active");
+        }
+      });
+    }
+    const btnMobileInv = document.getElementById("btn-mobile-open-inv");
+    const btnToggleChat = document.getElementById("btn-mobile-toggle-chat");
+    const btnToggleQuest = document.getElementById("btn-mobile-toggle-quest");
+    const chatContainer = document.getElementById("chat-container") || document.querySelector(".chat-box, .hud-chat");
+    const questTracker = document.getElementById("quest-tracker") || document.querySelector(".quest-tracker, #hud-quest-tracker");
+
+    if (btnToggleMenus && menusDrawer) {
+      btnToggleMenus.addEventListener("click", (e) => {
+        e.stopPropagation();
+        menusDrawer.classList.toggle("hidden");
+        const isOpen = !menusDrawer.classList.contains("hidden");
+        btnToggleMenus.classList.toggle("active", isOpen);
+        btnToggleMenus.textContent = isOpen ? "✕ Ocultar" : "☰ Menus";
+      });
+      menusDrawer.querySelectorAll(".mobile-drawer-item").forEach((itemBtn) => {
+        itemBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const targetId = itemBtn.dataset.target;
+          menusDrawer.classList.add("hidden");
+          btnToggleMenus.classList.remove("active");
+          btnToggleMenus.textContent = "☰ Menus";
+          if (targetId === "btn-menu-inv") {
+            window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+          } else if (targetId) {
+            document.getElementById(targetId)?.click();
+          }
+        });
+      });
+    }
+
+    if (btnMobileInv) {
+      btnMobileInv.addEventListener("click", (e) => {
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+      });
+    }
+
+    if (window.innerWidth <= 900) {
+      if (chatContainer) chatContainer.classList.add("mobile-hud-collapsed");
+      if (questTracker) questTracker.classList.add("mobile-hud-collapsed");
+    }
+    if (btnToggleChat && chatContainer) {
+      btnToggleChat.addEventListener("click", (e) => {
+        e.stopPropagation();
+        chatContainer.classList.toggle("mobile-hud-collapsed");
+        btnToggleChat.classList.toggle("active", !chatContainer.classList.contains("mobile-hud-collapsed"));
+      });
+    }
+    if (btnToggleQuest && questTracker) {
+      btnToggleQuest.addEventListener("click", (e) => {
+        e.stopPropagation();
+        questTracker.classList.toggle("mobile-hud-collapsed");
+        btnToggleQuest.classList.toggle("active", !questTracker.classList.contains("mobile-hud-collapsed"));
+      });
+    }
 
     // Botões touch de habilidade, ataque básico, poção e interagir no pad mobile
     document.querySelectorAll(".touch-action-btn").forEach((btn) => {
@@ -4915,32 +6573,9 @@ export class UIManager {
       btn.addEventListener("click", trigger);
     });
 
-    // Notificação / Dica de orientação paisagem
+    // Permite jogar livremente em retrato ou paisagem no celular sem exibir aviso bloqueante
     const orientationTip = document.getElementById("orientation-landscape-tip");
-    const btnCloseTip = document.getElementById("btn-close-orientation-tip");
-    let tipDismissed = false;
-
-    if (btnCloseTip && orientationTip) {
-      btnCloseTip.addEventListener("click", () => {
-        tipDismissed = true;
-        orientationTip.classList.add("hidden");
-      });
-    }
-
-    const checkOrientation = () => {
-      if (!orientationTip || tipDismissed) return;
-      const isMobile = window.innerWidth <= 900 || ("ontouchstart" in window);
-      const isPortrait = window.innerHeight > window.innerWidth;
-      if (isMobile && isPortrait) {
-        orientationTip.classList.remove("hidden");
-      } else {
-        orientationTip.classList.add("hidden");
-      }
-    };
-
-    window.addEventListener("resize", checkOrientation);
-    window.addEventListener("orientationchange", checkOrientation);
-    setTimeout(checkOrientation, 1500);
+    if (orientationTip) orientationTip.classList.add("hidden");
 
     // Suporte para ligar/desligar controles touch nas configurações
     const touchSetting = localStorage.getItem("witcher_touch_controls");
@@ -5039,11 +6674,11 @@ export class UIManager {
       container.innerHTML = notes.map(n => `
         <article style="background: rgba(22, 17, 13, 0.85); border: 1px solid #5a452e; border-radius: 4px; padding: 12px; margin-bottom: 8px;">
           <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #3d2d1e; padding-bottom: 6px; margin-bottom: 8px;">
-            <span style="font-weight: bold; color: #ecc94b; font-size: 0.95rem;">${n.title || 'Atualização do Continente'}</span>
-            <span style="font-size: 0.72rem; color: #68d391; background: #1c3324; padding: 2px 6px; border-radius: 3px;">${(n.version || '2.0.0').startsWith('v') ? n.version : 'v' + (n.version || '2.0.0')}</span>
+            <span style="font-weight: bold; color: #ecc94b; font-size: 0.95rem;">${escapeHtml(n.title || "Atualização do Continente")}</span>
+            <span style="font-size: 0.72rem; color: #68d391; background: #1c3324; padding: 2px 6px; border-radius: 3px;">${escapeHtml((n.version || "2.0.0").startsWith("v") ? n.version : "v" + (n.version || "2.0.0"))}</span>
           </div>
-          <div style="font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; white-space: pre-line;">${n.body || n.content || ''}</div>
-          <div style="font-size: 0.68rem; color: #718096; margin-top: 6px; text-align: right;">${n.created_at ? new Date(n.created_at).toLocaleDateString() : ''}</div>
+          <div style="font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; white-space: pre-line;">${escapeHtml(n.body || n.content || "")}</div>
+          <div style="font-size: 0.68rem; color: #718096; margin-top: 6px; text-align: right;">${n.created_at ? escapeHtml(new Date(n.created_at).toLocaleDateString()) : ""}</div>
         </article>
       `).join("");
     } catch (err) {
@@ -5051,133 +6686,318 @@ export class UIManager {
     }
   }
 
-  openNpcShopWindow({ npcId, npcName, shopItems = [], initialTab = "buy" } = {}) {
+  openNpcShopWindow({ npcId, npcName, shopItems = [] } = {}) {
+    this.closeNpcDialog?.();
     this._activeShopNpcId = npcId;
     this._activeShopNpcName = npcName || "Mercador";
-    this._activeShopItems = Array.isArray(shopItems) ? shopItems.slice(0, 20) : [];
+    this._activeShopItems = Array.isArray(shopItems) ? shopItems : [];
     this._selectedShopSlot = null;
+    this._selectedSellInvId = null;
+    this._shopActiveMode = "buy";
+    this._shopBuyQty = 1;
+    this._shopSellQty = 1;
+
+    if (!this._boundNpcShopData && this.socket) {
+      this._boundNpcShopData = true;
+      this.socket.on("npc_shop_data", (payload = {}) => {
+        if (payload.npcId && payload.npcId === this._activeShopNpcId && Array.isArray(payload.shopItems)) {
+          this._activeShopItems = payload.shopItems;
+          if (payload.npcName) this._activeShopNpcName = payload.npcName;
+          const m = document.getElementById("modal-npc-shop");
+          if (m && !m.classList.contains("hidden")) {
+            this._renderTw3ShopLayout();
+          }
+        }
+      });
+    }
 
     const modal = document.getElementById("modal-npc-shop");
-    const titleEl = document.getElementById("npc-shop-title");
-    const goldEl = document.getElementById("npc-shop-gold");
     if (!modal) return;
-    if (titleEl) titleEl.textContent = `🌿 Loja de ${this._activeShopNpcName}`;
-    if (goldEl) goldEl.textContent = `💰 ${Number(this.currentGold || 0)} Coroas`;
-
     modal.classList.remove("hidden");
-    this._switchNpcShopTab(initialTab);
-    this._renderNpcShopGrid();
+    this._renderTw3ShopLayout();
+    this.socket?.emit("npc_shop_open", { npcId });
     this.socket?.emit("get_inventory");
   }
 
-  _switchNpcShopTab(tab = "buy") {
-    const buyPane = document.getElementById("npc-shop-buy-pane");
-    const sellPane = document.getElementById("npc-shop-sell-pane");
-    const btnBuy = document.getElementById("btn-npc-shop-tab-buy");
-    const btnSell = document.getElementById("btn-npc-shop-tab-sell");
-    const isBuy = tab === "buy";
-    buyPane?.classList.toggle("hidden", !isBuy);
-    sellPane?.classList.toggle("hidden", isBuy);
-    btnBuy?.classList.toggle("primary-btn", isBuy);
-    btnSell?.classList.toggle("primary-btn", !isBuy);
-    if (!isBuy) this._renderNpcSellList();
-  }
+  _renderTw3ShopLayout() {
+    const modal = document.getElementById("modal-npc-shop");
+    const winEl = modal?.querySelector(".witcher-window");
+    if (!modal || !winEl) return;
 
-  _renderNpcShopGrid() {
-    const grid = document.getElementById("npc-shop-grid");
-    const selName = document.getElementById("npc-shop-sel-name");
-    const selDesc = document.getElementById("npc-shop-sel-desc");
-    const btn1 = document.getElementById("btn-npc-shop-buy-1");
-    const btn5 = document.getElementById("btn-npc-shop-buy-5");
-    if (!grid) return;
+    winEl.style.maxWidth = "1160px";
+    winEl.style.width = "96vw";
 
-    grid.innerHTML = "";
-    const items = this._activeShopItems || [];
-    const fakeRich = Boolean(this.localPlayerState?.gaunterFakeRichUntil && Date.now() < this.localPlayerState.gaunterFakeRichUntil);
-    for (let i = 0; i < 20; i++) {
-      const entry = items[i] || null;
-      const cell = document.createElement("button");
-      cell.type = "button";
-      cell.style.cssText = `
-        height: 68px; background: rgba(14,10,7,0.92); border: 1px solid ${this._selectedShopSlot === i ? "#f6e05e" : "#4a3828"};
-        border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        padding: 4px; cursor: ${entry ? "pointer" : "default"}; position: relative;
-      `;
-      if (entry) {
-        const itemId = entry.item_id || entry.itemId || entry.id;
-        const iconUrl = entry.icon_url || "/assets/icons/witcher3/icon_tw3_pocion_001.png";
-        const shownPrice = fakeRich ? 999999999 : Number(entry.price || 0);
-        cell.title = `${entry.name || itemId} — ${shownPrice} Coroas`;
-        cell.innerHTML = `
-          <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(entry.name || itemId)}" style="width:32px; height:32px; object-fit:contain;">
-          <span style="font-size:0.65rem; color:#f6e05e; font-weight:bold; margin-top:2px;">${shownPrice}g</span>
-        `;
-        cell.onclick = () => {
-          this._selectedShopSlot = i;
-          this._renderNpcShopGrid();
-          if (selName) selName.textContent = `${entry.name || itemId} (${shownPrice} Coroas)`;
-          if (selDesc) selDesc.textContent = entry.desc || "Suprimento preparado para bruxos.";
-          if (btn1) {
-            btn1.disabled = false;
-            btn1.onclick = () => this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: 1 });
-          }
-          if (btn5) {
-            btn5.disabled = false;
-            btn5.onclick = () => this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: 5 });
-          }
-        };
-      } else {
-        cell.disabled = true;
-        cell.innerHTML = `<span style="font-size:0.62rem; color:#4a3828;">Slot ${i + 1}</span>`;
-      }
-      grid.appendChild(cell);
-    }
-    if (this._selectedShopSlot === null && btn1 && btn5) {
-      btn1.disabled = true;
-      btn5.disabled = true;
-    }
-  }
+    const liveGold = Number(this.localPlayerState?.gold ?? this.currentGold ?? 0);
+    this.currentGold = liveGold;
+    const inv = (Array.isArray(this.inventory) && this.inventory.length > 0)
+      ? this.inventory
+      : (Array.isArray(this.cachedInventory) ? this.cachedInventory : []);
+    const bagCount = inv.filter((i) => !Number(i.equipped)).length;
+    const maxSlots = Number(this.localPlayerState?.maxInventorySlots || 60);
+    const plyLvl = Number(this.localPlayerState?.level || 1);
+    const plyExp = Number(this.localPlayerState?.exp || 0);
+    const plyExpNext = Number(this.localPlayerState?.expToNext || 150);
 
-  _renderNpcSellList() {
-    const list = document.getElementById("npc-shop-sell-list");
-    const goldEl = document.getElementById("npc-shop-gold");
-    if (goldEl) goldEl.textContent = `💰 ${Number(this.currentGold || 0)} Coroas`;
-    if (!list) return;
+    const rarColors = {
+      common: "#9ca3af",
+      uncommon: "#22c55e",
+      rare: "#3b82f6",
+      epic: "#a855f7",
+      legendary: "#f59e0b"
+    };
 
-    const inv = Array.isArray(this.cachedInventory) ? this.cachedInventory : [];
     const sellable = inv.filter((it) => !it.equipped && !it.is_equipped && Number(it.quantity || 0) > 0);
-    if (sellable.length === 0) {
-      list.innerHTML = `<div style="color:#718096; font-size:0.8rem; padding:12px; text-align:center;">Nenhum item disponível no alforje para venda.</div>`;
-      return;
-    }
+    const merchantItems = (this._activeShopItems || []).filter(Boolean);
+    const fakeRich = Boolean(this.localPlayerState?.gaunterFakeRichUntil && Date.now() < this.localPlayerState.gaunterFakeRichUntil);
 
-    list.innerHTML = "";
-    sellable.forEach((it) => {
-      const unitSell = Math.max(1, Math.floor(Number(it.value || 0) * 0.5));
-      const row = document.createElement("div");
-      row.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; background:rgba(14,10,7,0.85); border:1px solid #4a3828; border-radius:4px;";
-      row.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-          <img src="${escapeHtml(it.icon_url || "/assets/icons/witcher3/icon_tw3_pocion_001.png")}" style="width:28px; height:28px; object-fit:contain;">
-          <div style="min-width:0;">
-            <div style="color:#e2e8f0; font-size:0.8rem; font-weight:bold;">${escapeHtml(it.name || it.item_id)} <span style="color:#a0aec0;">x${it.quantity}</span></div>
-            <div style="color:#f6e05e; font-size:0.7rem;">Valor de venda (50%): ${unitSell} Coroas/un</div>
+    const selSell = sellable.find((i) => i.id === this._selectedSellInvId) || null;
+    const selBuy = (this._selectedShopSlot !== null && merchantItems[this._selectedShopSlot]) ? merchantItems[this._selectedShopSlot] : null;
+    const activeEntry = this._shopActiveMode === "sell" ? (selSell || selBuy) : (selBuy || selSell);
+    const activeMode = this._shopActiveMode === "sell" && selSell ? "sell" : (selBuy ? "buy" : (selSell ? "sell" : "buy"));
+
+    const buildDetailsCard = (entry, mode) => {
+      if (!entry) {
+        return `<div class="tw3-shop-details-empty">Clique em qualquer item da <b>Loja (esquerda)</b> para comprar ou da <b>Mochila (direita)</b> para vender e comparar atributos.</div>`;
+      }
+      const itemId = entry.item_id || entry.itemId || entry.id;
+      const iconUrl = entry.icon_url || entry.icon || "/assets/icons/witcher3/icon_tw3_misc_010.png";
+      const rarKey = String(entry.rarity || "common").toLowerCase();
+      const rarCol = rarColors[rarKey] || "#9ca3af";
+      const unitPrice = mode === "sell"
+        ? Math.max(1, Math.floor(Number(entry.value || 0) * 0.10))
+        : (fakeRich ? 999999999 : Number(entry.price || 0));
+
+      let sb = {};
+      try { sb = typeof entry.stat_bonus === "string" ? JSON.parse(entry.stat_bonus || "{}") : (entry.stat_bonus || {}); } catch {}
+      const slotGrp = (sl) => {
+        const s = String(sl || "").toLowerCase();
+        if (["arma_primaria", "mainhand", "weapon", "weapon_any", "weapon_main", "steel_sword"].includes(s)) return "w_main";
+        if (["arma_secundaria", "offhand", "weapon_off", "silver_sword"].includes(s)) return "w_off";
+        if (["vestimenta", "armor"].includes(s)) return "armor";
+        if (["botas", "boots"].includes(s)) return "boots";
+        if (s.includes("acessorio") || s === "accessory") return "acc";
+        return "";
+      };
+      const grp = slotGrp(entry.equip_slot);
+      const eqItem = (mode === "buy" && grp) ? inv.find((it) => Number(it.equipped) === 1 && slotGrp(it.equip_slot) === grp) : null;
+      let eqSb = {};
+      if (eqItem) { try { eqSb = typeof eqItem.stat_bonus === "string" ? JSON.parse(eqItem.stat_bonus || "{}") : (eqItem.stat_bonus || {}); } catch {} }
+
+      const metricDefs = [
+        ["ATK", (o) => Number(o.attack || o.atk || 0)],
+        ["MAT", (o) => Number(o.magic_atk || o.magicAtk || 0)],
+        ["DEF", (o) => Number(o.defense || o.def || 0)],
+        ["MDEF", (o) => Number(o.magic_def || o.magicDef || 0)],
+        ["HP", (o) => Number(o.hp || 0)],
+        ["VEL", (o) => Number(o.speed || 0)],
+        ["CRIT%", (o) => Number(o.crit_chance || 0)],
+        ["CDMG%", (o) => Number(o.crit_damage || 0)],
+        ["ESQ%", (o) => Number(o.evasion || 0)]
+      ];
+      const diffs = [];
+      for (const [lbl, fn] of metricDefs) {
+        const vNew = fn(sb);
+        const vOld = eqItem ? fn(eqSb) : 0;
+        if (vNew !== 0 || vOld !== 0) {
+          const d = vNew - vOld;
+          const col = eqItem ? (d > 0 ? "#68d391" : (d < 0 ? "#fc8181" : "#cbd5e0")) : (vNew > 0 ? "#68d391" : "#fc8181");
+          const diffTxt = eqItem ? ` (${d >= 0 ? "+" : ""}${d})` : "";
+          diffs.push(`<span style="color:${col};font-weight:700;margin-right:10px;display:inline-block;">${lbl} ${vNew > 0 ? "+" : ""}${vNew}${diffTxt}</span>`);
+        }
+      }
+
+      const maxQty = mode === "buy" ? 20 : Math.max(1, Number(entry.quantity || 1));
+      const rawQty = mode === "buy" ? Number(this._shopBuyQty || 1) : Number(this._shopSellQty || 1);
+      const qty = Math.max(1, Math.min(maxQty, rawQty));
+      const totalVal = unitPrice * qty;
+
+      return `
+        <div>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div style="border:2px solid ${rarCol};border-radius:8px;padding:4px;background:#0e0b08;flex-shrink:0;">${this.renderItemIconHtml(iconUrl, entry.name || itemId, 64)}</div>
+            <div style="min-width:0;flex:1;">
+              <div style="color:${rarCol};font-size:0.95rem;font-weight:800;line-height:1.25;">${escapeHtml(entry.name || itemId)}</div>
+              <div style="font-size:0.72rem;color:#a89b82;margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${escapeHtml(rarKey.toUpperCase())}</span>
+                <span>•</span>
+                <span>${mode === "sell" ? "Venda (10%):" : "Compra:"} <span class="tw-coin-dot"></span> <b style="color:#f6e05e;">${unitPrice.toLocaleString("pt-BR")}</b>/un</span>
+              </div>
+            </div>
+          </div>
+          <div style="font-size:0.78rem;color:#d6cfc2;line-height:1.45;margin-top:10px;">${escapeHtml(entry.desc || entry.description || "Item de The Witcher.")}</div>
+          ${diffs.length > 0 ? `<div style="margin-top:10px;padding:8px 10px;background:rgba(18,14,10,0.92);border:1px solid #4a3828;border-radius:6px;font-size:0.74rem;line-height:1.5;">${diffs.join("")}${eqItem ? `<div style="color:#9ca3af;font-size:0.68rem;margin-top:4px;">Comparado com equipado: <b>${escapeHtml(eqItem.name)}</b></div>` : ""}</div>` : ""}
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid #2d2318;flex-wrap:wrap;">
+          <div style="display:inline-flex;align-items:center;gap:4px;background:#14100c;border:1px solid #5a4228;border-radius:4px;padding:2px 4px;">
+            <button type="button" id="tw3-qty-minus" style="width:26px;height:26px;background:#2d2015;color:#f6e05e;border:none;border-radius:3px;cursor:pointer;font-weight:800;">-</button>
+            <span id="tw3-qty-val" style="min-width:26px;text-align:center;font-size:0.8rem;font-weight:700;color:#f0e6d2;">${qty}</span>
+            <button type="button" id="tw3-qty-plus" style="width:26px;height:26px;background:#2d2015;color:#f6e05e;border:none;border-radius:3px;cursor:pointer;font-weight:800;">+</button>
+          </div>
+          ${mode === "buy" ? `
+            <button type="button" id="tw3-btn-buy" class="witcher-btn primary-btn" style="padding:7px 14px;font-size:0.78rem;flex:1;">Comprar ${qty}x (<span class="tw-coin-dot"></span> ${totalVal.toLocaleString("pt-BR")})</button>
+          ` : `
+            <button type="button" id="tw3-btn-sell-qty" class="witcher-btn primary-btn" style="padding:7px 14px;font-size:0.78rem;flex:1;">Vender (10%: <span class="tw-coin-dot"></span> ${totalVal.toLocaleString("pt-BR")})</button>
+          `}
+        </div>
+      `;
+    };
+
+    winEl.innerHTML = `
+      <div class="tw3-shop-header">
+        <div>
+          <h3 id="npc-shop-title" style="margin:0;color:#ecc94b;font-size:1.05rem;">LOJA — ${escapeHtml(String(this._activeShopNpcName || "MERCADOR").toUpperCase())}</h3>
+          <div style="font-size:0.74rem;color:#a89b82;margin-top:2px;">Nv. ${plyLvl} · ${plyExp.toLocaleString("pt-BR")} / ${plyExpNext.toLocaleString("pt-BR")} EXP</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div style="font-size:0.78rem;color:#cbd5e0;">Mochila: <b style="color:#f6e05e;">${bagCount}/${maxSlots}</b></div>
+          <div id="npc-shop-gold" style="font-size:0.86rem;font-weight:800;color:#f6e05e;"><span class="tw-coin-dot"></span> ${liveGold.toLocaleString("pt-BR")} Coroas</div>
+          <button type="button" id="btn-close-npc-shop" style="min-width:32px;min-height:32px;background:#2d2015;color:#f0e6d2;border:1px solid #c89b3c;border-radius:4px;cursor:pointer;">✕</button>
+        </div>
+      </div>
+      <div class="tw3-shop-columns">
+        <div class="tw3-shop-panel">
+          <div class="tw3-shop-panel-title">⚖️ Estoque da Loja (Comprar)</div>
+          <div class="tw3-shop-icon-grid" id="tw3-buy-grid">
+            ${merchantItems.length === 0 ? `<div style="grid-column:1/-1;color:#718096;font-size:0.76rem;padding:16px;text-align:center;">Sem estoque.</div>` : merchantItems.map((entry, idx) => {
+              const itemId = entry.item_id || entry.itemId || entry.id;
+              const rKey = String(entry.rarity || "common").toLowerCase();
+              const rCol = rarColors[rKey] || "#9ca3af";
+              const price = fakeRich ? 999999999 : Number(entry.price || 0);
+              const sel = this._shopActiveMode !== "sell" && this._selectedShopSlot === idx;
+              return `
+                <button type="button" class="tw3-shop-tile ${sel ? "active" : ""}" data-buy-idx="${idx}" style="border-color:${sel ? "#f6e05e" : rCol};" title="${escapeHtml(entry.name || itemId)} — ${price.toLocaleString("pt-BR")}">
+                  ${this.renderItemIconHtml(entry.icon_url || entry.icon || "/assets/icons/witcher3/icon_tw3_misc_010.png", entry.name || itemId, 48)}
+                  <span class="tw3-tile-price"><span class="tw-coin-dot"></span>${price.toLocaleString("pt-BR")}</span>
+                </button>
+              `;
+            }).join("")}
           </div>
         </div>
-        <div style="display:flex; gap:6px;">
-          <button type="button" class="witcher-btn btn-sell-1" style="padding:4px 8px; font-size:0.74rem;">Vender 1 (${unitSell}g)</button>
-          ${Number(it.quantity) > 1 ? `<button type="button" class="witcher-btn btn-sell-all" style="padding:4px 8px; font-size:0.74rem;">Tudo (${unitSell * Number(it.quantity)}g)</button>` : ""}
+        <div class="tw3-shop-panel">
+          <div class="tw3-shop-panel-title">🔍 Detalhes &amp; Comparação</div>
+          <div class="tw3-shop-details-box" id="tw3-center-details">${buildDetailsCard(activeEntry, activeMode)}</div>
         </div>
-      `;
-      row.querySelector(".btn-sell-1").onclick = () => {
-        this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: it.id, qty: 1 });
-        setTimeout(() => this._renderNpcSellList(), 250);
-      };
-      row.querySelector(".btn-sell-all")?.addEventListener("click", () => {
-        this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: it.id, qty: Number(it.quantity) });
-        setTimeout(() => this._renderNpcSellList(), 250);
+        <div class="tw3-shop-panel">
+          <div class="tw3-shop-panel-title">🎒 Mochila do Jogador (Vender 10%)</div>
+          <div class="tw3-shop-icon-grid" id="tw3-sell-grid">
+            ${sellable.length === 0 ? `<div style="grid-column:1/-1;color:#718096;font-size:0.76rem;padding:16px;text-align:center;">Mochila vazia.</div>` : sellable.map((it) => {
+              const rKey = String(it.rarity || "common").toLowerCase();
+              const rCol = rarColors[rKey] || "#9ca3af";
+              const sel = this._shopActiveMode === "sell" && selSell && selSell.id === it.id;
+              const sellVal = Math.max(1, Math.floor(Number(it.value || 0) * 0.10));
+              return `
+                <button type="button" class="tw3-shop-tile ${sel ? "active" : ""}" data-sell-id="${escapeHtml(it.id)}" style="border-color:${sel ? "#f6e05e" : rCol};" title="${escapeHtml(it.name)} (x${it.quantity}) — Venda: ${sellVal.toLocaleString("pt-BR")}">
+                  ${this.renderItemIconHtml(it.icon_url || it.icon || "/assets/icons/witcher3/icon_tw3_misc_010.png", it.name, 48)}
+                  ${Number(it.quantity) > 1 ? `<span class="tw3-tile-qty">x${Number(it.quantity)}</span>` : ""}
+                  <span class="tw3-tile-price"><span class="tw-coin-dot"></span>${sellVal.toLocaleString("pt-BR")}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    winEl.querySelector("#btn-close-npc-shop")?.addEventListener("click", () => this.closeModal("modal-npc-shop"));
+
+    winEl.querySelectorAll("[data-sell-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._selectedSellInvId = btn.dataset.sellId;
+        this._shopActiveMode = "sell";
+        this._shopSellQty = 1;
+        this._renderTw3ShopLayout();
       });
-      list.appendChild(row);
     });
+    winEl.querySelectorAll("[data-buy-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._selectedShopSlot = Number(btn.dataset.buyIdx);
+        this._shopActiveMode = "buy";
+        this._shopBuyQty = 1;
+        this._renderTw3ShopLayout();
+      });
+    });
+
+    winEl.querySelector("#tw3-qty-minus")?.addEventListener("click", () => {
+      if (activeMode === "sell") {
+        this._shopSellQty = Math.max(1, (this._shopSellQty || 1) - 1);
+      } else {
+        this._shopBuyQty = Math.max(1, (this._shopBuyQty || 1) - 1);
+      }
+      this._renderTw3ShopLayout();
+    });
+    winEl.querySelector("#tw3-qty-plus")?.addEventListener("click", () => {
+      if (activeMode === "sell" && selSell) {
+        const maxQ = Math.max(1, Number(selSell.quantity || 1));
+        this._shopSellQty = Math.min(maxQ, (this._shopSellQty || 1) + 1);
+      } else {
+        this._shopBuyQty = Math.min(20, (this._shopBuyQty || 1) + 1);
+      }
+      this._renderTw3ShopLayout();
+    });
+    winEl.querySelector("#tw3-btn-buy")?.addEventListener("click", () => {
+      if (!selBuy) return;
+      const itemId = selBuy.item_id || selBuy.itemId || selBuy.id;
+      this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: this._shopBuyQty || 1 });
+    });
+    winEl.querySelector("#tw3-btn-sell-qty")?.addEventListener("click", () => {
+      if (!selSell) return;
+      const maxQ = Math.max(1, Number(selSell.quantity || 1));
+      const qty = Math.max(1, Math.min(maxQ, Number(this._shopSellQty || 1)));
+      this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: selSell.id, qty });
+      if (qty >= maxQ) this._selectedSellInvId = null;
+      this._shopSellQty = 1;
+    });
+  }
+
+  _switchNpcShopTab() {}
+  _renderNpcShopGrid() { this._renderTw3ShopLayout(); }
+  _renderNpcSellList() { this._renderTw3ShopLayout(); }
+
+  isImageIconUrl(val) {
+    return typeof val === "string" && (val.startsWith("/") || val.startsWith("http"));
+  }
+
+  renderItemIconHtml(icon, alt = "", sizePx = 28) {
+    const val = String(icon || "🎒").trim();
+    if (this.isImageIconUrl(val)) {
+      return `<img src="${escapeHtml(val)}" alt="${escapeHtml(alt)}" style="width:${sizePx}px; height:${sizePx}px; object-fit:contain; border-radius:4px;">`;
+    }
+    const fontSize = Math.max(15, Math.round(sizePx * 0.68));
+    return `<span class="item-emoji-icon" aria-label="${escapeHtml(alt)}" style="display:inline-flex; align-items:center; justify-content:center; width:${sizePx}px; height:${sizePx}px; font-size:${fontSize}px; line-height:1; border-radius:6px; background:radial-gradient(circle at 35% 30%, rgba(56,42,24,0.92), rgba(18,14,10,0.96)); border:1px solid rgba(200,155,60,0.52); box-shadow:inset 0 1px 2px rgba(255,235,170,0.18), 0 2px 4px rgba(0,0,0,0.55); text-shadow:0 1px 2px rgba(0,0,0,0.75); flex-shrink:0; user-select:none;">${escapeHtml(val)}</span>`;
+  }
+
+  applyItemIconToSlot(slotEl, icon, defaultImgSrc, sizePx = 32, imgSelector = "img") {
+    if (!slotEl) return;
+    const val = String(icon || "").trim();
+    const img = slotEl.querySelector(imgSelector);
+    let emojiEl = slotEl.querySelector(".slot-emoji-icon");
+    if (this.isImageIconUrl(val)) {
+      if (img) {
+        img.style.display = "";
+        img.src = val;
+      }
+      if (emojiEl) emojiEl.style.display = "none";
+    } else if (val) {
+      if (img) img.style.display = "none";
+      if (!emojiEl) {
+        emojiEl = document.createElement("span");
+        emojiEl.className = "slot-emoji-icon";
+        const fontSize = Math.max(16, Math.round(sizePx * 0.72));
+        emojiEl.style.cssText = `display:inline-flex; align-items:center; justify-content:center; width:100%; height:100%; font-size:${fontSize}px; line-height:1; user-select:none; pointer-events:none;`;
+        if (img && img.parentElement) {
+          img.insertAdjacentElement("afterend", emojiEl);
+        } else {
+          slotEl.prepend(emojiEl);
+        }
+      }
+      emojiEl.style.display = "inline-flex";
+      emojiEl.textContent = val;
+    } else {
+      if (img && defaultImgSrc) {
+        img.style.display = "";
+        img.src = defaultImgSrc;
+      }
+      if (emojiEl) emojiEl.style.display = "none";
+    }
   }
 }

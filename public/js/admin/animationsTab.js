@@ -1,4 +1,4 @@
-import { escapeHtml, showToast, customAlert, customConfirm, customPrompt, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customConfirm, customPrompt, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createAnimationsModule(ctx) {
   // =========================================================================
@@ -10,8 +10,7 @@ export function createAnimationsModule(ctx) {
 
   async function loadAnimations() {
     try {
-      const res = await fetch("/api/admin/animations", { headers: getHeaders() });
-      animationsCache = await res.json();
+      animationsCache = asArray(await apiFetch("/api/admin/animations"));
       ctx.state.animationsCache = animationsCache;
       const list = document.getElementById("animations-list");
       if (!list) return;

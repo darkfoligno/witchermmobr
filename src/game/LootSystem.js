@@ -13,22 +13,31 @@ export class LootSystem {
    * Carrega tabelas de loot e itens diretamente do Turso.
    */
   async init() {
+    return this.reload();
+  }
+
+  /**
+   * Recarrega tabelas de loot e itens atomicamente do Turso (limpando mapas antigos apenas após leitura).
+   */
+  async reload() {
     try {
-      // 1. Carrega itens
       const itemsRes = await db.execute("SELECT * FROM items");
+      const nextItems = new Map();
       for (const it of itemsRes.rows) {
-        this.itemsCache.set(it.id, it);
+        nextItems.set(it.id, it);
       }
 
-      // 2. Carrega loot tables
       const lootRes = await db.execute("SELECT * FROM loot_tables");
+      const nextLoot = new Map();
       for (const row of lootRes.rows) {
-        if (!this.lootTables.has(row.monster_id)) {
-          this.lootTables.set(row.monster_id, []);
+        if (!nextLoot.has(row.monster_id)) {
+          nextLoot.set(row.monster_id, []);
         }
-        this.lootTables.get(row.monster_id).push(row);
+        nextLoot.get(row.monster_id).push(row);
       }
 
+      this.itemsCache = nextItems;
+      this.lootTables = nextLoot;
       this.isLoaded = true;
       console.log(`[LootSystem] Carregadas ${lootRes.rows.length} regras de loot e ${itemsRes.rows.length} itens do Turso.`);
     } catch (err) {
@@ -59,12 +68,24 @@ export class LootSystem {
         if (!item || item.status === "unimplemented") continue;
 
         // Quantidade sorteada no intervalo [min, max]
-        const minQty = rule.min_quantity || 1;
-        const maxQty = rule.max_quantity || 1;
-        const qty = Math.floor(Math.random() * (maxQty - minQty + 1)) + minQty;
+        const minQty = Math.max(1, Number(rule.min_quantity || 1));
+        const maxQty = Math.max(minQty, Number(rule.max_quantity || minQty));
+        const qty = Math.max(1, Math.floor(Math.random() * (maxQty - minQty + 1)) + minQty);
+
+        const itemIdLower = String(item.id || "").toLowerCase();
+        if (itemIdLower === "item_gold" || itemIdLower.startsWith("coroa") || String(item.type || "").toLowerCase() === "currency") {
+          await PersistenceManager.earnGold(killerPlayer, qty, "monster_drop");
+          awardedDrops.push({ itemId: "item_gold", quantity: qty, goldPaid: true });
+          continue;
+        }
 
         // Persistência direta no Turso com validação de slots
-        const res = await PersistenceManager.addItemToInventory(killerPlayer.id, item.id, qty);
+        const res = await PersistenceManager.addItemToInventory(
+          killerPlayer.id,
+          item.id,
+          qty,
+          killerPlayer.maxInventorySlots || 60
+        );
 
         if (res.success) {
           awardedDrops.push({
@@ -76,12 +97,12 @@ export class LootSystem {
             quantity: qty,
             slotIndex: res.slotIndex
           });
-        } else {
+        } else if (res.reason === "FULL") {
           // Fase 5 (5.7): Mochila cheia -> envia o espólio para o correio e grava audit_transactions
           const mailId = `mail_loot_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
           await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
-                  VALUES (?, ?, 'Espólio de Caça', ?, ?, 0, ?)`,
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                  VALUES (?, ?, 'Espólio de Caça', ?, ?, 0, ?, datetime('now', '+30 days'))`,
             args: [
               mailId,
               killerPlayer.id,
@@ -89,7 +110,7 @@ export class LootSystem {
               `Sua mochila estava cheia ao derrotar o monstro. O item ${qty}x ${item.name} foi enviado ao seu correio.`,
               JSON.stringify([{ itemId: item.id, qty }])
             ]
-          });
+          }).catch((err) => console.error("[LootSystem] Erro ao enviar loot ao correio:", err.message));
           await db.execute({
             sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, ref)
                   VALUES (?, ?, ?, 'loot_to_mail', 0, ?, ?, ?)`,

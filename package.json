@@ -4,9 +4,14 @@
   "description": "MMO 2D de Pixel Art ambientado no universo The Witcher com loop de jogo autoritativo",
   "main": "src/server.js",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "node scripts/dev_supervisor.mjs",
+    "dev:watch": "node --watch src/server.js",
+    "restart:soft": "node scripts/soft_restart.mjs",
     "db:init": "node database/seed.js",
     "db:backup": "node scripts/backup_json.mjs",
     "check:data": "node scripts/validate_existing_data.js && node scripts/test_admin_roundtrip.mjs"

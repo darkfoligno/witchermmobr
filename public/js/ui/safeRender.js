@@ -22,9 +22,13 @@ export function renderChatMessageHtml(data) {
 }
 
 export function renderPartyMemberRowHtml(m) {
+  const spKey = encodeURIComponent(m?.sprite || m?.heroId || "geralt");
+  const portraitSrc = `/assets/portraits/${spKey}_bust.png`;
+  const fallbackSrc = `/sprites_padronizados/${spKey}.png`;
   return `
-    <span class="p-role-badge">Aliado</span>
-    <span class="p-name">${escapeHtml(m?.name)} (Nv.${Number(m?.level) || 1})</span>
+    <img src="${portraitSrc}" data-fallback="${fallbackSrc}" onerror="this.src='${fallbackSrc}'" alt="${escapeHtml(m?.hero || m?.name || "Herói")}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;border:1px solid #c89b3c;flex-shrink:0;">
+    <span class="p-role-badge">${m?.isLeader ? "👑 Líder" : "Aliado"}</span>
+    <span class="p-name">${escapeHtml(m?.name)} <small style="color:#c89b3c;">(${escapeHtml(m?.hero || "")})</small> Nv.${Number(m?.level) || 1}</span>
     <span class="p-status ok">HP: ${Number(m?.hp) || 0}/${Number(m?.maxHp) || 0}</span>
   `;
 }

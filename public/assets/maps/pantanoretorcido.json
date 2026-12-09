@@ -1,0 +1,66 @@
+{
+  "id": "pantanoretorcido",
+  "name": "Pântano Retorcido",
+  "width": 42,
+  "height": 24,
+  "tileSize": 32,
+  "pixelWidth": 1344,
+  "pixelHeight": 756,
+  "filter": "linear",
+  "bgImage": "/assets/maps/pantanoretorcido.png",
+  "backgroundImage": "/assets/maps/pantanoretorcido.png",
+  "overlayImage": null,
+  "playerSpawn": {
+    "x": 672,
+    "y": 378
+  },
+  "collisions": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 1344,
+      "h": 24,
+      "type": "border_top"
+    },
+    {
+      "x": 0,
+      "y": 732,
+      "w": 1344,
+      "h": 24,
+      "type": "border_bottom"
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "w": 24,
+      "h": 756,
+      "type": "border_left"
+    },
+    {
+      "x": 1320,
+      "y": 0,
+      "w": 24,
+      "h": 756,
+      "type": "border_right"
+    }
+  ],
+  "spawns": [],
+  "events": [
+    {
+      "id": "notice_board_vila",
+      "name": "Quadro de Avisos da Vila",
+      "x": 15,
+      "y": 16,
+      "trigger": "click",
+      "commands": [
+        {
+          "type": "show_text",
+          "speaker": "Aviso da Aldeia",
+          "text": "ATENÇÃO VIAJANTES: Criaturas espectrais assombram o moinho e as margens do rio. Um mercador enigmático aguarda na encruzilhada."
+        }
+      ]
+    }
+  ],
+  "ambient": "temeria_forest",
+  "version": 1
+}

@@ -1,13 +1,81 @@
+import crypto from "node:crypto";
 import { AuthManager, isValidDisplayName } from "./auth.js";
 import { db } from "../db/client.js";
 import { Player } from "../game/Player.js";
 import { withPlayerLock } from "../game/playerLock.js";
+import { getServerStatus } from "../game/serverStatus.js";
 import { gameData } from "../game/GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { CONFIG } from "../config/config.js";
 import { UseEffectSchema, validateWithSchema } from "../security/schemas.js";
 import WitcherItemEffects from "../game/WitcherItemEffects.js";
 import { getHeroStanceConfig } from "../game/data/HeroStances.js";
+import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
+import { resolveSafeSpawn } from "../game/spawnUtils.js";
+
+// 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
+// 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
+const LOCKED_GWENT_HEROES = new Set([
+  "cerys", "dettlaff", "filippa", "fringilla", "hjalmar", "letho", "morkvarg",
+  "olgierd", "priscilla", "regis", "shani", "dijkstra", "syanna", "vlodimir"
+]);
+
+const HERO_BASE_DODGE_PREVIEW = {
+  ciri: 22, regis: 19, dandelion: 17, cerys: 17, vlodimir: 16, dettlaff: 15,
+  olgierd: 14, lambert: 13, syanna: 13, geralt: 12, yennefer: 11, keira: 10,
+  filippa: 10, fringilla: 10, triss: 9, letho: 9, eskel: 8, hjalmar: 8,
+  priscilla: 8, shani: 8, morkvarg: 7, dijkstra: 5, zoltan: 3
+};
+
+function normalizeGwentHeroId(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "philippa" || s === "filippa eilhart") return "filippa";
+  return s;
+}
+
+async function getUnlockedGwentHeroesForUser(userId) {
+  const unlocked = new Set();
+  if (!userId) return unlocked;
+  try {
+    const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [userId] });
+    for (const row of rs.rows || []) {
+      try {
+        const f = typeof row.flags === "string" ? JSON.parse(row.flags || "{}") : (row.flags || {});
+        if (Array.isArray(f.unlocked_gwent_heroes)) {
+          for (const h of f.unlocked_gwent_heroes) unlocked.add(normalizeGwentHeroId(h));
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return unlocked;
+}
+
+function computeHeroLv1Stats(h) {
+  let curves = {};
+  try {
+    curves = typeof h.stat_curves === "string" ? JSON.parse(h.stat_curves || "{}") : (h.stat_curves || {});
+  } catch (e) {}
+  const hp = curves.maxHp ? rpgMakerStat(1, curves.maxHp) : Number(h.base_hp || 200);
+  const energy = curves.maxEnergy ? rpgMakerStat(1, curves.maxEnergy) : Number(h.base_energy || 100);
+  const physAtk = curves.physAtk ? rpgMakerStat(1, curves.physAtk) : Number(h.base_attack || 28);
+  const magicAtk = curves.magicAtk ? rpgMakerStat(1, curves.magicAtk) : Number(h.magic_atk || 20);
+  const physDef = curves.physDef ? rpgMakerStat(1, curves.physDef) : Number(h.base_defense || 12);
+  const magicDef = curves.magicDef ? rpgMakerStat(1, curves.magicDef) : Number(h.magic_def || 10);
+  const speed = Math.round(Number(h.move_speed || h.base_speed || 125));
+  const dodge = Number(h.base_dodge ?? HERO_BASE_DODGE_PREVIEW[h.id] ?? 5);
+  return {
+    hp: Math.round(hp),
+    energy: Math.round(energy),
+    attack: Math.round(Math.max(physAtk, magicAtk)),
+    physAtk: Math.round(physAtk),
+    magicAtk: Math.round(magicAtk),
+    defense: Math.round(Math.max(physDef, magicDef)),
+    physDef: Math.round(physDef),
+    magicDef: Math.round(magicDef),
+    speed,
+    dodge
+  };
+}
 
 // 1.4 Extração do IP real atrás de proxy reverso (respeitando TRUST_PROXY)
 export function getSocketClientIp(socket) {
@@ -43,31 +111,123 @@ setInterval(() => {
 
 // Proteção contra força bruta em logins
 const loginAttempts = new Map(); // key -> { attempts: number, lockUntil: number }
+const partyInvites = new Map(); // targetCharId -> { fromCharId, partyId, expiresAt }
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, rec] of loginAttempts.entries()) {
+    if (!rec || (rec.lockUntil && now >= rec.lockUntil) || (rec.lastAt && now - rec.lastAt > 900000)) {
+      loginAttempts.delete(k);
+    }
+  }
+  for (const [k, inv] of partyInvites.entries()) {
+    if (!inv || now >= inv.expiresAt) partyInvites.delete(k);
+  }
+}, 60000).unref();
 
 export function registerSocketHandlers(io, gameEngine) {
+  // Coleta lista exata de sprite_keys (monstros, NPCs e jogadores) necessários para pré-carregar no cliente antes de renderizar o mapa
+  const collectRequiredSpritesForMap = (mapInfo) => {
+    const keys = new Set();
+    if (!mapInfo) return [];
+    const mapId = mapInfo.id;
+    const spawns = mapInfo.data?.spawns || [];
+    for (const sp of spawns) {
+      if (!sp) continue;
+      if (sp.sprite) keys.add(String(sp.sprite).trim());
+      if (sp.npcId) keys.add(String(sp.npcId).trim());
+      if (sp.monsterId) {
+        const tmpl = gameData.monsters?.get(sp.monsterId);
+        if (tmpl?.sprite_key) keys.add(String(tmpl.sprite_key).trim());
+        else keys.add(String(sp.monsterId).trim());
+      }
+    }
+    if (gameEngine?.mapManager?.monsters) {
+      for (const m of gameEngine.mapManager.monsters.values()) {
+        if (m && m.mapId === mapId && (m.sprite || m.spriteKey)) {
+          keys.add(String(m.sprite || m.spriteKey).trim());
+        }
+      }
+    }
+    if (gameEngine?.players) {
+      for (const p of gameEngine.players.values()) {
+        if (p && p.mapId === mapId && p.sprite) {
+          keys.add(String(p.sprite).trim());
+        }
+      }
+    }
+    return Array.from(keys);
+  };
+
   io.on("connection", (socket) => {
     let currentPlayer = null;
     let authenticatedUser = null;
     const clientIp = getSocketClientIp(socket);
     const socketRateBuckets = new Map();
 
-    // 1.10 Wrapper seguro para handlers de socket (try/catch + limite de tamanho de payload)
-    const rawOn = socket.on.bind(socket);
-    socket.on = (eventName, handler) => {
-      return rawOn(eventName, async (...args) => {
-      try {
-          if (args.length > 0 && args[0] !== undefined && args[0] !== null) {
-            const payloadStr = typeof args[0] === "string" ? args[0] : JSON.stringify(args[0]);
-            if (payloadStr && payloadStr.length > 16384) {
-              return socket.emit("system_event", { category: "system", text: "Payload excedeu o tamanho máximo permitido." });
-            }
-          }
-          await handler(...args);
-        } catch (err) {
-          console.error(`[Socket:${eventName}] Erro isolado (ip=${clientIp}):`, err.message);
-        }
-      });
+    const maintInit = getServerStatus();
+    if (maintInit.offline) {
+      socket.emit("server_maintenance", { offline: true, message: maintInit.message });
+      setTimeout(() => { try { socket.disconnect(true); } catch {} }, 300);
+      return;
+    }
+
+    // Helper para registrar setTimeout por jogador e limpar automaticamente no disconnect
+    const registerPlayerTimer = (player, fn, delayMs) => {
+      if (!player) return setTimeout(fn, delayMs);
+      if (!player.timers) player.timers = new Set();
+      const handle = setTimeout(() => {
+        player.timers?.delete(handle);
+        fn();
+      }, delayMs);
+      player.timers.add(handle);
+      return handle;
     };
+
+    const clearPlayerTimers = (player) => {
+      if (!player?.timers) return;
+      for (const t of player.timers) clearTimeout(t);
+      player.timers.clear();
+    };
+
+    // 1.10 Wrapper seguro global (safeHandler: try/catch + token bucket 60/s burst 100 + payload <= 16KB)
+    const sockBucket = { tokens: 100, lastRefill: Date.now(), overflows: 0 };
+    const safeHandler = (eventName, handler) => async (...args) => {
+      if (gameEngine?.shuttingDown) return;
+      try {
+        if (eventName !== "disconnect") {
+          const nowTs = Date.now();
+          const elapsedSec = Math.max(0, (nowTs - sockBucket.lastRefill) / 1000);
+          sockBucket.tokens = Math.min(100, sockBucket.tokens + elapsedSec * 60);
+          sockBucket.lastRefill = nowTs;
+          if (sockBucket.tokens < 1) {
+            sockBucket.overflows += 1;
+            if (sockBucket.overflows >= 30) {
+              console.warn(`[RateLimit] Socket ${socket.id} (${clientIp}) excedeu 30 estouros; desconectando.`);
+              socket.disconnect(true);
+            }
+            return;
+          }
+          sockBucket.tokens -= 1;
+        }
+        if (currentPlayer && eventName !== "ping" && eventName !== "disconnect") {
+          currentPlayer.lastActivityAt = Date.now();
+        }
+        if (args.length > 0 && args[0] !== undefined && args[0] !== null) {
+          const payloadStr = typeof args[0] === "string" ? args[0] : JSON.stringify(args[0]);
+          if (payloadStr && payloadStr.length > 16384) {
+            return socket.emit("system_event", { category: "system", text: "Payload excedeu o tamanho máximo permitido." });
+          }
+        }
+        await handler(...args);
+      } catch (err) {
+        console.error(`[SOCKET ERR] ${eventName} (ip=${clientIp}):`, err);
+        socket.emit("system_event", { category: "system", text: "Erro interno ao processar ação." });
+      }
+    };
+    const safeOn = (event, fn) => rawOn(event, safeHandler(event, async (payload = {}, ...rest) => fn(payload ?? {}, ...rest)));
+    const rawOn = socket.on.bind(socket);
+    socket.on = (eventName, handler) => safeOn(eventName, handler);
 
     const enforceLimit = (action, maxPerSocket, maxPerIp, windowMs, errorEvent = "system_event") => {
       const okSock = checkRateLimit(socketRateBuckets, action, maxPerSocket, windowMs);
@@ -94,18 +254,34 @@ export function registerSocketHandlers(io, gameEngine) {
       }).catch(() => {});
     }
 
-    // 1. Obter Lista dos Heróis de The Witcher
-    socket.on("get_heroes", () => {
+    // 1. Obter Lista dos Heróis de The Witcher (com trava dos 13 heróis de Gaunter e stats reais do Nv 1)
+    socket.on("get_heroes", async () => {
       if (!enforceLimit("get_heroes", 10, 30, 10000)) return;
-      const heroesList = Array.from(gameData.heroes.values()).map((h) => ({
-        ...h,
-        skills: gameData.getSkillsForHero(h.id)
-      }));
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      const uid = authenticatedUser?.userId || currentPlayer?.userId || null;
+      const unlockedSet = (!isAdmin && uid) ? await getUnlockedGwentHeroesForUser(uid) : new Set();
+
+      const heroesList = Array.from(gameData.heroes.values()).map((h) => {
+        const hid = String(h.id || "").toLowerCase();
+        const isLocked = !isAdmin && LOCKED_GWENT_HEROES.has(hid) && !unlockedSet.has(hid);
+        return {
+          ...h,
+          isLocked,
+          unlockSource: LOCKED_GWENT_HEROES.has(hid) ? "Gaunter O'Dimm (Cartas de Gwent)" : null,
+          lv1Stats: computeHeroLv1Stats(h),
+          skills: gameData.getSkillsForHero(h.id)
+        };
+      });
       socket.emit("heroes_list", heroesList);
     });
 
     // 2. Login com Proteção contra Força Bruta (IP real + rate-limit)
     socket.on("auth_login", async (payload = {}) => {
+      const maint = getServerStatus();
+      if (maint.offline) {
+        socket.emit("server_maintenance", { offline: true, message: maint.message });
+        return socket.emit("auth_error", maint.message);
+      }
       if (!enforceLimit("auth_login", 10, 30, 60000, "auth_error")) return;
       const { username, password } = payload;
       const rateKey = `${clientIp}_${String(username || "").toLowerCase().trim()}`;
@@ -142,6 +318,11 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 3. Registro com E-mail (rate-limited)
     socket.on("auth_register", async (payload = {}) => {
+      const maint = getServerStatus();
+      if (maint.offline) {
+        socket.emit("server_maintenance", { offline: true, message: maint.message });
+        return socket.emit("auth_error", maint.message);
+      }
       if (!enforceLimit("auth_register", 5, 10, 60000, "auth_error")) return;
       const { username, password, email } = payload;
       const res = await AuthManager.register(username, password, email);
@@ -166,7 +347,7 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     // 3.2. Confirmar E-mail
-    socket.on("auth_confirm_email", async ({ identifier, code }) => {
+    safeOn("auth_confirm_email", async ({ identifier, code } = {}) => {
       const res = await AuthManager.confirmEmail(identifier, code);
       if (!res.success) {
         socket.emit("email_confirmed_error", res.reason);
@@ -179,6 +360,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // Fase 3.5 (Item G): Regex de nome NÃO bloqueia join_game de personagens já existentes (apenas criação/rename)
     socket.on("join_game", async (payload = {}) => {
       try {
+        if (gameEngine?.shuttingDown) {
+          return socket.emit("join_error", "🔄 Servidor em atualização. Aguarde alguns segundos para reconectar.");
+        }
         const { token, heroId, charName } = payload;
         // Identificação estritamente autoritativa via sessão verificada no banco (JWT + token_version + !is_banned)
         let authPayload = token ? await AuthManager.verifySession(token) : null;
@@ -200,31 +384,142 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const hero = gameData.heroes.get(heroId);
         if (!hero) {
-          return socket.emit("join_error", "Herói inválido! Selecione uma das 9 lendas do universo The Witcher.");
+          return socket.emit("join_error", "Herói inválido! Selecione uma das lendas do universo The Witcher.");
         }
 
         const finalUserId = authPayload.userId;
+        const normHeroId = String(heroId || "").toLowerCase();
+        if (!authPayload.isAdmin && LOCKED_GWENT_HEROES.has(normHeroId)) {
+          const unlockedSet = await getUnlockedGwentHeroesForUser(finalUserId);
+          if (!unlockedSet.has(normHeroId)) {
+            return socket.emit("join_error", `🔒 ${hero.name} está bloqueado! Desbloqueie trocando cartas de Gwent com Gaunter O'Dimm.`);
+          }
+        }
         const charId = `char_${finalUserId}_${heroId}`;
+        const trainRes = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [finalUserId] });
+        const inActiveTraining = (trainRes.rows || []).some((r) => {
+          try {
+            const fl = JSON.parse(r.flags || "{}");
+            return fl.crach_training && fl.crach_training.heroId === heroId && Date.now() < Number(fl.crach_training.endsAt || 0);
+          } catch { return false; }
+        });
+        if (inActiveTraining) {
+          return socket.emit("join_error", `Este herói está em treinamento com Crach an Craite! Entre com outro herói para resgatá-lo ao término.`);
+        }
 
-        const defaultMap = gameEngine.mapManager.getDefaultMap ? gameEngine.mapManager.getDefaultMap() : gameEngine.mapManager.getMap("pomarbranco");
+        return await withPlayerLock(finalUserId, async () => {
+        const buildJoinSuccess = (p, mInfo, { reconnected = false } = {}) => ({
+          ...(reconnected ? { reconnected: true } : {}),
+          player: p.toSnapshot(),
+          movementConfig: {
+            baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
+            moveSpeed: p.moveSpeed,
+            speed: Math.round(p.baseSpeed)
+          },
+          skills: gameData.getSkillsForHero(p.heroId || heroId),
+          inventory: p.inventory || [],
+          chests: gameEngine.getChestsForMap(p.mapId),
+          map: {
+            id: mInfo.id,
+            name: mInfo.name,
+            version: mInfo.version,
+            nativeWidth: mInfo.nativeWidth,
+            nativeHeight: mInfo.nativeHeight,
+            mapScale: mInfo.mapScale,
+            map_scale: mInfo.mapScale,
+            imageUrl: mInfo.imageUrl,
+            imageVersion: mInfo.imageVersion,
+            requiredSprites: collectRequiredSpritesForMap(mInfo),
+            ...mInfo.data
+          }
+        });
+
+        // B2: Escoa eventual save pendente antes de carregar o personagem do banco
+        await PersistenceManager.flushPendingSave(charId);
+
+        // Fase 5 (5.12): Verifica combat-log ANTES de derrubar/limpar sessões antigas
+        let existingCombatLogEntry = null;
+        for (const [oldSid, existingP] of gameEngine.players.entries()) {
+          if (existingP.id === charId && existingP.isCombatLogging) {
+            existingCombatLogEntry = { oldSid, player: existingP };
+            break;
+          }
+        }
+        if (existingCombatLogEntry) {
+          const restored = existingCombatLogEntry.player;
+          if (restored.combatLogTimer) {
+            clearTimeout(restored.combatLogTimer);
+            restored.combatLogTimer = null;
+          }
+          restored.isCombatLogging = false;
+          gameEngine.players.delete(existingCombatLogEntry.oldSid);
+          restored.socketId = socket.id;
+          restored.isAdmin = !!authPayload.isAdmin;
+          if (socket.disconnected) {
+            await PersistenceManager.setCharacterOnline(charId, false).catch(() => {});
+            return;
+          }
+          gameEngine.addPlayer(socket.id, restored);
+          currentPlayer = restored;
+          socket.join(restored.mapId);
+          const restoredMap = gameEngine.mapManager.getMapStrict(restored.mapId) || gameEngine.mapManager.getDefaultMap();
+          return socket.emit("join_success", buildJoinSuccess(restored, restoredMap, { reconnected: true }));
+        }
+
+        // B5: Limpa sessão anterior no mesmo socket ANTES de carregar do banco (evita rollback de progresso)
+        if (currentPlayer) {
+          socket.leave(currentPlayer.mapId);
+          await gameEngine.removePlayer(socket.id);
+          currentPlayer = null;
+        }
+
+        // Bloqueio unificado de Duplo Login / Multi-Aba: salva e derruba sessão antiga da mesma conta/personagem
+        for (const [oldSid, existingPlayer] of Array.from(gameEngine.players.entries())) {
+          if (oldSid !== socket.id && (existingPlayer.userId === finalUserId || existingPlayer.id === charId)) {
+            if (existingPlayer.combatLogTimer) {
+              clearTimeout(existingPlayer.combatLogTimer);
+              existingPlayer.combatLogTimer = null;
+              existingPlayer.isCombatLogging = false;
+            }
+            clearPlayerTimers(existingPlayer);
+            try {
+              await PersistenceManager.savePlayer(existingPlayer, { force: true });
+            } catch {}
+            const oldSock = io.sockets.sockets.get(oldSid);
+            if (oldSock) {
+              const dupMsg = "Sua conta foi conectada em outra aba/dispositivo.";
+              oldSock.emit("kicked", dupMsg);
+              oldSock.emit("auth_error", dupMsg);
+              oldSock.emit("force_disconnect", { reason: dupMsg });
+              oldSock.emit("system_event", { category: "system", text: dupMsg });
+              oldSock.emit("session_replaced", { reason: dupMsg });
+              oldSock.disconnect(true);
+            }
+            await gameEngine.removePlayer(oldSid);
+          }
+        }
+
+        const defaultMap = gameEngine.mapManager.getDefaultMap ? gameEngine.mapManager.getDefaultMap() : gameEngine.mapManager.getMapStrict("pomarbranco");
         const defaultMapId = defaultMap?.id || "pomarbranco";
         // Fase 3.6 (Item C): Carrega personagem + inventário em 1 único db.batch (1 round-trip)
         const loadedBundle = await AuthManager.loadCharacterWithInventory(charId, finalUserId);
         let charRow = loadedBundle.charRow;
         let preloadedInventory = loadedBundle.inventory;
-        let targetMapId = (charRow && charRow.map_id && !charRow.map_id.startsWith("map_parallax") && gameEngine.mapManager.maps.has(charRow.map_id)) ? charRow.map_id : defaultMapId;
+        let targetMapId = (charRow && charRow.map_id && charRow.map_id !== "drakkar" && !charRow.map_id.startsWith("map_parallax") && gameEngine.mapManager.getMapStrict(charRow.map_id)) ? charRow.map_id : defaultMapId;
 
         // 1.6 Teleporte rápido via ?testMap=ID_DO_MAPA restrito estritamente a administradores
-        const allowTestMap = Boolean(payload.testMap && authPayload.isAdmin && gameEngine.mapManager.getMap(payload.testMap));
+        const testMapObj = (payload.testMap && authPayload.isAdmin) ? gameEngine.mapManager.getMapStrict(payload.testMap) : null;
+        const allowTestMap = Boolean(testMapObj);
         if (allowTestMap) {
-          targetMapId = gameEngine.mapManager.getMap(payload.testMap).id;
+          targetMapId = testMapObj.id;
         }
 
-        const mapInfo = gameEngine.mapManager.getMap(targetMapId);
+        const mapInfo = gameEngine.mapManager.getMapStrict(targetMapId) || defaultMap;
 
-        // Ponto de spawn inicial: fonte única da verdade (mapInfo.spawnX/Y já calculados de playerSpawn/spawn_x * mapScale)
-        let startPosX = mapInfo.spawnX;
-        let startPosY = mapInfo.spawnY;
+        // Ponto de spawn inicial sem sobreposição (apenas para criação ou mapa inválido/testMap)
+        const freeStart = gameEngine.findFreeSpawnPoint(targetMapId, mapInfo.spawnX, mapInfo.spawnY, charId);
+        let startPosX = freeStart.x;
+        let startPosY = freeStart.y;
 
         if (allowTestMap && mapInfo) {
           if (mapInfo.spawnX && mapInfo.spawnY) {
@@ -281,19 +576,41 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 30 caracteres (apenas letras, números, acentos e espaços).");
           }
           const initialCharName = (charName && isValidDisplayName(charName)) ? String(charName).trim() : (authPayload.username || hero.name);
-          await db.execute({
-            sql: `INSERT INTO characters 
-                  (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
-                  VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
-            args: [charId, finalUserId, heroId, initialCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
+          const normName = initialCharName.toLowerCase();
+          const RESERVED_NAMES = new Set(["admin", "administrator", "gm", "gamemaster", "moderador", "moderator", "sistema", "system", "suporte", "support"]);
+          const isNpcName = Array.from(gameEngine.mapManager?.npcs?.values() || []).some((n) => String(n?.name || "").trim().toLowerCase() === normName);
+          if (RESERVED_NAMES.has(normName) || isNpcName) {
+            return socket.emit("join_error", "Este nome é reservado e não pode ser utilizado.");
+          }
+          const dupNameRes = await db.execute({
+            sql: "SELECT id FROM characters WHERE name = ? COLLATE NOCASE LIMIT 1",
+            args: [initialCharName]
           });
+          if (dupNameRes.rows?.length > 0) {
+            return socket.emit("join_error", "Já existe um personagem com este nome no Continente.");
+          }
+
+          const createTx = await db.transaction("write");
+          try {
+            await createTx.execute({
+              sql: `INSERT INTO characters 
+                    (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                    VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
+              args: [charId, finalUserId, heroId, initialCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
+            });
+            await createTx.commit();
+          } catch (createErr) {
+            await createTx.rollback().catch(() => {});
+            throw createErr;
+          }
           await PersistenceManager.grantInitialEquipment(charId, hero);
+          preloadedInventory = await PersistenceManager.getInventory(charId);
 
           charRow = {
             id: charId,
             user_id: finalUserId,
             hero_id: heroId,
-            name: authPayload.username || hero.name,
+            name: initialCharName,
             level: 1,
             experience: 0,
             current_hp: hero.base_hp,
@@ -307,101 +624,42 @@ export function registerSocketHandlers(io, gameEngine) {
           };
         }
 
-        const mapMaxW = (mapInfo.width && mapInfo.width > 200) ? mapInfo.width : ((mapInfo.data?.width || 32) * 32);
-        const mapMaxH = (mapInfo.height && mapInfo.height > 200) ? mapInfo.height : ((mapInfo.data?.height || 24) * 32);
-
-        let finalPosX = Number(charRow.pos_x);
-        let finalPosY = Number(charRow.pos_y);
-        if (!finalPosX || !finalPosY || finalPosX < 16 || finalPosX >= mapMaxW - 16 || finalPosY < 16 || finalPosY >= mapMaxH - 16) {
-          finalPosX = mapInfo.spawnX || Math.floor(mapMaxW / 2);
-          finalPosY = mapInfo.spawnY || Math.floor(mapMaxH / 2);
-          charRow.pos_x = finalPosX;
-          charRow.pos_y = finalPosY;
-          db.execute({
-            sql: "UPDATE characters SET pos_x = ?, pos_y = ? WHERE id = ?",
-            args: [finalPosX, finalPosY, charRow.id]
-          }).catch(console.error);
-        }
-
-        // Fase 2 (Item 2.4): Segundo login da mesma conta derruba a sessão anterior com aviso
-        for (const [existingSid, existingPlayer] of Array.from(gameEngine.players.entries())) {
-          if (existingPlayer.userId === finalUserId && existingSid !== socket.id) {
-            if (existingPlayer.combatLogTimer) {
-              clearTimeout(existingPlayer.combatLogTimer);
-              existingPlayer.combatLogTimer = null;
-            }
-            await PersistenceManager.savePlayer(existingPlayer, { force: true });
-            const oldSock = io.sockets.sockets.get(existingSid);
-            if (oldSock) {
-              const dupMsg = "⚠️ Sua conta foi conectada em outro dispositivo.";
-              oldSock.emit("auth_error", dupMsg);
-              oldSock.emit("force_disconnect", { reason: dupMsg });
-              oldSock.emit("system_event", { category: "system", text: dupMsg });
-              setTimeout(() => {
-      try { oldSock.disconnect(true); } catch {}
-              }, 150);
-            }
-            gameEngine.removePlayer(existingSid);
-          }
-        }
-
-        // Fase 2 (Item 2.8): Fallback seguro se characters.map_id não existir mais
-        if (!gameEngine.mapManager.getMap(charRow.map_id)) {
-          const fallbackMapId = gameEngine.defaultStartMapId || "pomarbranco";
-          const fbMap = gameEngine.mapManager.getMap(fallbackMapId);
-          charRow.map_id = fallbackMapId;
-          charRow.pos_x = fbMap?.spawnX || 400;
-          charRow.pos_y = fbMap?.spawnY || 400;
+        // Fase 2 (Item 2.8): Fallback seguro se characters.map_id não existir mais (sem resetar posição válida salva)
+        if (!gameEngine.mapManager.getMapStrict(charRow.map_id)) {
+          charRow.map_id = defaultMapId;
+          charRow.pos_x = startPosX;
+          charRow.pos_y = startPosY;
           await db.execute({
             sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
             args: [charRow.map_id, charRow.pos_x, charRow.pos_y, charRow.id]
           }).catch(() => {});
         }
 
-        // Fase 5 (5.12): Reconexão dentro de combat_log_seconds restaura o personagem vivo sem duplicar
-        let existingCombatLogEntry = null;
-        for (const [oldSid, existingP] of gameEngine.players.entries()) {
-          if (existingP.id === charRow.id) {
-            existingCombatLogEntry = { oldSid, player: existingP };
-            break;
-          }
+        const activeMapInfo = gameEngine.mapManager.getMapStrict(charRow.map_id) || mapInfo;
+        const mapMaxW = (activeMapInfo.width && activeMapInfo.width > 200) ? activeMapInfo.width : ((activeMapInfo.data?.width || 32) * 32);
+        const mapMaxH = (activeMapInfo.height && activeMapInfo.height > 200) ? activeMapInfo.height : ((activeMapInfo.data?.height || 24) * 32);
+
+        let finalPosX = Number(charRow.pos_x);
+        let finalPosY = Number(charRow.pos_y);
+        const posInvalid = !Number.isFinite(finalPosX) || !Number.isFinite(finalPosY)
+          || finalPosX < 16 || finalPosX >= mapMaxW - 16 || finalPosY < 16 || finalPosY >= mapMaxH - 16
+          || Boolean(gameEngine.mapManager?.isBlocked?.(charRow.map_id, finalPosX, finalPosY));
+        if (posInvalid) {
+          const safePos = gameEngine.findFreeSpawnPoint(charRow.map_id, activeMapInfo.spawnX || Math.floor(mapMaxW / 2), activeMapInfo.spawnY || Math.floor(mapMaxH / 2), charRow.id);
+          finalPosX = safePos.x;
+          finalPosY = safePos.y;
+          charRow.pos_x = finalPosX;
+          charRow.pos_y = finalPosY;
+          await db.execute({
+            sql: "UPDATE characters SET pos_x = ?, pos_y = ? WHERE id = ?",
+            args: [finalPosX, finalPosY, charRow.id]
+          }).catch(console.error);
         }
-        if (existingCombatLogEntry && existingCombatLogEntry.player.isCombatLogging) {
-          const restored = existingCombatLogEntry.player;
-          if (restored.combatLogTimer) {
-            clearTimeout(restored.combatLogTimer);
-            restored.combatLogTimer = null;
-          }
-          restored.isCombatLogging = false;
-          gameEngine.players.delete(existingCombatLogEntry.oldSid);
-          restored.socketId = socket.id;
-          restored.isAdmin = !!authPayload.isAdmin;
-          gameEngine.addPlayer(socket.id, restored);
-          currentPlayer = restored;
-          socket.join(restored.mapId);
-          const restoredMap = gameEngine.mapManager.getMap(restored.mapId) || mapInfo;
-          const heroSkills = gameData.getSkillsForHero(restored.heroId || heroId);
-          return socket.emit("join_success", {
-            reconnected: true,
-            player: restored.toSnapshot(),
-            movementConfig: {
-              baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
-              moveSpeed: restored.moveSpeed,
-              speed: Math.round(restored.baseSpeed)
-            },
-            skills: heroSkills,
-            inventory: restored.inventory || preloadedInventory || [],
-            map: {
-              id: restoredMap.id,
-              name: restoredMap.name,
-              version: restoredMap.version,
-              nativeWidth: restoredMap.nativeWidth,
-              nativeHeight: restoredMap.nativeHeight,
-              mapScale: restoredMap.mapScale,
-              map_scale: restoredMap.mapScale,
-              ...restoredMap.data
-            }
-          });
+
+        // B5: Checagem anti-fantasma imediatamente antes de criar/adicionar Player (zero await entre checagem e addPlayer)
+        if (socket.disconnected) {
+          await PersistenceManager.setCharacterOnline(charId, false).catch(() => {});
+          return;
         }
 
         const player = new Player({
@@ -417,50 +675,36 @@ export function registerSocketHandlers(io, gameEngine) {
           energy: charRow.current_energy,
           level: charRow.level,
           exp: charRow.experience,
-          gold: charRow.gold || 50,
+          gold: Number.isFinite(Number(charRow.gold)) ? Number(charRow.gold) : 50,
           flags: charRow.flags || "{}",
+          preloadedInventory: preloadedInventory || [],
           gameEngine: gameEngine
         });
         player.gameEngine = gameEngine;
         player.isAdmin = !!authPayload.isAdmin;
         player.spawnProtectionUntil = Date.now() + 5000;
-        // Não bloqueia o retorno do join_success com round-trip extra de is_online
-        PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});
-
-        if (currentPlayer) {
-          socket.leave(currentPlayer.mapId);
-          gameEngine.removePlayer(socket.id);
-          currentPlayer = null;
+        // A9: Garante que nenhum jogador entre preso com HP <= 0
+        if (!Number.isFinite(player.hp) || player.hp <= 0) {
+          const safeSpawn = gameEngine.findFreeSpawnPoint(player.mapId, activeMapInfo.spawnX || finalPosX, activeMapInfo.spawnY || finalPosY, player.id);
+          player.x = safeSpawn.x;
+          player.y = safeSpawn.y;
+          player.hp = Math.max(1, Math.round(player.maxHp * 0.25));
+          player.isDead = false;
+        }
+        const pendingDjinnExp = Number(player.flags?.pending_djinn_exp || 0);
+        if (pendingDjinnExp > 0) {
+          delete player.flags.pending_djinn_exp;
+          player.addExp(pendingDjinnExp);
         }
 
         player.inventory = preloadedInventory || [];
+        player.recalculateStats();
         currentPlayer = player;
         gameEngine.addPlayer(socket.id, player);
         socket.join(player.mapId);
+        PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});
 
-        const heroSkills = gameData.getSkillsForHero(heroId);
-
-        socket.emit("join_success", {
-          player: player.toSnapshot(),
-          movementConfig: {
-            baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
-            moveSpeed: player.moveSpeed,
-            speed: Math.round(player.baseSpeed)
-          },
-          skills: heroSkills,
-          inventory: player.inventory,
-          map: {
-            id: mapInfo.id,
-            name: mapInfo.name,
-            version: mapInfo.version,
-            nativeWidth: mapInfo.nativeWidth,
-            nativeHeight: mapInfo.nativeHeight,
-            mapScale: mapInfo.mapScale,
-            map_scale: mapInfo.mapScale,
-            imageUrl: mapInfo.imageUrl,
-            imageVersion: mapInfo.imageVersion,
-            ...mapInfo.data
-          }
+        socket.emit("join_success", buildJoinSuccess(player, mapInfo));
         });
       } catch (err) {
         console.error("[Join] Erro ao entrar no jogo:", err);
@@ -468,14 +712,22 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 5. Movimentação Autoritativa (Token Bucket + Sliding X/Y + Reconciliação imediata sem rubberband)
-    socket.on("player_move_input", (targetPos) => {
+    // 5. Movimentação Autoritativa (Token Bucket + Sliding X/Y + Reconciliação com throttle de 100ms)
+    safeOn("player_move_input", (targetPos = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
-      const res = currentPlayer.validateAndMove(targetPos.x, targetPos.y);
-      if (!res.valid && (res.speedViolation || res.collision)) {
-        // Reconcilia imediatamente para a última posição válida adjacente (evita drift e snap de volta ao spawn)
-        socket.emit("correct_position", { x: currentPlayer.x, y: currentPlayer.y });
+      const { x, y, seq } = targetPos || {};
+      const res = currentPlayer.validateAndMove(x, y);
+      if (!res.valid) {
+        const now = Date.now();
+        if (!socket._lastCorrectPosAt || (now - socket._lastCorrectPosAt) >= 100) {
+          socket._lastCorrectPosAt = now;
+          socket.emit("correct_position", {
+            x: currentPlayer.x,
+            y: currentPlayer.y,
+            ...(seq !== undefined ? { seq } : {})
+          });
+        }
         if (res.speedViolation && res.attemptedDist > (CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 180)) {
           PersistenceManager.logSecurityViolation(
             currentPlayer.userId,
@@ -488,21 +740,33 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // Salto de emergência para destravar colisão (cooldown 2s)
-    socket.on("player_unstuck_jump", ({ x, y } = {}) => {
+    // Salto de emergência para destravar colisão (bloqueado em combate/Arena/World Boss/Barão + cooldown 10s)
+    safeOn("player_unstuck_jump", () => {
       if (!currentPlayer || currentPlayer.hp <= 0 || currentPlayer.isDead) return;
+      if (
+        currentPlayer.arenaRoomId ||
+        currentPlayer._inBaraoDuel ||
+        getCombatLockRemainingSec(currentPlayer) > 0 ||
+        gameEngine.activeWorldBosses?.has(currentPlayer.mapId)
+      ) {
+        return socket.emit("system_event", { category: "system", text: "⛔ Não é possível usar Destravar durante combate, Arena, duelo ou World Boss." });
+      }
       const now = Date.now();
-      if (currentPlayer._lastUnstuckJump && now - currentPlayer._lastUnstuckJump < 1800) return;
-      const nx = Number(x);
-      const ny = Number(y);
-      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-      if (Math.hypot(nx - currentPlayer.x, ny - currentPlayer.y) > 220) return;
-      if (gameEngine.mapManager?.isBlocked(currentPlayer.mapId, nx, ny)) return;
+      if (currentPlayer._lastUnstuckJump && now - currentPlayer._lastUnstuckJump < 10000) return;
+      const safePos = gameEngine.mapManager?.findNearestWalkableTile(currentPlayer.mapId, currentPlayer.x, currentPlayer.y, 160);
+      if (
+        !safePos ||
+        !Number.isFinite(safePos.x) ||
+        !Number.isFinite(safePos.y) ||
+        gameEngine.mapManager?.isBlocked?.(currentPlayer.mapId, safePos.x, safePos.y)
+      ) {
+        return;
+      }
       currentPlayer._lastUnstuckJump = now;
-      currentPlayer.x = nx;
-      currentPlayer.y = ny;
+      currentPlayer.x = safePos.x;
+      currentPlayer.y = safePos.y;
       currentPlayer.lastMoveTime = now;
-      socket.emit("correct_position", { x: nx, y: ny });
+      socket.emit("correct_position", { x: safePos.x, y: safePos.y });
     });
 
     // 5.1 Viagem Rápida pelo Mapa do Continente (Fast Travel)
@@ -523,70 +787,88 @@ export function registerSocketHandlers(io, gameEngine) {
       return 0;
     };
 
-    const doFastTravel = async (targetMapId, { bypassCombatCheck = false } = {}) => {
+    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false } = {}) => {
       if (!currentPlayer) return;
       if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
         socket.emit("fast_travel_error", "💀 Você não pode viajar enquanto estiver derrotado!");
         return;
       }
+      if (currentPlayer.arenaRoomId && !bypassCombatCheck) {
+        socket.emit("fast_travel_error", "⚔️ Não é possível usar Viagem Rápida durante uma partida na Arena!");
+        return;
+      }
 
       if (!bypassCombatCheck) {
+        if (currentPlayer.buffs?.has("necro_antiheal")) {
+          const msg = "☠️ Não é possível usar Viagem Rápida sob a maldição do Fetulho!";
+          socket.emit("fast_travel_error", msg);
+          socket.emit("system_event", { category: "combat", text: msg });
+          return;
+        }
         const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
         if (combatRemainingSec > 0) {
-          const msg = `⚔️ Você não pode viajar durante o combate! Aguarde ${combatRemainingSec}s.`;
+          const msg = `⚔️ Não é possível usar Viagem Rápida em combate! Aguarde ${combatRemainingSec}s.`;
           socket.emit("fast_travel_error", msg);
           socket.emit("system_event", { category: "combat", text: msg });
           return;
         }
       }
 
-      const targetMap = gameEngine.mapManager.getMap(targetMapId);
+      const targetMap = gameEngine.mapManager.getMapStrict(targetMapId);
       if (!targetMap) {
         socket.emit("fast_travel_error", "Mapa de destino não encontrado no Continente.");
         return;
       }
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
       // 1.6 Mapas de teste (is_test_only) só podem ser acessados por administradores
-      if (targetMap.isTestOnly && !authenticatedUser?.isAdmin) {
+      if (targetMap.isTestOnly && !isAdmin) {
         socket.emit("fast_travel_error", "Este mapa é restrito à área de testes da administração.");
         return;
       }
-
-      const w = (targetMap.data && targetMap.data.width) || Math.ceil((targetMap.width || 1600) / 32);
-      const h = (targetMap.data && targetMap.data.height) || Math.ceil((targetMap.height || 1280) / 32);
-      const cols = (targetMap.data && targetMap.data.layers && targetMap.data.layers.collision) || [];
-
-      let centerTx = Math.floor(w / 2);
-      let centerTy = Math.floor(h / 2);
-
-      let foundX = centerTx;
-      let foundY = centerTy;
-      let found = false;
-      for (let r = 0; r < Math.max(w, h); r++) {
-        for (let dx = -r; dx <= r; dx++) {
-          for (let dy = -r; dy <= r; dy++) {
-            const tx = centerTx + dx;
-            const ty = centerTy + dy;
-            if (tx >= 1 && tx < w - 1 && ty >= 1 && ty < h - 1) {
-              const idx = ty * w + tx;
-              if (cols[idx] === 0 || cols[idx] === undefined) {
-                foundX = tx;
-                foundY = ty;
-                found = true;
-                break;
-              }
-            }
-          }
-          if (found) break;
+      if (!isAdmin && !bypassUnlockCheck) {
+        const baseOpen = new Set(["pomarbranco", "encruzilhadadopomar"]);
+        const unlocked = new Set(Array.isArray(currentPlayer?.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
+        if (!baseOpen.has(targetMapId) && !unlocked.has(targetMapId)) {
+          socket.emit("fast_travel_error", "🔒 Mapa bloqueado! Derrote o Boss anterior, entregue o contrato ao Vesemir e fale com Avallac'h em Pomar Branco.");
+          return;
         }
-        if (found) break;
       }
 
-      const maxMapW = (targetMap.width && targetMap.width > 200) ? targetMap.width : (w * 32);
-      const maxMapH = (targetMap.height && targetMap.height > 200) ? targetMap.height : (h * 32);
-      const spawnX = (targetMap.spawnX && targetMap.spawnX >= 16 && targetMap.spawnX < maxMapW) ? targetMap.spawnX : (foundX * 32 + 16);
-      const spawnY = (targetMap.spawnY && targetMap.spawnY >= 16 && targetMap.spawnY < maxMapH) ? targetMap.spawnY : (foundY * 32 + 16);
+      const mapScale = Number(targetMap.mapScale || targetMap.data?.map_scale || 1.0);
+      const safeZones = targetMap.safeZones || targetMap.data?.safeZones || targetMap.data?.safe_zones || [];
+      let preferred = null;
+      if (Array.isArray(safeZones) && safeZones.length > 0) {
+        for (const sz of safeZones) {
+          const rawX = Number(sz.x || 0);
+          const rawY = Number(sz.y || 0);
+          const rawW = Number(sz.w || sz.width || 0);
+          const rawH = Number(sz.h || sz.height || 0);
+          if (rawW <= 0 || rawH <= 0) continue;
+          const isTileUnits = rawW <= 120 && rawH <= 120 && rawX <= 120 && rawY <= 120;
+          const zx = isTileUnits ? Math.round(rawX * 32 * mapScale) : Math.round(rawX * mapScale);
+          const zy = isTileUnits ? Math.round(rawY * 32 * mapScale) : Math.round(rawY * mapScale);
+          const zw = isTileUnits ? Math.round(rawW * 32 * mapScale) : Math.round(rawW * mapScale);
+          const zh = isTileUnits ? Math.round(rawH * 32 * mapScale) : Math.round(rawH * mapScale);
+          preferred = { x: Math.round(zx + zw * 0.5), y: Math.round(zy + zh * 0.5) };
+          break;
+        }
+      }
+      const resolvedSpawn = resolveSafeSpawn(gameEngine.mapManager, targetMap, preferred);
+      const freeTravelPos = gameEngine.findFreeSpawnPoint(targetMap.id, resolvedSpawn.x, resolvedSpawn.y, currentPlayer.id);
+      const spawnX = freeTravelPos.x;
+      const spawnY = freeTravelPos.y;
 
       const oldMapId = currentPlayer.mapId;
+      const duelMonId = `barao_duel_${currentPlayer.id}`;
+      if (gameEngine.monsters.has(duelMonId)) {
+        gameEngine.monsters.delete(duelMonId);
+        socket.emit("monster_despawned", { instanceId: duelMonId });
+      }
+      currentPlayer._inBaraoDuel = false;
+      currentPlayer._baraoBet = 0;
+      currentPlayer._baraoCheated = false;
+      currentPlayer.buffs?.delete("necro_antiheal");
+
       socket.leave(oldMapId);
       io.to(oldMapId).emit("player_left", currentPlayer.id);
 
@@ -594,9 +876,9 @@ export function registerSocketHandlers(io, gameEngine) {
       currentPlayer.x = spawnX;
       currentPlayer.y = spawnY;
       currentPlayer.spawnProtectionUntil = Date.now() + 5000;
+      gameEngine.resetPlayerAoi(socket.id);
 
       try {
-        const { db } = await import("../db/client.js");
         await db.execute({
           sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
           args: [targetMap.id, spawnX, spawnY, currentPlayer.id]
@@ -606,6 +888,13 @@ export function registerSocketHandlers(io, gameEngine) {
       }
 
       socket.join(targetMap.id);
+
+      let requiredSprites = [];
+      try {
+        requiredSprites = collectRequiredSpritesForMap(targetMap);
+      } catch (sprErr) {
+        console.warn("[FastTravel] Aviso ao coletar requiredSprites:", sprErr.message);
+      }
 
       socket.emit("fast_travel_success", {
         player: currentPlayer.toSnapshot(),
@@ -619,6 +908,7 @@ export function registerSocketHandlers(io, gameEngine) {
           map_scale: targetMap.mapScale,
           imageUrl: targetMap.imageUrl,
           imageVersion: targetMap.imageVersion,
+          requiredSprites,
           ...targetMap.data
         }
       });
@@ -633,7 +923,43 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     };
 
-    socket.on("fast_travel_to_map", async ({ targetMapId }) => {
+    socket.on("player_unstuck", async () => {
+      if (!currentPlayer) return;
+      const now = Date.now();
+      const cdLeft = Math.max(0, Number(currentPlayer._lastUnstuckAt || 0) + 10000 - now);
+      if (cdLeft > 0) {
+        return socket.emit("system_event", { category: "system", text: `⏳ Aguarde ${Math.ceil(cdLeft / 1000)}s para destravar novamente.` });
+      }
+      currentPlayer._lastUnstuckAt = now;
+      const curMap = gameEngine.mapManager?.getMap(currentPlayer.mapId);
+      const targetMapId = curMap ? curMap.id : "pomarbranco";
+      const targetMap = gameEngine.mapManager?.getMap(targetMapId);
+      let baseX = Number(targetMap?.spawnX || 600);
+      let baseY = Number(targetMap?.spawnY || 600);
+      if (Array.isArray(targetMap?.safeZones) && targetMap.safeZones.length > 0) {
+        const sz = targetMap.safeZones[0];
+        baseX = Math.round(Number(sz.x || 0) + Number(sz.width || 0) * 0.5);
+        baseY = Math.round(Number(sz.y || 0) + Number(sz.height || 0) * 0.5);
+      }
+      const safePos = gameEngine.mapManager?.findNearestWalkableTile
+        ? gameEngine.mapManager.findNearestWalkableTile(targetMapId, baseX, baseY)
+        : { x: baseX, y: baseY };
+      if (!curMap && targetMapId !== currentPlayer.mapId) {
+        await doFastTravel("pomarbranco", { bypassCombatCheck: true });
+        return socket.emit("system_event", { category: "system", text: "🧭 Personagem destravado!" });
+      }
+      currentPlayer.x = safePos.x;
+      currentPlayer.y = safePos.y;
+      currentPlayer.isMoving = false;
+      currentPlayer.markDirty?.("pos");
+      await db.execute({ sql: "UPDATE characters SET pos_x = ?, pos_y = ? WHERE id = ?", args: [safePos.x, safePos.y, currentPlayer.id] }).catch(() => {});
+      socket.emit("player_unstuck_success", { x: safePos.x, y: safePos.y, mapId: targetMapId });
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("system_event", { category: "system", text: "🧭 Personagem destravado!" });
+    });
+
+    safeOn("fast_travel_to_map", async ({ targetMapId } = {}) => {
+      if (!targetMapId) return;
       await doFastTravel(targetMapId);
     });
 
@@ -653,21 +979,32 @@ export function registerSocketHandlers(io, gameEngine) {
           args: [uid]
         });
 
-        const characters = charsRes.rows.map(row => {
-          const heroId = row.h_id || row.hero_id;
-          return {
-            heroId: heroId,
-            heroName: row.hero_name,
-            archetype: row.archetype,
-            spriteKey: row.sprite_key,
-            portraitUrl: row.portrait_url,
-            description: row.description,
-            level: row.level ? Number(row.level) : 1,
-            hp: row.current_hp ? Number(row.current_hp) : null,
-            maxHp: row.max_hp ? Number(row.max_hp) : null,
-            isActive: currentPlayer?.heroId === heroId
-          };
-        });
+        const isAdminUser = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+        const unlockedGwent = isAdminUser ? null : await getUnlockedGwentHeroesForUser(uid);
+
+        const characters = charsRes.rows
+          .map(row => {
+            const heroId = row.h_id || row.hero_id;
+            return {
+              heroId: heroId,
+              heroName: row.hero_name,
+              archetype: row.archetype,
+              spriteKey: row.sprite_key,
+              portraitUrl: row.portrait_url,
+              description: row.description,
+              level: row.level ? Number(row.level) : 1,
+              hp: row.current_hp ? Number(row.current_hp) : null,
+              maxHp: row.max_hp ? Number(row.max_hp) : null,
+              isActive: currentPlayer?.heroId === heroId,
+              hasRow: Boolean(row.id)
+            };
+          })
+          .filter(ch => {
+            if (isAdminUser) return true;
+            const norm = String(ch.heroId || "").toLowerCase();
+            if (!LOCKED_GWENT_HEROES.has(norm)) return true;
+            return ch.isActive || (unlockedGwent && unlockedGwent.has(norm));
+          });
 
         const now = Date.now();
         const lastSwitch = currentPlayer?.lastHeroSwitch || 0;
@@ -684,100 +1021,180 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 5.3 Trocar de Herói In-Game com Cooldown de 10 Segundos
-    socket.on("switch_hero_in_game", async ({ heroId }) => {
-      // Bloqueia troca para herói em treinamento offline com Crach an Craite
+    // 5.3 Trocar de Herói In-Game com Cooldown de 10 Segundos protegido por withPlayerLock
+    safeOn("switch_hero_in_game", async ({ heroId } = {}) => {
+      if (!currentPlayer) return;
+      if (currentPlayer.arenaRoomId) {
+        return socket.emit("switch_hero_error", "⚔️ Não é possível trocar de herói durante uma partida na Arena 3v3 de Drakkar!");
+      }
       const tr = currentPlayer.flags?.crach_training;
       if (tr && tr.heroId === heroId && Date.now() < Number(tr.endsAt || 0)) {
         return socket.emit("switch_hero_error", `Este herói está em treinamento com Crach an Craite! Resgate-o ao término.`);
       }
 
-      try {
-        if (!currentPlayer || currentPlayer.hp <= 0) {
-          return socket.emit("switch_hero_error", "Você precisa estar vivo e conectado para trocar de herói.");
-        }
+      const lockedId = currentPlayer.id;
+      return withPlayerLock(lockedId, async () => {
+        try {
+          if (!currentPlayer || currentPlayer.id !== lockedId || currentPlayer.hp <= 0) {
+            return socket.emit("switch_hero_error", "Você precisa estar vivo e conectado para trocar de herói.");
+          }
 
-        // 1.6 Respeitar bloqueio de combate ao trocar de herói in-game
-        const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
-        if (combatRemainingSec > 0) {
-          return socket.emit("switch_hero_error", `⚔️ Você não pode trocar de herói durante o combate! Aguarde ${combatRemainingSec}s.`);
-        }
+          const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
+          if (combatRemainingSec > 0) {
+            return socket.emit("switch_hero_error", `⚔️ Você não pode trocar de herói durante o combate! Aguarde ${combatRemainingSec}s.`);
+          }
 
-        if (currentPlayer.heroId === heroId) {
-          return socket.emit("switch_hero_error", "Você já está em batalha com este herói!");
-        }
+          if (currentPlayer.heroId === heroId) {
+            return socket.emit("switch_hero_error", "Você já está em batalha com este herói!");
+          }
 
-        const now = Date.now();
-        if (currentPlayer.lastHeroSwitch && (now - currentPlayer.lastHeroSwitch < 10000)) {
-          const remaining = Math.ceil((10000 - (now - currentPlayer.lastHeroSwitch)) / 1000);
-          return socket.emit("switch_hero_error", `Aguarde ${remaining}s de recarga para trocar de herói novamente!`);
-        }
+          const now = Date.now();
+          if (currentPlayer.lastHeroSwitch && (now - currentPlayer.lastHeroSwitch < 10000)) {
+            const remaining = Math.ceil((10000 - (now - currentPlayer.lastHeroSwitch)) / 1000);
+            return socket.emit("switch_hero_error", `Aguarde ${remaining}s de recarga para trocar de herói novamente!`);
+          }
 
-        const hero = gameData.heroes.get(heroId);
-        if (!hero) {
-          return socket.emit("switch_hero_error", "Herói inválido!");
-        }
+          const hero = gameData.heroes.get(heroId);
+          if (!hero) {
+            return socket.emit("switch_hero_error", "Herói inválido!");
+          }
 
-        // 1. Salva o progresso do herói que está saindo
-        await PersistenceManager.savePlayer(currentPlayer);
-        const oldCharId = currentPlayer.id;
-
-        // 2. Carrega ou cria o novo herói
-        const userId = currentPlayer.userId;
-        const charId = `char_${userId}_${heroId}`;
-        let charRow = await AuthManager.loadCharacter(charId, userId);
-
-        if (!charRow) {
-          let safeHeroCharName = String(hero.name || heroId).trim();
-          if (!isValidDisplayName(safeHeroCharName)) {
-            safeHeroCharName = safeHeroCharName
-              .replace(/[^\p{L}\p{N} ]+/gu, "")
-              .replace(/\s+/g, " ")
-              .trim()
-              .slice(0, 20)
-              .trim();
-            if (!isValidDisplayName(safeHeroCharName)) {
-              safeHeroCharName = "Bruxo";
+          const isAdminSwitch = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+          const normSwitchHero = String(heroId || "").toLowerCase();
+          if (!isAdminSwitch && LOCKED_GWENT_HEROES.has(normSwitchHero)) {
+            const unlockedSet = await getUnlockedGwentHeroesForUser(currentPlayer.userId);
+            if (!unlockedSet.has(normSwitchHero)) {
+              return socket.emit("switch_hero_error", `🔒 ${hero.name} está bloqueado! Troque cartas de Gwent com Gaunter O'Dimm para desbloqueá-lo.`);
             }
           }
-          await db.execute({
-            sql: `INSERT INTO characters 
-                  (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
-                  VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
-            args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
-          });
-          await PersistenceManager.grantInitialEquipment(charId, hero);
-          charRow = {
-            id: charId,
-            user_id: userId,
-            hero_id: heroId,
-            name: safeHeroCharName,
-            level: 1,
-            experience: 0,
-            current_hp: hero.base_hp,
-            max_hp: hero.base_hp,
-            current_energy: hero.base_energy,
-            max_energy: hero.base_energy,
-            pos_x: currentPlayer.x,
-            pos_y: currentPlayer.y,
-            map_id: currentPlayer.mapId,
-            gold: 50
-          };
+
+          // B6: Salva progresso do herói atual antes de prosseguir e aborta se falhar
+          const saved = await PersistenceManager.savePlayer(currentPlayer, { force: true });
+          if (!saved?.ok) {
+            return socket.emit("switch_hero_error", "Falha ao salvar o progresso do herói atual. Tente novamente.");
+          }
+
+          // Atualiza cooldown após validação/save
+          currentPlayer.lastHeroSwitch = now;
+          const oldCharId = currentPlayer.id;
+
+          // 2. Executa TODOS os awaits de banco ANTES de mutar currentPlayer
+          const userId = currentPlayer.userId;
+          const charId = `char_${userId}_${heroId}`;
+          let charRow = await AuthManager.loadCharacter(charId, userId);
+
+          if (!charRow) {
+            let safeHeroCharName = String(hero.name || heroId).trim();
+            if (!isValidDisplayName(safeHeroCharName)) {
+              safeHeroCharName = safeHeroCharName
+                .replace(/[^\p{L}\p{N} ]+/gu, "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 20)
+                .trim();
+              if (!isValidDisplayName(safeHeroCharName)) {
+                safeHeroCharName = "Bruxo";
+              }
+            }
+            const nameTaken = await db.execute({
+              sql: "SELECT 1 FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1",
+              args: [safeHeroCharName]
+            });
+            if (nameTaken.rows.length > 0) {
+              const suffix = ` ${String(userId).slice(-4)}${Math.floor(10 + Math.random() * 89)}`;
+              safeHeroCharName = `${safeHeroCharName.slice(0, Math.max(1, 20 - suffix.length)).trim()}${suffix}`.trim();
+            }
+            const swTx = await db.transaction("write");
+            try {
+              await swTx.execute({
+                sql: `INSERT INTO characters 
+                      (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                      VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
+                args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
+              });
+              await swTx.commit();
+            } catch (swTxErr) {
+              await swTx.rollback().catch(() => {});
+              throw swTxErr;
+            }
+            await PersistenceManager.grantInitialEquipment(charId, hero);
+            charRow = {
+              id: charId,
+              user_id: userId,
+              hero_id: heroId,
+              name: safeHeroCharName,
+              level: 1,
+              experience: 0,
+              current_hp: hero.base_hp,
+              max_hp: hero.base_hp,
+              current_energy: hero.base_energy,
+              max_energy: hero.base_energy,
+              pos_x: currentPlayer.x,
+              pos_y: currentPlayer.y,
+              map_id: currentPlayer.mapId,
+              gold: 50
+            };
+          }
+
+          const newInventory = await PersistenceManager.getInventory(charRow.id);
+          if (!currentPlayer || currentPlayer.id !== lockedId) return;
+
+          // 3. Somente após todos os awaits: aplica estado do novo herói de forma síncrona
+          currentPlayer.id = charRow.id;
+          currentPlayer.name = charRow.name || hero.name;
+          currentPlayer.switchHero(heroId, charRow);
+          currentPlayer.inventory = newInventory;
+          currentPlayer.invalidatePassivesCache?.();
+          currentPlayer.recalculateStats();
+        const pendingDjinnSwitchExp = Number(currentPlayer.flags?.pending_djinn_exp || 0);
+        if (pendingDjinnSwitchExp > 0) {
+          delete currentPlayer.flags.pending_djinn_exp;
+          currentPlayer.addExp(pendingDjinnSwitchExp);
         }
 
-        // 3. Aplica os atributos do novo herói mantendo a posição atual no mapa
-        currentPlayer.id = charRow.id;
-        currentPlayer.name = charRow.name || hero.name;
-        currentPlayer.switchHero(heroId, charRow);
+        // Atualiza índice playersById e Grupo (Party) se o ID do personagem mudou
+        if (oldCharId !== currentPlayer.id) {
+          if (gameEngine.playersById?.get(oldCharId) === currentPlayer) {
+            gameEngine.playersById.delete(oldCharId);
+          }
+          gameEngine.playersById?.set(currentPlayer.id, currentPlayer);
 
-        // 4. Carrega inventário do novo herói e recalcula atributos com equipamentos
-        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-        currentPlayer.recalculateStats();
+          if (gameEngine.partyReconnectTimers?.has(oldCharId)) {
+            const oldGrace = gameEngine.partyReconnectTimers.get(oldCharId);
+            gameEngine.partyReconnectTimers.delete(oldCharId);
+            gameEngine.partyReconnectTimers.set(currentPlayer.id, oldGrace);
+          }
+
+          if (currentPlayer.partyId && gameEngine.parties.has(currentPlayer.partyId)) {
+            const party = gameEngine.parties.get(currentPlayer.partyId);
+            if (party.members.has(oldCharId)) {
+              const orderedMembers = Array.from(party.members).map((id) => (id === oldCharId ? currentPlayer.id : id));
+              party.members = new Set(orderedMembers);
+            } else {
+              party.members.add(currentPlayer.id);
+            }
+            if (party.leaderId === oldCharId) {
+              party.leaderId = currentPlayer.id;
+            }
+            const partySnap = gameEngine.buildPartySnapshot(party);
+            for (const memId of party.members) {
+              const mp = gameEngine.findPlayerById(memId);
+              if (mp) {
+                io.to(mp.socketId).emit("party_update", partySnap);
+              }
+            }
+          }
+        }
 
         // 5. Obtém as habilidades exatas do novo herói
         const heroSkills = gameData.getSkillsForHero(heroId);
 
-        // 6. Notifica o jogador local
+        // 6. Notifica o jogador local e reseta AOI para sincronizar sprite/nome novos para todos no mapa
+        gameEngine.resetPlayerAoi(socket.id);
+        gameEngine.invalidatePlayerInAllAoi(oldCharId);
+        gameEngine.invalidatePlayerInAllAoi(currentPlayer.id);
+        io.to(currentPlayer.mapId).emit("player_left", { id: oldCharId });
+        gameEngine.onGaunterHeroSwitch?.(currentPlayer);
         socket.emit("switch_hero_success", {
           player: currentPlayer.toSnapshot(),
           skills: heroSkills,
@@ -804,10 +1221,11 @@ export function registerSocketHandlers(io, gameEngine) {
         console.error("[switch_hero_in_game] Erro:", err);
         socket.emit("switch_hero_error", "Erro ao alternar de herói.");
       }
+      });
     });
 
     // 6. Lançamento de Habilidades (1 a 8)
-    socket.on("player_cast_skill", ({ slot, targetData }) => {
+    safeOn("player_cast_skill", ({ slot, targetData } = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
       // Quebra proteção de renascimento ao atacar ou lançar habilidade
@@ -883,9 +1301,17 @@ export function registerSocketHandlers(io, gameEngine) {
       .replace(/'/g, "&#39;");
 
     socket.on("send_chat", async ({ text, channel = "general", to } = {}) => {
+      try {
       if (!currentPlayer || typeof text !== "string" || text.trim().length === 0) return;
-      if (!enforceLimit("send_chat", 5, 15, 5000)) return;
-      const rawTrimmed = text.trim().slice(0, 120);
+      const nowChat = Date.now();
+      if (currentPlayer._lastChatAt && (nowChat - currentPlayer._lastChatAt) < 1200) {
+        return socket.emit("system_event", { category: "system", text: "Aguarde um instante antes de enviar outra mensagem." });
+      }
+      if (!enforceLimit("send_chat", 5, 15, 5000)) {
+        return socket.emit("system_event", { category: "system", text: "Você está enviando mensagens rápido demais." });
+      }
+      currentPlayer._lastChatAt = nowChat;
+      const rawTrimmed = text.trim().slice(0, 200);
 
       if (rawTrimmed.startsWith("/map ")) {
         const dest = rawTrimmed.replace("/map ", "").trim();
@@ -914,25 +1340,28 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("system_event", { category: "system", text: `Jogador "${to}" não está online.` });
       }
 
-      if (channel === "party" && currentPlayer.partyId) {
-        const party = gameEngine.parties.get(currentPlayer.partyId);
-        if (party) {
-          for (const memberId of party.members) {
-            for (const p of gameEngine.players.values()) {
-              if (p.id === memberId) {
-                io.to(p.socketId).emit("chat_broadcast", {
-                  channel: "party",
-                  sender: currentPlayer.name,
-                  senderId: currentPlayer.id,
-                  heroTitle: currentPlayer.hero.title,
-                  text: cleanText,
-                  ts: Date.now()
-                });
-              }
-            }
-          }
-          return;
+      if (channel === "party") {
+        if (!currentPlayer.partyId) {
+          return socket.emit("system_event", { category: "system", text: "Você não pertence a nenhum grupo no momento." });
         }
+        const party = gameEngine.parties.get(currentPlayer.partyId);
+        if (!party) {
+          return socket.emit("system_event", { category: "system", text: "Grupo não encontrado." });
+        }
+        for (const memberId of party.members) {
+          const p = gameEngine.findPlayerById ? gameEngine.findPlayerById(memberId) : Array.from(gameEngine.players.values()).find((pl) => pl.id === memberId);
+          if (p) {
+            io.to(p.socketId).emit("chat_broadcast", {
+              channel: "party",
+              sender: currentPlayer.name,
+              senderId: currentPlayer.id,
+              heroTitle: currentPlayer.hero.title,
+              text: cleanText,
+              ts: Date.now()
+            });
+          }
+        }
+        return;
       }
 
       // Canal Geral
@@ -944,12 +1373,16 @@ export function registerSocketHandlers(io, gameEngine) {
         text: cleanText,
         ts: Date.now()
       });
+      } catch (chatErr) {
+        console.error("[Chat] Erro ao enviar mensagem:", chatErr.message);
+        socket.emit("system_event", { category: "system", text: `❌ Erro ao enviar mensagem no chat: ${chatErr.message}` });
+      }
     });
 
     // 7.5 SISTEMA DE GRUPO (PARTY) E AMIGOS ONLINE
-    socket.on("party_invite", ({ targetName }) => {
-      if (!currentPlayer) return;
-      const targetClean = (targetName || "").trim().toLowerCase();
+    safeOn("party_invite", ({ targetName } = {}) => {
+      if (!currentPlayer || !targetName) return;
+      const targetClean = String(targetName).trim().toLowerCase();
       let targetPlayer = null;
       for (const p of gameEngine.players.values()) {
         if (p.name.toLowerCase() === targetClean && p.id !== currentPlayer.id) {
@@ -966,6 +1399,19 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("system_event", { category: "system", text: `"${targetPlayer.name}" já pertence a outro grupo de caça.` });
       }
 
+      if (currentPlayer.partyId && gameEngine.parties.has(currentPlayer.partyId)) {
+        const curParty = gameEngine.parties.get(currentPlayer.partyId);
+        if (curParty.members.size >= 5) {
+          return socket.emit("system_event", { category: "system", text: "Este grupo já atingiu a capacidade máxima de 5 membros." });
+        }
+      }
+
+      partyInvites.set(targetPlayer.id, {
+        fromCharId: currentPlayer.id,
+        partyId: currentPlayer.partyId || null,
+        expiresAt: Date.now() + 60000
+      });
+
       io.to(targetPlayer.socketId).emit("party_invite_received", {
         fromName: currentPlayer.name,
         fromHero: currentPlayer.hero?.name || "Bruxo",
@@ -976,23 +1422,40 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("system_event", { category: "system", text: `Convite de grupo enviado para "${targetPlayer.name}".` });
     });
 
-    socket.on("party_accept", ({ fromId }) => {
-      if (!currentPlayer) return;
-      let leaderPlayer = null;
-      for (const p of gameEngine.players.values()) {
-        if (p.id === fromId) {
-          leaderPlayer = p;
-          break;
-        }
+    safeOn("party_accept", ({ fromId } = {}) => {
+      if (!currentPlayer || !fromId) return;
+      const invite = partyInvites.get(currentPlayer.id);
+      if (!invite || invite.fromCharId !== fromId || Date.now() > invite.expiresAt) {
+        partyInvites.delete(currentPlayer.id);
+        return socket.emit("system_event", { category: "system", text: "Convite de grupo inválido ou expirado." });
       }
+      partyInvites.delete(currentPlayer.id);
 
+      const leaderPlayer = gameEngine.findPlayerById ? gameEngine.findPlayerById(fromId) : Array.from(gameEngine.players.values()).find((p) => p.id === fromId);
       if (!leaderPlayer) {
         return socket.emit("system_event", { category: "system", text: "O líder do grupo não está mais online." });
       }
 
+      // Remove o jogador de qualquer grupo anterior antes de entrar no novo
+      if (currentPlayer.partyId && gameEngine.parties.has(currentPlayer.partyId)) {
+        const oldParty = gameEngine.parties.get(currentPlayer.partyId);
+        oldParty.members.delete(currentPlayer.id);
+        if (oldParty.members.size <= 1) {
+          for (const remId of oldParty.members) {
+            const remP = gameEngine.findPlayerById?.(remId);
+            if (remP) {
+              remP.partyId = null;
+              io.to(remP.socketId).emit("party_update", []);
+            }
+          }
+          gameEngine.parties.delete(currentPlayer.partyId);
+        }
+        currentPlayer.partyId = null;
+      }
+
       let partyId = leaderPlayer.partyId;
       if (!partyId || !gameEngine.parties.has(partyId)) {
-        partyId = `party_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        partyId = `party_${crypto.randomUUID()}`;
         leaderPlayer.partyId = partyId;
         gameEngine.parties.set(partyId, {
           id: partyId,
@@ -1002,8 +1465,8 @@ export function registerSocketHandlers(io, gameEngine) {
       }
 
       const party = gameEngine.parties.get(partyId);
-      if (party.members.size >= 4) {
-        return socket.emit("system_event", { category: "system", text: "Este grupo já atingiu a capacidade máxima de 4 membros." });
+      if (party.members.size >= 5) {
+        return socket.emit("system_event", { category: "system", text: "Este grupo já atingiu a capacidade máxima de 5 membros." });
       }
 
       party.members.add(currentPlayer.id);
@@ -1018,6 +1481,8 @@ export function registerSocketHandlers(io, gameEngine) {
               id: p.id,
               name: p.name,
               hero: p.hero?.name || "Herói",
+              heroId: p.heroId,
+              sprite: p.hero?.sprite_key || p.heroId || "geralt",
               level: p.level,
               hp: p.hp,
               maxHp: p.maxHp,
@@ -1096,10 +1561,11 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("system_event", { category: "system", text: "Você abandonou o grupo de caça." });
     });
 
-    // Transferência direta de itens entre membros do mesmo grupo
+    // Transferência direta de itens entre membros do mesmo grupo (lock ordenado + transação única + auditoria)
     socket.on("party_transfer_item", async ({ inventoryId, targetPlayerId }) => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      return withPlayerLock(currentPlayer.id, async () => {
+      if (!currentPlayer || currentPlayer.isDead || !inventoryId || !targetPlayerId || targetPlayerId === currentPlayer.id) return;
+      const [firstId, secondId] = [String(currentPlayer.id), String(targetPlayerId)].sort();
+      return withPlayerLock(firstId, () => withPlayerLock(secondId, async () => {
         if (!currentPlayer.partyId || !gameEngine.parties.has(currentPlayer.partyId)) {
           return socket.emit("system_event", { category: "system", text: "Você precisa pertencer a um grupo para transferir itens." });
         }
@@ -1121,33 +1587,102 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("system_event", { category: "system", text: "O aliado do grupo está offline no momento." });
         }
 
-      try {
+        try {
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
           const itemRow = (currentPlayer.inventory || []).find(i => i.id === inventoryId);
           if (!itemRow) {
             return socket.emit("system_event", { category: "system", text: "Item não encontrado no seu inventário." });
           }
-          if (itemRow.equipped === 1) {
+          if (Number(itemRow.equipped) === 1) {
             return socket.emit("system_event", { category: "system", text: "Desequipe o item antes de enviá-lo para um aliado." });
           }
 
           const itemName = itemRow.name || itemRow.code || "Item";
+          const transferItemId = itemRow.item_id || itemRow.code;
+          const transferDef = gameData.items?.get(transferItemId) || itemRow;
+          const isTradeable = Number(itemRow.tradeable ?? transferDef?.tradeable ?? 1) !== 0;
+          const itemTypeLower = String(itemRow.type || transferDef?.type || "").toLowerCase();
+          if (!isTradeable || itemTypeLower === "quest" || String(itemRow.equip_slot || "").toLowerCase() === "quest") {
+            return socket.emit("system_event", { category: "system", text: "Este item está vinculado e não pode ser transferido." });
+          }
+          const isEquipment = ["weapon", "armor", "boots", "accessory", "gloves", "helm", "amulet", "ring", "equipment"].includes(itemTypeLower);
+          const itemDur = Number(itemRow.durability ?? 100);
+          const itemMaxDur = Number(itemRow.max_durability ?? 100);
+          const itemUpg = Number(itemRow.upgrade_level ?? 0);
 
-          if (itemRow.quantity > 1) {
-            const decRes = await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1", args: [itemRow.id, currentPlayer.id] });
-            if (decRes.rowsAffected === 0) return socket.emit("system_event", { category: "system", text: "Item já transferido ou indisponível." });
-            itemRow.quantity -= 1;
-          } else {
-            const delRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [itemRow.id, currentPlayer.id] });
-            if (delRes.rowsAffected === 0) return socket.emit("system_event", { category: "system", text: "Item já transferido ou indisponível." });
-            currentPlayer.inventory = currentPlayer.inventory.filter(i => i.id !== itemRow.id);
+          // Débito do doador + crédito do receptor + auditoria dentro de uma única transação SQLite
+          const tx = await db.transaction("write");
+          try {
+            if (itemRow.quantity > 1) {
+              const decRes = await tx.execute({
+                sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1",
+                args: [itemRow.id, currentPlayer.id]
+              });
+              if (Number(decRes.rowsAffected || 0) !== 1) {
+                await tx.rollback();
+                return socket.emit("system_event", { category: "system", text: "Item já transferido ou indisponível." });
+              }
+            } else {
+              const delRes = await tx.execute({
+                sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= 1",
+                args: [itemRow.id, currentPlayer.id]
+              });
+              if (Number(delRes.rowsAffected || 0) !== 1) {
+                await tx.rollback();
+                return socket.emit("system_event", { category: "system", text: "Item já transferido ou indisponível." });
+              }
+            }
+
+            const existingTarget = !isEquipment
+              ? await tx.execute({
+                  sql: "SELECT id, quantity FROM inventory WHERE character_id = ? AND item_id = ? AND COALESCE(upgrade_level, 0) = 0 LIMIT 1",
+                  args: [targetPlayer.id, transferItemId]
+                })
+              : { rows: [] };
+            if (existingTarget.rows.length > 0) {
+              await tx.execute({
+                sql: "UPDATE inventory SET quantity = quantity + 1 WHERE id = ?",
+                args: [existingTarget.rows[0].id]
+              });
+            } else {
+              const usedRes = await tx.execute({
+                sql: "SELECT slot_index FROM inventory WHERE character_id = ?",
+                args: [targetPlayer.id]
+              });
+              const usedSlots = new Set(usedRes.rows.map(r => Number(r.slot_index)));
+              const targetMaxSlots = Math.max(60, Number(targetPlayer.maxInventorySlots || 60));
+              let freeSlot = -1;
+              for (let i = 0; i < targetMaxSlots; i++) {
+                if (!usedSlots.has(i)) { freeSlot = i; break; }
+              }
+              if (freeSlot === -1) {
+                await tx.rollback();
+                return socket.emit("system_event", { category: "system", text: `O inventário de ${targetPlayer.name} está cheio!` });
+              }
+              await tx.execute({
+                sql: "INSERT INTO inventory (id, character_id, item_id, slot_index, quantity, equipped, durability, max_durability, upgrade_level) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?)",
+                args: [`inv_pt_${crypto.randomUUID()}`, targetPlayer.id, transferItemId, freeSlot, itemDur, itemMaxDur, itemUpg]
+              });
+            }
+
+            await tx.execute({
+              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                    VALUES (?, ?, ?, 'party_transfer_item', 0, ?, -1, ?, ?)`,
+              args: [`tx_pt_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, transferItemId, currentPlayer.gold || 0, targetPlayer.id]
+            });
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
           }
 
-          await PersistenceManager.addItemToInventory(targetPlayer.id, itemRow.item_id || itemRow.code, 1);
           targetPlayer.inventory = await PersistenceManager.getInventory(targetPlayer.id);
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
           io.to(targetPlayer.socketId).emit("inventory_data", { items: targetPlayer.inventory, gold: targetPlayer.gold });
+          io.to(targetPlayer.socketId).emit("self_stats", targetPlayer.toSelfStats());
 
           socket.emit("system_event", { category: "system", text: `🎁 Você enviou [${itemName}] para seu aliado ${targetPlayer.name}!` });
           io.to(targetPlayer.socketId).emit("system_event", { category: "system", text: `🎁 ${currentPlayer.name} enviou [${itemName}] para o seu inventário!` });
@@ -1155,12 +1690,12 @@ export function registerSocketHandlers(io, gameEngine) {
           console.error("[Party] Erro na transferência de item:", err.message);
           socket.emit("system_event", { category: "system", text: "Erro ao transferir item para o aliado." });
         }
-      });
+      }));
     });
 
     // Teletransporte rápido até membro do grupo
-    socket.on("party_teleport_to", async ({ targetId }) => {
-      if (!currentPlayer || currentPlayer.isDead) {
+    safeOn("party_teleport_to", async ({ targetId } = {}) => {
+      if (!currentPlayer || !targetId || currentPlayer.isDead) {
         return socket.emit("system_event", { category: "system", text: "Você não pode se teletransportar enquanto estiver derrotado." });
       }
       const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
@@ -1178,20 +1713,31 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("system_event", { category: "system", text: "Este jogador não pertence ao seu grupo." });
       }
 
-      let targetPlayer = null;
-      for (const p of gameEngine.players.values()) {
-        if (p.id === targetId) {
-          targetPlayer = p;
-          break;
-        }
-      }
-
+      const targetPlayer = gameEngine.findPlayerById ? gameEngine.findPlayerById(targetId) : Array.from(gameEngine.players.values()).find((p) => p.id === targetId);
       if (!targetPlayer) {
         return socket.emit("system_event", { category: "system", text: "O aliado do grupo não está online no momento." });
       }
 
-      const destX = targetPlayer.x + 28;
-      const destY = targetPlayer.y + 28;
+      const destMapId = targetPlayer.mapId;
+      const destMap = gameEngine.mapManager.getMapStrict(destMapId);
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (currentPlayer.arenaRoomId || targetPlayer.arenaRoomId || destMapId === "drakkar") {
+        return socket.emit("fast_travel_error", "⚔️ Não é possível teletransportar para dentro ou fora da Arena.");
+      }
+      if (destMap?.isTestOnly && !isAdmin) {
+        return socket.emit("fast_travel_error", "Este mapa é restrito à área de testes da administração.");
+      }
+      if (!isAdmin) {
+        const baseOpen = new Set(["pomarbranco", "encruzilhadadopomar"]);
+        const unlocked = new Set(Array.isArray(currentPlayer?.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
+        if (!baseOpen.has(destMapId) && !unlocked.has(destMapId)) {
+          return socket.emit("fast_travel_error", "🔒 Você ainda não desbloqueou o mapa onde seu aliado se encontra!");
+        }
+      }
+
+      const safeDest = gameEngine.mapManager?.findNearestWalkableTile(destMapId, targetPlayer.x + 28, targetPlayer.y + 28, 128);
+      const destX = safeDest?.x ?? targetPlayer.x;
+      const destY = safeDest?.y ?? targetPlayer.y;
 
       if (currentPlayer.mapId !== targetPlayer.mapId) {
         socket.leave(currentPlayer.mapId);
@@ -1214,6 +1760,7 @@ export function registerSocketHandlers(io, gameEngine) {
       PersistenceManager.savePlayer(currentPlayer);
 
       socket.emit("system_event", { category: "system", text: `🌀 Você se teletransportou para próximo de ${targetPlayer.name}!` });
+      socket.emit("map_chests", { mapId: currentPlayer.mapId, chests: gameEngine.getChestsForMap(currentPlayer.mapId) });
       io.to(targetPlayer.socketId).emit("system_event", { category: "system", text: `🌀 ${currentPlayer.name} se teletransportou para junto de você!` });
       io.to(currentPlayer.mapId).emit("player_respawned_world", {
         playerId: currentPlayer.id,
@@ -1279,30 +1826,84 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
+    const sendFriendsListToUser = async (userId, targetSocketId) => {
+      if (!userId || !targetSocketId) return;
+      try {
+        const res = await db.execute({
+          sql: "SELECT f.*, u.username as friend_name FROM friends f JOIN users u ON f.friend_id = u.id WHERE f.character_id = ? AND f.status = 'accepted'",
+          args: [userId]
+        });
+        const pendingRes = await db.execute({
+          sql: "SELECT f.*, u.username as sender_name FROM friends f JOIN users u ON f.character_id = u.id WHERE f.friend_id = ? AND f.status = 'pending'",
+          args: [userId]
+        });
+        const list = res.rows.map(r => {
+          let isOnline = false;
+          let currentHero = null;
+          let level = 1;
+          for (const p of gameEngine.players.values()) {
+            if (p.userId === r.friend_id || p.name.toLowerCase() === (r.friend_name || "").toLowerCase()) {
+              isOnline = true;
+              currentHero = p.hero?.name;
+              level = p.level;
+              break;
+            }
+          }
+          return { id: r.id, friendId: r.friend_id, name: r.friend_name || "Companheiro", status: "accepted", incoming: false, isOnline, hero: currentHero, level };
+        });
+        for (const pr of pendingRes.rows) {
+          list.unshift({ id: pr.id, friendId: pr.character_id, name: pr.sender_name || "Bruxo", status: "pending", incoming: true, isOnline: false, hero: null, level: 1 });
+        }
+        io.to(targetSocketId).emit("friends_data", list);
+      } catch {}
+    };
+
     socket.on("friend_add", async ({ friendName } = {}) => {
       if (!currentPlayer || !friendName) return;
       if (!enforceLimit("friend_add", 5, 15, 30000)) return;
       try {
         const cleanName = friendName.trim();
-        const userRes = await db.execute({
-          sql: "SELECT id, username FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
-          args: [cleanName]
-        });
+        let friendUser = null;
+        for (const p of gameEngine.players.values()) {
+          if (p.name && p.name.toLowerCase() === cleanName.toLowerCase()) {
+            friendUser = { id: p.userId, username: p.name };
+            break;
+          }
+        }
+        if (!friendUser) {
+          const userRes = await db.execute({
+            sql: `SELECT u.id, u.username FROM users u
+                  LEFT JOIN characters c ON c.user_id = u.id
+                  WHERE LOWER(u.username) = LOWER(?) OR LOWER(c.name) = LOWER(?)
+                  LIMIT 1`,
+            args: [cleanName, cleanName]
+          });
+          if (userRes.rows.length > 0) friendUser = userRes.rows[0];
+        }
 
-        if (userRes.rows.length === 0) {
+        if (!friendUser) {
           return socket.emit("system_event", { category: "system", text: `Bruxo ou usuário "${cleanName}" não encontrado no registro real.` });
         }
 
-        const friendUser = userRes.rows[0];
         if (friendUser.id === currentPlayer.userId) {
           return socket.emit("system_event", { category: "system", text: "Você não pode adicionar a si mesmo como amigo." });
         }
 
         const friendRowId = `fr_${currentPlayer.userId}_${friendUser.id}`;
         await db.execute({
-          sql: "INSERT INTO friends (id, character_id, friend_id, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(id) DO NOTHING",
+          sql: "INSERT INTO friends (id, character_id, friend_id, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(id) DO UPDATE SET status = CASE WHEN status = 'accepted' THEN 'accepted' ELSE 'pending' END",
           args: [friendRowId, currentPlayer.userId, friendUser.id]
         });
+
+        for (const p of gameEngine.players.values()) {
+          if (p.userId === friendUser.id) {
+            io.to(p.socketId).emit("friend_request_received", {
+              fromUserId: currentPlayer.userId,
+              fromName: currentPlayer.name
+            });
+            await sendFriendsListToUser(p.userId, p.socketId);
+          }
+        }
 
         socket.emit("system_event", { category: "system", text: `Solicitação de amizade enviada para "${friendUser.username}".` });
       } catch (err) {
@@ -1314,15 +1915,25 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("friend_accept", async ({ friendUserId } = {}) => {
       if (!currentPlayer || !friendUserId) return;
       try {
-        await db.execute({
-          sql: "UPDATE friends SET status = 'accepted' WHERE character_id = ? AND friend_id = ?",
+        const updFriend = await db.execute({
+          sql: "UPDATE friends SET status = 'accepted' WHERE character_id = ? AND friend_id = ? AND status = 'pending'",
           args: [friendUserId, currentPlayer.userId]
         });
+        if (Number(updFriend.rowsAffected || 0) !== 1) {
+          return socket.emit("system_event", { category: "system", text: "Solicitação de amizade não encontrada ou já processada." });
+        }
         const reciprocalId = `fr_${currentPlayer.userId}_${friendUserId}`;
         await db.execute({
           sql: "INSERT INTO friends (id, character_id, friend_id, status) VALUES (?, ?, ?, 'accepted') ON CONFLICT(id) DO UPDATE SET status = 'accepted'",
           args: [reciprocalId, currentPlayer.userId, friendUserId]
         });
+        await sendFriendsListToUser(currentPlayer.userId, socket.id);
+        for (const p of gameEngine.players.values()) {
+          if (p.userId === friendUserId) {
+            await sendFriendsListToUser(p.userId, p.socketId);
+            io.to(p.socketId).emit("system_event", { category: "system", text: `🤝 ${currentPlayer.name} aceitou sua solicitação de amizade!` });
+          }
+        }
         socket.emit("system_event", { category: "system", text: "Solicitação de amizade aceita!" });
       } catch (err) {
         console.error("[Friends] Erro ao aceitar amigo:", err.message);
@@ -1336,6 +1947,7 @@ export function registerSocketHandlers(io, gameEngine) {
           sql: "DELETE FROM friends WHERE (character_id = ? AND friend_id = ?) OR (character_id = ? AND friend_id = ?)",
           args: [friendUserId, currentPlayer.userId, currentPlayer.userId, friendUserId]
         });
+        await sendFriendsListToUser(currentPlayer.userId, socket.id);
         socket.emit("system_event", { category: "system", text: "Solicitação de amizade recusada/removida." });
       } catch (err) {
         console.error("[Friends] Erro ao recusar amigo:", err.message);
@@ -1349,36 +1961,107 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
     });
 
-    socket.on("use_item", async ({ inventoryId }) => {
+    socket.on("use_item", async ({ inventoryId, targetX, targetY } = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
+      return withPlayerLock(currentPlayer.id, async () => {
       try {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!itemRow) return;
+        if (!itemRow) {
+          return socket.emit("system_event", { category: "system", text: "⚠️ Item não encontrado no inventário." });
+        }
 
         const itemDef = gameData.items?.get(itemRow.item_id) || gameData.items?.get(itemRow.code);
         if (itemRow.status === "unimplemented" || itemDef?.status === "unimplemented") {
           return socket.emit("system_event", { category: "system", text: "Este item ainda não está disponível para uso." });
         }
 
+        // Validação rigorosa de allowed_heroes para consumíveis de Bruxo, Amaldiçoados, Elixires e Tônicos
+        const rawUseAllowed = itemDef?.allowed_heroes ?? itemRow?.allowed_heroes ?? "all";
+        if (rawUseAllowed && String(rawUseAllowed).trim().toLowerCase() !== "all" && String(rawUseAllowed).trim() !== "*") {
+          const allowedUseList = String(rawUseAllowed).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+          const curHeroId = String(currentPlayer.heroId || "").trim().toLowerCase();
+          if (allowedUseList.length > 0 && !allowedUseList.includes(curHeroId)) {
+            const heroDisplay = currentPlayer.hero?.name || currentPlayer.name || "Seu herói";
+            return socket.emit("system_event", {
+              category: "system",
+              text: `${heroDisplay} não pode consumir "${itemRow.name}" — restrito a outra linhagem/classe.`
+            });
+          }
+        }
+
+        const consumePre = async (qtyToTake) => {
+          const q = Math.max(1, Math.floor(Number(qtyToTake) || 1));
+          const curQ = Number(itemRow.quantity || 0);
+          if (curQ < q) return false;
+          if (curQ > q) {
+            const updRes = await db.execute({
+              sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [q, itemRow.id, currentPlayer.id, q]
+            });
+            if (Number(updRes.rowsAffected || 0) !== 1) return false;
+            itemRow.quantity = curQ - q;
+          } else {
+            const delRes = await db.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [itemRow.id, currentPlayer.id, q]
+            });
+            if (Number(delRes.rowsAffected || 0) !== 1) return false;
+            currentPlayer.inventory = currentPlayer.inventory.filter((i) => i.id !== itemRow.id);
+          }
+          await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] }).catch(() => {});
+          return true;
+        };
+
         let used = false;
-        let consume = true;
-        let consumeQty = 1;
         let message = "";
 
-        const effectRes = await WitcherItemEffects.onUseItem(currentPlayer, itemRow, itemDef, gameEngine);
+        const targetPos = (Number.isFinite(Number(targetX)) && Number.isFinite(Number(targetY)))
+          ? { x: Number(targetX), y: Number(targetY) }
+          : null;
+        const effectRes = await WitcherItemEffects.onUseItem(currentPlayer, itemRow, itemDef, gameEngine, targetPos);
         if (effectRes.used) {
+          const needConsume = effectRes.consume !== false;
+          const consumeQty = Math.max(1, Number(effectRes.consumeQty || 1));
+          if (needConsume) {
+            const okConsumed = await consumePre(consumeQty);
+            if (!okConsumed) return;
+          }
           used = true;
-          consume = effectRes.consume !== false;
-          consumeQty = Math.max(1, Number(effectRes.consumeQty || 1));
           message = effectRes.message;
-        } else if (itemRow.use_effect) {
-          // 1.1 Execução segura de use_effect via whitelist validada por schema (zero eval/Function)
-          const parsedEff = validateWithSchema(UseEffectSchema, itemRow.use_effect, 16384);
-          if (parsedEff.ok && Array.isArray(parsedEff.value) && parsedEff.value.length > 0) {
+        } else if (itemRow.use_effect || itemDef?.use_effect) {
+          // 1.1 Execução segura de use_effect: valida ações e canHeal(true) ANTES de consumir no banco
+          let rawUseEff = itemRow.use_effect || itemDef?.use_effect;
+          let parsedArr = null;
+          try {
+            const obj = typeof rawUseEff === "string" ? JSON.parse(rawUseEff) : rawUseEff;
+            if (Array.isArray(obj)) parsedArr = obj;
+          } catch {}
+          const VALID_ACTIONS = new Set(["healHp", "healHpPct", "healEnergy", "healEnergyPct", "healOverTime", "applyBuff", "setSwitch", "addVar"]);
+          const validActs = Array.isArray(parsedArr) ? parsedArr.filter((a) => a && VALID_ACTIONS.has(a.action)) : [];
+          if (validActs.length > 0) {
+            const hasHealAction = validActs.some((a) => ["healHp", "healHpPct", "healOverTime"].includes(a.action));
+            if (hasHealAction && currentPlayer.canHeal && !currentPlayer.canHeal(true)) {
+              return socket.emit("system_event", {
+                category: "system",
+                text: currentPlayer.getEquippedPassives?.().blocksHealItems
+                  ? "O Amuleto das Moiras bloqueia o uso de itens de cura!"
+                  : "Uma maldição impede qualquer cura agora!"
+              });
+            }
+            const okConsumed = await consumePre(1);
+            if (!okConsumed) return;
             const notes = [];
-            for (const act of parsedEff.value) {
-              if (act.action === "healHp") {
-                currentPlayer.heal(act.amount);
+            for (const act of validActs) {
+              if (act.action === "healHpPct" && Number(act.pct) > 0) {
+                const amt = Math.max(1, Math.round(currentPlayer.maxHp * (Number(act.pct) / 100)));
+                currentPlayer.heal(amt, { isItem: true });
+                notes.push(`+${amt} HP (${act.pct}%)`);
+              } else if (act.action === "healEnergyPct" && Number(act.pct) > 0) {
+                const amt = Math.max(1, Math.round(currentPlayer.maxEnergy * (Number(act.pct) / 100)));
+                currentPlayer.energy = Math.min(currentPlayer.maxEnergy, currentPlayer.energy + amt);
+                notes.push(`+${amt} Energia (${act.pct}%)`);
+              } else if (act.action === "healHp") {
+                currentPlayer.heal(act.amount, { isItem: true });
                 notes.push(`+${act.amount} HP`);
               } else if (act.action === "healEnergy") {
                 currentPlayer.energy = Math.min(currentPlayer.maxEnergy, currentPlayer.energy + act.amount);
@@ -1401,6 +2084,7 @@ export function registerSocketHandlers(io, gameEngine) {
                     args: [currentPlayer.id, act.switchId, act.value ? 1 : 0]
                   });
                 }
+                notes.push("Gatilho ativado");
               } else if (act.action === "addVar") {
                 if (act.scope === "global") {
                   await db.execute({ sql: "UPDATE game_variables SET value = value + ? WHERE id = ?", args: [act.delta, act.variableId] });
@@ -1410,110 +2094,336 @@ export function registerSocketHandlers(io, gameEngine) {
                     args: [currentPlayer.id, act.variableId, act.delta]
                   });
                 }
+                notes.push("Progresso atualizado");
               }
             }
-            used = true;
-            message = `Você usou ${itemRow.name || "item"}${notes.length ? ` (${notes.join(", ")})` : ""}!`;
+            if (notes.length > 0) {
+              used = true;
+              message = `Você usou ${itemRow.name || "item"} (${notes.join(", ")})!`;
+            }
           }
         }
 
         if (used) {
-          if (consume) {
-            if (itemRow.quantity > consumeQty) {
-              await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [consumeQty, itemRow.id] });
-              itemRow.quantity -= consumeQty;
-            } else {
-              await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [itemRow.id] });
-              currentPlayer.inventory = currentPlayer.inventory.filter((i) => i.id !== itemRow.id);
-            }
-          }
           socket.emit("system_event", { category: "system", text: message });
+          if (["potion", "food", "elixir", "consumable"].includes(String(itemRow.type || "").toLowerCase())) {
+            gameEngine.onGaunterPlayerHeal?.(currentPlayer);
+          }
           socket.emit("self_stats", currentPlayer.toSelfStats());
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         }
       } catch (err) {
         console.error("[Item] Erro ao consumir item:", err.message);
       }
+      });
     });
 
-    socket.on("equip_item", async ({ inventoryId }) => {
+    socket.on("equip_item", async ({ inventoryId, targetSlot } = {}) => {
       if (!currentPlayer) return;
+      await withPlayerLock(currentPlayer.id, async () => {
       try {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!itemRow || !itemRow.equip_slot) {
+        const itemTpl = itemRow ? (gameData?.items?.get?.(itemRow.item_id) || itemRow) : null;
+        const itemType = String(itemTpl?.type || itemRow?.type || "").trim().toLowerCase();
+        if (!itemRow || itemType === "consumable" || itemType === "material") {
           return socket.emit("system_event", { category: "system", text: "Este item não pode ser equipado em nenhum slot de armadura ou arma." });
         }
-
-        // Suporte para 3 Acessórios simultâneos e slots universais
-        const isAccessory = (slot) => ["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "helm", "medallion", "amulet", "trophy", "ring"].includes(slot);
-
-        if (isAccessory(itemRow.equip_slot)) {
-          const equippedAccs = (currentPlayer.inventory || []).filter(i => i.equipped === 1 && isAccessory(i.equip_slot) && i.id !== itemRow.id);
-          if (equippedAccs.length >= 3) {
-            // Se já tem 3 acessórios equipados, desequipa o primeiro
-            const toUnequip = equippedAccs[0];
-            await db.execute({ sql: "UPDATE inventory SET equipped = 0 WHERE id = ?", args: [toUnequip.id] });
-            toUnequip.equipped = 0;
+        const rawSlot = String(itemTpl?.equip_slot || itemRow?.equip_slot || "").trim().toLowerCase();
+        const nonEquipSlots = new Set(["", "none", "consumable", "material", "currency", "quest"]);
+        let resolvedSlot = !nonEquipSlots.has(rawSlot) ? rawSlot : null;
+        if (!resolvedSlot && itemTpl?.type) {
+          const t = String(itemTpl.type).toLowerCase();
+          if (t === "weapon") resolvedSlot = "arma_primaria";
+          else if (t === "armor") resolvedSlot = "vestimenta";
+          else if (t === "boots") resolvedSlot = "botas";
+          else if (t === "gloves") resolvedSlot = "luvas";
+          else if (t === "accessory") resolvedSlot = "acessorio_1";
+        }
+        if (!itemRow || !resolvedSlot) {
+          return socket.emit("system_event", { category: "system", text: "Este item não pode ser equipado em nenhum slot de armadura ou arma." });
+        }
+        const isDualSlotSword = resolvedSlot === "weapon_any" || /^sw_(steel|silver)_/i.test(String(itemRow.item_id || ""));
+        if (isDualSlotSword) {
+          const reqTarget = String(targetSlot || "").trim().toLowerCase();
+          if (reqTarget === "arma_secundaria" || reqTarget === "offhand" || reqTarget === "weapon_off") {
+            resolvedSlot = "arma_secundaria";
+          } else if (reqTarget === "arma_primaria" || reqTarget === "mainhand" || reqTarget === "weapon_main") {
+            resolvedSlot = "arma_primaria";
+          } else {
+            // Se já existe arma principal equipada e a secundária está livre, equipa automaticamente na secundária!
+            const hasMain = (currentPlayer.inventory || []).some((i) => i.equipped === 1 && i.id !== itemRow.id && ["arma_primaria", "mainhand", "weapon", "steel_sword"].includes(String(i.equip_slot || "").toLowerCase()));
+            const hasOff = (currentPlayer.inventory || []).some((i) => i.equipped === 1 && i.id !== itemRow.id && ["arma_secundaria", "offhand", "silver_sword"].includes(String(i.equip_slot || "").toLowerCase()));
+            resolvedSlot = (hasMain && !hasOff) ? "arma_secundaria" : "arma_primaria";
           }
-        } else {
-          // Desequipa qualquer outro item que esteja no mesmo slot (vestimenta, armas, luvas, botas)
-          const currentEquippedInSlot = (currentPlayer.inventory || []).find(
-            (i) => i.equip_slot === itemRow.equip_slot && i.equipped === 1 && i.id !== itemRow.id
-          );
-          if (currentEquippedInSlot) {
-            await db.execute({ sql: "UPDATE inventory SET equipped = 0 WHERE id = ?", args: [currentEquippedInSlot.id] });
-            currentEquippedInSlot.equipped = 0;
+        }
+        itemRow.equip_slot = resolvedSlot;
+        let itemBonus = {};
+        try {
+          const rawB = itemTpl.stat_bonus ?? itemTpl.stats_bonus ?? itemRow.stat_bonus;
+          itemBonus = typeof rawB === "string" ? JSON.parse(rawB) : (rawB || {});
+        } catch (e) {}
+        const reqLevel = Number(itemTpl.required_level ?? itemTpl.min_level ?? itemRow.required_level ?? itemRow.min_level ?? itemBonus.required_level ?? itemBonus.min_level ?? 0);
+        if (reqLevel > 0 && Number(currentPlayer.level || 1) < reqLevel) {
+          return socket.emit("system_event", { category: "system", text: `Nível insuficiente para equipar ${itemRow.name} (requer Nv. ${reqLevel}).` });
+        }
+        const isUniversalSlot = ["boots", "botas", "accessory", "acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "helm", "medallion", "amulet", "trophy", "ring"].includes(String(resolvedSlot || "").toLowerCase());
+        const rawAllowed = isUniversalSlot ? null : (itemTpl.allowed_heroes ?? itemTpl.hero_id ?? itemTpl.required_class ?? itemRow.allowed_heroes ?? itemRow.hero_id ?? itemRow.required_class ?? itemBonus.allowed_heroes ?? itemBonus.hero_id ?? itemBonus.required_class ?? null);
+        if (rawAllowed) {
+          let allowedList = [];
+          if (Array.isArray(rawAllowed)) {
+            allowedList = rawAllowed;
+          } else if (typeof rawAllowed === "string") {
+            const trimmed = rawAllowed.trim();
+            if (trimmed.startsWith("[")) {
+              try { allowedList = JSON.parse(trimmed); } catch (e) { allowedList = [trimmed]; }
+            } else if (trimmed) {
+              allowedList = trimmed.split(",").map(s => s.trim()).filter(Boolean);
+            }
+          }
+          const normalizedAllowed = allowedList.map(v => String(v).trim().toLowerCase()).filter(Boolean);
+          const curHero = String(currentPlayer.heroId || "").trim().toLowerCase();
+          const heroClassMeta = gameData?.getHeroClass ? gameData.getHeroClass(currentPlayer.heroId) : null;
+          const curArch = String(heroClassMeta?.archetype || currentPlayer.hero?.archetype || "").trim().toLowerCase();
+          const isUniversal = normalizedAllowed.includes("all") || normalizedAllowed.includes("*");
+          const isOwnInitWeapon = String(itemRow.item_id || "").toLowerCase() === `wpn_init_${curHero}`;
+          if (!isUniversal && !isOwnInitWeapon && normalizedAllowed.length > 0 && !normalizedAllowed.includes(curHero) && (!curArch || !normalizedAllowed.includes(curArch))) {
+            const heroDisplay = currentPlayer.hero?.name || currentPlayer.name || "Seu herói";
+            const archDisplay = heroClassMeta?.archetype || currentPlayer.hero?.archetype || "esta classe";
+            return socket.emit("system_event", {
+              category: "system",
+              text: `${heroDisplay} (${archDisplay}) não pode equipar "${itemRow.name}" — equipamento incompatível com este arquétipo.`
+            });
           }
         }
 
-        // Marca o novo item como equipado
-        await db.execute({ sql: "UPDATE inventory SET equipped = 1 WHERE id = ?", args: [itemRow.id] });
+        // Normalização de grupos de slots (mainhand/weapon/arma_primaria, armor/vestimenta, boots/botas, etc.)
+        const getSlotGroup = (slot) => {
+          const s = String(slot || "").toLowerCase();
+          if (["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "helm", "medallion", "amulet", "trophy", "ring"].includes(s)) return "accessory";
+          if (["arma_primaria", "mainhand", "weapon", "steel_sword"].includes(s)) return "weapon_main";
+          if (["arma_secundaria", "offhand", "silver_sword"].includes(s)) return "weapon_off";
+          if (["arma_alcance", "ranged", "crossbow"].includes(s)) return "weapon_ranged";
+          if (["vestimenta", "armor"].includes(s)) return "armor";
+          if (["luvas", "gloves"].includes(s)) return "gloves";
+          if (["botas", "boots"].includes(s)) return "boots";
+          return s;
+        };
+        const targetGroup = getSlotGroup(itemRow.equip_slot);
+
+        const tx = await db.transaction("write");
+        try {
+          if (targetGroup === "accessory") {
+            const equippedAccs = (currentPlayer.inventory || []).filter(i => Number(i.equipped) === 1 && getSlotGroup(i.equipped_slot || i.equip_slot) === "accessory" && i.id !== itemRow.id);
+            if (equippedAccs.length >= 2) {
+              const toUnequip = equippedAccs[0];
+              await tx.execute({ sql: "UPDATE inventory SET equipped = 0, equipped_slot = NULL WHERE id = ? AND character_id = ?", args: [toUnequip.id, currentPlayer.id] });
+              toUnequip.equipped = 0;
+              toUnequip.equipped_slot = null;
+            }
+            const remainingSlots = new Set(
+              (currentPlayer.inventory || []).filter(i => Number(i.equipped) === 1 && getSlotGroup(i.equipped_slot || i.equip_slot) === "accessory" && i.id !== itemRow.id).map(i => i.equipped_slot || i.equip_slot)
+            );
+            resolvedSlot = remainingSlots.has("acessorio_1") ? "acessorio_2" : "acessorio_1";
+            itemRow.equip_slot = resolvedSlot;
+          } else {
+            const sameGroupEquipped = (currentPlayer.inventory || []).filter(
+              (i) => getSlotGroup(i.equipped_slot || i.equip_slot) === targetGroup && Number(i.equipped) === 1 && i.id !== itemRow.id
+            );
+            for (const prevItem of sameGroupEquipped) {
+              await tx.execute({ sql: "UPDATE inventory SET equipped = 0, equipped_slot = NULL WHERE id = ? AND character_id = ?", args: [prevItem.id, currentPlayer.id] });
+              prevItem.equipped = 0;
+              prevItem.equipped_slot = null;
+            }
+          }
+
+          await tx.execute({ sql: "UPDATE inventory SET equipped = 0, equipped_slot = NULL WHERE character_id = ? AND equipped = 1 AND equipped_slot = ? AND id != ?", args: [currentPlayer.id, resolvedSlot, itemRow.id] });
+          await tx.execute({ sql: "UPDATE inventory SET equipped = 1, equipped_slot = ? WHERE id = ? AND character_id = ?", args: [resolvedSlot, itemRow.id, currentPlayer.id] });
+          await tx.commit();
+        } catch (txErr) {
+          await tx.rollback().catch(() => {});
+          throw txErr;
+        }
         itemRow.equipped = 1;
+        itemRow.equipped_slot = resolvedSlot;
+        itemRow.equip_slot = resolvedSlot;
 
         // Recalcula atributos do personagem
         currentPlayer.recalculateStats();
-        await PersistenceManager.savePlayer(currentPlayer);
 
         socket.emit("system_event", { category: "system", text: `Você equipou ${itemRow.name}!` });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         socket.emit("self_stats", currentPlayer.toSelfStats());
       } catch (err) {
         console.error("[Item] Erro ao equipar item:", err.message);
+        socket.emit("system_event", { category: "system", text: `❌ Erro ao equipar item: ${err.message}` });
       }
+      });
+      await PersistenceManager.savePlayer(currentPlayer);
+    });
+
+    // Evento de Baús de Tesouro e resincronização completa de AOI (garante nome + sprite corretos de todos)
+    socket.on("request_world_sync", () => {
+      if (!currentPlayer) return;
+      gameEngine.resetPlayerAoi(socket.id);
+    });
+
+    socket.on("request_map_chests", () => {
+      if (!currentPlayer) return;
+      socket.emit("map_chests", {
+        mapId: currentPlayer.mapId,
+        chests: gameEngine.getChestsForMap(currentPlayer.mapId)
+      });
+    });
+
+    socket.on("chest_open", async ({ chestId } = {}) => {
+      if (!currentPlayer || !chestId) return;
+      if (!enforceLimit("chest_open", 4, 8, 5000)) return;
+
+      return withPlayerLock(currentPlayer.id, async () => {
+        const chest = gameEngine.chests.get(chestId);
+        if (!chest || chest.opening || chest.mapId !== currentPlayer.mapId) {
+          return socket.emit("system_event", { category: "system", text: "Este baú já foi aberto por outro aventureiro." });
+        }
+
+        const dist = Math.hypot(currentPlayer.x - chest.x, currentPlayer.y - chest.y);
+        if (dist > 90) {
+          return socket.emit("system_event", { category: "system", text: "Chegue mais perto do baú (<= 90px) para abri-lo." });
+        }
+
+        // Exige 1x key_bau na mochila antes de abrir o baú
+        const keyRow = (currentPlayer.inventory || []).find((i) => i.item_id === "key_bau" && Number(i.quantity || 0) >= 1);
+        if (!keyRow) {
+          return socket.emit("system_event", { category: "system", text: "🔑 Você precisa de 1 Chave de Baú para abrir este baú!" });
+        }
+
+        // Trava síncrona ANTES de qualquer await para impedir abertura dupla
+        chest.opening = true;
+        gameEngine.chests.delete(chestId);
+
+        // Consome 1x key_bau atomicamente antes de gerar espólio
+        let keyRes;
+        try {
+          if (Number(keyRow.quantity || 0) > 1) {
+            keyRes = await db.execute({
+              sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1",
+              args: [keyRow.id, currentPlayer.id]
+            });
+          } else {
+            keyRes = await db.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= 1",
+              args: [keyRow.id, currentPlayer.id]
+            });
+          }
+        } catch (kErr) {
+          chest.opening = false;
+          gameEngine.chests.set(chestId, chest);
+          throw kErr;
+        }
+        if (Number(keyRes?.rowsAffected || 0) !== 1) {
+          chest.opening = false;
+          gameEngine.chests.set(chestId, chest);
+          return;
+        }
+        await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] }).catch(() => {});
+
+        io.to(chest.mapId).emit("chest_opened", {
+          chestId,
+          openedBy: currentPlayer.name,
+          x: chest.x,
+          y: chest.y
+        });
+
+        try {
+          const validItems = Array.from(gameData.items.values()).filter((it) => {
+            if (!it || it.status === "unimplemented") return false;
+            if (it.id === "item_gold" || it.id === "key_bau") return false;
+            if (String(it.type || "").toLowerCase() === "quest") return false;
+            if (Number(it.tradeable ?? 1) === 0) return false;
+            return true;
+          });
+          const pickRandomItem = () => (validItems.length ? validItems[Math.floor(Math.random() * validItems.length)] : null);
+
+          const roll = Math.random();
+          const parts = [];
+
+          // 3 faixas iguais de 33,3%: (1) 50-300 moedas | (2) 50-300 moedas + 1 item | (3) 1 item
+          if (roll < 2 / 3) {
+            const goldAmt = 50 + Math.floor(Math.random() * 251);
+            await PersistenceManager.earnGold(currentPlayer, goldAmt, "chest_open", { skipLock: true });
+            parts.push(`🪙 ${goldAmt} Coroas`);
+          }
+          if (roll >= 1 / 3) {
+            const picked = pickRandomItem();
+            if (picked) {
+              const addRes = await PersistenceManager.addItemToInventory(currentPlayer.id, picked.id, 1, currentPlayer.maxInventorySlots || 60, { skipLock: true });
+              if (addRes?.success) {
+                parts.push(`${picked.icon || "✨"} 1x ${picked.name}`);
+              } else {
+                await db.execute({
+                  sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                        VALUES (?, ?, 'Baú de Tesouro', 'Item de Baú (Alforje Cheio)', 'Seu alforje estava cheio ao abrir o baú. O item foi enviado para o correio.', 0, ?, datetime('now', '+30 days'))`,
+                  args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: picked.id, qty: 1 }])]
+                });
+                parts.push(`📬 1x ${picked.name} (Correio)`);
+              }
+            }
+          }
+
+          const rewardText = parts.join(" + ") || "🪙 50 Coroas";
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", { category: "loot", text: `🧰 Baú aberto (1x Chave de Baú usada)! Você ganhou: ${rewardText}` });
+        } catch (err) {
+          console.error("[TreasureChest] Erro ao abrir baú:", err.message);
+        }
+      });
     });
 
     socket.on("unequip_item", async ({ inventoryId }) => {
       if (!currentPlayer) return;
+      await withPlayerLock(currentPlayer.id, async () => {
       try {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!itemRow) return;
+        if (!itemRow) {
+          return socket.emit("system_event", { category: "system", text: "⚠️ Item não encontrado no inventário para desequipar." });
+        }
 
-        await db.execute({ sql: "UPDATE inventory SET equipped = 0 WHERE id = ?", args: [itemRow.id] });
+        const updRes = await db.execute({ sql: "UPDATE inventory SET equipped = 0, equipped_slot = NULL WHERE id = ? AND character_id = ?", args: [itemRow.id, currentPlayer.id] });
+        if (Number(updRes.rowsAffected || 0) !== 1) return;
         itemRow.equipped = 0;
+        itemRow.equipped_slot = null;
 
         currentPlayer.recalculateStats();
-        await PersistenceManager.savePlayer(currentPlayer);
 
         socket.emit("system_event", { category: "system", text: `Você desequipou ${itemRow.name}.` });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         socket.emit("self_stats", currentPlayer.toSelfStats());
       } catch (err) {
         console.error("[Item] Erro ao desequipar item:", err.message);
+        socket.emit("system_event", { category: "system", text: `❌ Erro ao desequipar item: ${err.message}` });
       }
+      });
+      await PersistenceManager.savePlayer(currentPlayer);
     });
 
     socket.on("drop_item", async ({ inventoryId }) => {
       if (!currentPlayer) return;
+      let shouldSave = false;
+      await withPlayerLock(currentPlayer.id, async () => {
       try {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!itemRow) return;
+        if (!itemRow) {
+          return socket.emit("system_event", { category: "system", text: "⚠️ Item não encontrado no inventário para desequipar." });
+        }
 
-        await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [itemRow.id] });
+        const delRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [itemRow.id, currentPlayer.id] });
+        if (Number(delRes.rowsAffected || 0) !== 1) return;
         currentPlayer.inventory = currentPlayer.inventory.filter((i) => i.id !== itemRow.id);
 
         if (itemRow.equipped === 1) {
           currentPlayer.recalculateStats();
-          await PersistenceManager.savePlayer(currentPlayer);
+          shouldSave = true;
           socket.emit("self_stats", currentPlayer.toSelfStats());
         }
 
@@ -1521,6 +2431,10 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
       } catch (err) {
         console.error("[Item] Erro ao largar item:", err.message);
+      }
+      });
+      if (shouldSave) {
+        await PersistenceManager.savePlayer(currentPlayer);
       }
     });
 
@@ -1546,45 +2460,85 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
       try {
-          // Bloqueio atômico inicial: marca claimed = 1 garantindo que só resgata 1 vez
-          const claimRes = await db.execute({
-            sql: "UPDATE mail SET claimed = 1, read = 1 WHERE id = ? AND to_character_id = ? AND claimed = 0",
-            args: [mailId, currentPlayer.id]
-          });
-          if (claimRes.rowsAffected === 0) return;
+          let mail = null;
+          let nextGold = currentPlayer.gold;
 
-          const mailRes = await db.execute({
-            sql: "SELECT * FROM mail WHERE id = ? AND to_character_id = ? LIMIT 1",
-            args: [mailId, currentPlayer.id]
-          });
-          if (mailRes.rows.length === 0) return;
-          const mail = mailRes.rows[0];
-
-          // Concede ouro (Item 2.1 & 3.6: SQL atômico + applyGoldAtomic + audit_transactions)
-          if (mail.gold > 0) {
-            await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [mail.gold, currentPlayer.id] });
-            currentPlayer.applyGoldAtomic(mail.gold);
-            PersistenceManager.logAuditTransaction({
-              characterId: currentPlayer.id,
-              userId: currentPlayer.userId,
-              type: "mail_claim",
-              goldDelta: mail.gold,
-              balanceAfter: currentPlayer.gold,
-              ref: mailId,
-              ip: clientIp
+          const tx = await db.transaction("write");
+          try {
+            const claimRes = await tx.execute({
+              sql: "UPDATE mail SET claimed = 1, read = 1 WHERE id = ? AND to_character_id = ? AND claimed = 0",
+              args: [mailId, currentPlayer.id]
             });
-            socket.emit("gold_gained", { amount: mail.gold });
+            if (Number(claimRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return;
+            }
+            const mailRes = await tx.execute({
+              sql: "SELECT * FROM mail WHERE id = ? AND to_character_id = ? LIMIT 1",
+              args: [mailId, currentPlayer.id]
+            });
+            if (mailRes.rows.length === 0) {
+              await tx.rollback();
+              return;
+            }
+            mail = mailRes.rows[0];
+            if (Number(mail.gold || 0) > 0) {
+              const gRes = await tx.execute({
+                sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
+                args: [Number(mail.gold), currentPlayer.id]
+              });
+              if (gRes.rows?.length) {
+                nextGold = Number(gRes.rows[0].gold);
+              }
+              await tx.execute({
+                sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, balance_after, ref, ip)
+                      VALUES (?, ?, ?, 'mail_claim', ?, ?, ?, ?)`,
+                args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, Number(mail.gold), nextGold, mailId, clientIp || "127.0.0.1"]
+              });
+            }
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
           }
 
-          // Concede itens
+          if (Number(mail.gold || 0) > 0) {
+            currentPlayer.gold = nextGold;
+            currentPlayer._goldPersistedValue = nextGold;
+            socket.emit("gold_gained", { amount: Number(mail.gold) });
+          }
+
+          // Concede itens verificando capacidade tudo-ou-nada; itens que não couberem retornam para nova carta
           const items = JSON.parse(mail.items || "[]");
+          const unaddedItems = [];
           for (const it of items) {
-            await PersistenceManager.addItemToInventory(currentPlayer.id, it.itemId, it.qty || 1);
+            const addRes = await PersistenceManager.addItemToInventory(
+              currentPlayer.id,
+              it.itemId,
+              it.qty || 1,
+              currentPlayer.maxInventorySlots || 60,
+              { skipLock: true, meta: it.meta || null }
+            );
+            if (!addRes?.success) {
+              unaddedItems.push(it);
+            }
+          }
+          if (unaddedItems.length > 0) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Correio (Devolução)', 'Alforje Cheio — Itens Mantidos', 'Alguns itens não couberam na mochila e foram mantidos no correio.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify(unaddedItems)]
+            });
           }
 
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
-          socket.emit("system_event", { category: "system", text: "Recompensas da carta resgatadas com sucesso!" });
+          socket.emit("system_event", {
+            category: "system",
+            text: unaddedItems.length > 0
+              ? "Mochila cheia para parte dos itens! Os itens restantes continuam no Correio."
+              : "Recompensas da carta resgatadas com sucesso!"
+          });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
 
           // Atualiza correio
@@ -1600,20 +2554,63 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     // 10. Mercado de Jogadores (Leilão)
+    const emitMarketData = async () => {
+      if (!currentPlayer) return;
+      await gameEngine.processMarketSettlement?.();
+      const res = await db.execute({
+        sql: `SELECT ml.*, it.name, it.icon_url, it.rarity, it.type, it.description, it.stat_bonus, it.equip_slot, it.value
+              FROM market_listings ml
+              JOIN items it ON ml.item_id = it.id
+              WHERE ml.status = 'active' AND ml.ends_at > CURRENT_TIMESTAMP
+              ORDER BY ml.created_at DESC LIMIT 200`,
+        args: []
+      });
+      const watchRes = await db.execute({
+        sql: "SELECT listing_id FROM market_watchlist WHERE character_id = ?",
+        args: [currentPlayer.id]
+      });
+      const watchSet = new Set(watchRes.rows.map((r) => r.listing_id));
+      const myBidsRes = await db.execute({
+        sql: "SELECT listing_id, MAX(amount) as max_bid FROM market_bids WHERE bidder_character_id = ? GROUP BY listing_id",
+        args: [currentPlayer.id]
+      });
+      const myBidMap = new Map(myBidsRes.rows.map((r) => [r.listing_id, Number(r.max_bid || 0)]));
+
+      const listings = res.rows.map((r) => ({
+        ...r,
+        bid_count: Number(r.bid_count || 0),
+        highest_bidder_id: r.highest_bidder_id || r.bidder_character_id || null,
+        is_watching: watchSet.has(r.id),
+        my_bid: myBidMap.get(r.id) || 0,
+        ends_at_ms: r.ends_at ? Date.parse(String(r.ends_at).replace(" ", "T") + (String(r.ends_at).includes("Z") ? "" : "Z")) : Date.now()
+      }));
+      socket.emit("market_data", { listings, serverNow: Date.now(), gold: Number(currentPlayer.gold || 0) });
+    };
+
     socket.on("market_browse", async () => {
       if (!enforceLimit("market_browse", 10, 30, 15000)) return;
       try {
-        const res = await db.execute({
-          sql: `SELECT ml.*, it.name, it.icon_url, it.rarity 
-                FROM market_listings ml
-                JOIN items it ON ml.item_id = it.id
-                WHERE ml.status = 'active' AND ml.ends_at > CURRENT_TIMESTAMP
-                ORDER BY ml.created_at DESC LIMIT 50`,
-          args: []
-        });
-        socket.emit("market_data", { listings: res.rows });
+        await emitMarketData();
       } catch (err) {
         console.error("[Market] Erro ao listar leilões:", err.message);
+      }
+    });
+
+    socket.on("market_watch", async ({ listingId } = {}) => {
+      if (!currentPlayer || !listingId) return;
+      try {
+        const ex = await db.execute({
+          sql: "SELECT 1 FROM market_watchlist WHERE character_id = ? AND listing_id = ?",
+          args: [currentPlayer.id, listingId]
+        });
+        if (ex.rows.length > 0) {
+          await db.execute({ sql: "DELETE FROM market_watchlist WHERE character_id = ? AND listing_id = ?", args: [currentPlayer.id, listingId] });
+        } else {
+          await db.execute({ sql: "INSERT OR IGNORE INTO market_watchlist (character_id, listing_id) VALUES (?, ?)", args: [currentPlayer.id, listingId] });
+        }
+        await emitMarketData();
+      } catch (err) {
+        console.error("[Market] Erro em market_watch:", err.message);
       }
     });
 
@@ -1627,121 +2624,242 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 999 || !Number.isFinite(safeMinPrice) || safeMinPrice <= 0 || safeMinPrice > 10000000) {
         return socket.emit("system_event", { category: "system", text: "Quantidade ou preço inválido para o leilão." });
       }
+      if (safeBuyout !== null && (!Number.isFinite(safeBuyout) || safeBuyout < safeMinPrice || safeBuyout > 10000000)) {
+        return socket.emit("system_event", { category: "system", text: "O preço de compra imediata (buyout) deve ser maior ou igual ao lance mínimo." });
+      }
       qty = safeQty; minPrice = safeMinPrice; buyoutPrice = safeBuyout; durationHours = safeDur;
+      return withPlayerLock(currentPlayer.id, async () => {
       try {
         const invRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!invRow || invRow.quantity < qty) {
-          return socket.emit("system_event", { category: "system", text: "Item não encontrado no alforje para leiloar." });
+        if (!invRow || Number(invRow.quantity || 0) < qty) {
+          return socket.emit("system_event", { category: "system", text: "Item não encontrado ou quantidade insuficiente no alforje." });
+        }
+        if (Number(invRow.equipped || invRow.is_equipped || 0) === 1) {
+          return socket.emit("system_event", { category: "system", text: "Desequipe o item antes de anunciá-lo no leilão." });
         }
 
-        // Fase 5 (5.8): Cobra taxa de listagem configurável em game_settings (padrão 5%)
+        const itemMetaJson = JSON.stringify({
+          durability: Number(invRow.durability ?? 100),
+          max_durability: Number(invRow.max_durability ?? 100),
+          upgrade_level: Number(invRow.upgrade_level ?? 0)
+        });
         const feePct = Number(gameData.getSetting("market_listing_fee_pct", 5)) || 0;
         const listingFee = feePct > 0 ? Math.max(1, Math.ceil(minPrice * (feePct / 100))) : 0;
-        if (listingFee > 0) {
-          if (Number(currentPlayer.gold || 0) < listingFee) {
-            return socket.emit("system_event", { category: "system", text: `Ouro insuficiente para a taxa de listagem (${listingFee} ouro).` });
+        const listingId = `list_${crypto.randomUUID()}`;
+        let nextGoldAfterTx = currentPlayer.gold;
+
+        const tx = await db.transaction("write");
+        try {
+          const cntRes = await tx.execute({
+            sql: "SELECT COUNT(*) as c FROM market_listings WHERE seller_character_id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP",
+            args: [currentPlayer.id]
+          });
+          if (Number(cntRes.rows?.[0]?.c || 0) >= 5) {
+            await tx.rollback();
+            return socket.emit("system_event", { category: "system", text: "Você atingiu o limite máximo de 5 anúncios ativos ao mesmo tempo." });
           }
-          currentPlayer.gold -= listingFee;
-          currentPlayer.markDirty?.("gold");
-          await PersistenceManager.savePlayer(currentPlayer, { force: true });
-          await db.execute({
-            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
-                  VALUES (?, ?, ?, 'market_listing_fee', ?, ?, ?, ?, ?)`,
-            args: [`tx_mfee_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, -listingFee, invRow.item_id, qty, currentPlayer.gold, `fee_${feePct}pct`]
-          }).catch(() => {});
+
+          if (listingFee > 0) {
+            const gRes = await tx.execute({
+              sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
+              args: [listingFee, currentPlayer.id, listingFee]
+            });
+            if (!gRes.rows?.length) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: `Ouro insuficiente para a taxa de listagem (${listingFee} ouro).` });
+            }
+            nextGoldAfterTx = Number(gRes.rows[0].gold);
+            await tx.execute({
+              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                    VALUES (?, ?, ?, 'market_listing_fee', ?, ?, ?, ?, ?)`,
+              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -listingFee, invRow.item_id, qty, nextGoldAfterTx, `fee_${feePct}pct`]
+            });
+          }
+
+          const invDbRes = await tx.execute({
+            sql: "SELECT quantity, COALESCE(equipped, 0) as equipped FROM inventory WHERE id = ? AND character_id = ? LIMIT 1",
+            args: [invRow.id, currentPlayer.id]
+          });
+          if (!invDbRes.rows?.length || Number(invDbRes.rows[0].equipped) === 1 || Number(invDbRes.rows[0].quantity) < qty) {
+            await tx.rollback();
+            return socket.emit("system_event", { category: "system", text: "Item indisponível ou equipado no inventário." });
+          }
+          if (Number(invDbRes.rows[0].quantity) > qty) {
+            await tx.execute({
+              sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [qty, invRow.id, currentPlayer.id, qty]
+            });
+          } else {
+            await tx.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [invRow.id, currentPlayer.id, qty]
+            });
+          }
+          await tx.execute({
+            sql: `INSERT INTO market_listings 
+                  (id, seller_character_id, seller_name, item_id, qty, min_price, buyout_price, duration_h, ends_at, item_meta)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' hours'), ?)`,
+            args: [listingId, currentPlayer.id, currentPlayer.name, invRow.item_id, qty, minPrice, buyoutPrice || null, durationHours, durationHours, itemMetaJson]
+          });
+          await tx.commit();
+        } catch (txErr) {
+          await tx.rollback().catch(() => {});
+          throw txErr;
         }
 
-        // Remove item do inventário para custódia do leilão
-        if (invRow.quantity > qty) {
-          await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [qty, invRow.id] });
-        } else {
-          await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [invRow.id] });
-        }
+        currentPlayer.gold = nextGoldAfterTx;
+        currentPlayer._goldPersistedValue = nextGoldAfterTx;
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-
-        const listingId = `list_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-        await db.execute({
-          sql: `INSERT INTO market_listings 
-                (id, seller_character_id, seller_name, item_id, qty, min_price, buyout_price, duration_h, ends_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' hours'))`,
-          args: [listingId, currentPlayer.id, currentPlayer.name, invRow.item_id, qty, minPrice, buyoutPrice || null, durationHours, durationHours]
-        });
 
         socket.emit("system_event", { category: "system", text: "Seu item foi colocado em leilão com sucesso!" });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        await emitMarketData();
       } catch (err) {
         console.error("[Market] Erro ao criar anúncio:", err.message);
       }
+      });
     });
 
     socket.on("market_buyout", async ({ listingId }) => {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
       try {
-          const listRes = await db.execute({
-            sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1",
-            args: [listingId]
-          });
-          if (listRes.rows.length === 0) {
-            return socket.emit("system_event", { category: "system", text: "Este anúncio já foi vendido ou expirou." });
+          let listing = null;
+          let nextBuyerGold = currentPlayer.gold;
+          let prevBidderId = null;
+          let prevBidRefund = 0;
+          let prevBidderNextGold = null;
+
+          const tx = await db.transaction("write");
+          try {
+            const listRes = await tx.execute({
+              sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP LIMIT 1",
+              args: [listingId]
+            });
+            if (listRes.rows.length === 0) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Este anúncio já foi vendido ou expirou." });
+            }
+            listing = listRes.rows[0];
+            if (listing.seller_character_id === currentPlayer.id) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Você não pode comprar o próprio anúncio." });
+            }
+            const buyoutPrice = Number(listing.buyout_price || 0);
+            const curBid = Number(listing.current_bid || 0);
+            if (buyoutPrice <= 0 || buyoutPrice < curBid) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Este anúncio não permite compra imediata válida." });
+            }
+
+            const gRes = await tx.execute({
+              sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
+              args: [buyoutPrice, currentPlayer.id, buyoutPrice]
+            });
+            if (!gRes.rows?.length) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
+            }
+            nextBuyerGold = Number(gRes.rows[0].gold);
+
+            const markRes = await tx.execute({
+              sql: "UPDATE market_listings SET status = 'sold' WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP",
+              args: [listingId]
+            });
+            if (Number(markRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Outro jogador arrematou este item instantes antes." });
+            }
+
+            prevBidderId = listing.highest_bidder_id || listing.bidder_character_id || null;
+            prevBidRefund = curBid;
+            if (prevBidderId && prevBidRefund > 0) {
+              const refRes = await tx.execute({
+                sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
+                args: [prevBidRefund, prevBidderId]
+              });
+              if (refRes.rows?.length) {
+                prevBidderNextGold = Number(refRes.rows[0].gold);
+              }
+            }
+
+            const buyerMailId = `mail_${crypto.randomUUID()}`;
+            let parsedMeta = null;
+            if (listing.item_meta) {
+              try { parsedMeta = JSON.parse(listing.item_meta); } catch {}
+            }
+            const buyerMailPayload = JSON.stringify([{
+              itemId: listing.item_id,
+              qty: listing.qty,
+              ...(parsedMeta ? { meta: parsedMeta } : {})
+            }]);
+
+            const payout = Math.round(buyoutPrice * 0.95);
+            await tx.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Casa de Leilões', 'Item Vendido!', 'Seu item foi arrematado. Segue o pagamento após dedução de 5% de taxa.', ?, '[]', datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, listing.seller_character_id, payout]
+            });
+            await tx.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Casa de Leilões', 'Compra no Mercado', 'Item arrematado com sucesso na Casa de Leilões.', 0, ?, datetime('now', '+30 days'))`,
+              args: [buyerMailId, currentPlayer.id, buyerMailPayload]
+            });
+            await tx.execute({
+              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref, ip)
+                    VALUES (?, ?, ?, 'market_buyout', ?, ?, ?, ?, ?, ?)`,
+              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -buyoutPrice, listing.item_id, listing.qty, nextBuyerGold, listingId, clientIp || "127.0.0.1"]
+            });
+            await tx.commit();
+
+            currentPlayer.gold = nextBuyerGold;
+            currentPlayer._goldPersistedValue = nextBuyerGold;
+            socket.emit("gold_gained", { amount: -Number(listing.buyout_price) });
+
+            if (prevBidderId && prevBidderNextGold !== null) {
+              const onlinePrev = gameEngine.findPlayerById ? gameEngine.findPlayerById(prevBidderId) : Array.from(gameEngine.players.values()).find((p) => p.id === prevBidderId);
+              if (onlinePrev) {
+                onlinePrev.gold = prevBidderNextGold;
+                onlinePrev._goldPersistedValue = prevBidderNextGold;
+                io.to(onlinePrev.socketId).emit("inventory_data", { items: onlinePrev.inventory, gold: onlinePrev.gold });
+                io.to(onlinePrev.socketId).emit("self_stats", onlinePrev.toSelfStats());
+                io.to(onlinePrev.socketId).emit("system_event", { category: "system", text: `💰 Outro jogador comprou o item. Seu lance de ${prevBidRefund} ouro foi devolvido.` });
+              }
+            }
+
+            // Auto-resgate best-effort: se falhar ou alforje cheio, o item já está garantido no Correio
+            let claimedDirectly = false;
+            try {
+              const addRes = await PersistenceManager.addItemToInventory(
+                currentPlayer.id,
+                listing.item_id,
+                listing.qty,
+                currentPlayer.maxInventorySlots || 60,
+                { skipLock: true, meta: parsedMeta }
+              );
+              if (addRes?.success) {
+                await db.execute({ sql: "UPDATE mail SET claimed = 1 WHERE id = ?", args: [buyerMailId] }).catch(() => {});
+                claimedDirectly = true;
+              }
+            } catch {}
+
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            socket.emit("self_stats", currentPlayer.toSelfStats());
+            socket.emit("system_event", {
+              category: "system",
+              text: claimedDirectly
+                ? "Compra realizada com sucesso! O item está no seu alforje."
+                : "📬 Compra realizada! O item foi entregue no seu Correio."
+            });
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
           }
-          const listing = listRes.rows[0];
-
-          if (!listing.buyout_price || currentPlayer.gold < listing.buyout_price) {
-            return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
-          }
-
-          // Trava atômica no anúncio PRIMEIRO para garantir exclusividade absoluta de compra no banco
-          const markRes = await db.execute({
-            sql: "UPDATE market_listings SET status = 'sold' WHERE id = ? AND status = 'active'",
-            args: [listingId]
-          });
-          if (markRes.rowsAffected === 0) {
-            return socket.emit("system_event", { category: "system", text: "Outro jogador arrematou este item instantes antes." });
-          }
-
-          // Deduz ouro do comprador de forma atômica no SQL
-          const deductRes = await db.execute({
-            sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ?",
-            args: [listing.buyout_price, currentPlayer.id, listing.buyout_price]
-          });
-          if (deductRes.rowsAffected === 0) {
-            // Reverte status do anúncio caso a dedução falhe
-            await db.execute({ sql: "UPDATE market_listings SET status = 'active' WHERE id = ?", args: [listingId] });
-            return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
-          }
-
-          currentPlayer.applyGoldAtomic(-listing.buyout_price);
-          PersistenceManager.logAuditTransaction({
-            characterId: currentPlayer.id,
-            userId: currentPlayer.userId,
-            type: "market_buyout",
-            goldDelta: -listing.buyout_price,
-            itemId: listing.item_id,
-            qtyDelta: listing.qty,
-            balanceAfter: currentPlayer.gold,
-            ref: listingId,
-            ip: clientIp
-          });
-          socket.emit("gold_gained", { amount: -listing.buyout_price });
-
-          // Adiciona item direto ao inventário do comprador
-          await PersistenceManager.addItemToInventory(currentPlayer.id, listing.item_id, listing.qty);
-          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-
-          // Paga o vendedor via correio (deduz 5% de taxa da casa)
-          const payout = Math.round(listing.buyout_price * 0.95);
-          const mailId = `mail_${Date.now()}`;
-          await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                  VALUES (?, ?, 'Casa de Leilões', 'Item Vendido!', 'Seu item foi arrematado. Segue o pagamento após dedução de 5% de taxa.', ?, '[]', datetime('now', '+30 days'))`,
-            args: [mailId, listing.seller_character_id, payout]
-          });
-
-          socket.emit("system_event", { category: "system", text: "Compra realizada com sucesso! O item está no seu alforje." });
         } catch (err) {
           console.error("[Market] Erro na compra imediata:", err.message);
+          socket.emit("system_event", { category: "system", text: "❌ Falha ao concluir compra na Casa de Leilões. Tente novamente." });
         }
       });
     });
@@ -1750,7 +2868,7 @@ export function registerSocketHandlers(io, gameEngine) {
     const handleAuthoritativeEvent = async (ev, triggerSource) => {
       if (!currentPlayer || !ev) return;
       try {
-        const { db } = await import("../db/client.js");
+        if (!ev || !ev.id) return;
 
         // 1. Avaliação Autoritativa de Condições (SE)
         let conditionsPassed = true;
@@ -1832,16 +2950,22 @@ export function registerSocketHandlers(io, gameEngine) {
         const clientActions = [];
         for (const act of actionsToRun) {
           if (act.type === "give_reward" || act.code === "MMO_GIVE_REWARD") {
+            const rewardKey = `ev_rew_${currentPlayer.mapId}_${ev.id}`;
+            if (!currentPlayer._eventRewardLocks) currentPlayer._eventRewardLocks = new Set();
+            if (currentPlayer._eventRewardLocks.has(rewardKey) || currentPlayer.flags?.[rewardKey]) {
+              continue;
+            }
+            currentPlayer._eventRewardLocks.add(rewardKey);
+            currentPlayer.flags = currentPlayer.flags || {};
+            currentPlayer.flags[rewardKey] = Date.now();
             const addGold = Number(act.gold) || 0;
             const addExp = Number(act.exp) || 0;
             if (addGold > 0) {
-              currentPlayer.gold = (currentPlayer.gold || 0) + addGold;
-              await db.execute({ sql: "UPDATE characters SET gold = gold + ? WHERE id = ?", args: [addGold, currentPlayer.id] });
+              await PersistenceManager.earnGold(currentPlayer, addGold, "event_give_reward");
               socket.emit("system_event", { category: "reward", text: `+${addGold} Coroas obtidas pelo evento!` });
             }
             if (addExp > 0) {
-              currentPlayer.experience = (currentPlayer.experience || 0) + addExp;
-              await db.execute({ sql: "UPDATE characters SET experience = experience + ? WHERE id = ?", args: [addExp, currentPlayer.id] });
+              currentPlayer.addExp(addExp);
               socket.emit("system_event", { category: "reward", text: `+${addExp} EXP obtida pelo evento!` });
             }
             clientActions.push({ type: "reward_received", gold: addGold, exp: addExp });
@@ -1923,20 +3047,23 @@ export function registerSocketHandlers(io, gameEngine) {
     };
 
     // 11. Interação com Botão de Ação / Clique (PLAYER_INTERACT_E)
-    socket.on("tile_interact", async ({ tileX, tileY } = {}) => {
+    socket.on("tile_interact", async ({ eventId, tileX, tileY } = {}) => {
       if (!currentPlayer) return;
-      if (!Number.isFinite(Number(tileX)) || !Number.isFinite(Number(tileY))) return;
+      const hasId = Boolean(eventId && typeof eventId === "string");
+      const hasCoords = Number.isFinite(Number(tileX)) && Number.isFinite(Number(tileY));
+      if (!hasId && !hasCoords) return;
       const now = Date.now();
       if (socket._lastEventInteractTime && (now - socket._lastEventInteractTime < 400)) return;
       socket._lastEventInteractTime = now;
 
-      const map = gameEngine.mapManager.getMap(currentPlayer.mapId);
+      const map = gameEngine.mapManager.getMapStrict(currentPlayer.mapId);
       if (!map || !map.data || !map.data.events) return;
       const mapScale = Number(map.mapScale || 1.0);
 
-      const ev = map.data.events.find((e) => Math.abs(e.x - Number(tileX)) <= 1 && Math.abs(e.y - Number(tileY)) <= 1);
+      const ev = hasId
+        ? map.data.events.find((e) => e.id === eventId)
+        : map.data.events.find((e) => Math.abs(e.x - Number(tileX)) <= 1 && Math.abs(e.y - Number(tileY)) <= 1);
       if (ev) {
-        // Validação autoritativa de distância euclidiana (máximo 96px * mapScale)
         const evPx = (ev.x * 32 + 16) * mapScale;
         const evPy = (ev.y * 32 + 16) * mapScale;
         const dist = Math.hypot(currentPlayer.x - evPx, currentPlayer.y - evPy);
@@ -1951,19 +3078,28 @@ export function registerSocketHandlers(io, gameEngine) {
     // 11.1 Gatilho de Passar por Cima (PLAYER_STEP / Player Touch)
     socket.on("player_step_event", async ({ eventId, tileX, tileY } = {}) => {
       if (!currentPlayer) return;
+      const hasId = Boolean(eventId && typeof eventId === "string");
+      const hasCoords = Number.isFinite(Number(tileX)) && Number.isFinite(Number(tileY));
+      if (!hasId && !hasCoords) return;
       const now = Date.now();
       if (socket._lastEventStepTime && (now - socket._lastEventStepTime < 400)) return;
       socket._lastEventStepTime = now;
 
-      const map = gameEngine.mapManager.getMap(currentPlayer.mapId);
+      const map = gameEngine.mapManager.getMapStrict(currentPlayer.mapId);
       if (!map || !map.data || !map.data.events) return;
       const mapScale = Number(map.mapScale || 1.0);
 
-      const ev = map.data.events.find((e) =>
-        (eventId && e.id === eventId) ||
-        (Number.isFinite(Number(tileX)) && Number.isFinite(Number(tileY)) && e.x === Number(tileX) && e.y === Number(tileY) && (e.trigger === 1 || e.trigger === "PLAYER_STEP" || e.triggerTypeNum === 1))
-      );
+      const ev = hasId
+        ? map.data.events.find((e) => e.id === eventId)
+        : map.data.events.find((e) => e.x === Number(tileX) && e.y === Number(tileY) && (e.trigger === 1 || e.trigger === "PLAYER_STEP" || e.triggerTypeNum === 1));
       if (ev) {
+        // Cooldown server-side de 1000ms por (player.id, eventId) contra spam de pacotes simultâneos
+        const evKey = `${currentPlayer.id}:${ev.id || `${ev.x}_${ev.y}`}`;
+        if (!currentPlayer._floorEventCooldowns) currentPlayer._floorEventCooldowns = new Map();
+        const lastEvTs = currentPlayer._floorEventCooldowns.get(evKey) || 0;
+        if (now - lastEvTs < 1000) return;
+        currentPlayer._floorEventCooldowns.set(evKey, now);
+
         const evPx = (ev.x * 32 + 16) * mapScale;
         const evPy = (ev.y * 32 + 16) * mapScale;
         const dist = Math.hypot(currentPlayer.x - evPx, currentPlayer.y - evPy);
@@ -1976,6 +3112,37 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     // 11.2 Compra de Itens em Loja 100% Autoritativa (valida NPC no mapa, proximidade, catálogo da loja, preço real, qty e nível)
+    socket.on("npc_shop_open", ({ npcId } = {}) => {
+      if (!currentPlayer || !npcId) return;
+      const npc = gameEngine.mapManager.npcs.get(npcId)
+        || Array.from(gameEngine.mapManager.npcs.values()).find((n) => n.id === npcId || n.npcId === npcId || n.code === npcId);
+      if (!npc) return;
+      const isTomira = String(npc.id || npcId).toLowerCase() === "tomira";
+      const rawList = Array.isArray(npc.shopItems) ? npc.shopItems : [];
+      const enriched = rawList
+        .filter((entry) => {
+          const iid = String(entry.itemId || entry.item_id || entry.id || "");
+          return iid && (!isTomira || !iid.startsWith("bomb_"));
+        })
+        .map((entry) => {
+          const iid = String(entry.itemId || entry.item_id || entry.id || "");
+          const def = gameData.items?.get(iid);
+          return {
+            ...entry,
+            itemId: iid,
+            name: def?.name || entry.name || iid,
+            icon_url: def?.icon_url || entry.icon_url || def?.icon || "",
+            description: def?.description || entry.description || "",
+            rarity: def?.rarity || entry.rarity || "common",
+            stat_bonus: def?.stat_bonus || entry.stat_bonus || "{}",
+            equip_slot: def?.equip_slot || entry.equip_slot || "none",
+            type: def?.type || entry.type || "consumable",
+            value: def?.value ?? entry.value ?? entry.price ?? 0
+          };
+        });
+      socket.emit("npc_shop_data", { npcId: npc.id || npcId, npcName: npc.name || "Mercador", shopItems: enriched });
+    });
+
     socket.on("shop_buy", async ({ npcId, itemId, qty = 1 } = {}) => {
       if (!currentPlayer || currentPlayer.isDead) return;
       if (!enforceLimit("shop_buy", 10, 30, 10000)) return;
@@ -1990,15 +3157,11 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: "Dados da loja inválidos." });
           }
 
-          // 1. Valida que o NPC existe no mapa atual do jogador e está próximo
-          const npc = gameEngine.mapManager.npcs.get(npcId);
-          if (!npc || npc.mapId !== currentPlayer.mapId) {
-            return socket.emit("system_event", { category: "system", text: "Este comerciante não está neste mapa." });
-          }
-          const maxShopDist = Math.max(160, Number(npc.interactionRadius || 60) + 100);
-          const distToNpc = Math.hypot(currentPlayer.x - npc.x, currentPlayer.y - npc.y);
-          if (distToNpc > maxShopDist) {
-            return socket.emit("system_event", { category: "system", text: "Aproxime-se do comerciante para comprar itens." });
+          // 1. Valida que o NPC existe (sem trava de distância)
+          const npc = gameEngine.mapManager.npcs.get(npcId)
+            || Array.from(gameEngine.mapManager.npcs.values()).find((n) => n.id === npcId || n.npcId === npcId || n.code === npcId);
+          if (!npc) {
+            return socket.emit("system_event", { category: "system", text: "Comerciante não encontrado." });
           }
 
           // 2. Valida que o item pertence à loja daquele NPC e usa o preço autoritativo do servidor
@@ -2029,16 +3192,11 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("system_event", { category: "system", text: "Valor total inválido." });
           }
 
-          // 3. Dedução atômica de ouro no banco
-          const deductRes = await db.execute({
-            sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ?",
-            args: [goldCost, currentPlayer.id, goldCost]
-          });
-          if (deductRes.rowsAffected === 0) {
+          // 3. Dedução atômica de ouro no banco (spendGold antes de entregar item)
+          const spendRes = await PersistenceManager.spendGold(currentPlayer, goldCost, "shop_buy", { skipLock: true });
+          if (!spendRes.ok) {
             return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
           }
-
-          currentPlayer.applyGoldAtomic(-goldCost);
           PersistenceManager.logAuditTransaction({
             characterId: currentPlayer.id,
             userId: currentPlayer.userId,
@@ -2052,13 +3210,31 @@ export function registerSocketHandlers(io, gameEngine) {
           });
           socket.emit("gold_gained", { amount: -goldCost });
 
-          await PersistenceManager.addItemToInventory(currentPlayer.id, itemId, safeQty);
+          const addRes = await PersistenceManager.addItemToInventory(currentPlayer.id, itemId, safeQty, currentPlayer.maxInventorySlots || 60, { skipLock: true });
+          if (!addRes?.success) {
+            await PersistenceManager.earnGold(currentPlayer, goldCost, "shop_buy_refund", { skipLock: true });
+            socket.emit("gold_gained", { amount: goldCost });
+            socket.emit("self_stats", currentPlayer.toSelfStats());
+            return socket.emit("system_event", { category: "system", text: addRes?.reason || "Inventário cheio! Compra estornada." });
+          }
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          const boughtRow = currentPlayer.inventory.find((i) => i.item_id === itemId);
+          const boughtTpl = gameData.items.get(itemId);
+          socket.emit("shop_buy_success", {
+            inventoryId: boughtRow?.id || null,
+            itemId,
+            name: boughtTpl?.name || boughtRow?.name || itemId,
+            type: boughtTpl?.type || boughtRow?.type || "consumable",
+            icon_url: boughtTpl?.icon_url || boughtTpl?.icon || "",
+            quantity: boughtRow?.quantity || safeQty
+          });
           socket.emit("system_event", { category: "system", text: `Compra concluída (${safeQty}x) por ${goldCost} Coroas!` });
         } catch (err) {
           console.error("[Shop] Erro ao comprar item da loja:", err.message);
+          socket.emit("system_event", { category: "system", text: `❌ Erro ao comprar item: ${err.message}` });
         }
       });
     });
@@ -2074,13 +3250,10 @@ export function registerSocketHandlers(io, gameEngine) {
           if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 999) {
             return socket.emit("system_event", { category: "system", text: "Quantidade de venda inválida." });
           }
-          const npc = gameEngine.mapManager.npcs.get(npcId);
-          if (!npc || npc.mapId !== currentPlayer.mapId) {
-            return socket.emit("system_event", { category: "system", text: "Este comerciante não está neste mapa." });
-          }
-          const maxShopDist = Math.max(160, Number(npc.interactionRadius || 60) + 100);
-          if (Math.hypot(currentPlayer.x - npc.x, currentPlayer.y - npc.y) > maxShopDist) {
-            return socket.emit("system_event", { category: "system", text: "Aproxime-se do comerciante para vender itens." });
+          const npc = gameEngine.mapManager.npcs.get(npcId)
+            || Array.from(gameEngine.mapManager.npcs.values()).find((n) => n.id === npcId || n.npcId === npcId || n.code === npcId);
+          if (!npc) {
+            return socket.emit("system_event", { category: "system", text: "Comerciante não encontrado." });
           }
 
           const invRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
@@ -2092,21 +3265,39 @@ export function registerSocketHandlers(io, gameEngine) {
           }
 
           const itemDef = gameData.items?.get(invRow.item_id);
-          const dbValue = Number(itemDef?.value ?? invRow.value ?? 0);
-          const unitSellPrice = Math.max(1, Math.floor(dbValue * 0.5));
-          const totalGold = unitSellPrice * safeQty;
-
-          if (Number(invRow.quantity) > safeQty) {
-            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [safeQty, invRow.id] });
-          } else {
-            await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [invRow.id] });
+          const sellType = String(itemDef?.type || invRow.type || "").toLowerCase();
+          const isSellBlocked = Number(itemDef?.tradeable ?? invRow.tradeable ?? 1) === 0
+            || sellType === "quest"
+            || String(invRow.equip_slot || "").toLowerCase() === "quest"
+            || invRow.item_id === "key_bau"
+            || String(invRow.item_id || "").startsWith("card_")
+            || sellType === "gwent_card"
+            || sellType === "card";
+          if (isSellBlocked) {
+            return socket.emit("system_event", { category: "system", text: "Este item não pode ser vendido a comerciantes." });
           }
 
-          await db.execute({
-            sql: "UPDATE characters SET gold = gold + ? WHERE id = ?",
-            args: [totalGold, currentPlayer.id]
-          });
-          currentPlayer.applyGoldAtomic(totalGold);
+          const dbValue = Number(itemDef?.value ?? invRow.value ?? 0);
+          const unitSellPrice = Math.max(1, Math.floor(dbValue * 0.10));
+          const totalGold = unitSellPrice * safeQty;
+
+          let sellRes;
+          if (Number(invRow.quantity) > safeQty) {
+            sellRes = await db.execute({
+              sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [safeQty, invRow.id, currentPlayer.id, safeQty]
+            });
+          } else {
+            sellRes = await db.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?",
+              args: [invRow.id, currentPlayer.id, safeQty]
+            });
+          }
+          if (Number(sellRes?.rowsAffected || 0) !== 1) {
+            return socket.emit("system_event", { category: "system", text: "Item ou quantidade insuficiente para venda." });
+          }
+
+          await PersistenceManager.earnGold(currentPlayer, totalGold, "shop_sell", { skipLock: true });
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
           PersistenceManager.logAuditTransaction({
@@ -2123,14 +3314,16 @@ export function registerSocketHandlers(io, gameEngine) {
 
           socket.emit("gold_gained", { amount: totalGold });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-          socket.emit("system_event", { category: "reward", text: `💰 Vendido ${safeQty}x ${itemDef?.name || invRow.name || invRow.item_id} por ${totalGold} Coroas (50%).` });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", { category: "reward", text: `💰 Vendido ${safeQty}x ${itemDef?.name || invRow.name || invRow.item_id} por ${totalGold} Coroas (10%).` });
         } catch (err) {
           console.error("[Shop] Erro ao vender item:", err.message);
+          socket.emit("system_event", { category: "system", text: `❌ Erro ao vender item: ${err.message}` });
         }
       });
     });
 
-    // Fase 5 (5.8): Lance (market_bid) e Cancelar Anúncio (market_cancel)
+    // Fase 5 (5.8): Lance (market_bid) e Cancelar Anúncio (market_cancel) transacionais
     socket.on("market_bid", async ({ listingId, bidAmount } = {}) => {
       if (!currentPlayer) return;
       const safeBid = Math.floor(Number(bidAmount));
@@ -2139,43 +3332,101 @@ export function registerSocketHandlers(io, gameEngine) {
       }
       return withPlayerLock(currentPlayer.id, async () => {
       try {
-          const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
-          if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado ou encerrado." });
-          const listing = listRes.rows[0];
-          if (listing.seller_character_id === currentPlayer.id) {
-            return socket.emit("system_event", { category: "system", text: "Você não pode dar lance no próprio anúncio." });
-          }
-          const minRequired = Math.max(Number(listing.min_price || 1), Number(listing.current_bid || 0) + 1);
-          if (safeBid < minRequired) {
-            return socket.emit("system_event", { category: "system", text: `Lance mínimo necessário: ${minRequired} ouro.` });
-          }
-          if (Number(currentPlayer.gold || 0) < safeBid) {
-            return socket.emit("system_event", { category: "system", text: "Ouro insuficiente para este lance." });
-          }
-          currentPlayer.gold -= safeBid;
-          currentPlayer.markDirty?.("gold");
-          await PersistenceManager.savePlayer(currentPlayer, { force: true });
+          let nextBidderGold = currentPlayer.gold;
+          let prevBidderId = null;
+          let refundAmt = 0;
+          let prevBidderNextGold = null;
 
-          if (listing.highest_bidder_id && Number(listing.current_bid || 0) > 0) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
-                    VALUES (?, ?, 'Casa de Leilões', 'Lance Superado', ?, ?, '[]')`,
-              args: [`mail_ref_${Date.now()}_${Math.floor(Math.random() * 10000)}`, listing.highest_bidder_id, `Seu lance de ${listing.current_bid} ouro foi superado e devolvido.`, Number(listing.current_bid)]
+          const tx = await db.transaction("write");
+          try {
+            const listRes = await tx.execute({
+              sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP LIMIT 1",
+              args: [listingId]
             });
+            if (listRes.rows.length === 0) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado ou encerrado." });
+            }
+            const listing = listRes.rows[0];
+            if (listing.seller_character_id === currentPlayer.id) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Você não pode dar lance no próprio anúncio." });
+            }
+            if (listing.buyout_price && safeBid >= Number(listing.buyout_price)) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Use a compra imediata (buyout) para valores iguais ou acima do preço de buyout." });
+            }
+            const minRequired = Math.max(Number(listing.min_price || 1), Number(listing.current_bid || 0) + 1);
+            if (safeBid < minRequired) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: `Lance mínimo necessário: ${minRequired} ouro.` });
+            }
+
+            const gRes = await tx.execute({
+              sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
+              args: [safeBid, currentPlayer.id, safeBid]
+            });
+            if (!gRes.rows?.length) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Ouro insuficiente para este lance." });
+            }
+            nextBidderGold = Number(gRes.rows[0].gold);
+
+            const bidUpd = await tx.execute({
+              sql: "UPDATE market_listings SET current_bid = ?, highest_bidder_id = ?, bidder_character_id = ?, bid_count = COALESCE(bid_count, 0) + 1 WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP AND COALESCE(current_bid, 0) < ?",
+              args: [safeBid, currentPlayer.id, currentPlayer.id, listingId, safeBid]
+            });
+            if (Number(bidUpd.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "O anúncio foi encerrado ou recebeu um lance maior no mesmo instante." });
+            }
+
+            await tx.execute({
+              sql: "INSERT INTO market_bids (id, listing_id, bidder_character_id, amount) VALUES (?, ?, ?, ?)",
+              args: [`bid_${crypto.randomUUID()}`, listingId, currentPlayer.id, safeBid]
+            });
+
+            prevBidderId = listing.highest_bidder_id || listing.bidder_character_id || null;
+            refundAmt = Number(listing.current_bid || 0);
+            if (prevBidderId && refundAmt > 0) {
+              const refRes = await tx.execute({
+                sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
+                args: [refundAmt, prevBidderId]
+              });
+              if (refRes.rows?.length) {
+                prevBidderNextGold = Number(refRes.rows[0].gold);
+              }
+            }
+
+            await tx.execute({
+              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                    VALUES (?, ?, ?, 'market_bid', ?, ?, ?, ?, ?)`,
+              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -safeBid, listing.item_id, listing.qty, nextBidderGold, listingId]
+            });
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
           }
 
-          await db.execute({
-            sql: "UPDATE market_listings SET current_bid = ?, highest_bidder_id = ? WHERE id = ?",
-            args: [safeBid, currentPlayer.id, listingId]
-          });
-          await db.execute({
-            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
-                  VALUES (?, ?, ?, 'market_bid', ?, ?, ?, ?, ?)`,
-            args: [`tx_mbid_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, -safeBid, listing.item_id, listing.qty, currentPlayer.gold, listingId]
-          }).catch(() => {});
+          currentPlayer.gold = nextBidderGold;
+          currentPlayer._goldPersistedValue = nextBidderGold;
+
+          if (prevBidderId && prevBidderNextGold !== null) {
+            const onlinePrev = gameEngine.findPlayerById ? gameEngine.findPlayerById(prevBidderId) : Array.from(gameEngine.players.values()).find((p) => p.id === prevBidderId);
+            if (onlinePrev) {
+              onlinePrev.gold = prevBidderNextGold;
+              onlinePrev._goldPersistedValue = prevBidderNextGold;
+              io.to(onlinePrev.socketId).emit("inventory_data", { items: onlinePrev.inventory, gold: onlinePrev.gold });
+              io.to(onlinePrev.socketId).emit("self_stats", onlinePrev.toSelfStats());
+              io.to(onlinePrev.socketId).emit("system_event", { category: "system", text: `💰 Seu lance de ${refundAmt} Coroas foi superado e devolvido automaticamente.` });
+            }
+          }
 
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-          socket.emit("system_event", { category: "system", text: `Lance de ${safeBid} ouro registrado com sucesso!` });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", { category: "system", text: `Lance de ${safeBid} Coroas registrado com sucesso!` });
+          await emitMarketData();
         } catch (err) {
           console.error("[Market] Erro em market_bid:", err.message);
         }
@@ -2186,31 +3437,70 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer) return;
       return withPlayerLock(currentPlayer.id, async () => {
       try {
-          const listRes = await db.execute({ sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' LIMIT 1", args: [listingId] });
-          if (listRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado." });
-          const listing = listRes.rows[0];
-          if (listing.seller_character_id !== currentPlayer.id) {
-            return socket.emit("system_event", { category: "system", text: "Apenas o vendedor pode cancelar este anúncio." });
-          }
-          if (listing.highest_bidder_id && Number(listing.current_bid || 0) > 0) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
-                    VALUES (?, ?, 'Casa de Leilões', 'Leilão Cancelado (Reembolso)', ?, ?, '[]')`,
-              args: [`mail_cref_${Date.now()}_${Math.floor(Math.random() * 10000)}`, listing.highest_bidder_id, `O vendedor cancelou o anúncio. Seu lance de ${listing.current_bid} ouro foi devolvido.`, Number(listing.current_bid)]
+          let listing = null;
+          const tx = await db.transaction("write");
+          try {
+            const listRes = await tx.execute({
+              sql: "SELECT * FROM market_listings WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP LIMIT 1",
+              args: [listingId]
             });
+            if (listRes.rows.length === 0) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado." });
+            }
+            listing = listRes.rows[0];
+            if (listing.seller_character_id !== currentPlayer.id) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Apenas o vendedor pode cancelar este anúncio." });
+            }
+            if (Number(listing.bid_count || 0) > 0 || listing.highest_bidder_id || listing.bidder_character_id) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Não é possível cancelar um anúncio que já recebeu lances." });
+            }
+            const cancelRes = await tx.execute({
+              sql: "UPDATE market_listings SET status = 'cancelled' WHERE id = ? AND status = 'active' AND COALESCE(bid_count, 0) = 0",
+              args: [listingId]
+            });
+            if (Number(cancelRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Este anúncio já foi encerrado, recebeu lance ou foi cancelado." });
+            }
+            await tx.execute({
+              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, ref)
+                    VALUES (?, ?, ?, 'market_cancel', 0, ?, ?, ?)`,
+              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, listing.item_id, listing.qty, listingId]
+            });
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
           }
-          await db.execute({ sql: "UPDATE market_listings SET status = 'cancelled' WHERE id = ?", args: [listingId] });
-          await db.execute({
-            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items)
-                  VALUES (?, ?, 'Casa de Leilões', 'Anúncio Cancelado', 'Seu item foi devolvido ao correio.', 0, ?)`,
-            args: [`mail_ret_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, JSON.stringify([{ itemId: listing.item_id, qty: listing.qty }])]
-          });
-          await db.execute({
-            sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, ref)
-                  VALUES (?, ?, ?, 'market_cancel', 0, ?, ?, ?)`,
-            args: [`tx_mcan_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, listing.item_id, listing.qty, listingId]
-          }).catch(() => {});
-          socket.emit("system_event", { category: "system", text: "Anúncio cancelado! O item foi devolvido ao seu correio." });
+
+          let cancelMeta = null;
+          if (listing.item_meta) {
+            try { cancelMeta = JSON.parse(listing.item_meta); } catch {}
+          }
+          const addCancelRes = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            listing.item_id,
+            Number(listing.qty || 1),
+            currentPlayer.maxInventorySlots || 60,
+            { skipLock: true, meta: cancelMeta }
+          );
+          if (!addCancelRes?.success) {
+            const payload = JSON.stringify([{ itemId: listing.item_id, qty: Number(listing.qty || 1), ...(cancelMeta ? { meta: cancelMeta } : {}) }]);
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Casa de Leilões', 'Anúncio Cancelado (Alforje Cheio)', 'Seu alforje estava cheio ao cancelar o anúncio. O item foi enviado ao seu Correio.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, payload]
+            });
+            socket.emit("system_event", { category: "system", text: "📬 Inventário cheio! O item cancelado foi enviado para o seu Correio." });
+          } else {
+            socket.emit("system_event", { category: "system", text: "Anúncio cancelado! O item foi devolvido à sua mochila." });
+          }
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          await emitMarketData();
         } catch (err) {
           console.error("[Market] Erro em market_cancel:", err.message);
         }
@@ -2223,12 +3513,29 @@ export function registerSocketHandlers(io, gameEngine) {
       try {
         const [res, gqRes] = await Promise.all([
           db.execute({
-            sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ?",
+            sql: `SELECT cq.quest_id, cq.status, cq.progress, cq.target_count,
+                         COALESCE(gq.title, cq.quest_id) AS title,
+                         COALESCE(gq.description, '') AS description,
+                         COALESCE(gq.npc_id, '') AS npc_id,
+                         COALESCE(gq.target_item_id, '') AS target_item_id,
+                         COALESCE(gq.prerequisite_quest_id, '') AS prerequisite_quest_id
+                  FROM character_quests cq
+                  LEFT JOIN game_quests gq ON gq.id = cq.quest_id
+                  WHERE cq.character_id = ?`,
             args: [currentPlayer.id]
           }),
-          db.execute("SELECT id, npc_id, min_level, max_level, target_count FROM game_quests")
+          db.execute("SELECT id, npc_id, min_level, max_level, target_count, prerequisite_quest_id FROM game_quests")
         ]);
+        const gaunterQ = currentPlayer.flags?.gaunterActiveQuest;
+        const enrichedQuests = (res.rows || []).map((r) => {
+          let title = r.title;
+          if ((!title || title === r.quest_id) && gaunterQ && gaunterQ.id === r.quest_id && gaunterQ.title) {
+            title = gaunterQ.title;
+          }
+          return { ...r, title: title || r.quest_id };
+        });
         const progMap = new Map((res.rows || []).map((r) => [r.quest_id, r]));
+        const doneSet = new Set((res.rows || []).filter((r) => r.status === "completed").map((r) => r.quest_id));
         const npcIndicators = {};
         const lvl = Number(currentPlayer.level || 1);
         for (const gq of (gqRes.rows || [])) {
@@ -2244,8 +3551,8 @@ export function registerSocketHandlers(io, gameEngine) {
             }
           } else if (!cq) {
             const minL = Number(gq.min_level || 1);
-            const maxL = Number(gq.max_level || 99);
-            if (lvl >= minL && (maxL >= 99 || lvl <= maxL)) {
+            const pre = String(gq.prerequisite_quest_id || "").trim();
+            if (lvl >= minL && (!pre || doneSet.has(pre))) {
               if (npcIndicators[npcKey] !== "turn_in") npcIndicators[npcKey] = "available";
             }
           }
@@ -2261,7 +3568,7 @@ export function registerSocketHandlers(io, gameEngine) {
         if (!progMap.has("q_barao_world_boss") && npcIndicators.baraosangrento !== "turn_in") {
           npcIndicators.baraosangrento = "available";
         }
-        socket.emit("quest_sync_data", { quests: res.rows || [], npcIndicators });
+        socket.emit("quest_sync_data", { quests: enrichedQuests, npcIndicators });
       } catch (err) {
         console.error("[Quest] Erro em quest_sync:", err.message);
         socket.emit("quest_sync_data", { quests: [], npcIndicators: {} });
@@ -2274,20 +3581,47 @@ export function registerSocketHandlers(io, gameEngine) {
         const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
         if (qRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não encontrada." });
         const q = qRes.rows[0];
+
+        // Aceitar missão sem bloqueio de distância em pixels ou max_level (apenas recomendado)
         const minLvl = Number(q.min_level || 1);
-        const maxLvl = Number(q.max_level || 99);
         if (currentPlayer.level < minLvl) {
           return socket.emit("system_event", { category: "system", text: `Nível ${minLvl} necessário para aceitar "${q.title}".` });
         }
-        if (currentPlayer.level > maxLvl && maxLvl < 99) {
-          return socket.emit("system_event", { category: "system", text: `Esta missão é recomendada para níveis ${minLvl}–${maxLvl}.` });
+        // Validação de pré-requisito de cadeia de missões (prerequisite_quest_id)
+        if (q.prerequisite_quest_id) {
+          const preRes = await db.execute({
+            sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'completed' LIMIT 1",
+            args: [currentPlayer.id, String(q.prerequisite_quest_id)]
+          });
+          if (preRes.rows.length === 0) {
+            return socket.emit("system_event", { category: "system", text: `Você precisa concluir a missão anterior (${q.prerequisite_quest_id}) antes de aceitar "${q.title}".` });
+          }
         }
         const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
-        await db.execute({
+        const insRes = await db.execute({
           sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
                 VALUES (?, ?, ?, 'active', 0, ?)`,
           args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, targetCount]
         });
+        if (Number(insRes.rowsAffected || 0) === 0) {
+          const isDailyQuest = /^q_(roche_|ves_daily_)/.test(String(questId));
+          const todayKey = getBrtResetKey();
+          const f = currentPlayer.flags || {};
+          const alreadyDoneToday = String(questId).startsWith("q_roche_")
+            ? f.roche_daily_date === todayKey
+            : f.ves_daily_date === todayKey;
+          let reactivated = false;
+          if (isDailyQuest && !alreadyDoneToday) {
+            const reRes = await db.execute({
+              sql: "UPDATE character_quests SET status = 'active', progress = 0, target_count = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'completed'",
+              args: [targetCount, currentPlayer.id, questId]
+            });
+            reactivated = Number(reRes.rowsAffected || 0) > 0;
+          }
+          if (!reactivated) {
+            return socket.emit("system_event", { category: "system", text: "Você já possui ou concluiu esta missão." });
+          }
+        }
         socket.emit("quest_accepted", {
           questId,
           targetCount,
@@ -2304,89 +3638,228 @@ export function registerSocketHandlers(io, gameEngine) {
         });
       } catch (err) {
         console.error("[Quest] Erro em quest_accept:", err.message);
+        socket.emit("system_event", { category: "system", text: `❌ Erro ao aceitar missão: ${err.message}` });
       }
     });
 
     socket.on("quest_turn_in", async ({ questId, npcId } = {}) => {
-      if (!currentPlayer || !questId) return;
-      return withPlayerLock(currentPlayer.id, async () => {
+      if (!currentPlayer) {
+        return socket.emit("system_event", { category: "system", text: "⚠️ Sessão não sincronizada. Recarregue a página para entregar a missão." });
+      }
+      if (!questId) {
+        return socket.emit("system_event", { category: "system", text: "⚠️ ID da missão inválido ao tentar entregar." });
+      }
+      console.log(`[QuestTurnIn] Tentativa: char=${currentPlayer.name} (${currentPlayer.id}) quest=${questId} npc=${npcId} map=${currentPlayer.mapId} pos=(${Math.round(currentPlayer.x)},${Math.round(currentPlayer.y)})`);
+      let shouldPostSave = false;
+      await withPlayerLock(currentPlayer.id, async () => {
       try {
           const cqRes = await db.execute({
             sql: "SELECT * FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'active' LIMIT 1",
             args: [currentPlayer.id, questId]
           });
-          if (cqRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não está ativa." });
+          if (cqRes.rows.length === 0) {
+            console.log(`[QuestTurnIn] BLOQUEADO (não ativa): char=${currentPlayer.id} quest=${questId}`);
+            return socket.emit("system_event", { category: "system", text: "Esta missão não está ativa para este herói." });
+          }
           const cq = cqRes.rows[0];
           const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
           const q = qRes.rows[0] || {};
 
-          // REGRA GLOBAL DE MISSÕES: toda missão exige voltar até o NPC que a entregou
+          // Entrega de missão sem bloqueio de distância ou divergência estrita de npcId (apenas loga aviso)
+          const normNpc = (v) => String(v || "").trim().replace(/^npc_/i, "").toLowerCase();
           const requiredNpcId = String(q.npc_id || "").trim();
-          if (requiredNpcId) {
-            if (!npcId || npcId !== requiredNpcId) {
-              return socket.emit("system_event", { category: "system", text: `Volte até o NPC (${requiredNpcId}) para validar e resgatar a recompensa.` });
-            }
-            const npc = gameEngine.mapManager.npcs.get(requiredNpcId);
-            if (!npc || npc.mapId !== currentPlayer.mapId || Math.hypot(currentPlayer.x - npc.x, currentPlayer.y - npc.y) > 220) {
-              return socket.emit("system_event", { category: "system", text: `Aproxime-se de ${npc?.name || requiredNpcId} para entregar a missão.` });
-            }
+          const reqNorm = normNpc(requiredNpcId);
+          if (reqNorm && npcId && normNpc(npcId) !== reqNorm) {
+            console.warn(`[QuestTurnIn] Aviso: npcId divergente (esperado=${requiredNpcId}, recebido=${npcId}) para quest=${questId}; permitindo entrega.`);
           }
 
           const needed = Math.max(1, Number(cq.target_count || 1));
+          let invStacksToConsume = [];
 
-          // Suporte a objetivo de entrega (item) OU caça (progress >= target_count)
           if (q.target_item_id) {
-            const invItem = (currentPlayer.inventory || []).find(i => i.item_id === q.target_item_id && i.quantity >= needed);
-            if (!invItem) return socket.emit("system_event", { category: "system", text: "Itens necessários para entrega insuficientes." });
-            if (invItem.quantity > needed) {
-              await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ?", args: [needed, invItem.id] });
-            } else {
-              await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [invItem.id] });
+            const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0);
+            const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+            if (totalOwned < needed) {
+              return socket.emit("system_event", { category: "system", text: `Itens necessários para entrega insuficientes (${totalOwned}/${needed}).` });
             }
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            invStacksToConsume = matchingStacks;
           } else if (Number(cq.progress || 0) < needed) {
             return socket.emit("system_event", { category: "system", text: `Progresso insuficiente (${cq.progress}/${needed}). Derrote o alvo antes de retornar.` });
           }
 
-          await db.execute({
-            sql: "UPDATE character_quests SET status = 'completed', progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            args: [needed, cq.id]
-          });
-
-          const rewardGold = Math.max(0, Number(q.reward_gold || 50));
-          const rewardExp = Math.max(0, Number(q.reward_exp || 100));
+          const rewardGold = Number.isFinite(Number(q.reward_gold)) ? Math.max(0, Number(q.reward_gold)) : 0;
+          const rewardExp = Number.isFinite(Number(q.reward_exp)) ? Math.max(0, Number(q.reward_exp)) : 0;
           const rewardItemId = String(q.reward_item_id || "").trim();
           const rewardItemCount = Math.max(1, Number(q.reward_item_count || 1));
 
-          currentPlayer.gold = Number(currentPlayer.gold || 0) + rewardGold;
-          if (rewardExp > 0) currentPlayer.addExp(rewardExp);
-          if (rewardItemId) {
-            await PersistenceManager.addItemToInventory(currentPlayer.id, rewardItemId, rewardItemCount);
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          // Valida coluna real de EXP em characters antes da transação
+          const charColsInfo = await db.execute("PRAGMA table_info(characters)");
+          const charColsSet = new Set((charColsInfo.rows || []).map((r) => String(r.name)));
+          const expCol = charColsSet.has("experience") ? "experience" : "exp";
+
+          const nextFlags = { ...(currentPlayer.flags || {}) };
+          if (String(questId).startsWith("q_roche_")) {
+            nextFlags.roche_daily_date = getBrtResetKey();
+            nextFlags.roche_daily_done = true;
+          } else if (String(questId).startsWith("q_ves_daily_")) {
+            nextFlags.ves_daily_date = getBrtResetKey();
+            nextFlags.ves_daily_done = true;
           }
-          await db.execute({
-            sql: "UPDATE characters SET gold = ?, experience = ?, level = ?, max_hp = ?, max_energy = ? WHERE id = ?",
-            args: [currentPlayer.gold, currentPlayer.exp || 0, currentPlayer.level || 1, currentPlayer.maxHp, currentPlayer.maxEnergy, currentPlayer.id]
-          });
+          const VESEMIR_NEXT_MAP = {
+            q_vesemir_01: "ilhatarrafa",
+            q_vesemir_02: "midcopse",
+            q_vesemir_03: "ruinascarbonizadas",
+            q_vesemir_04: "lindenvale",
+            q_vesemir_05: "byways",
+            q_vesemir_06: "minadoirmao",
+            q_vesemir_07: "carvalhoancestral",
+            q_vesemir_08: "pantanoretorcido",
+            q_vesemir_09: "poleirodocorvo",
+            q_vesemir_10: "undvik"
+          };
+          const nextUnlockMap = VESEMIR_NEXT_MAP[questId] || null;
+          if (nextUnlockMap) {
+            nextFlags[`unlock_ready_${nextUnlockMap}`] = true;
+          }
+
+          const tx = await db.transaction("write");
+          try {
+            const updRes = q.target_item_id
+              ? await tx.execute({
+                  sql: "UPDATE character_quests SET status = 'completed', progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
+                  args: [needed, currentPlayer.id, questId]
+                })
+              : await tx.execute({
+                  sql: "UPDATE character_quests SET status = 'completed', progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active' AND progress >= ?",
+                  args: [needed, currentPlayer.id, questId, needed]
+                });
+            if (Number(updRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Esta missão já foi concluída ou o progresso ainda é insuficiente." });
+            }
+
+            if (invStacksToConsume.length > 0) {
+              let rem = needed;
+              for (const stackRow of invStacksToConsume) {
+                if (rem <= 0) break;
+                const rowQty = Number(stackRow.quantity || 0);
+                const take = Math.min(rem, rowQty);
+                const cRes = rowQty > take
+                  ? await tx.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?", args: [take, stackRow.id, currentPlayer.id, take] })
+                  : await tx.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?", args: [stackRow.id, currentPlayer.id, take] });
+                if (Number(cRes.rowsAffected || 0) !== 1) {
+                  await tx.rollback();
+                  return socket.emit("system_event", { category: "system", text: "Itens necessários para entrega insuficientes." });
+                }
+                rem -= take;
+              }
+              await tx.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] });
+            }
+
+            await tx.execute({
+              sql: `UPDATE characters SET flags = ?, ${expCol} = COALESCE(${expCol}, 0) WHERE id = ?`,
+              args: [JSON.stringify(nextFlags), currentPlayer.id]
+            });
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
+          }
+
+          // Somente após o commit: aplica flags e EXP em memória
+          currentPlayer.flags = nextFlags;
+          currentPlayer.markDirty?.("flags");
+          if (rewardExp > 0) currentPlayer.addExp(rewardExp, { skipImmediateSave: true });
+          if (rewardGold > 0) {
+            await PersistenceManager.earnGold(currentPlayer, rewardGold, "quest_turn_in", { skipLock: true });
+          }
+
+          if (rewardItemId) {
+            const addRewardRes = await PersistenceManager.addItemToInventory(
+              currentPlayer.id,
+              rewardItemId,
+              rewardItemCount,
+              currentPlayer.maxInventorySlots || 60,
+              { skipLock: true }
+            );
+            if (!addRewardRes?.success) {
+              const mailPayload = JSON.stringify([{ itemId: rewardItemId, qty: rewardItemCount }]);
+              await db.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Contratos de Bruxo', ?, 'Seu alforje estava cheio ao entregar a missão. Resgate a recompensa aqui.', 0, ?, datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, `Recompensa: ${q.title || questId}`, mailPayload]
+              }).catch(() => {});
+              socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! O item da missão foi enviado ao seu Correio." });
+            }
+          }
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          shouldPostSave = true;
 
           await db.execute({
             sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
                   VALUES (?, ?, ?, 'quest_turn_in', ?, ?, ?, ?, ?)`,
-            args: [`tx_qti_${Date.now()}_${Math.floor(Math.random() * 10000)}`, currentPlayer.id, currentPlayer.userId || null, rewardGold, rewardItemId || null, rewardItemId ? rewardItemCount : 0, currentPlayer.gold, questId]
+            args: [`tx_qti_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, rewardGold, rewardItemId || null, rewardItemId ? rewardItemCount : 0, currentPlayer.gold, questId]
           }).catch(() => {});
 
+          if (nextUnlockMap) {
+            const nextMapInfo = gameEngine.mapManager.getMap(nextUnlockMap);
+            const nextMapName = nextMapInfo?.name || nextUnlockMap;
+            socket.emit("system_event", {
+              category: "system",
+              text: `✨ Vesemir aprovou seu contrato! Fale com Avallac'h em Pomar Branco para desbloquear "${nextMapName}" no Atlas [M]!`
+            });
+          }
+
+          console.log(`[QuestTurnIn] SUCESSO: char=${currentPlayer.name} quest=${questId} +${rewardGold}g +${rewardExp}exp`);
           socket.emit("quest_completed", { questId, rewardGold, rewardExp, rewardItemId, rewardItemCount });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          if (currentPlayer._flagsDirty) {
+            currentPlayer._flagsDirty = false;
+          }
         } catch (err) {
           console.error("[Quest] Erro em quest_turn_in:", err.message);
+          socket.emit("system_event", { category: "system", text: `❌ Erro ao entregar missão: ${err.message}` });
         }
       });
+      if (shouldPostSave && currentPlayer) {
+        await PersistenceManager.savePlayer(currentPlayer).catch(() => {});
+      }
     });
 
-    // Avallac'h: Lista portais desbloqueados conforme missões ativas/concluídas (inclui Kaer Morhen se World Boss ativo)
+    // Avallac'h: Efetiva desbloqueios pendentes (unlock_ready_<map>) no Atlas [M] e lista portais desbloqueados
     socket.on("avallach_portal_list", async () => {
       if (!currentPlayer) return;
       try {
+        currentPlayer.flags = currentPlayer.flags || {};
+        if (!Array.isArray(currentPlayer.flags.unlocked_maps)) {
+          currentPlayer.flags.unlocked_maps = ["pomarbranco", "encruzilhadadopomar"];
+        }
+        const newlyUnlockedNames = [];
+        for (const key of Object.keys(currentPlayer.flags)) {
+          if (key.startsWith("unlock_ready_") && currentPlayer.flags[key]) {
+            const targetMapId = key.replace("unlock_ready_", "");
+            if (!currentPlayer.flags.unlocked_maps.includes(targetMapId)) {
+              currentPlayer.flags.unlocked_maps.push(targetMapId);
+            }
+            delete currentPlayer.flags[key];
+            const mInfo = gameEngine.mapManager.getMap(targetMapId);
+            newlyUnlockedNames.push(mInfo?.name || targetMapId);
+          }
+        }
+        if (newlyUnlockedNames.length > 0) {
+          currentPlayer.markDirty?.("flags");
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          }).catch(() => {});
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", {
+            category: "system",
+            text: `🌀 Avallac'h ativou os portais arcanos! Desbloqueado no Atlas [M]: ${newlyUnlockedNames.join(", ")}!`
+          });
+        }
+
         const cqRes = await db.execute({
           sql: `SELECT cq.quest_id, cq.status, gq.title, gq.map_id, gq.category
                 FROM character_quests cq
@@ -2395,6 +3868,18 @@ export function registerSocketHandlers(io, gameEngine) {
           args: [currentPlayer.id]
         });
         const portalsMap = new Map();
+        for (const mid of currentPlayer.flags.unlocked_maps) {
+          if (!mid || mid === "pomarbranco") continue;
+          const mInfo = gameEngine.mapManager.getMap(mid);
+          if (mInfo && !portalsMap.has(mInfo.id)) {
+            portalsMap.set(mInfo.id, {
+              mapId: mInfo.id,
+              name: mInfo.name,
+              questTitle: "Portal Desbloqueado por Avallac'h",
+              status: "unlocked"
+            });
+          }
+        }
         for (const r of cqRes.rows || []) {
           const mid = String(r.map_id || "").trim();
           if (!mid || mid === "pomarbranco") continue;
@@ -2429,8 +3914,18 @@ export function registerSocketHandlers(io, gameEngine) {
       return withPlayerLock(currentPlayer.id, async () => {
       try {
           const killsFetulho = Number(currentPlayer.flags?.kills_fetulho || 0);
-          const fragItem = (currentPlayer.inventory || []).find((i) => i.item_id === "item_fragmento_elfico");
-          const fragQty = Number(fragItem?.quantity || 0);
+          const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
+          if (combatRemainingSec > 0 || currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel) {
+            return socket.emit("avallach_wild_hunt_result", {
+              ok: false,
+              killsFetulho,
+              fragQty: 0,
+              missing: [],
+              message: "Não é possível abrir o portal da Caçada Selvagem durante combate, duelo ou Arena."
+            });
+          }
+          const fragRows = (currentPlayer.inventory || []).filter((i) => i.item_id === "item_fragmento_elfico" && Number(i.quantity || 0) > 0);
+          const fragQty = fragRows.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
 
           const missing = [];
           if (killsFetulho < 10) {
@@ -2446,12 +3941,19 @@ export function registerSocketHandlers(io, gameEngine) {
             return;
           }
 
-          // Consome exatamente 200 Fragmentos Élficos e abre o portal para Undvik — Campo de Gelo
-          if (fragQty > 200) {
-            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 200 WHERE id = ?", args: [fragItem.id] });
-          } else {
-            await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [fragItem.id] });
+          // Consome exatamente 200 Fragmentos Élficos validando rowsAffected === 1
+          let remFrag = 200;
+          for (const fr of fragRows) {
+            if (remFrag <= 0) break;
+            const rq = Number(fr.quantity || 0);
+            const take = Math.min(remFrag, rq);
+            const fRes = rq > take
+              ? await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?", args: [take, fr.id, currentPlayer.id, take] })
+              : await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?", args: [fr.id, currentPlayer.id, take] });
+            if (Number(fRes.rowsAffected || 0) !== 1) return;
+            remFrag -= take;
           }
+          await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] }).catch(() => {});
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           socket.emit("avallach_wild_hunt_result", { ok: true, message: "Os 200 Fragmentos Élficos ressoaram! Portal aberto para Undvik — Campo de Gelo!" });
@@ -2538,13 +4040,13 @@ export function registerSocketHandlers(io, gameEngine) {
         }
         const targetCount = Math.max(1, Number(q.target_count || 1));
         await db.execute({
-          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, ?, CURRENT_TIMESTAMP)",
-          args: [`cq_${currentPlayer.id}_${q.id}`, currentPlayer.id, q.id, targetCount]
+          sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, ?, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${q.id}_${today}`, currentPlayer.id, q.id, targetCount]
         });
         currentPlayer.flags.roche_daily_date = today;
         currentPlayer.flags.roche_daily_done = false;
         currentPlayer.markDirty?.("flags");
-        socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0 });
+        socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0, title: q.title || q.id, description: q.description || "" });
         socket.emit("roche_daily_result", {
           ok: true,
           accepted: true,
@@ -2611,13 +4113,13 @@ export function registerSocketHandlers(io, gameEngine) {
           args: [qId, `Treino em ${mapName}`, `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.`, pickedMapId]
         });
         await db.execute({
-          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 30, CURRENT_TIMESTAMP)",
-          args: [`cq_${currentPlayer.id}_${qId}`, currentPlayer.id, qId]
+          sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 30, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${qId}_${today}`, currentPlayer.id, qId]
         });
         currentPlayer.flags.ves_daily_date = today;
         currentPlayer.flags.ves_daily_done = false;
         currentPlayer.markDirty?.("flags");
-        socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0 });
+        socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0, title: `Treino em ${mapName}`, description: `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.` });
         socket.emit("ves_daily_result", {
           ok: true,
           accepted: true,
@@ -2681,15 +4183,22 @@ export function registerSocketHandlers(io, gameEngine) {
       if (f.gaunter_riddle_date !== today) {
         f.gaunter_riddle_date = today;
         f.gaunter_riddle_answered = [];
+        delete f.gaunter_riddle_id;
       }
-      let answered = Array.isArray(f.gaunter_riddle_answered) ? f.gaunter_riddle_answered : [];
-      let available = riddles.map((_, i) => i).filter((i) => !answered.includes(i));
-      if (available.length === 0) {
-        answered = [];
-        f.gaunter_riddle_answered = [];
-        available = riddles.map((_, i) => i);
+      let idx = (f.gaunter_riddle_id !== undefined && riddles[Number(f.gaunter_riddle_id)]) ? Number(f.gaunter_riddle_id) : null;
+      if (idx === null) {
+        let answered = Array.isArray(f.gaunter_riddle_answered) ? f.gaunter_riddle_answered : [];
+        let available = riddles.map((_, i) => i).filter((i) => !answered.includes(i));
+        if (available.length === 0) {
+          answered = [];
+          f.gaunter_riddle_answered = [];
+          available = riddles.map((_, i) => i);
+        }
+        idx = available[Math.floor(Math.random() * available.length)];
+        f.gaunter_riddle_id = idx;
+        currentPlayer.flags = f;
+        currentPlayer.markDirty?.("flags");
       }
-      const idx = available[Math.floor(Math.random() * available.length)];
       currentPlayer._currentRiddleIdx = idx;
       const r = riddles[idx];
       socket.emit("gaunter_riddle_data", {
@@ -2720,7 +4229,7 @@ export function registerSocketHandlers(io, gameEngine) {
           const gaunterItems = Array.from(gameData.items.values()).filter((it) => String(it.id).startsWith("item_do_gaunter_"));
           const prize = gaunterItems.length > 0 ? gaunterItems[Math.floor(Math.random() * gaunterItems.length)] : null;
           if (prize) {
-            await PersistenceManager.addItemToInventory(currentPlayer.id, prize.id, 1);
+            await PersistenceManager.addItemToInventory(currentPlayer.id, prize.id, 1, currentPlayer.maxInventorySlots || 60, { skipLock: true });
             currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
             socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           }
@@ -2750,14 +4259,303 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    socket.on("gaunter_wish_status", async () => {
+    // Missões Dinâmicas Aleatórias do Gaunter O'Dimm ("Me dê uma missão nova")
+    socket.on("gaunter_quest_status", () => {
       if (!currentPlayer) return;
-      const today = getBrtResetKey();
-      const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
-      const usedToday = (rs.rows || []).some((row) => {
-        try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
+      socket.emit("gaunter_quest_status_result", { quest: currentPlayer.flags?.gaunter_quest || null });
+    });
+
+    socket.on("gaunter_request_quest", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        currentPlayer.flags = currentPlayer.flags || {};
+        if (currentPlayer.flags.gaunter_quest) {
+          return socket.emit("gaunter_quest_result", { ok: true, quest: currentPlayer.flags.gaunter_quest });
+        }
+
+        // Apenas mapas desbloqueados pelo jogador (sempre inclui encruzilhadadopomar)
+        const unlockedSet = new Set(["encruzilhadadopomar", ...(Array.isArray(currentPlayer.flags.unlocked_maps) ? currentPlayer.flags.unlocked_maps : [])]);
+        unlockedSet.delete("pomarbranco");
+        unlockedSet.delete("drakkar");
+        const unlockedMaps = Array.from(unlockedSet).filter((mid) => gameEngine.mapManager.getMap(mid));
+        if (unlockedMaps.length === 0) unlockedMaps.push("encruzilhadadopomar");
+
+        // Coleta monstros comuns e bosses reais spawnados nos mapas desbloqueados
+        const commons = [];
+        const bosses = [];
+        const seenCommon = new Set();
+        const seenBoss = new Set();
+        for (const mon of gameEngine.monsters.values()) {
+          if (!unlockedSet.has(mon.mapId)) continue;
+          const mId = String(mon.template?.id || mon.code || "");
+          if (!mId) continue;
+          const isBoss = Boolean(mon.isBoss || mon.template?.is_boss);
+          if (isBoss) {
+            if (!seenBoss.has(`${mon.mapId}:${mId}`)) {
+              seenBoss.add(`${mon.mapId}:${mId}`);
+              bosses.push({ mapId: mon.mapId, id: mId, name: mon.template?.name || mId, level: Number(mon.level || 5) });
+            }
+          } else if (mon.behavior !== "fauna" && mon.behavior !== "passive") {
+            if (!seenCommon.has(`${mon.mapId}:${mId}`)) {
+              seenCommon.add(`${mon.mapId}:${mId}`);
+              commons.push({ mapId: mon.mapId, id: mId, name: mon.template?.name || mId, level: Number(mon.level || 2) });
+            }
+          }
+        }
+
+        const roll = Math.random();
+        let newQuest = null;
+
+        // Tipo B: Troféu de Boss (30%)
+        if (roll >= 0.35 && roll < 0.65 && bosses.length > 0) {
+          const boss = bosses[Math.floor(Math.random() * bosses.length)];
+          const lootRes = await db.execute({
+            sql: "SELECT item_id FROM loot_tables WHERE monster_id = ? AND item_id != 'item_gold'",
+            args: [boss.id]
+          }).catch(() => ({ rows: [] }));
+          const validDrops = (lootRes.rows || []).map((r) => gameData.items.get(String(r.item_id))).filter(Boolean);
+          if (validDrops.length > 0) {
+            const drop = validDrops[Math.floor(Math.random() * validDrops.length)];
+            const mInfo = gameEngine.mapManager.getMap(boss.mapId);
+            const pLvl = Math.max(1, Number(currentPlayer.level || 1));
+            const nextLvExp = rpgMakerNextLevelExp(Math.min(98, pLvl));
+            const rewardGold = Math.round(180 + Math.min(boss.level, pLvl + 10) * 20);
+            const rewardExp = Math.max(80, Math.min(120000, Math.round((nextLvExp * 0.32) / 10) * 10));
+            newQuest = {
+              id: `gdq_${Date.now()}`,
+              kind: "boss_drop",
+              title: `Troféu de O'Dimm: ${drop.name}`,
+              description: `Derrote ${boss.name} em ${mInfo?.name || boss.mapId} e entregue 1x ${drop.name} ao Gaunter O'Dimm.`,
+              mapId: boss.mapId,
+              mapName: mInfo?.name || boss.mapId,
+              monsterId: boss.id,
+              monsterName: boss.name,
+              itemId: drop.id,
+              itemName: drop.name,
+              targetCount: 1,
+              progress: 0,
+              completed: false,
+              rewardGold,
+              rewardExp,
+              createdAt: Date.now()
+            };
+          }
+        }
+
+        // Tipo C: Pactos / Desafios Divertidos de O'Dimm (35%)
+        if (!newQuest && roll >= 0.65) {
+          const pickedMapId = unlockedMaps[Math.floor(Math.random() * unlockedMaps.length)];
+          const mInfo = gameEngine.mapManager.getMap(pickedMapId);
+          const mapName = mInfo?.name || pickedMapId;
+          const mapLvl = Math.max(1, Number(currentPlayer.level || 1));
+          const pacts = [
+            {
+              kind: "no_death",
+              title: "Pacto de O'Dimm: Sem Morrer",
+              description: `Abata 10 inimigos em ${mapName} sem morrer nenhuma vez. Morrer zera o progresso!`,
+              targetCount: 10,
+              mult: 1.25
+            },
+            {
+              kind: "no_heal",
+              title: "Pacto de O'Dimm: Sem Se Curar",
+              description: `Abata 8 inimigos em ${mapName} sem usar poções ou skills de cura. Curar-se zera o progresso!`,
+              targetCount: 8,
+              mult: 1.35
+            },
+            {
+              kind: "no_switch",
+              title: "Pacto de O'Dimm: Rosto Único",
+              description: `Abata 12 inimigos em ${mapName} sem trocar de herói. Trocar de personagem zera o progresso!`,
+              targetCount: 12,
+              mult: 1.20
+            },
+            {
+              kind: "escort_sheep",
+              title: "Pacto de O'Dimm: A Ovelha Amaldiçoada",
+              description: `Vá até ${mapName} fora da Zona Segura e proteja a Ovelha Amaldiçoada por 60 segundos!`,
+              targetCount: 60,
+              mult: 1.45
+            }
+          ];
+          const pact = pacts[Math.floor(Math.random() * pacts.length)];
+          const pactNextLvExp = rpgMakerNextLevelExp(Math.min(98, mapLvl));
+          const pactExpRatio = Math.min(0.36, 0.20 * pact.mult);
+          newQuest = {
+            id: `gdq_${Date.now()}`,
+            kind: pact.kind,
+            title: pact.title,
+            description: pact.description,
+            mapId: pickedMapId,
+            mapName,
+            monsterId: null,
+            monsterName: null,
+            itemId: null,
+            itemName: null,
+            targetCount: pact.targetCount,
+            progress: 0,
+            completed: false,
+            rewardGold: Math.round((160 + mapLvl * 18) * pact.mult),
+            rewardExp: Math.max(70, Math.min(110000, Math.round((pactNextLvExp * pactExpRatio) / 10) * 10)),
+            createdAt: Date.now()
+          };
+        }
+
+        // Tipo A: Caçada RNG (10, 20 ou 50 abates) — padrão e fallback seguro
+        if (!newQuest) {
+          const target = commons.length
+            ? commons[Math.floor(Math.random() * commons.length)]
+            : { mapId: "encruzilhadadopomar", id: "lobo", name: "Lobo", level: 2 };
+          const counts = [10, 20, 50];
+          const targetCount = counts[Math.floor(Math.random() * counts.length)];
+          const countMult = targetCount === 50 ? 2.0 : targetCount === 20 ? 1.4 : 1.0;
+          const mInfo = gameEngine.mapManager.getMap(target.mapId);
+          const pLvl = Math.max(1, Number(currentPlayer.level || 1));
+          const huntNextLvExp = rpgMakerNextLevelExp(Math.min(98, pLvl));
+          const huntRatio = Math.min(0.32, 0.14 * countMult);
+          newQuest = {
+            id: `gdq_${Date.now()}`,
+            kind: "hunt",
+            title: `Caçada de O'Dimm: ${targetCount}x ${target.name}`,
+            description: `Abata ${targetCount}x ${target.name} em ${mInfo?.name || target.mapId} e retorne ao Gaunter O'Dimm.`,
+            mapId: target.mapId,
+            mapName: mInfo?.name || target.mapId,
+            monsterId: target.id,
+            monsterName: target.name,
+            itemId: null,
+            itemName: null,
+            targetCount,
+            progress: 0,
+            completed: false,
+            rewardGold: Math.round((110 + Math.min(target.level, pLvl + 8) * 14) * countMult),
+            rewardExp: Math.max(60, Math.min(95000, Math.round((huntNextLvExp * huntRatio) / 10) * 10)),
+            createdAt: Date.now()
+          };
+        }
+
+        currentPlayer.flags.gaunter_quest = newQuest;
+        gameEngine.persistGaunterQuest(currentPlayer);
+        socket.emit("gaunter_quest_result", { ok: true, quest: newQuest });
+        socket.emit("system_event", { category: "quest", text: `🎲 Nova missão de O'Dimm aceita: ${newQuest.title}!` });
       });
-      socket.emit("gaunter_wish_status_result", { usedToday });
+    });
+
+    socket.on("gaunter_abandon_quest", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        if (currentPlayer.flags?.gaunter_quest) {
+          delete currentPlayer.flags.gaunter_quest;
+          gameEngine.persistGaunterQuest(currentPlayer);
+        }
+        const sheep = gameEngine.escortSheep.get(currentPlayer.id);
+        if (sheep) {
+          gameEngine.escortSheep.delete(currentPlayer.id);
+          io.to(sheep.mapId).emit("escort_sheep_removed", { ownerId: currentPlayer.id, success: false });
+        }
+        socket.emit("gaunter_quest_result", { ok: true, quest: null });
+        socket.emit("system_event", { category: "system", text: "Você abandonou o pacto atual do Gaunter O'Dimm." });
+      });
+    });
+
+    socket.on("gaunter_turn_in", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const gq = currentPlayer.flags?.gaunter_quest;
+        if (!gq) {
+          return socket.emit("gaunter_quest_result", { ok: false, quest: null, message: "Você não possui missão ativa do Gaunter." });
+        }
+
+        if (gq.kind === "boss_drop") {
+          const invItem = (currentPlayer.inventory || []).find((i) => i.item_id === gq.itemId && Number(i.quantity || 0) >= 1);
+          if (!invItem) {
+            socket.emit("system_event", { category: "system", text: `Você precisa de 1x ${gq.itemName} no inventário para concluir este pacto.` });
+            return socket.emit("gaunter_quest_result", { ok: false, quest: gq });
+          }
+          const tx = await db.transaction("write");
+          try {
+            const res = invItem.quantity > 1
+              ? await tx.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND quantity >= 1", args: [invItem.id] })
+              : await tx.execute({ sql: "DELETE FROM inventory WHERE id = ? AND quantity >= 1", args: [invItem.id] });
+            if (Number(res.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("gaunter_quest_result", { ok: false, quest: gq });
+            }
+            await tx.commit();
+          } catch (e) {
+            await tx.rollback().catch(() => {});
+            throw e;
+          }
+        } else if (!gq.completed && Number(gq.progress || 0) < Number(gq.targetCount || 1)) {
+          socket.emit("system_event", { category: "system", text: `Pacto ainda incompleto (${gq.progress}/${gq.targetCount}).` });
+          return socket.emit("gaunter_quest_result", { ok: false, quest: gq });
+        }
+
+        const rewardGold = Number(gq.rewardGold || 150);
+        const maxSafeGaunterExp = Math.max(100, Math.min(120000, Math.round(rpgMakerNextLevelExp(Math.min(98, Number(currentPlayer.level || 1))) * 0.40)));
+        const rewardExp = Math.min(maxSafeGaunterExp, Math.max(0, Number(gq.rewardExp || 120)));
+        if (rewardGold > 0) {
+          await PersistenceManager.earnGold(currentPlayer, rewardGold, "gaunter_turn_in", { skipLock: true });
+        }
+        if (rewardExp > 0) currentPlayer.addExp(rewardExp);
+        delete currentPlayer.flags.gaunter_quest;
+
+        // 15% de chance de artefato raro / pacto do Gaunter
+        let bonusText = "";
+        if (Math.random() < 0.15) {
+          const gaunterPool = Array.from(gameData.items.values()).filter((it) => {
+            const id = String(it.id || "");
+            return id.startsWith("item_do_gaunter_") || id === "item_fragmento_elfico";
+          });
+          if (gaunterPool.length > 0) {
+            const picked = gaunterPool[Math.floor(Math.random() * gaunterPool.length)];
+            await PersistenceManager.addItemToInventory(currentPlayer.id, picked.id, 1, currentPlayer.maxInventorySlots || 60, { skipLock: true });
+            bonusText = ` + ${picked.icon || "⏳"} 1x ${picked.name}`;
+          }
+        }
+
+        await db.execute({
+          sql: "UPDATE characters SET experience = ?, level = ?, max_hp = ?, max_energy = ?, flags = ? WHERE id = ?",
+          args: [currentPlayer.exp || 0, currentPlayer.level || 1, currentPlayer.maxHp, currentPlayer.maxEnergy, JSON.stringify(currentPlayer.flags), currentPlayer.id]
+        });
+
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("gaunter_quest_result", { ok: true, quest: null });
+        socket.emit("system_event", {
+          category: "loot",
+          text: `⏳ Pacto de O'Dimm entregue! Recompensa: 🪙 ${rewardGold} Coroas + ${rewardExp} EXP${bonusText}`
+        });
+      });
+    });
+
+    socket.on("gaunter_wish_status", async () => {
+      if (!currentPlayer) {
+        return socket.emit("gaunter_wish_status_result", { usedToday: false, activePact: null });
+      }
+      try {
+        const today = getBrtResetKey();
+        let usedToday = Boolean(currentPlayer.flags?.gaunter_wish_date === today);
+        if (!usedToday && currentPlayer.userId) {
+          const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
+          usedToday = (rs.rows || []).some((row) => {
+            try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
+          });
+        }
+        const nowW = Date.now();
+        let activePact = null;
+        if (currentPlayer._gaunterNoHealUntil && nowW < currentPlayer._gaunterNoHealUntil) {
+          activePact = `Sem cura (${Math.ceil((currentPlayer._gaunterNoHealUntil - nowW) / 1000)}s restantes)`;
+        } else if (currentPlayer._gaunterFakeRichUntil && nowW < currentPlayer._gaunterFakeRichUntil) {
+          activePact = `Ilusão de Riqueza (${Math.ceil((currentPlayer._gaunterFakeRichUntil - nowW) / 1000)}s restantes)`;
+        } else if (currentPlayer._gaunterImmortalUntil && nowW < currentPlayer._gaunterImmortalUntil) {
+          activePact = `Forma Espectral (${Math.ceil((currentPlayer._gaunterImmortalUntil - nowW) / 1000)}s restantes)`;
+        }
+        socket.emit("gaunter_wish_status_result", { usedToday, activePact });
+      } catch (err) {
+        console.error("[Gaunter] Erro em gaunter_wish_status:", err.message);
+        socket.emit("gaunter_wish_status_result", { usedToday: false, activePact: null });
+      }
     });
 
     socket.on("gaunter_wish_choose", async ({ wish } = {}) => {
@@ -2810,22 +4608,23 @@ export function registerSocketHandlers(io, gameEngine) {
           }, 3 * 60 * 1000);
           text = "Desejo realizado... A imortalidade dos espectros agora veste sua carne! Por 3 minutos você assume a forma de Aparição e só pode usar ataque básico.";
         } else if (wish === "level") {
-          currentPlayer.level = Number(currentPlayer.level || 1) + 1;
+          if (Number(currentPlayer.level || 1) >= 99) {
+            return socket.emit("gaunter_wish_result", { ok: false, text: "Você já atingiu o nível máximo (99)." });
+          }
+          currentPlayer.level = Math.min(99, Number(currentPlayer.level || 1) + 1);
           currentPlayer.exp = 0;
+          currentPlayer.flags = currentPlayer.flags || {};
+          currentPlayer.flags.max_unlocked_level = Math.max(Number(currentPlayer.flags.max_unlocked_level || 1), currentPlayer.level);
           currentPlayer.recalculateStats?.();
           currentPlayer.hp = currentPlayer.maxHp;
           currentPlayer.markDirty?.("level");
-          await db.execute({ sql: "UPDATE characters SET level = ?, experience = 0 WHERE id = ?", args: [currentPlayer.level, currentPlayer.id] });
-          await db.execute({ sql: "UPDATE characters SET level = MAX(1, level - 2) WHERE user_id = ? AND id != ?", args: [currentPlayer.userId, currentPlayer.id] });
-          for (const other of gameEngine.players.values()) {
-            if (other.userId === currentPlayer.userId && other.id !== currentPlayer.id) {
-              other.level = Math.max(1, Number(other.level || 1) - 2);
-              other.recalculateStats?.();
-              gameEngine.io?.to(other.socketId).emit("self_stats", other.toSelfStats());
-            }
-          }
+          currentPlayer.markDirty?.("flags");
+          await db.execute({
+            sql: "UPDATE characters SET level = ?, experience = 0, flags = ? WHERE id = ?",
+            args: [currentPlayer.level, JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
           socket.emit("self_stats", currentPlayer.toSelfStats());
-          text = `Desejo realizado... Você subiu para o Nível ${currentPlayer.level}! Pena que o preço da sua ambição foi drenado de TODOS os outros heróis da sua conta (-2 níveis cada).`;
+          text = `Desejo realizado... Você subiu para o Nível ${currentPlayer.level}! Sua barra de EXP foi zerada e o pacto diário foi selado (nenhum outro herói da conta foi penalizado).`;
         }
         socket.emit("gaunter_wish_result", { ok: true, wish, text });
       });
@@ -2835,34 +4634,76 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer) return;
       const cards = (currentPlayer.inventory || []).filter((it) => {
         const nm = String(it.name || "");
-        return (nm.startsWith("Carta de Gwent_") || nm.startsWith("Carta de Gwent")) && Number(it.quantity || 0) >= 100;
+        return (nm.startsWith("Carta de Gwent_") || nm.startsWith("Carta de Gwent")) && Number(it.quantity || 0) >= 50;
       });
       socket.emit("gaunter_cards_data", { cards });
     });
 
-    socket.on("gaunter_cards_trade", async ({ inventoryId } = {}) => {
+    safeOn("gaunter_cards_trade", async ({ inventoryId } = {}) => {
       if (!currentPlayer || !inventoryId) return;
+      const CARD_TO_HERO = {
+        gwent_cerys: "cerys", gwent_dettlaff: "dettlaff", gwent_filippa: "filippa", gwent_philippa: "filippa",
+        gwent_fringilla: "fringilla", gwent_hjalmar: "hjalmar", gwent_letho: "letho",
+        gwent_morkvarg: "morkvarg", gwent_olgierd: "olgierd", gwent_von_everec: "olgierd", gwent_priscilla: "priscilla",
+        gwent_regis: "regis", gwent_shani: "shani", gwent_dijkstra: "dijkstra",
+        gwent_syanna: "syanna", gwent_vlodimir: "vlodimir"
+      };
       return withPlayerLock(currentPlayer.id, async () => {
         const row = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
-        if (!row || Number(row.quantity || 0) < 100) {
-          return socket.emit("gaunter_cards_trade_result", { ok: false, text: "São necessárias pelo menos 100 cartas para selar este pacto." });
+        if (!row || Number(row.quantity || 0) < 50) {
+          return socket.emit("gaunter_cards_trade_result", { ok: false, text: "São necessárias pelo menos 50 cartas para selar este pacto." });
         }
-        await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 50 WHERE id = ?", args: [row.id] });
+        const itemKey = String(row.item_id || "").toLowerCase();
+        const heroId = CARD_TO_HERO[itemKey] || null;
+        if (!heroId) {
+          return socket.emit("gaunter_cards_trade_result", { ok: false, text: "Esta carta não corresponde a nenhum herói desbloqueável." });
+        }
+
+        const cRes = Number(row.quantity) > 50
+          ? await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 50 WHERE id = ? AND character_id = ? AND quantity >= 50", args: [row.id, currentPlayer.id] })
+          : await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= 50", args: [row.id, currentPlayer.id] });
+        if (Number(cRes.rowsAffected || 0) !== 1) {
+          return socket.emit("gaunter_cards_trade_result", { ok: false, text: "Cartas insuficientes." });
+        }
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
-        const heroHint = String(row.item_id || row.name).replace(/^gwent_/, "").replace(/^Carta de Gwent[_ ]*(da|de|do)?\s*/i, "").trim().toLowerCase();
         currentPlayer.flags = currentPlayer.flags || {};
         currentPlayer.flags.unlocked_gwent_heroes = currentPlayer.flags.unlocked_gwent_heroes || [];
-        if (!currentPlayer.flags.unlocked_gwent_heroes.includes(heroHint)) {
-          currentPlayer.flags.unlocked_gwent_heroes.push(heroHint);
+        if (!currentPlayer.flags.unlocked_gwent_heroes.includes(heroId)) {
+          currentPlayer.flags.unlocked_gwent_heroes.push(heroId);
         }
         await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-        socket.emit("gaunter_cards_trade_result", { ok: true, text: `🃏 Pacto selado! Tomei 50 cópias e o herói "${heroHint}" agora responde ao seu chamado!` });
+        socket.emit("gaunter_cards_trade_result", { ok: true, text: `🃏 Pacto selado! Tomei 50 cartas e o herói "${heroId}" agora responde ao seu chamado!` });
       });
     });
 
-    // 4. BARÃO SANGUINÁRIO: Duelo valendo Coroas + World Boss Kaer Morhen
+    // 4. BARÃO SANGUINÁRIO: Preview da aposta + Duelo valendo Coroas + World Boss Kaer Morhen
+    socket.on("barao_duel_preview", () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      const FEMALE_HEROES = new Set(["ciri", "yennefer", "triss", "keira", "filippa", "fringilla", "cerys", "syanna", "shani", "priscilla"]);
+      if (FEMALE_HEROES.has(String(currentPlayer.heroId || "").toLowerCase())) {
+        return socket.emit("barao_duel_preview_result", {
+          ok: false,
+          text: "Escute aqui, moça: eu posso ser um bêbado e um bruto, mas tenho uma regra que nunca quebro — não bato em mulher!"
+        });
+      }
+      const today = getBrtResetKey();
+      if (currentPlayer.flags?.barao_duel_date === today) {
+        return socket.emit("barao_duel_preview_result", {
+          ok: false,
+          text: "Já nos enfrentamos hoje com este herói! Volte amanhã após 00:01 BRT para outra aposta."
+        });
+      }
+      const bet = 10 + Math.floor(Math.random() * 991);
+      currentPlayer._pendingBaraoBet = bet;
+      socket.emit("barao_duel_preview_result", {
+        ok: true,
+        bet,
+        text: `Ha! Quer testar os punhos contra o Barão? A aposta sorteada de hoje é de 🪙 ${bet} Coroas! Se me derrubar, leva +${bet}g; se cair, não perde suas moedas mas encerra sua chance do dia. Aceita o desafio?`
+      });
+    });
+
     socket.on("barao_duel_start", async () => {
       if (!currentPlayer || currentPlayer.isDead) return;
       const FEMALE_HEROES = new Set(["ciri", "yennefer", "triss", "keira", "filippa", "fringilla", "cerys", "syanna", "shani", "priscilla"]);
@@ -2880,7 +4721,8 @@ export function registerSocketHandlers(io, gameEngine) {
           text: "Já nos enfrentamos hoje com este herói! Volte amanhã após 00:01 BRT para outra aposta."
         });
       }
-      const bet = 10 + Math.floor(Math.random() * 991); // 10 a 1000 coroas
+      const bet = Number(currentPlayer._pendingBaraoBet || (10 + Math.floor(Math.random() * 991)));
+      currentPlayer._pendingBaraoBet = 0;
       const lvl = Math.max(1, Number(currentPlayer.level || 1));
       const { Monster } = await import("../game/Monster.js");
       const duelMonId = `barao_duel_${currentPlayer.id}`;
@@ -2890,8 +4732,8 @@ export function registerSocketHandlers(io, gameEngine) {
         name: `Barão Sanguinário (Nv.${lvl})`,
         level: lvl,
         max_hp: Math.round(currentPlayer.maxHp * 1.15),
-        attack_power: Math.max(18, Math.round((currentPlayer.atk || 25) * 0.95)),
-        defense: Math.max(8, Math.round((currentPlayer.def || 10) * 0.85)),
+        attack_power: Math.max(18, Math.round((currentPlayer.attack || 25) * 0.95)),
+        defense: Math.max(8, Math.round((currentPlayer.defense || 10) * 0.85)),
         move_speed: 80,
         aggro_radius: 260,
         attack_range: 55,
@@ -2920,7 +4762,7 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    socket.on("barao_world_boss_check", async () => {
+    safeOn("barao_world_boss_check", async () => {
       if (!currentPlayer) return;
       try {
         const wbRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1 LIMIT 1");
@@ -2931,6 +4773,16 @@ export function registerSocketHandlers(io, gameEngine) {
           });
         }
         const wb = wbRes.rows[0];
+        const hasLiveWb = Array.from(gameEngine.monsters.values()).some(
+          (m) => m && m.state !== "DEAD" && (m.isBoss || m.template?.is_boss) && (m.templateId === wb.monster_id || m.code === wb.monster_id || m.mapId === (wb.map_id || "kaermorhen"))
+        );
+        if (!hasLiveWb) {
+          return socket.emit("barao_world_boss_result", {
+            ok: false,
+            text: "O World Boss ainda não apareceu em Kaer Morhen neste ciclo. Aguarde a corneta de guerra!"
+          });
+        }
+        const today = getBrtResetKey();
         const qId = "q_barao_world_boss";
         await db.execute({
           sql: `INSERT OR IGNORE INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
@@ -2938,10 +4790,10 @@ export function registerSocketHandlers(io, gameEngine) {
           args: [qId, wb.monster_id, wb.monster_id]
         });
         await db.execute({
-          sql: "INSERT OR REPLACE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 1, CURRENT_TIMESTAMP)",
-          args: [`cq_${currentPlayer.id}_${qId}`, currentPlayer.id, qId]
+          sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 1, CURRENT_TIMESTAMP)",
+          args: [`cq_${currentPlayer.id}_${qId}_${today}`, currentPlayer.id, qId]
         });
-        socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0 });
+        socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0, title: "Cerco ao World Boss", description: "Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário." });
         socket.emit("barao_world_boss_result", {
           ok: true,
           text: "O World Boss está ativo em Kaer Morhen! Registrei a missão para você — fale agora com Avallac'h para atravessar o portal!"
@@ -2953,22 +4805,43 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 5. ARMINHO: Cura 100% PV + Coleta nos 10 Mapas Desbloqueados
     socket.on("arminho_heal", () => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      if (currentPlayer._gaunterNoHealUntil && Date.now() < currentPlayer._gaunterNoHealUntil) {
-        return socket.emit("arminho_heal_result", { ok: false, text: "Que estranho... minha magia de cura recua diante de uma sombra de espelho sobre você. Nenhuma cura pode tocá-lo agora!" });
+      if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
+      if (currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel || getCombatLockRemainingSec(currentPlayer) > 0) {
+        return socket.emit("arminho_heal_result", { ok: false, text: "Não é possível receber a bênção de Arminho durante combate, duelo ou Arena." });
       }
-      currentPlayer.hp = currentPlayer.maxHp;
+      const nowAr = Date.now();
+      if (currentPlayer._lastArminhoHealAt && (nowAr - currentPlayer._lastArminhoHealAt) < 180000) {
+        const remS = Math.ceil((180000 - (nowAr - currentPlayer._lastArminhoHealAt)) / 1000);
+        return socket.emit("arminho_heal_result", { ok: false, text: `Aguarde ${remS}s antes de pedir outra cura a Arminho.` });
+      }
+      if (currentPlayer.canHeal && !currentPlayer.canHeal(false)) {
+        return socket.emit("arminho_heal_result", { ok: false, text: "Que estranho... minha magia de cura recua diante de uma maldição sobre você. Nenhuma cura pode tocá-lo agora!" });
+      }
+      const healRes = currentPlayer.heal(currentPlayer.maxHp);
+      if (healRes?.blocked) {
+        return socket.emit("arminho_heal_result", { ok: false, text: "Que estranho... minha magia de cura recua diante de uma maldição sobre você." });
+      }
+      currentPlayer._lastArminhoHealAt = nowAr;
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());
-      socket.emit("arminho_heal_result", { ok: true, text: "Que a brisa de Skellige feche suas feridas, bruxo. Sua vitalidade e energia estão 100% restauradas!" });
+      socket.emit("arminho_heal_result", { ok: true, text: "Que a brisa de Skellige feche suas feridas, bruxo. Sua vitalidade e energia estão restauradas!" });
     });
 
     // NPCs de Apoio (Sarah, Johnny, Dama do Lago, Trololo): Cura 100% PV + Retorno ao Pomar Branco
-    socket.on("npc_support_heal", ({ npcId } = {}) => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      if (currentPlayer._gaunterNoHealUntil && Date.now() < currentPlayer._gaunterNoHealUntil) {
-        return socket.emit("npc_support_heal_result", { ok: false, text: "Uma maldição do Espelho impede qualquer cura de fechar suas feridas agora!" });
+    safeOn("npc_support_heal", ({ npcId } = {}) => {
+      if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
+      if (currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel || getCombatLockRemainingSec(currentPlayer) > 0) {
+        return socket.emit("npc_support_heal_result", { ok: false, text: "Não é possível receber cura de apoio durante combate, duelo ou Arena." });
       }
+      const nowH = Date.now();
+      if (currentPlayer._lastNpcSupportHealAt && (nowH - currentPlayer._lastNpcSupportHealAt) < 15000) {
+        const remS = Math.ceil((15000 - (nowH - currentPlayer._lastNpcSupportHealAt)) / 1000);
+        return socket.emit("npc_support_heal_result", { ok: false, text: `Aguarde ${remS}s antes de pedir cura novamente.` });
+      }
+      if ((currentPlayer._gaunterNoHealUntil && nowH < currentPlayer._gaunterNoHealUntil) || currentPlayer.getEquippedPassives?.().blocksHealItems) {
+        return socket.emit("npc_support_heal_result", { ok: false, text: "Uma maldição impede qualquer cura de fechar suas feridas agora!" });
+      }
+      currentPlayer._lastNpcSupportHealAt = nowH;
       currentPlayer.hp = currentPlayer.maxHp;
       currentPlayer.energy = currentPlayer.maxEnergy;
       socket.emit("self_stats", currentPlayer.toSelfStats());
@@ -2985,9 +4858,12 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    socket.on("npc_teleport_pomar", async () => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      await doFastTravel("pomarbranco", { bypassCombatCheck: true });
+    safeOn("npc_teleport_pomar", async () => {
+      if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
+      if (currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel) {
+        return socket.emit("fast_travel_error", "Não é possível usar este teleporte durante duelo ou Arena.");
+      }
+      await doFastTravel("pomarbranco");
     });
 
     socket.on("arminho_collect_list", async () => {
@@ -3016,7 +4892,7 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    socket.on("crach_train_start", async ({ heroId, hours } = {}) => {
+    safeOn("crach_train_start", async ({ heroId, hours } = {}) => {
       if (!currentPlayer || !heroId) return;
       const hKey = String(hours || "2");
       const rates = gameData.getSetting("crach_training_rates_json", {
@@ -3025,31 +4901,56 @@ export function registerSocketHandlers(io, gameEngine) {
         "8": { gold: 400, exp: 1800 },
         "12": { gold: 600, exp: 3000 }
       });
+      if (!Object.hasOwn(rates, hKey)) {
+        return socket.emit("crach_train_result", { ok: false, text: "Duração de treino inválida (escolha 2, 4, 8 ou 12 horas)." });
+      }
       const cfg = rates[hKey];
-      if (!cfg) return socket.emit("crach_train_result", { ok: false, text: "Duração de treino inválida (escolha 2, 4, 8 ou 12 horas)." });
       if (currentPlayer.flags?.crach_training) {
         return socket.emit("crach_train_result", { ok: false, text: "Já tens um guerreiro suando no pátio comigo! Resgate-o antes de enviar outro." });
       }
       if (heroId === currentPlayer.heroId) {
         return socket.emit("crach_train_result", { ok: false, text: "Não dá para treinar o corpo que estás usando agora, rapaz! Troque de herói primeiro." });
       }
-      const cost = Number(cfg.gold || 100);
-      if (Number(currentPlayer.gold || 0) < cost) {
-        return socket.emit("crach_train_result", { ok: false, text: `Faltam coroas no seu bolso! Preciso de ${cost} Coroas para pagar instrutores e hidromel.` });
-      }
-      currentPlayer.gold -= cost;
-      const endsAt = Date.now() + Number(hKey) * 3600 * 1000;
-      currentPlayer.flags = currentPlayer.flags || {};
-      currentPlayer.flags.crach_training = { heroId, hours: Number(hKey), exp: Number(cfg.exp || 300), endsAt };
-      await db.execute({
-        sql: "UPDATE characters SET gold = ?, flags = ? WHERE id = ?",
-        args: [currentPlayer.gold, JSON.stringify(currentPlayer.flags), currentPlayer.id]
+      const ownRes = await db.execute({
+        sql: "SELECT id FROM characters WHERE user_id = ? AND hero_id = ? LIMIT 1",
+        args: [currentPlayer.userId, heroId]
       });
-      socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-      socket.emit("crach_train_result", { ok: true, text: `Feito! ${heroId} já está treinando duro por ${hKey} horas. Volte para resgatá-lo quando terminar!` });
+      if (ownRes.rows.length === 0) {
+        return socket.emit("crach_train_result", { ok: false, text: "Herói não encontrado na sua conta." });
+      }
+      const normHero = String(heroId).toLowerCase();
+      if (!currentPlayer.isAdmin && LOCKED_GWENT_HEROES.has(normHero)) {
+        const unlocked = await getUnlockedGwentHeroesForUser(currentPlayer.userId);
+        if (!unlocked.has(normHero)) {
+          return socket.emit("crach_train_result", { ok: false, text: "Este herói ainda está bloqueado." });
+        }
+      }
+      return withPlayerLock(currentPlayer.id, async () => {
+        const cost = Number(cfg.gold || 100);
+        const spendRes = await PersistenceManager.spendGold(currentPlayer, cost, "crach_train", { skipLock: true });
+        if (!spendRes.ok) {
+          return socket.emit("crach_train_result", { ok: false, text: `Faltam coroas no seu bolso! Preciso de ${cost} Coroas para pagar instrutores e hidromel.` });
+        }
+        const endsAt = Date.now() + Number(hKey) * 3600 * 1000;
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.crach_training = { heroId, hours: Number(hKey), exp: Number(cfg.exp || 300), endsAt };
+        try {
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+        } catch (err) {
+          delete currentPlayer.flags.crach_training;
+          await PersistenceManager.earnGold(currentPlayer, cost, "crach_train_refund", { skipLock: true });
+          return socket.emit("crach_train_result", { ok: false, text: "Erro ao iniciar treinamento." });
+        }
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("crach_train_result", { ok: true, text: `Feito! ${heroId} já está treinando duro por ${hKey} horas. Volte para resgatá-lo quando terminar!` });
+      });
     });
 
-    socket.on("crach_train_claim", async () => {
+    safeOn("crach_train_claim", async () => {
       if (!currentPlayer) return;
       const tr = currentPlayer.flags?.crach_training;
       if (!tr) {
@@ -3061,10 +4962,30 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("crach_claim_result", { ok: false, text: `Tenha paciência, guerreiro! ${tr.heroId} ainda está no treino — faltam cerca de ${mins} minuto(s).` });
       }
       const expGain = Math.max(50, Number(tr.exp || 300));
-      await db.execute({
-        sql: "UPDATE characters SET experience = experience + ? WHERE user_id = ? AND hero_id = ?",
-        args: [expGain, currentPlayer.userId, tr.heroId]
+      const heroRowRes = await db.execute({
+        sql: "SELECT id, level, experience FROM characters WHERE user_id = ? AND hero_id = ? LIMIT 1",
+        args: [currentPlayer.userId, tr.heroId]
       });
+      if (heroRowRes.rows.length > 0) {
+        const hRow = heroRowRes.rows[0];
+        let newLvl = Math.max(1, Number(hRow.level || 1));
+        let newExp = Math.max(0, Number(hRow.experience || 0)) + expGain;
+        const heroDef = gameData.heroes?.get(tr.heroId) || {};
+        const expParams = typeof heroDef.exp_curve === "string" ? (() => { try { return JSON.parse(heroDef.exp_curve); } catch { return {}; } })() : (heroDef.exp_curve || {});
+        while (newLvl < 99) {
+          const req = rpgMakerNextLevelExp(newLvl, expParams);
+          if (newExp >= req) {
+            newExp -= req;
+            newLvl += 1;
+          } else {
+            break;
+          }
+        }
+        await db.execute({
+          sql: "UPDATE characters SET level = ?, experience = ? WHERE id = ?",
+          args: [newLvl, newExp, hRow.id]
+        });
+      }
       delete currentPlayer.flags.crach_training;
       await db.execute({
         sql: "UPDATE characters SET flags = ? WHERE id = ?",
@@ -3073,13 +4994,573 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("crach_claim_result", { ok: true, text: `Haha! ${tr.heroId} voltou mais forte que um urso de Ard Skellig e ganhou +${expGain} EXP!` });
     });
 
-    socket.on("crach_drakkar_enter", async () => {
+    socket.on("crach_drakkar_enter", async ({ vsBots = false, roomId = null } = {}) => {
       if (!currentPlayer) return;
-      if (currentPlayer.partyId) {
-        return socket.emit("crach_drakkar_result", { ok: false, text: "No Drakkar de Skellige (3vs3) a fila é solo! Saia do grupo (party) antes de embarcar." });
+      const partyMembers = [];
+      if (currentPlayer.partyId && gameEngine.parties.has(currentPlayer.partyId)) {
+        const party = gameEngine.parties.get(currentPlayer.partyId);
+        if (party.members.size > 3) {
+          return socket.emit("crach_drakkar_result", { ok: false, text: "A Arena 3v3 aceita no máximo grupos de até 3 jogadores!" });
+        }
+        for (const mid of party.members) {
+          for (const p of gameEngine.players.values()) {
+            if (p.id === mid && p.id !== currentPlayer.id) partyMembers.push(p);
+          }
+        }
       }
-      socket.emit("crach_drakkar_result", { ok: true });
-      await doFastTravel("drakkar");
+      const res = gameEngine.arenaManager.createOrJoinRoom(currentPlayer, { roomId, vsBots: Boolean(vsBots), partyMembers });
+      socket.emit("crach_drakkar_result", res);
+      if (res.ok) {
+        await doFastTravel("drakkar", { bypassCombatCheck: true, bypassUnlockCheck: true });
+        // Teleporta também os aliados do grupo que entraram na sala do Drakkar
+        const drakkarMap = gameEngine.mapManager.getMap("drakkar");
+        if (drakkarMap) {
+          for (const ally of partyMembers) {
+            if (!ally || !ally.socketId || ally.arenaRoomId !== res.roomId) continue;
+            const allySock = io.sockets.sockets.get(ally.socketId);
+            if (!allySock) continue;
+            const prevMap = ally.mapId;
+            allySock.leave(prevMap);
+            io.to(prevMap).emit("player_left", ally.id);
+            const aPos = gameEngine.findFreeSpawnPoint("drakkar", drakkarMap.spawnX || 360, drakkarMap.spawnY || 380, ally.id);
+            ally.mapId = "drakkar";
+            ally.x = aPos.x;
+            ally.y = aPos.y;
+            ally.hp = ally.maxHp;
+            ally.spawnProtectionUntil = Date.now() + 3000;
+            gameEngine.resetPlayerAoi(ally.socketId);
+            allySock.join("drakkar");
+            allySock.emit("map_changed", {
+              player: ally.toSnapshot(),
+              map: { id: drakkarMap.id, name: drakkarMap.name, version: drakkarMap.version, nativeWidth: drakkarMap.nativeWidth, nativeHeight: drakkarMap.nativeHeight, mapScale: drakkarMap.mapScale, map_scale: drakkarMap.mapScale, requiredSprites: collectRequiredSpritesForMap(drakkarMap), ...drakkarMap.data },
+              chests: gameEngine.getMapChests?.("drakkar") || []
+            });
+          }
+        }
+        const activeRoom = gameEngine.arenaManager.getRoom(res.roomId);
+        if (activeRoom) gameEngine.arenaManager._broadcastRoomState(activeRoom);
+      }
+    });
+
+    // Arena 3v3 Drakkar: Listar salas, escolher carta do Deck Builder, atacar bot IA e sair da sala
+    socket.on("arena_list_rooms", () => {
+      socket.emit("arena_rooms_data", { rooms: gameEngine.arenaManager?.listOpenRooms() || [] });
+    });
+
+    socket.on("arena_choose_card", ({ cardId } = {}) => {
+      if (!currentPlayer || !cardId) return;
+      const res = gameEngine.arenaManager?.chooseDeckCard(currentPlayer, cardId);
+      socket.emit("arena_choose_card_result", res || { ok: false });
+    });
+
+    safeOn("arena_attack_bot", ({ botId } = {}) => {
+      if (!currentPlayer || !currentPlayer.arenaRoomId || !botId || currentPlayer.isDead) return;
+      if (!enforceLimit("arena_attack_bot", 6, 15, 3000)) return;
+      const room = gameEngine.arenaManager?.getRoom(currentPlayer.arenaRoomId);
+      if (!room || room.status !== "active") return;
+      const bot = room.bots?.find((b) => b.id === botId && !b.isDead);
+      if (!bot) return;
+      if (Math.hypot(bot.x - currentPlayer.x, bot.y - currentPlayer.y) > 240) return;
+      const now = Date.now();
+      const cdMs = Math.max(400, (currentPlayer.attackSpeedMs || 800) * 0.8);
+      if (currentPlayer._lastArenaBotAtkAt && (now - currentPlayer._lastArenaBotAtkAt) < cdMs) return;
+      currentPlayer._lastArenaBotAtkAt = now;
+
+      const dmg = Math.max(15, Math.round(currentPlayer.attack * 1.15));
+      const res = gameEngine.arenaManager?.damageBot(currentPlayer.arenaRoomId, botId, dmg, currentPlayer);
+      if (res && !res.friendly && currentPlayer._arenaMods?.lifestealPct > 0) {
+        currentPlayer.heal(Math.round(res.damageTaken * (currentPlayer._arenaMods.lifestealPct / 100)));
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+      }
+    });
+
+    safeOn("arena_leave", async () => {
+      if (!currentPlayer) return;
+      const wasInArena = Boolean(currentPlayer.arenaRoomId);
+      gameEngine.arenaManager?.leaveRoom(currentPlayer);
+      if (wasInArena) {
+        currentPlayer.hp = currentPlayer.maxHp;
+      }
+      socket.emit("arena_left", { ok: true });
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      if (currentPlayer.mapId === "drakkar") {
+        await doFastTravel("pomarbranco", { bypassCombatCheck: true });
+      }
+    });
+
+    // 7. HATTORI (MESTRE FERREIRO EM POMAR BRANCO): Vender, Reparar, Desmontar e Melhorar (+1 a +10)
+    const HATTORI_FORGE_MATS = [
+      "mat_eter", "mat_vermillion", "mat_vitriol", "mat_rubedo",
+      "mat_prata_meteorica", "mat_lingote_aco_negro", "mat_lingote_meteorito"
+    ];
+    const HATTORI_UPGRADE_TIERS = [
+      null,
+      { gold: 180 }, { gold: 300 }, { gold: 480 }, { gold: 720 }, { gold: 1050 },
+      { gold: 1450 }, { gold: 1950 }, { gold: 2600 }, { gold: 3500 }, { gold: 4800 }
+    ];
+    const isHattoriWeapon = (it) => {
+      const sl = String(it?.equip_slot || "").toLowerCase();
+      const t = String(it?.type || "").toLowerCase();
+      return ["weapon", "armor", "boots", "accessory"].includes(t)
+        || ["weapon", "weapon_any", "mainhand", "offhand", "ranged", "arma_primaria", "arma_secundaria", "arma_alcance", "armor", "vestimenta", "boots", "botas", "acessorio_1", "acessorio_2", "accessory"].includes(sl)
+        || sl.includes("weapon") || sl.includes("arma") || sl.includes("sword") || sl.includes("espada");
+    };
+    const HATTORI_MAT_LABELS = {
+      mat_eter: "Éter (+5% sucesso)",
+      mat_vermillion: "Vermillion (+2% sucesso)",
+      mat_vitriol: "Vitriol",
+      mat_rubedo: "Rubedo",
+      mat_prata_meteorica: "Prata Meteórica",
+      mat_lingote_aco_negro: "Lingote de Aço Negro",
+      mat_lingote_meteorito: "Lingote de Meteorito"
+    };
+    const getForgeMatName = (matId) => {
+      const tplName = gameData.items.get(matId)?.name;
+      if (tplName && !String(tplName).startsWith("mat_")) return tplName;
+      return HATTORI_MAT_LABELS[matId] || String(matId || "Material").replace(/^mat_/, "").replace(/_/g, " ");
+    };
+    const HATTORI_RARITY_MATS = {
+      common: { matQty: 1, goldMult: 1.0 },
+      uncommon: { matQty: 2, goldMult: 1.25 },
+      rare: { matQty: 3, goldMult: 1.5 },
+      epic: { matQty: 5, goldMult: 1.85 },
+      legendary: { matQty: 8, goldMult: 2.25 }
+    };
+    const FORGE_MAT_CHANCE = {
+      mat_vitriol: 40,
+      mat_rubedo: 35,
+      mat_prata_meteorica: 40,
+      mat_lingote_aco_negro: 25,
+      mat_lingote_meteorito: 40,
+      mat_eter: 5,
+      mat_vermillion: 2
+    };
+    const getEquipForgeCategory = (item) => {
+      const sl = String(item?.equip_slot || "").toLowerCase();
+      const t = String(item?.type || "").toLowerCase();
+      if (t === "boots" || sl === "botas" || sl === "boots") return "boots";
+      if (t === "accessory" || sl.includes("acessorio") || sl.includes("amulet")) return "accessory";
+      if (t === "armor" || sl === "vestimenta" || sl === "armor") return "armor";
+      return "weapon";
+    };
+    const isMatCompatibleForCategory = (matId, cat) => {
+      if (matId === "mat_eter" || matId === "mat_vermillion") return true;
+      if (cat === "boots") return matId === "mat_vitriol";
+      if (cat === "accessory") return matId === "mat_rubedo";
+      if (cat === "armor") return matId === "mat_prata_meteorica";
+      return matId === "mat_lingote_aco_negro" || matId === "mat_lingote_meteorito";
+    };
+    const getHattoriUpgradeSpec = (weapon, targetLevel) => {
+      const base = HATTORI_UPGRADE_TIERS[targetLevel];
+      if (!base) return null;
+      const rarKey = String(weapon?.rarity || "common").toLowerCase();
+      const rarSpec = HATTORI_RARITY_MATS[rarKey] || HATTORI_RARITY_MATS.common;
+      return {
+        targetLevel,
+        rarity: rarKey,
+        gold: Math.round(base.gold * rarSpec.goldMult),
+        bonusPreviewPct: targetLevel * 12
+      };
+    };
+    const buildHattoriPayload = (player) => {
+      const inv = player.inventory || [];
+      const weapons = inv.filter(isHattoriWeapon).map((w) => {
+        const dur = Number(w.durability ?? 100);
+        const maxDur = Number(w.max_durability ?? 100);
+        const upg = Math.max(0, Math.min(10, Number(w.upgrade_level || 0)));
+        const nextSpec = upg < 10 ? getHattoriUpgradeSpec(w, upg + 1) : null;
+        const baseValue = Number(w.value ?? gameData.items?.get(w.item_id)?.value ?? 0);
+        const sellPrice = Math.max(1, Math.floor(baseValue * 0.10));
+        const repairCost = dur < maxDur ? Math.max(10, Math.round((maxDur - dur) * 1.5)) : 0;
+        const cat = getEquipForgeCategory(w);
+        const isArmorOrBoots = cat === "armor" || cat === "boots";
+        const tpl = gameData.items.get(w.item_id);
+        return {
+          inventoryId: w.id,
+          itemId: w.item_id,
+          name: w.name,
+          iconUrl: w.icon_url || w.icon || tpl?.icon || "",
+          rarity: w.rarity || "common",
+          category: cat,
+          isArmorOrBoots,
+          equipped: Number(w.equipped || 0) === 1,
+          durability: dur,
+          maxDurability: maxDur,
+          upgradeLevel: upg,
+          sellPrice,
+          repairCost,
+          nextUpgrade: nextSpec
+        };
+      });
+      const materials = HATTORI_FORGE_MATS.map((matId) => {
+        const qty = inv.filter((i) => i.item_id === matId).reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+        const tpl = gameData.items.get(matId);
+        return {
+          itemId: matId,
+          name: getForgeMatName(matId),
+          iconUrl: tpl?.icon_url || tpl?.icon || "",
+          chancePerUnit: FORGE_MAT_CHANCE[matId] || 0,
+          qty
+        };
+      });
+      return { gold: Number(player.gold || 0), weapons, materials };
+    };
+
+    socket.on("hattori_open", () => {
+      if (!currentPlayer) return;
+      socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+    });
+
+    socket.on("hattori_sell_weapon", async ({ inventoryId } = {}) => {
+      if (!currentPlayer || !inventoryId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const w = (currentPlayer.inventory || []).find((i) => i.id === inventoryId && isHattoriWeapon(i));
+        if (!w) return socket.emit("hattori_result", { ok: false, text: "Arma não encontrada no inventário." });
+        if (Number(w.equipped || 0) === 1) return socket.emit("hattori_result", { ok: false, text: "Desequipe a arma antes de vendê-la." });
+        const delRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [w.id, currentPlayer.id] });
+        if (Number(delRes.rowsAffected || 0) !== 1) return socket.emit("hattori_result", { ok: false, text: "Item já vendido." });
+        const baseValue = Number(w.value ?? gameData.items?.get(w.item_id)?.value ?? 0);
+        const gain = Math.max(1, Math.floor(baseValue * 0.10));
+        await PersistenceManager.earnGold(currentPlayer, gain, "hattori_sell_weapon", { skipLock: true });
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+        socket.emit("hattori_result", { ok: true, text: `💰 Arma "${w.name}" vendida por ${gain} Coroas!` });
+      });
+    });
+
+    socket.on("hattori_repair_weapon", async ({ inventoryId } = {}) => {
+      if (!currentPlayer || !inventoryId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const w = (currentPlayer.inventory || []).find((i) => i.id === inventoryId && isHattoriWeapon(i));
+        if (!w) return socket.emit("hattori_result", { ok: false, text: "Arma não encontrada." });
+        const dur = Number(w.durability ?? 100);
+        const maxDur = Number(w.max_durability ?? 100);
+        if (dur >= maxDur) return socket.emit("hattori_result", { ok: false, text: "Esta arma já está com 100% de durabilidade." });
+        const cost = Math.max(10, Math.round((maxDur - dur) * 1.5));
+        const spendRes = await PersistenceManager.spendGold(currentPlayer, cost, "hattori_repair_weapon", { skipLock: true });
+        if (!spendRes.ok) return socket.emit("hattori_result", { ok: false, text: `Ouro insuficiente (${cost} Coroas necessárias).` });
+        try {
+          const updRes = await db.execute({ sql: "UPDATE inventory SET durability = ? WHERE id = ? AND character_id = ?", args: [maxDur, w.id, currentPlayer.id] });
+          if (Number(updRes.rowsAffected || 0) !== 1) {
+            await PersistenceManager.earnGold(currentPlayer, cost, "hattori_repair_refund", { skipLock: true });
+            return socket.emit("hattori_result", { ok: false, text: "Falha ao reparar arma." });
+          }
+        } catch (repErr) {
+          await PersistenceManager.earnGold(currentPlayer, cost, "hattori_repair_refund", { skipLock: true });
+          return socket.emit("hattori_result", { ok: false, text: "Erro ao reparar arma." });
+        }
+        w.durability = maxDur;
+        currentPlayer.recalculateStats();
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+        socket.emit("hattori_result", { ok: true, text: `🛠️ "${w.name}" reparada (${maxDur}/${maxDur}) por ${cost} Coroas!` });
+      });
+    });
+
+    socket.on("hattori_dismantle_weapon", async ({ inventoryId } = {}) => {
+      if (!currentPlayer || !inventoryId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const w = (currentPlayer.inventory || []).find((i) => i.id === inventoryId && isHattoriWeapon(i));
+        if (!w) return socket.emit("hattori_result", { ok: false, text: "Arma não encontrada." });
+        if (Number(w.equipped || 0) === 1) return socket.emit("hattori_result", { ok: false, text: "Desequipe a arma antes de desmontar." });
+
+        const rar = String(w.rarity || "common").toLowerCase();
+        const pool = rar === "legendary" || rar === "epic"
+          ? ["mat_lingote_meteorito", "mat_prata_meteorica", "mat_eter"]
+          : rar === "rare"
+            ? ["mat_vitriol", "mat_rubedo", "mat_prata_meteorica"]
+            : ["mat_lingote_aco_negro", "mat_vermillion", "mat_vitriol"];
+        const chosenMat = pool[Math.floor(Math.random() * pool.length)];
+        const weaponValue = Number(w.value ?? gameData.items?.get(w.item_id)?.value ?? 0);
+        const valueTier = Math.max(0, Math.floor(weaponValue / 500));
+        const qtyGain = Math.max(1, Math.min(5, 1 + Math.min(2, valueTier) + Math.floor(Number(w.upgrade_level || 0) / 4)));
+
+        const delRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [w.id, currentPlayer.id] });
+        if (Number(delRes.rowsAffected || 0) !== 1) return socket.emit("hattori_result", { ok: false, text: "Arma já removida." });
+
+        const addMatRes = await PersistenceManager.addItemToInventory(currentPlayer.id, chosenMat, qtyGain, currentPlayer.maxInventorySlots || 60, { skipLock: true });
+        let sentToMail = false;
+        if (!addMatRes?.success) {
+          try {
+            const mailRes = await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Hattori', 'Materiais de Desmontagem (Alforje Cheio)', 'Seu alforje estava cheio. Os materiais da desmontagem foram enviados ao correio.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: chosenMat, qty: qtyGain }])]
+            });
+            sentToMail = Number(mailRes?.rowsAffected || 0) > 0;
+          } catch (mailErr) {
+            sentToMail = false;
+          }
+          if (!sentToMail) {
+            await PersistenceManager.addItemToInventory(currentPlayer.id, w.item_id, 1, currentPlayer.maxInventorySlots || 60, {
+              skipLock: true,
+              meta: { durability: w.durability ?? 100, max_durability: w.max_durability ?? 100, upgrade_level: w.upgrade_level ?? 0 }
+            }).catch(() => {});
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            return socket.emit("hattori_result", { ok: false, text: "Erro ao entregar materiais do desmonte. Sua arma foi preservada." });
+          }
+        }
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        const matName = gameData.items.get(chosenMat)?.name || chosenMat;
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+        socket.emit("hattori_result", {
+          ok: true,
+          text: addMatRes?.success
+            ? `⚒️ "${w.name}" desmontado! Recebeu ${qtyGain}x ${matName}.`
+            : `⚒️ "${w.name}" desmontado! Alforje cheio: ${qtyGain}x ${matName} enviado ao Correio.`
+        });
+      });
+    });
+
+    socket.on("hattori_upgrade_weapon", async ({ inventoryId, materials = [] } = {}) => {
+      if (!currentPlayer || !inventoryId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const w = (currentPlayer.inventory || []).find((i) => i.id === inventoryId && isHattoriWeapon(i));
+        if (!w) return socket.emit("hattori_result", { ok: false, text: "Equipamento não encontrado." });
+        const curLvl = Math.max(0, Math.min(10, Number(w.upgrade_level || 0)));
+        if (curLvl >= 10) return socket.emit("hattori_result", { ok: false, text: "Este equipamento já atingiu o aprimoramento máximo (+10)!" });
+        const tier = getHattoriUpgradeSpec(w, curLvl + 1);
+        if (Number(currentPlayer.gold || 0) < tier.gold) {
+          return socket.emit("hattori_result", { ok: false, text: `Ouro insuficiente (${tier.gold} Coroas necessárias).` });
+        }
+
+        if (!Array.isArray(materials) || materials.length > 20) {
+          return socket.emit("hattori_result", { ok: false, text: "Limite máximo de 20 entradas de materiais por forja." });
+        }
+        const cat = getEquipForgeCategory(w);
+        const mergedMats = new Map();
+        for (const m of materials) {
+          const mid = String(m?.itemId || "").trim();
+          const qty = Math.floor(Number(m?.qty || 0));
+          if (!mid || qty <= 0) continue;
+          if (!FORGE_MAT_CHANCE[mid] || !isMatCompatibleForCategory(mid, cat)) {
+            return socket.emit("hattori_result", { ok: false, text: `Material "${getForgeMatName(mid)}" não é compatível com este equipamento.` });
+          }
+          mergedMats.set(mid, (mergedMats.get(mid) || 0) + qty);
+        }
+        if (mergedMats.size === 0) {
+          return socket.emit("hattori_result", { ok: false, text: "Selecione pelo menos 1 material compatível para tentar o aprimoramento." });
+        }
+
+        let totalChance = 0;
+        const rowsToConsume = [];
+        for (const [mid, reqQty] of mergedMats.entries()) {
+          const ownedTotal = (currentPlayer.inventory || []).filter((i) => i.item_id === mid).reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+          if (ownedTotal < reqQty) {
+            return socket.emit("hattori_result", { ok: false, text: `Quantidade insuficiente de ${getForgeMatName(mid)} (${ownedTotal}/${reqQty}).` });
+          }
+          totalChance += reqQty * FORGE_MAT_CHANCE[mid];
+          rowsToConsume.push({ mid, reqQty });
+        }
+        totalChance = Math.min(100, totalChance);
+
+        // Consome ouro atomicamente ANTES dos materiais
+        const spendRes = await PersistenceManager.spendGold(currentPlayer, tier.gold, "hattori_upgrade", { skipLock: true });
+        if (!spendRes.ok) {
+          return socket.emit("hattori_result", { ok: false, text: `Ouro insuficiente (${tier.gold} Coroas necessárias).` });
+        }
+
+        // Consome todos os materiais selecionados atomicamente validando rowsAffected === 1
+        try {
+          for (const [mid, reqQty] of mergedMats.entries()) {
+            let rem = reqQty;
+            const matchingRows = (currentPlayer.inventory || []).filter((i) => i.item_id === mid && Number(i.quantity || 0) > 0);
+            for (const mr of matchingRows) {
+              if (rem <= 0) break;
+              const take = Math.min(rem, Number(mr.quantity || 0));
+              let cRes;
+              if (Number(mr.quantity) > take) {
+                cRes = await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?", args: [take, mr.id, currentPlayer.id, take] });
+              } else {
+                cRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?", args: [mr.id, currentPlayer.id, take] });
+              }
+              if (Number(cRes.rowsAffected || 0) !== 1) {
+                throw new Error("MATERIAL_CONSUME_CONFLICT");
+              }
+              rem -= take;
+            }
+          }
+          await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] }).catch(() => {});
+        } catch (matErr) {
+          await PersistenceManager.earnGold(currentPlayer, tier.gold, "hattori_upgrade_refund", { skipLock: true }).catch(() => {});
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+          return socket.emit("hattori_result", { ok: false, text: "Falha ao consumir materiais; seu ouro foi estornado. Tente novamente." });
+        }
+
+        const roll = Math.random() * 100;
+        const success = roll <= totalChance;
+        if (success) {
+          const nextLvl = curLvl + 1;
+          await db.execute({ sql: "UPDATE inventory SET upgrade_level = ? WHERE id = ? AND character_id = ?", args: [nextLvl, w.id, currentPlayer.id] });
+          w.upgrade_level = nextLvl;
+        }
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        currentPlayer.recalculateStats();
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+        socket.emit("hattori_result", {
+          ok: success,
+          text: success
+            ? `🔥 Forja concluída (${totalChance}% de chance)! "${w.name}" agora é +${curLvl + 1} (+${(curLvl + 1) * 12}% bônus)!`
+            : `💨 A forja falhou (${totalChance}% de chance). Os materiais foram consumidos, mas "${w.name}" permanece em +${curLvl}.`
+        });
+      });
+    });
+
+    // 7.5 Laboratório Alquímico do Arminho (Pomar Branco)
+    const ARMINHO_MAT_PCT = {
+      alch_sangue_monstro: 1,
+      alch_olho_monstro: 2,
+      alch_cerebro_monstro: 3,
+      alch_coracao_monstro: 4,
+      alch_couro_monstro: 5,
+      alch_essencia_magica: 6,
+      alch_trofeu_monstro: 8,
+      alch_mutagenico_vermelho: 12,
+      alch_mutagenico_azul: 14,
+      alch_mutagenico_verde: 15
+    };
+    const ARMINHO_RECIPES = [
+      { id: "aura_vitalidade", name: "Aura de Vitalidade", color: "#22c55e", colorName: "Verde", costPct: 150, durationSec: 360, effect: "+50% HP Máximo por 360s" },
+      { id: "aura_imunidade", name: "Aura de Imunidade", color: "#3b82f6", colorName: "Azul", costPct: 100, durationSec: 240, effect: "Imune a todos os debuffs por 240s" },
+      { id: "aura_mana", name: "Aura de Mana", color: "#a855f7", colorName: "Lilás", costPct: 150, durationSec: 360, effect: "+50% Energia Máxima por 360s" },
+      { id: "aura_necromancia", name: "Aura de Necromancia", color: "#111111", colorName: "Preta", costPct: 200, durationSec: 360, effect: "Invoca mascote monstro aliado (< seu nível) por 360s" },
+      { id: "elixir_elfico", name: "Elixir Élfico", color: "#f59e0b", colorName: "Lendário", costPct: 200, durationSec: 0, effect: "Entrega 1x Elixir Élfico (45% chance de +1 LV UP)" }
+    ];
+    const buildArminhoPayload = (player) => {
+      const inv = player.inventory || [];
+      const materials = Object.entries(ARMINHO_MAT_PCT).map(([itemId, pct]) => {
+        const tpl = gameData.items.get(itemId);
+        const qty = inv.filter((i) => i.item_id === itemId).reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+        return {
+          itemId,
+          name: tpl?.name || itemId,
+          iconUrl: tpl?.icon_url || tpl?.icon || "",
+          pctPerUnit: pct,
+          qty
+        };
+      });
+      return { materials, recipes: ARMINHO_RECIPES };
+    };
+
+    socket.on("arminho_lab_open", () => {
+      if (!currentPlayer) return;
+      socket.emit("arminho_lab_data", buildArminhoPayload(currentPlayer));
+    });
+
+    socket.on("arminho_lab_craft", async ({ recipeId, materials = [] } = {}) => {
+      if (!currentPlayer || !recipeId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const recipe = ARMINHO_RECIPES.find((r) => r.id === recipeId);
+        if (!recipe) return socket.emit("arminho_lab_result", { ok: false, text: "Fórmula alquímica desconhecida." });
+
+        const merged = new Map();
+        for (const m of (Array.isArray(materials) ? materials : [])) {
+          const mid = String(m?.itemId || "").trim();
+          const qty = Math.floor(Number(m?.qty || 0));
+          if (!mid || qty <= 0 || !ARMINHO_MAT_PCT[mid]) continue;
+          merged.set(mid, (merged.get(mid) || 0) + qty);
+        }
+        if (merged.size === 0) {
+          return socket.emit("arminho_lab_result", { ok: false, text: "Selecione pelo menos 1 material alquímico." });
+        }
+
+        let somaPct = 0;
+        for (const [mid, reqQty] of merged.entries()) {
+          const owned = (currentPlayer.inventory || []).filter((i) => i.item_id === mid).reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+          if (owned < reqQty) {
+            return socket.emit("arminho_lab_result", { ok: false, text: `Material insuficiente: ${gameData.items.get(mid)?.name || mid} (${owned}/${reqQty}).` });
+          }
+          somaPct += reqQty * ARMINHO_MAT_PCT[mid];
+        }
+
+        // Consome materiais selecionados atomicamente validando rowsAffected === 1
+        try {
+          for (const [mid, reqQty] of merged.entries()) {
+            let rem = reqQty;
+            const rows = (currentPlayer.inventory || []).filter((i) => i.item_id === mid && Number(i.quantity || 0) > 0);
+            for (const row of rows) {
+              if (rem <= 0) break;
+              const take = Math.min(rem, Number(row.quantity || 0));
+              let cRes;
+              if (Number(row.quantity) > take) {
+                cRes = await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ? AND quantity >= ?", args: [take, row.id, currentPlayer.id, take] });
+              } else {
+                cRes = await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= ?", args: [row.id, currentPlayer.id, take] });
+              }
+              if (Number(cRes.rowsAffected || 0) !== 1) {
+                throw new Error("ALCH_CONSUME_CONFLICT");
+              }
+              rem -= take;
+            }
+          }
+          await db.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] }).catch(() => {});
+        } catch (alchErr) {
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("arminho_lab_data", buildArminhoPayload(currentPlayer));
+          return socket.emit("arminho_lab_result", { ok: false, text: "Falha ao consumir materiais alquímicos. Tente novamente." });
+        }
+
+        const finalChance = somaPct >= recipe.costPct ? 100 : Math.min(99, Math.round((somaPct / recipe.costPct) * 100));
+        const success = Math.random() * 100 <= finalChance;
+        let resultMsg = "";
+
+        if (success) {
+          const now = Date.now();
+          if (recipe.id === "elixir_elfico") {
+            const addElixirRes = await PersistenceManager.addItemToInventory(currentPlayer.id, "elixir_elfico", 1, currentPlayer.maxInventorySlots || 60, { skipLock: true });
+            if (addElixirRes?.success) {
+              resultMsg = `🧪 Síntese perfeita (${finalChance}%)! Você recebeu 1x Elixir Élfico!`;
+            } else {
+              await db.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Laboratório do Arminho', 'Elixir Élfico (Alforje Cheio)', 'Seu alforje estava cheio. Seu Elixir Élfico foi enviado ao correio.', 0, ?, datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "elixir_elfico", qty: 1 }])]
+              });
+              resultMsg = `🧪 Síntese perfeita (${finalChance}%)! Alforje cheio: 1x Elixir Élfico enviado ao Correio.`;
+            }
+          } else {
+            currentPlayer.buffs.set(recipe.id, { expiresAt: now + recipe.durationSec * 1000, color: recipe.color });
+            if (recipe.id === "aura_necromancia") {
+              const pet = gameEngine.spawnNecromancyPet?.(currentPlayer);
+              resultMsg = `💀 ${recipe.name} ativa (${finalChance}%)! Mascote aliado ${pet?.name || ""} invocado por ${recipe.durationSec}s!`;
+            } else {
+              currentPlayer.recalculateStats?.();
+              resultMsg = `✨ ${recipe.name} ativada (${finalChance}%)! (${recipe.effect})`;
+            }
+          }
+        } else {
+          resultMsg = `💨 A síntese falhou (${finalChance}% de chance). Os materiais foram consumidos.`;
+        }
+
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("arminho_lab_data", buildArminhoPayload(currentPlayer));
+        socket.emit("arminho_lab_result", { ok: success, text: resultMsg });
+      });
+    });
+
+    // 8. Teleporte de Evento de World Boss para Kaer Morhen (bloqueado fora do evento para não-admins)
+    socket.on("world_boss_teleport", async () => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      const wb = gameEngine.activeWorldBoss;
+      if (!isAdmin && (!wb || Date.now() >= wb.expiresAt)) {
+        return socket.emit("system_event", { category: "boss", text: "🔒 Kaer Morhen está selada! O teleporte só abre durante um evento ativo de World Boss." });
+      }
+      await doFastTravel(wb?.mapId || "kaermorhen");
     });
 
     // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)
@@ -3103,10 +5584,11 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    // 12. Desconexão com Combat-Log (Fase 2 - Item 2.4)
-    socket.on("disconnect", () => {
+    // 12. Desconexão com Combat-Log (limpeza unificada em GameEngine.removePlayer)
+    socket.on("disconnect", async () => {
+      if (gameEngine?.shuttingDown) return;
       if (!currentPlayer) {
-        gameEngine.removePlayer(socket.id);
+        await gameEngine.removePlayer(socket.id).catch((err) => console.error("[Disconnect]", err));
         return;
       }
 
@@ -3121,23 +5603,17 @@ export function registerSocketHandlers(io, gameEngine) {
         const sid = socket.id;
         p.isCombatLogging = true;
         console.log(`[Combat-Log] ${p.name} desconectou em combate; permanecendo no mundo por ${combatLogSec}s.`);
-        p.combatLogTimer = setTimeout(async () => {
+        p.combatLogTimer = registerPlayerTimer(p, async () => {
           p.combatLogTimer = null;
           p.isCombatLogging = false;
           if (gameEngine.players.get(sid) === p) {
-            await PersistenceManager.savePlayer(p, { force: true });
-            await PersistenceManager.setCharacterOnline(p.id, false);
-            gameEngine.removePlayer(sid);
+            await gameEngine.removePlayer(sid).catch((err) => console.error("[Disconnect]", err));
           }
         }, combatLogSec * 1000);
         return;
       }
 
-      const p = currentPlayer;
-      PersistenceManager.savePlayer(p, { force: true })
-        .then(() => PersistenceManager.setCharacterOnline(p.id, false))
-        .catch(() => {});
-      gameEngine.removePlayer(socket.id);
+      await gameEngine.removePlayer(socket.id).catch((err) => console.error("[Disconnect]", err));
     });
   });
 }

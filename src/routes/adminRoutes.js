@@ -18,7 +18,11 @@ import { registerAiAssistantRoutes } from "./admin/aiRouter.js";
 
 export function createAdminRouter(gameEngine) {
   const router = express.Router();
-  const ADMIN_KEY = process.env.ADMIN_KEY || "bruxo123";
+  const ADMIN_KEY = process.env.ADMIN_KEY;
+  if (!ADMIN_KEY || String(ADMIN_KEY).trim().length < 8) {
+    console.error("[Admin] ERRO FATAL: process.env.ADMIN_KEY não definida ou menor que 8 caracteres. Abortando boot.");
+    process.exit(1);
+  }
   const checkAdminAuth = createAdminAuthMiddleware(ADMIN_KEY);
 
   // BLINDAGEM UNIVERSAL: Trava 100% das rotas sob /api/admin/* por padrão

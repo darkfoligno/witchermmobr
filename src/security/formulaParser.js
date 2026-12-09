@@ -10,8 +10,9 @@
  */
 
 const ALLOWED_VARS = new Set([
-  "a.atk", "a.mat", "a.level", "a.hp", "a.maxHp", "a.def", "a.mdf",
-  "b.def", "b.mdf", "b.level", "b.hp", "b.maxHp", "b.atk", "b.mat"
+  "hp_base", "a.hp_base", "b.hp_base",
+  "a.atk", "a.mat", "a.level", "a.hp", "a.maxHp", "a.def", "a.mdf", "a.mdef",
+  "b.def", "b.mdf", "b.mdef", "b.level", "b.hp", "b.maxHp", "b.atk", "b.mat"
 ]);
 
 const ALLOWED_FUNCS = {
@@ -240,19 +241,26 @@ export function evaluateSafeFormula(formula, attacker, defender) {
   const def = Number(defender?.physDef || defender?.defense || defender?.def || 0);
   const mdf = Number(defender?.magicDefense || defender?.magicDef || Math.round(def * 0.75));
 
+  const aMaxHp = Number(attacker?.maxHp || attacker?.max_hp || attacker?.hp || 100);
+  const bMaxHp = Number(defender?.maxHp || defender?.max_hp || defender?.hp || 100);
   const vars = {
+    "hp_base": aMaxHp,
+    "a.hp_base": aMaxHp,
+    "b.hp_base": bMaxHp,
     "a.atk": atk,
     "a.mat": mat,
     "a.level": Number(attacker?.level || 1),
     "a.hp": Number(attacker?.hp || 0),
-    "a.maxHp": Number(attacker?.maxHp || 100),
+    "a.maxHp": aMaxHp,
     "a.def": Number(attacker?.physDef || attacker?.defense || 0),
     "a.mdf": Number(attacker?.magicDef || 0),
+    "a.mdef": Number(attacker?.magicDef || 0),
     "b.def": def,
     "b.mdf": mdf,
+    "b.mdef": mdf,
     "b.level": Number(defender?.level || 1),
     "b.hp": Number(defender?.hp || 0),
-    "b.maxHp": Number(defender?.maxHp || 100),
+    "b.maxHp": bMaxHp,
     "b.atk": Number(defender?.attack || defender?.attack_power || 10),
     "b.mat": Number(defender?.magicAtk || 10)
   };

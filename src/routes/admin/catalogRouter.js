@@ -8,7 +8,30 @@ import { UseEffectSchema, LegacyUseEffectSchema, validateWithSchema } from "../.
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
 import { ensureSwitchesAndVariables } from "./helpers.js";
 
+let catalogSchemaEnsured = false;
+async function ensureCatalogSchema() {
+  if (catalogSchemaEnsured) return;
+  try {
+    const skInfo = await db.execute("PRAGMA table_info(skills)");
+    const skCols = new Set((skInfo.rows || []).map((r) => String(r.name)));
+    if (!skCols.has("damage_base")) await db.execute("ALTER TABLE skills ADD COLUMN damage_base REAL DEFAULT 0");
+    if (!skCols.has("scaling_stat")) await db.execute("ALTER TABLE skills ADD COLUMN scaling_stat TEXT DEFAULT 'attack'");
+    if (!skCols.has("effect_chance")) await db.execute("ALTER TABLE skills ADD COLUMN effect_chance REAL DEFAULT 100");
+    if (!skCols.has("aoe_radius")) await db.execute("ALTER TABLE skills ADD COLUMN aoe_radius INTEGER DEFAULT 0");
+    if (!skCols.has("effect_duration_ms")) await db.execute("ALTER TABLE skills ADD COLUMN effect_duration_ms INTEGER DEFAULT 0");
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_skills_hero_slot ON skills(hero_id, slot)").catch(() => {});
+
+    const qInfo = await db.execute("PRAGMA table_info(game_quests)");
+    const qCols = new Set((qInfo.rows || []).map((r) => String(r.name)));
+    if (!qCols.has("required_count")) await db.execute("ALTER TABLE game_quests ADD COLUMN required_count INTEGER DEFAULT 1");
+    catalogSchemaEnsured = true;
+  } catch (err) {
+    console.warn("[Admin/Catalog] Aviso ao garantir schema extra:", err.message);
+  }
+}
+
 export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
+  ensureCatalogSchema().catch(() => {});
   router.get("/game-events", checkAdminAuth, async (_req, res) => {
     try {
       const rs = await db.execute("SELECT * FROM game_events ORDER BY starts_at DESC");
@@ -23,13 +46,15 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
       const { id, name, type, multiplier, starts_at, ends_at, message, enabled } = req.body || {};
       if (!name || typeof name !== "string") return res.status(400).json({ ok: false, error: "Nome do evento é obrigatório." });
       const evId = id || `gev_${Date.now()}`;
+      const rawMult = Number(multiplier ?? 1.5);
+      const safeMult = Number.isFinite(rawMult) ? Math.max(0.1, Math.min(10, rawMult)) : 1.5;
       await db.execute({
         sql: `INSERT INTO game_events (id, name, type, multiplier, starts_at, ends_at, message, enabled)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name, type = excluded.type, multiplier = excluded.multiplier,
                 starts_at = excluded.starts_at, ends_at = excluded.ends_at, message = excluded.message, enabled = excluded.enabled`,
-        args: [evId, name.slice(0, 120), type || "exp_boost", Number(multiplier) || 1.5, starts_at || new Date().toISOString(), ends_at || null, message || "", enabled ? 1 : 0]
+        args: [evId, name.slice(0, 120), type || "exp_boost", safeMult, starts_at || new Date().toISOString(), ends_at || null, message || "", enabled ? 1 : 0]
       });
       res.json({ ok: true, id: evId });
     } catch (err) {
@@ -68,20 +93,25 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         itemStatus = existingRes.rows?.[0]?.status === "unimplemented" ? "unimplemented" : "active";
       }
 
-      // 1.1 / 1.7 Validação estrita de items.use_effect (permite formato legado SOMENTE quando status === 'unimplemented')
+      // 1.1 / 1.7 Validação estrita de items.use_effect (permite chaves nativas [A-Z0-9_:-] ou formato legado quando status === 'unimplemented')
       let validatedUseEffect = null;
       if (use_effect !== null && use_effect !== undefined && String(use_effect).trim() !== "") {
-        const effCheck = validateWithSchema(UseEffectSchema, use_effect, 16 * 1024);
-        if (effCheck.ok) {
-          validatedUseEffect = JSON.stringify(effCheck.value);
-        } else if (itemStatus === "unimplemented") {
-          const legacyCheck = validateWithSchema(LegacyUseEffectSchema, use_effect, 16 * 1024);
-          if (!legacyCheck.ok) {
-            return res.status(400).json({ ok: false, error: `use_effect legado inválido: ${legacyCheck.error}` });
-          }
-          validatedUseEffect = JSON.stringify(legacyCheck.value);
+        const effStr = String(use_effect).trim();
+        if (typeof use_effect === "string" && /^[A-Z0-9_:-]{2,80}$/.test(effStr)) {
+          validatedUseEffect = effStr;
         } else {
-          return res.status(400).json({ ok: false, error: `use_effect inválido (use ações predefinidas JSON): ${effCheck.error}` });
+          const effCheck = validateWithSchema(UseEffectSchema, use_effect, 16 * 1024);
+          if (effCheck.ok) {
+            validatedUseEffect = JSON.stringify(effCheck.value);
+          } else if (itemStatus === "unimplemented") {
+            const legacyCheck = validateWithSchema(LegacyUseEffectSchema, use_effect, 16 * 1024);
+            if (!legacyCheck.ok) {
+              return res.status(400).json({ ok: false, error: `use_effect legado inválido: ${legacyCheck.error}` });
+            }
+            validatedUseEffect = JSON.stringify(legacyCheck.value);
+          } else {
+            return res.status(400).json({ ok: false, error: `use_effect inválido (use ações predefinidas JSON): ${effCheck.error}` });
+          }
         }
       }
 
@@ -105,10 +135,10 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                 allowed_heroes = excluded.allowed_heroes,
                 status = excluded.status`,
         args: [
-          itemId, code, name, type, description, value || 1,
+          itemId, code, name, type, description, value ?? 1,
           typeof stat_bonus === "object" ? JSON.stringify(stat_bonus) : stat_bonus || "{}",
           icon || "potion", rarity || "comum", equip_slot || null, validatedUseEffect,
-          max_stack || 20, tradeable !== undefined ? tradeable : 1, icon_url || null,
+          max_stack ?? 20, tradeable ?? 1, icon_url || null,
           allowed_heroes || "all", itemStatus
         ]
       });
@@ -131,14 +161,44 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
       const lt = await db.execute({ sql: "SELECT COUNT(*) as c FROM loot_tables WHERE item_id = ?", args: [itemId] });
       if (Number(lt.rows[0]?.c || 0) > 0) refs.push(`loot_tables (${lt.rows[0].c})`);
 
-      const mail = await db.execute({ sql: "SELECT COUNT(*) as c FROM mail WHERE items LIKE ?", args: [`%${itemId}%`] });
-      if (Number(mail.rows[0]?.c || 0) > 0) refs.push(`mail (${mail.rows[0].c})`);
+      const gq = await db.execute({ sql: "SELECT COUNT(*) as c FROM game_quests WHERE reward_item_id = ? OR target_item_id = ?", args: [itemId, itemId] });
+      if (Number(gq.rows[0]?.c || 0) > 0) refs.push(`game_quests (${gq.rows[0].c})`);
 
-      const npcs = await db.execute({ sql: "SELECT id FROM npcs WHERE shop_items LIKE ?", args: [`%${itemId}%`] });
-      if (npcs.rows.length > 0) refs.push(`npcs.shop_items (${npcs.rows.map(r => r.id).join(",")})`);
+      const wb = await db.execute({ sql: "SELECT COUNT(*) as c FROM world_bosses WHERE reward_item_id = ?", args: [itemId] });
+      if (Number(wb.rows[0]?.c || 0) > 0) refs.push(`world_bosses (${wb.rows[0].c})`);
 
-      const heroes = await db.execute({ sql: "SELECT id FROM hero_classes WHERE initial_equipment LIKE ?", args: [`%${itemId}%`] });
-      if (heroes.rows.length > 0) refs.push(`hero_classes.initial_equipment (${heroes.rows.map(r => r.id).join(",")})`);
+      const mailRs = await db.execute("SELECT id, items FROM mail WHERE items IS NOT NULL AND items != '[]'");
+      let mailCount = 0;
+      for (const mr of mailRs.rows || []) {
+        try {
+          const arr = JSON.parse(mr.items || "[]");
+          if (Array.isArray(arr) && arr.some((x) => (x?.itemId || x?.id) === itemId)) mailCount++;
+        } catch {}
+      }
+      if (mailCount > 0) refs.push(`mail (${mailCount})`);
+
+      const npcsRs = await db.execute("SELECT id, shop_items FROM npcs WHERE shop_items IS NOT NULL AND shop_items != '[]'");
+      const npcMatches = [];
+      for (const nr of npcsRs.rows || []) {
+        try {
+          const arr = JSON.parse(nr.shop_items || "[]");
+          if (Array.isArray(arr) && arr.some((x) => (typeof x === "string" ? x : (x?.itemId || x?.id)) === itemId)) {
+            npcMatches.push(nr.id);
+          }
+        } catch {}
+      }
+      if (npcMatches.length > 0) refs.push(`npcs.shop_items (${npcMatches.join(",")})`);
+
+      const heroesRs = await db.execute("SELECT id, initial_equipment FROM hero_classes WHERE initial_equipment IS NOT NULL");
+      const heroMatches = [];
+      for (const hr of heroesRs.rows || []) {
+        try {
+          const raw = JSON.parse(hr.initial_equipment || "{}");
+          const vals = Array.isArray(raw) ? raw : Object.values(raw || {});
+          if (vals.includes(itemId)) heroMatches.push(hr.id);
+        } catch {}
+      }
+      if (heroMatches.length > 0) refs.push(`hero_classes.initial_equipment (${heroMatches.join(",")})`);
 
       if (refs.length > 0) {
         return res.status(409).json({
@@ -170,11 +230,12 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
 
   router.post("/skills/:id", checkAdminAuth, async (req, res) => {
     try {
+      await ensureCatalogSchema();
       const {
         name, energy_cost, cooldown_ms, damage_multiplier, description,
         animation_id, icon_url, required_level, range, range_px,
         formula, damage_formula, effect_type, duration_ms, state_id,
-        hero_id, key_slot, type
+        hero_id, key_slot, type, damage_base, scaling_stat, effect_chance, aoe_radius, effect_duration_ms
       } = req.body || {};
 
       // #37: Valida tanto `formula` quanto `damage_formula` contra a whitelist segura (rejeita process.exit, eval, require, etc.)
@@ -218,7 +279,12 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                   target_mode = COALESCE(?, target_mode),
                   effect_type = COALESCE(?, effect_type),
                   duration_ms = COALESCE(?, duration_ms),
-                  state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END
+                  state_id = CASE WHEN ? IS NOT NULL THEN ? ELSE state_id END,
+                  damage_base = COALESCE(?, damage_base),
+                  scaling_stat = COALESCE(?, scaling_stat),
+                  effect_chance = COALESCE(?, effect_chance),
+                  aoe_radius = COALESCE(?, aoe_radius),
+                  effect_duration_ms = COALESCE(?, effect_duration_ms)
                 WHERE id = ?`,
           args: [
             name ?? null,
@@ -235,9 +301,14 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
             rawFormula ?? null,
             req.body?.target_mode ?? null,
             effect_type ?? null,
-            toIntOrNull(duration_ms),
+            toIntOrNull(duration_ms ?? effect_duration_ms),
             state_id !== undefined ? state_id : null,
             state_id !== undefined ? state_id : null,
+            toNumOrNull(damage_base),
+            scaling_stat ?? null,
+            toNumOrNull(effect_chance),
+            toIntOrNull(aoe_radius ?? req.body?.radius),
+            toIntOrNull(effect_duration_ms ?? duration_ms),
             req.params.id
           ]
         });
@@ -245,8 +316,9 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         await db.execute({
           sql: `INSERT INTO skills (
                   id, hero_id, slot, name, energy_cost, cooldown_ms, damage_multiplier,
-                  description, animation_id, icon_url, required_level, range, formula, target_mode, effect_type, duration_ms, state_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  description, animation_id, icon_url, required_level, range, formula, target_mode, effect_type, duration_ms, state_id,
+                  damage_base, scaling_stat, effect_chance, aoe_radius, effect_duration_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             req.params.id,
             hero_id ?? "generic",
@@ -263,8 +335,13 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
             rawFormula ?? null,
             req.body?.target_mode ?? "single_enemy",
             effect_type ?? "damage",
-            toIntOrNull(duration_ms) ?? 0,
-            state_id ?? null
+            toIntOrNull(duration_ms ?? effect_duration_ms) ?? 0,
+            state_id ?? null,
+            toNumOrNull(damage_base) ?? 0,
+            scaling_stat ?? "attack",
+            toNumOrNull(effect_chance) ?? 100,
+            toIntOrNull(aoe_radius ?? req.body?.radius) ?? 0,
+            toIntOrNull(effect_duration_ms ?? duration_ms) ?? 0
           ]
         });
       }
@@ -290,14 +367,22 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
   router.post("/patch-notes", checkAdminAuth, async (req, res) => {
     try {
       const { version, title, body } = req.body;
+      const stripHtml = (s) => String(s || "").replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "").replace(/<[^>]*>/g, "").trim();
+      const safeVer = stripHtml(version).slice(0, 40);
+      const safeTitle = stripHtml(title).slice(0, 120);
+      const safeBody = stripHtml(body).slice(0, 8000);
+      if (!safeVer || !safeTitle || !safeBody) {
+        return res.status(400).json({ ok: false, error: "Versão, título e conteúdo são obrigatórios." });
+      }
       const id = `pn_${Date.now()}`;
       await db.execute({
         sql: "INSERT INTO patch_notes (id, version, title, body) VALUES (?, ?, ?, ?)",
-        args: [id, version, title, body]
+        args: [id, safeVer, safeTitle, safeBody]
       });
       res.json({ ok: true, id });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/PatchNotes] Erro:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar patch note." });
     }
   });
 
@@ -379,10 +464,10 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
 
   router.post("/heroes/:id/skills", checkAdminAuth, async (req, res) => {
     try {
+      await ensureCatalogSchema();
       const { id } = req.params;
       const skills = req.body.skills;
       if (Array.isArray(skills)) {
-        // 1.1 Valida todas as fórmulas antes de gravar qualquer uma no banco
         for (const s of skills) {
           if (s.formula !== undefined && s.formula !== null && String(s.formula).trim() !== "") {
             const fCheck = validateSkillFormula(s.formula);
@@ -391,12 +476,12 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
             }
           }
         }
-        for (const s of skills) {
-          const slotNum = Number(s.slot) || 1;
+        const stmts = skills.map((s) => {
+          const slotNum = Number(s.slot ?? 1) || 1;
           const skillId = `${id}_${slotNum}`;
-          await db.execute({
-            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, target_mode, effect_type, duration_ms, animation_id, cast_anim, icon_url, required_level, description, formula)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          return {
+            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, target_mode, effect_type, duration_ms, animation_id, cast_anim, icon_url, required_level, description, formula, damage_base, scaling_stat, effect_chance, aoe_radius, effect_duration_ms)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
                     hero_id = excluded.hero_id,
                     slot = excluded.slot,
@@ -413,22 +498,32 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                     icon_url = excluded.icon_url,
                     required_level = excluded.required_level,
                     description = excluded.description,
-                    formula = excluded.formula`,
+                    formula = excluded.formula,
+                    damage_base = excluded.damage_base,
+                    scaling_stat = excluded.scaling_stat,
+                    effect_chance = excluded.effect_chance,
+                    aoe_radius = excluded.aoe_radius,
+                    effect_duration_ms = excluded.effect_duration_ms`,
             args: [
               skillId, id, slotNum, s.name || `Habilidade ${slotNum}`,
-              Number(s.energy_cost) || 0, Number(s.cooldown_ms) || 1000, Number(s.range) || 60,
-              Number(s.damage_multiplier) || 1.0, s.target_mode || "single_enemy", s.effect_type || "damage",
-              Number(s.duration_ms) || 0, s.animation_id || "anim_slash",
+              Number(s.energy_cost ?? 0), Number(s.cooldown_ms ?? 1000), Number(s.range ?? 60),
+              Number(s.damage_multiplier ?? 1.0), s.target_mode || "single_enemy", s.effect_type || "damage",
+              Number(s.duration_ms ?? s.effect_duration_ms ?? 0), s.animation_id || "anim_slash",
               s.cast_anim || "lunge", s.icon_url || "/assets/icons/sk_sword.png",
-              Number(s.required_level) || 1, s.description || "", s.formula || ""
+              Number(s.required_level ?? 1), s.description || "", s.formula || "",
+              Number(s.damage_base ?? 0), s.scaling_stat || "attack",
+              Number(s.effect_chance ?? 100), Number(s.aoe_radius ?? s.radius ?? 0),
+              Number(s.effect_duration_ms ?? s.duration_ms ?? 0)
             ]
-          });
-        }
+          };
+        });
+        if (stmts.length > 0) await db.batch(stmts, "write");
         await gameData.loadAll();
       }
       res.json({ ok: true, message: "Habilidades salvas com sucesso!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/HeroSkills] Erro:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar habilidades." });
     }
   });
 
@@ -452,7 +547,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
       const portraitUrl = `/sprites_padronizados/${spriteKey}.png`;
       const spriteUrl = `/sprites_padronizados/${spriteKey}.png`;
 
-      await db.execute({
+      const existingSkills = await db.execute({ sql: "SELECT COUNT(*) as c FROM skills WHERE hero_id = ?", args: [cleanId] });
+      const batchStmts = [{
         sql: `INSERT INTO hero_classes 
               (id, name, title, archetype, base_hp, base_energy, base_attack, base_defense, sprite_key, description, portrait_url, sprite_url, move_speed, attack_speed_ms, magic_attack, magic_defense, debuff_resistance, crit_resistance, subclass, initial_equipment, equip_restrictions, hp_per_level, energy_per_level, attack_per_level, defense_per_level, exp_curve, stat_curves)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -485,46 +581,45 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                 stat_curves = excluded.stat_curves`,
         args: [
           cleanId, name, title || "Aventureiro de Teméria", archetype || "Bruxo Combatente",
-          Number(base_hp) || 450, Number(base_energy) || 200,
-          Number(base_attack) || 45, Number(base_defense) || 20,
+          Number(base_hp ?? 450), Number(base_energy ?? 200),
+          Number(base_attack ?? 45), Number(base_defense ?? 20),
           spriteKey, description || "",
           portraitUrl, spriteUrl,
-          Number(move_speed) || Number(base_speed) || 130,
-          Number(attack_speed_ms) || 800,
-          Number(magic_attack) || 35,
-          Number(magic_defense) || 18,
-          Number(debuff_resistance) || 15,
-          Number(crit_resistance) || 15,
+          Number(move_speed ?? base_speed ?? 130),
+          Number(attack_speed_ms ?? 800),
+          Number(magic_attack ?? 35),
+          Number(magic_defense ?? 18),
+          Number(debuff_resistance ?? 15),
+          Number(crit_resistance ?? 15),
           subclass || "Escola do Lobo",
           typeof initial_equipment === "object" ? JSON.stringify(initial_equipment) : (initial_equipment || "{}"),
           equip_restrictions || "all",
-          Number(hp_per_level) || 35,
-          Number(energy_per_level) || 10,
-          Number(attack_per_level) || 4,
-          Number(defense_per_level) || 2,
+          Number(hp_per_level ?? 35),
+          Number(energy_per_level ?? 10),
+          Number(attack_per_level ?? 4),
+          Number(defense_per_level ?? 2),
           typeof exp_curve === "object" ? JSON.stringify(exp_curve) : (exp_curve || '{"base":30,"extra":20,"accA":30,"accB":30}'),
           typeof stat_curves === "object" ? JSON.stringify(stat_curves) : (stat_curves || "{}")
         ]
-      });
+      }];
 
-      // Se não tiver habilidades, cria as 8 habilidades padrão para este herói
-      const existingSkills = await db.execute({ sql: "SELECT COUNT(*) as c FROM skills WHERE hero_id = ?", args: [cleanId] });
-      if (existingSkills.rows[0].c === 0) {
+      if (Number(existingSkills.rows[0].c || 0) === 0) {
         const defaultSkillNames = ["Golpe Primário", "Golpe Pesado", "Sinal Rúnico", "Impacto Mágico", "Defesa Arcana", "Armadilha", "Controle Mental", "Canalização"];
         for (let s = 1; s <= 8; s++) {
-          await db.execute({
+          batchStmts.push({
             sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, effect_type, animation_id, cast_anim, icon_url, required_level, description)
                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             args: [
               `${cleanId}_${s}`, cleanId, s, `${defaultSkillNames[s - 1]} (${name})`,
               s === 1 ? 0 : s * 8, s === 1 ? 800 : s * 1200, 60,
-              1.0 + s * 0.3, s === 1 ? "damage" : "damage", "anim_slash", "lunge",
+              1.0 + s * 0.3, "damage", "anim_slash", "lunge",
               "/assets/icons/sk_sword.png", [1, 2, 3, 5, 7, 10, 13, 16][s - 1] || 1,
               `Habilidade ${s} treinada de ${name}.`
             ]
           });
         }
       }
+      await db.batch(batchStmts, "write");
 
       await gameData.loadAll();
       res.json({ ok: true, message: `Personagem '${name}' salvo com sucesso!`, id: cleanId });
@@ -592,8 +687,10 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
           error: `Não é possível excluir o herói '${id}': em uso por ${chars.rows[0].c} personagem(ns) em characters.`
         });
       }
-      await db.execute({ sql: "DELETE FROM hero_classes WHERE id = ?", args: [id] });
-      await db.execute({ sql: "DELETE FROM skills WHERE hero_id = ?", args: [id] });
+      await db.batch([
+        { sql: "DELETE FROM skills WHERE hero_id = ?", args: [id] },
+        { sql: "DELETE FROM hero_classes WHERE id = ?", args: [id] }
+      ], "write");
       await gameData.loadAll();
       res.json({ ok: true, message: `Personagem '${id}' e suas habilidades foram removidos com sucesso.` });
     } catch (err) {
@@ -690,11 +787,16 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
   router.delete("/animations/:id", checkAdminAuth, async (req, res) => {
     try {
       const { id } = req.params;
+      const skRef = await db.execute({ sql: "SELECT COUNT(*) as c FROM skills WHERE animation_id = ?", args: [id] });
+      if (Number(skRef.rows?.[0]?.c || 0) > 0) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir a animação '${id}': em uso por ${skRef.rows[0].c} skill(s).` });
+      }
       await db.execute({ sql: "DELETE FROM animations WHERE id = ?", args: [id] });
       await gameData.loadAll();
       res.json({ ok: true, message: "Animação excluída com sucesso!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Animations] Erro:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao excluir animação." });
     }
   });
 
@@ -759,17 +861,19 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
 
   router.post("/quests", checkAdminAuth, async (req, res) => {
     try {
+      await ensureCatalogSchema();
       const {
         id, category, title, level_req, min_level, max_level,
         description, lore, target_type, target_id, target_monster_code, target_count,
-        reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status
+        reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status,
+        target_item_id, prerequisite_quest_id, required_count
       } = req.body;
       if (!id || !title || !category) {
         return res.status(400).json({ ok: false, error: "ID, Título e Categoria são obrigatórios." });
       }
       await db.execute({
-        sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status, target_item_id, prerequisite_quest_id, required_count, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
               ON CONFLICT(id) DO UPDATE SET
                 category=excluded.category, title=excluded.title, level_req=excluded.level_req,
                 min_level=excluded.min_level, max_level=excluded.max_level,
@@ -777,20 +881,24 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                 target_id=excluded.target_id, target_monster_code=excluded.target_monster_code,
                 target_count=excluded.target_count, reward_gold=excluded.reward_gold, reward_exp=excluded.reward_exp,
                 reward_item_id=excluded.reward_item_id, reward_item_count=excluded.reward_item_count,
-                map_id=excluded.map_id, npc_id=excluded.npc_id, status=excluded.status`,
+                map_id=excluded.map_id, npc_id=excluded.npc_id, status=excluded.status,
+                target_item_id=excluded.target_item_id, prerequisite_quest_id=excluded.prerequisite_quest_id,
+                required_count=excluded.required_count`,
         args: [
           id, category, title, level_req || "Nv. 1+",
-          Number(min_level) || 1, Number(max_level) || 99,
+          Number(min_level ?? 1), Number(max_level ?? 99),
           description || "", lore || "",
           target_type || "kill_monster", target_id || target_monster_code || "", target_monster_code || target_id || "",
-          Number(target_count) || 1, Number(reward_gold) || 0,
-          Number(reward_exp) || 0, reward_item_id || "", Math.max(1, Number(reward_item_count) || 1),
-          map_id || "pomarbranco", npc_id || "", status || "active"
+          Number(target_count ?? required_count ?? 1), Number(reward_gold ?? 0),
+          Number(reward_exp ?? 0), reward_item_id || "", Math.max(1, Number(reward_item_count ?? 1)),
+          map_id || "pomarbranco", npc_id || "", status || "active",
+          target_item_id || null, prerequisite_quest_id || null, Number(required_count ?? target_count ?? 1)
         ]
       });
       res.json({ ok: true, message: "Missão salva com sucesso no banco de dados!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Quests] Erro:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar missão." });
     }
   });
 
@@ -816,13 +924,13 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     }
   });
 
-  router.post("/status-effects", checkAdminAuth, async (req, res) => {
+  const upsertStatusEffect = async (req, res, forcedId = null) => {
     try {
       const b = req.body || {};
-      const id = String(b.id || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+      const id = String(forcedId || b.id || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
       const name = String(b.name || "").trim();
       if (!id || !name) return res.status(400).json({ ok: false, error: "ID (slug) e Nome são obrigatórios." });
-      const type = ["buff", "debuff", "dot", "cc"].includes(b.type) ? b.type : "buff";
+      const type = ["buff", "debuff", "dot", "cc"].includes(b.category || b.type) ? (b.category || b.type) : "buff";
       const clamp = (v, min, max, def) => {
         const n = Number(v);
         return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
@@ -831,38 +939,35 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
       const hotHeal = clamp(b.hot_heal, 0, 10000, 0);
       const isPeriodic = type === "dot" || dotDmg > 0 || hotHeal > 0;
       const tickMs = isPeriodic
-        ? Math.trunc(clamp(b.tick_ms, 250, 60000, 1000))
-        : Math.trunc(clamp(b.tick_ms, 0, 60000, 0));
+        ? Math.trunc(clamp(b.tick_interval_ms ?? b.tick_ms, 250, 60000, 1000))
+        : Math.trunc(clamp(b.tick_interval_ms ?? b.tick_ms, 0, 60000, 0));
+      const durMs = Math.trunc(clamp(b.default_duration_ms ?? b.duration_ms, 500, 600000, 6000));
+      const iconUrl = String(b.icon_url || `/assets/icons/status/${id}.svg`).trim().slice(0, 200);
+      const tintColor = String(b.tint_color || "").trim().slice(0, 24);
+      const chatMsg = String(b.chat_message || "").trim().slice(0, 200);
       await db.execute({
         sql: `INSERT INTO status_effects
-              (id, name, type, icon, duration_ms, tick_ms, dot_damage, hot_heal, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, stackable, description, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+              (id, name, type, category, icon, duration_ms, default_duration_ms, tick_ms, tick_interval_ms, dot_damage, hot_heal, potency_pct, defense_flat, defense_mult, attack_mult, speed_mult, shield_reflect, blocks_action, blocks_move, blocks_attack, blocks_skill, stackable, icon_url, tint_color, chat_message, description, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
               ON CONFLICT(id) DO UPDATE SET
-                name=excluded.name, type=excluded.type, icon=excluded.icon,
-                duration_ms=excluded.duration_ms, tick_ms=excluded.tick_ms,
-                dot_damage=excluded.dot_damage, hot_heal=excluded.hot_heal,
+                name=excluded.name, type=excluded.type, category=excluded.category, icon=excluded.icon,
+                duration_ms=excluded.duration_ms, default_duration_ms=excluded.default_duration_ms,
+                tick_ms=excluded.tick_ms, tick_interval_ms=excluded.tick_interval_ms,
+                dot_damage=excluded.dot_damage, hot_heal=excluded.hot_heal, potency_pct=excluded.potency_pct,
                 defense_flat=excluded.defense_flat, defense_mult=excluded.defense_mult,
                 attack_mult=excluded.attack_mult, speed_mult=excluded.speed_mult,
                 shield_reflect=excluded.shield_reflect, blocks_action=excluded.blocks_action,
-                stackable=excluded.stackable, description=excluded.description,
+                blocks_move=excluded.blocks_move, blocks_attack=excluded.blocks_attack, blocks_skill=excluded.blocks_skill,
+                stackable=excluded.stackable, icon_url=excluded.icon_url, tint_color=excluded.tint_color,
+                chat_message=excluded.chat_message, description=excluded.description,
                 updated_at=CURRENT_TIMESTAMP`,
         args: [
-          id,
-          name.slice(0, 80),
-          type,
-          String(b.icon || "✨").slice(0, 16),
-          Math.trunc(clamp(b.duration_ms, 500, 600000, 5000)),
-          tickMs,
-          dotDmg,
-          hotHeal,
-          clamp(b.defense_flat, -500, 500, 0),
-          clamp(b.defense_mult, 0, 5, 1),
-          clamp(b.attack_mult, 0, 5, 1),
-          clamp(b.speed_mult, 0, 3, 1),
-          clamp(b.shield_reflect, 0, 2, 0),
-          b.blocks_action ? 1 : 0,
-          b.stackable ? 1 : 0,
-          String(b.description || "").slice(0, 400)
+          id, name.slice(0, 80), type, type, String(b.icon || "").slice(0, 16),
+          durMs, durMs, tickMs, tickMs, dotDmg, hotHeal, clamp(b.potency_pct, 0, 500, 0),
+          clamp(b.defense_flat, -500, 500, 0), clamp(b.defense_mult, 0, 5, 1),
+          clamp(b.attack_mult, 0, 5, 1), clamp(b.speed_mult, 0, 3, 1), clamp(b.shield_reflect, 0, 2, 0),
+          b.blocks_action ? 1 : 0, b.blocks_move ? 1 : 0, b.blocks_attack ? 1 : 0, b.blocks_skill ? 1 : 0,
+          b.stackable ? 1 : 0, iconUrl, tintColor, chatMsg, String(b.description || "").slice(0, 400)
         ]
       });
       await gameData.loadAll();
@@ -870,15 +975,24 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
-  });
+  };
+
+  router.post("/status-effects", checkAdminAuth, (req, res) => upsertStatusEffect(req, res, null));
+  router.put("/status-effects/:id", checkAdminAuth, (req, res) => upsertStatusEffect(req, res, req.params.id));
 
   router.delete("/status-effects/:id", checkAdminAuth, async (req, res) => {
     try {
-      await db.execute({ sql: "DELETE FROM status_effects WHERE id = ?", args: [req.params.id] });
+      const stateId = req.params.id;
+      const skRef = await db.execute({ sql: "SELECT COUNT(*) as c FROM skills WHERE state_id = ?", args: [stateId] });
+      if (Number(skRef.rows?.[0]?.c || 0) > 0) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir o estado '${stateId}': em uso por ${skRef.rows[0].c} skill(s).` });
+      }
+      await db.execute({ sql: "DELETE FROM status_effects WHERE id = ?", args: [stateId] });
       await gameData.loadAll();
       res.json({ ok: true, message: "Estado removido com sucesso." });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/StatusEffects] Erro:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao remover estado." });
     }
   });
 

@@ -9,7 +9,7 @@ const OIL_MAP = {
   OIL_RELICT: { targetCat: "relict", bonusPct: 25, label: "Relíquias" },
   OIL_CURSED: { targetCat: "cursed", bonusPct: 25, label: "Amaldiçoados" },
   OIL_DRACONID: { targetCat: "draconid", bonusPct: 25, label: "Draconídeos" },
-  OIL_ELEMENTA: { targetCat: "elemental", bonusPct: 25, label: "Elementais" },
+  OIL_ELEMENTA: { targetCat: "elementa", bonusPct: 25, label: "Elementais / Construtos" },
   OIL_SPECTER: { targetCat: "specter", bonusPct: 25, label: "Espectros" },
   OIL_HYBRID: { targetCat: "hybrid", bonusPct: 25, label: "Híbridos" },
   OIL_INSECTOID: { targetCat: "insectoid", bonusPct: 25, label: "Insetóides" },
@@ -42,16 +42,35 @@ const DECOCT_MAP = {
   DECOCT_EARTH_ELEMENTAL: { key: "unshakeable", durationMs: 180000, defBonus: 20, label: "Decocção de Elemental da Terra (inabalável +20 DEF)" }
 };
 
+const CANONICAL_TYPE_SYNONYMS = {
+  beast: "beast", fera: "beast", feras: "beast", animal: "beast",
+  necrophage: "necrophage", necrofago: "necrophage", "necrófago": "necrophage", "necrófagos": "necrophage", undead: "necrophage",
+  specter: "specter", espectro: "specter", espectros: "specter", wraith: "specter",
+  insectoid: "insectoid", insetoide: "insectoid", "insetóide": "insectoid", "insetóides": "insectoid",
+  relict: "relict", reliquia: "relict", "relíquia": "relict", "relíquias": "relict",
+  construct: "elementa", construto: "elementa", elementa: "elementa", elemental: "elementa", elementais: "elementa",
+  vampire: "vampire", vampiro: "vampire", vampiros: "vampire",
+  ogroid: "ogroid", ogroide: "ogroid", ogroides: "ogroid",
+  hybrid: "hybrid", hibrido: "hybrid", "híbrido": "hybrid", "híbridos": "hybrid",
+  cursed: "cursed", amaldicoado: "cursed", "amaldiçoado": "cursed", "amaldiçoados": "cursed",
+  draconid: "draconid", draconideo: "draconid", "draconídeo": "draconid", "draconídeos": "draconid",
+  humanoid: "humanoid", humanoide: "humanoid", humanoides: "humanoid"
+};
+
 function getMonsterCategory(monster) {
-  const txt = `${monster?.type || ""} ${monster?.code || ""} ${monster?.name || ""}`.toLowerCase();
-  if (/lobo|wolf|urso|bear|javali|boar|cao|dog/.test(txt)) return "beast";
+  const rawType = String(monster?.template?.type || monster?.type || "").trim().toLowerCase();
+  if (rawType && CANONICAL_TYPE_SYNONYMS[rawType]) {
+    return CANONICAL_TYPE_SYNONYMS[rawType];
+  }
+  const txt = `${rawType} ${monster?.template?.code || monster?.code || ""} ${monster?.template?.name || monster?.name || ""}`.toLowerCase();
+  if (/lobo|wolf|urso|bear|javali|boar|cao|dog|ovelha|porco|vaca|rato/.test(txt)) return "beast";
   if (/afogador|drowner|ghoul|carni|necro|bruxa|hag|fetulho|rotfiend/.test(txt)) return "necrophage";
   if (/troll|ogro|nekker|cyclops/.test(txt)) return "ogroid";
   if (/bandido|bandit|guard|barao|human/.test(txt)) return "humanoid";
   if (/liche|leshen|fiend|demonio|chort|silvano/.test(txt)) return "relict";
-  if (/lobisomem|werewolf|morkvarg|mald/.test(txt)) return "cursed";
+  if (/lobisomem|werewolf|morkvarg|mald|barghest/.test(txt)) return "cursed";
   if (/cocatriz|cockatrice|wyvern|serpe|basilisk|dracon/.test(txt)) return "draconid";
-  if (/golem|elemental|gargula/.test(txt)) return "elemental";
+  if (/golem|elemental|elementa|gargula|cerberus|nithral/.test(txt)) return "elementa";
   if (/apari|wraith|jenny|pesta|dama|espectro|ghost/.test(txt)) return "specter";
   if (/grifo|griffin|harpia|harpy|sereia|ekhidna/.test(txt)) return "hybrid";
   if (/endriuga|arachna|harrisi|aranha|inset/.test(txt)) return "insectoid";
@@ -65,137 +84,261 @@ function getKey(itemRow, itemDef) {
   return String(itemDef?.id || itemRow?.item_id || "").toUpperCase();
 }
 
-export async function onUseItem(player, itemRow, itemDef, gameEngine) {
+export async function onUseItem(player, itemRow, itemDef, gameEngine, targetPos = null) {
   const key = getKey(itemRow, itemDef);
   const idLow = String(itemDef?.id || itemRow?.item_id || "").toLowerCase();
   const now = Date.now();
+  const passives = player.getEquippedPassives ? player.getEquippedPassives() : {};
 
-  // 1. Poções e Alimentos TW3
-  if (key === "POT_SWALLOW" || idLow === "item_swallow") {
-    player.buffs.set("heal_over_time", { expiresAt: now + 6000, hpPerSec: 30 });
-    return { used: true, message: "Você bebeu Andorinha (+30 HP/s por 6s)!" };
+  // 0. Elixir Élfico (45% chance de +1 LV UP imediato, 55% falha sem punição)
+  if (key === "ELIXIR_ELFICO" || idLow === "elixir_elfico") {
+    if (Math.random() < 0.45) {
+      const expNeeded = Math.max(10, (player.getExpRequired?.(player.level) || 150) - Number(player.exp || 0));
+      const res = player.addExp?.(expNeeded);
+      return {
+        used: true,
+        message: `✨ Elixir Élfico funcionou! ${player.hero?.name || player.name} subiu para o Nível ${res?.newLevel || player.level}!`
+      };
+    }
+    return { used: true, message: "💨 O Elixir Élfico se dissipou sem efeito desta vez (45% de chance)." };
   }
-  if (key === "FOOD_BREAD" || key === "FOOD_WATER" || key === "FOOD_WINE_TOUSSAINT" || idLow.startsWith("food_")) {
-    const hpPerSec = key === "FOOD_WINE_TOUSSAINT" ? 16 : (key === "FOOD_BREAD" ? 10 : 8);
-    player.buffs.set("heal_over_time", { expiresAt: now + 15000, hpPerSec });
-    return { used: true, message: `Você consumiu ${itemDef?.name || itemRow?.name} (+${hpPerSec} HP/s por 15s).` };
+
+  // 1. Consumíveis Normais (Pão 10%, Baguete 20%, Carne 30% HP; Vinho 10%, Destilado Anão 30% Energia)
+  if (key === "FOOD_PAO" || idLow === "food_pao") {
+    if (passives.blocksHealItems) return { used: true, message: "⚠️ Amuleto das Moiras bloqueou a cura do Pão!" };
+    const amt = Math.max(1, Math.round(player.maxHp * 0.10));
+    player.heal(amt);
+    return { used: true, message: `Você comeu Pão (+${amt} HP / 10%).` };
   }
+  if (key === "FOOD_BAGUETE" || idLow === "food_baguete") {
+    if (passives.blocksHealItems) return { used: true, message: "⚠️ Amuleto das Moiras bloqueou a cura da Baguete!" };
+    const amt = Math.max(1, Math.round(player.maxHp * 0.20));
+    player.heal(amt);
+    return { used: true, message: `Você comeu Baguete (+${amt} HP / 20%).` };
+  }
+  if (key === "FOOD_CARNE" || idLow === "food_carne") {
+    if (passives.blocksHealItems) return { used: true, message: "⚠️ Amuleto das Moiras bloqueou a cura da Carne!" };
+    const amt = Math.max(1, Math.round(player.maxHp * 0.30));
+    player.heal(amt);
+    return { used: true, message: `Você comeu Carne (+${amt} HP / 30%).` };
+  }
+  if (key === "FOOD_VINHO" || idLow === "food_vinho") {
+    const amt = Math.max(1, Math.round(player.maxEnergy * 0.10));
+    player.energy = Math.min(player.maxEnergy, player.energy + amt);
+    return { used: true, message: `Você bebeu Vinho (+${amt} Energia / 10%).` };
+  }
+  if (key === "FOOD_DESTILADO_ANAO" || idLow === "food_destilado_anao") {
+    const amt = Math.max(1, Math.round(player.maxEnergy * 0.30));
+    player.energy = Math.min(player.maxEnergy, player.energy + amt);
+    return { used: true, message: `Você bebeu Destilado Anão (+${amt} Energia / 30%).` };
+  }
+
+  // 2. Consumíveis de Bruxo
+  if (key === "POT_SWALLOW" || idLow === "pot_andorinha" || idLow === "item_swallow") {
+    player.buffs.set("hp_regen_mult", { expiresAt: now + 20000, mult: 2.0 });
+    return { used: true, message: "Poção Andorinha ativa! 2x regeneração de HP por 20s." };
+  }
+  if (key === "POT_THUNDERBOLT" || idLow === "pot_trovoada" || idLow === "item_thunderbolt") {
+    player.buffs.set("random_dmg_boost", { expiresAt: now + 20000, minPct: 10, maxPct: 100 });
+    return { used: true, message: "Poção Trovoada ativa! +10% a +100% de dano aleatório por golpe (20s)." };
+  }
+  if (key === "POT_CAT" || idLow === "pot_gato") {
+    player.buffs.set("night_vision", { expiresAt: now + 20000 });
+    player.buffs.set("drop_rate_boost", { expiresAt: now + 20000, bonusPct: 25 });
+    return { used: true, message: "Poção do Gato ativa! +25% taxa de drop e visão noturna por 20s." };
+  }
+  if (key === "POT_TAWNY_OWL" || idLow === "pot_coruja_mato") {
+    player.buffs.set("energy_regen_mult", { expiresAt: now + 20000, mult: 2.0 });
+    return { used: true, message: "Coruja-do-Mato ativa! 2x regeneração de Energia por 20s." };
+  }
+  if (key === "POT_MARIBOR_FOREST" || idLow === "pot_bosque_maribor" || idLow === "item_energy_pot") {
+    player.buffs.set("crit_chance_buff", { expiresAt: now + 20000, bonusPct: 15 });
+    return { used: true, message: "Bosque de Maribor ativo! +15% chance de crítico por 20s." };
+  }
+  if (key === "POT_PETRIS_PHILTER" || idLow === "pot_filtro_petri") {
+    for (const deb of ["burn", "poison", "slow", "bleed", "stun", "freeze", "silence", "root", "intoxication"]) {
+      player.buffs.delete(deb);
+    }
+    return { used: true, message: "Filtro de Petri consumido! Todos os debuffs ativos foram removidos." };
+  }
+  if (key === "POT_BLACK_BLOOD" || idLow === "pot_sangue_preto") {
+    player.buffs.set("lifesteal_buff", { expiresAt: now + 10000, pct: 50 });
+    return { used: true, message: "Sangue Preto ativo! 50% de roubo de vida por 10s." };
+  }
+  if (key === "POT_DROWNER_PHEROMONES" || idLow === "pot_feromonios_afogador") {
+    player.buffs.set("stealth", { expiresAt: now + 15000 });
+    return { used: true, message: "Feromônios de Afogador ativos! Furtividade de aggro por 15s." };
+  }
+
+  // 3. Consumíveis Amaldiçoados
+  if (key === "ESS_FREYA" || idLow === "ess_freya") {
+    player.buffs.set("no_exp_loss", { expiresAt: now + 20000 });
+    return { used: true, message: "Essência de Freya ativa! Sem perda de EXP ao morrer por 20s." };
+  }
+  if (key === "ESS_MELITELE" || idLow === "ess_melitele") {
+    player.buffs.set("cd_reduction", { expiresAt: now + 20000, pct: 30 });
+    return { used: true, message: "Essência de Melitele ativa! -30% tempo de recarga das skills por 20s." };
+  }
+  if (key === "ESS_DAMA_LAGO" || idLow === "ess_dama_lago") {
+    player.buffs.set("hp_regen_mult", { expiresAt: now + 20000, mult: 2.0 });
+    return { used: true, message: "Essência da Dama do Lago ativa! 2x regeneração de HP por 20s." };
+  }
+  if (key === "ESS_DAGON" || idLow === "ess_dagon") {
+    player.buffs.set("random_dmg_boost", { expiresAt: now + 10000, minPct: 1, maxPct: 200 });
+    return { used: true, message: "Essência do Dagon ativa! +1% a +200% de dano aleatório por golpe (10s)." };
+  }
+  if (key === "ESS_LEBIODA" || idLow === "ess_lebioda") {
+    player.buffs.set("drop_rate_boost", { expiresAt: now + 20000, bonusPct: 35 });
+    return { used: true, message: "Essência de Lebioda ativa! +35% taxa de drop por 20s." };
+  }
+
+  // 4. Elixires
+  if (key === "DECOCT_EKIMMARA" || idLow === "elixir_ekimmu") {
+    player.buffs.set("ekimmu_hit_cd", { expiresAt: now + 60000, energyOnHit: 12, cdReduceMs: 2000 });
+    return { used: true, message: "Elixir de Ekimmu ativo! Acertar golpes restaura Energia e reduz CD em 2s (60s)." };
+  }
+  if (key === "DECOCT_WATER_HAG" || idLow === "elixir_bruxa_aquatica") {
+    player.buffs.set("full_hp_buff", { expiresAt: now + 20000, bonusPct: 35 });
+    return { used: true, message: "Elixir de Bruxa Aquática ativo! +35% dano com HP cheio por 20s." };
+  }
+  if (key === "DECOCT_EKHIDNA" || idLow === "elixir_ekhidna") {
+    player.buffs.set("ekhidna_magic_crit", { expiresAt: now + 20000, critDmgBonus: 0.35 });
+    return { used: true, message: "Elixir de Ekhidna ativo! +35% dano crítico em habilidades mágicas por 20s." };
+  }
+  if (key === "DECOCT_NIGHTWRAITH" || idLow === "elixir_aparicao_noturna") {
+    player.buffs.set("nightwraith_kill_hp", { expiresAt: now + 60000, stacks: 0, maxStacks: 5 });
+    return { used: true, message: "Elixir de Aparição Noturna ativo! +10% HP máximo por abate (60s)." };
+  }
+
+  // 5. Tônicos
+  if (key === "TONIC_ARETUZA" || idLow === "tonico_aretuza") {
+    player.buffs.set("aretuza_glass", { expiresAt: now + 15000, dmgMult: 2.0, hpPenaltyPct: 35 });
+    return { used: true, message: "Tônico de Aretuza ativo! 2x dano, mas reduz HP/regen por 15s." };
+  }
+  if (key === "TONIC_BAN_ARD" || idLow === "tonico_ban_ard") {
+    player.buffs.set("range_boost", { expiresAt: now + 20000, bonusPx: 60 });
+    return { used: true, message: "Tônico de Ban Ard ativo! +60px de alcance nas habilidades por 20s." };
+  }
+  if (key === "TONIC_LODGE" || idLow === "tonico_loja_feiticeiras") {
+    player.buffs.set("lodge_defense", { expiresAt: now + 15000, defPct: 25, evasionBonus: 15 });
+    player.recalculateStats?.();
+    return { used: true, message: "Tônico da Loja das Feiticeiras ativo! +25% DEF/MDEF e +15% Esquiva por 15s." };
+  }
+  if (key === "TONIC_OXENFURT" || idLow === "tonico_oxenfurt") {
+    player.buffs.set("drop_rate_boost", { expiresAt: now + 20000, bonusPct: 30 });
+    return { used: true, message: "Tônico de Oxenfurt ativo! +30% taxa de drop por 20s." };
+  }
+  if (key === "TONIC_MORGRING" || idLow === "tonico_morgring") {
+    player.buffs.set("cd_reduction", { expiresAt: now + 20000, pct: 25 });
+    return { used: true, message: "Tônico de Morgring ativo! -25% tempo de recarga das skills por 20s." };
+  }
+
+  // 6. Bombas com Mira (alvo (tx, ty) escolhido pelo jogador no mapa)
+  if (BOMB_MAP[key] || idLow.startsWith("bomb_")) {
+    let tx = Number.isFinite(Number(targetPos?.x)) ? Number(targetPos.x) : player.x;
+    let ty = Number.isFinite(Number(targetPos?.y)) ? Number(targetPos.y) : player.y;
+    const bdx = tx - player.x;
+    const bdy = ty - player.y;
+    const bdist = Math.hypot(bdx, bdy);
+    if (bdist > 280 && bdist > 0) {
+      tx = player.x + (bdx / bdist) * 280;
+      ty = player.y + (bdy / bdist) * 280;
+    }
+    if (
+      gameEngine?.mapManager?.isInSafeZone?.(player.mapId, player.x, player.y) ||
+      gameEngine?.mapManager?.isInSafeZone?.(player.mapId, tx, ty)
+    ) {
+      return { used: false, consume: false, message: "Não é possível usar bombas em Zona Segura." };
+    }
+    let hitCount = 0;
+    const isNorthern = key === "BOMB_NORTHERN_WIND" || idLow === "bomb_ventos_norte";
+    const isSamum = key === "BOMB_SAMUM" || idLow === "bomb_samum";
+    const isDancing = key === "BOMB_DANCING_STAR" || idLow === "bomb_dragao_dancante";
+    const isDimeritium = key === "BOMB_DIMERITIUM" || idLow === "bomb_dimeritio";
+
+    const radiusPx = isNorthern ? 160 : (isSamum ? 96 : 288); // 5 tiles, 3 tiles half-square, 9 tiles
+    if (gameEngine?.monsters) {
+      for (const mon of gameEngine.monsters.values()) {
+        if (mon.mapId !== player.mapId || mon.state === "DEAD") continue;
+        if (mon.ownerPlayerId && mon.ownerPlayerId !== player.id) continue;
+        const inArea = isSamum
+          ? (Math.abs(mon.x - tx) <= radiusPx && Math.abs(mon.y - ty) <= radiusPx)
+          : (Math.hypot(mon.x - tx, mon.y - ty) <= radiusPx);
+        if (!inArea) continue;
+        hitCount++;
+        const isBossMon = Boolean(mon.isBoss || mon.template?.is_boss);
+
+        if (isNorthern) {
+          const pct = isBossMon ? 0.015 : 0.03;
+          const rawBombDmg = Math.max(10, Math.round((mon.maxHp || 300) * pct));
+          const dmg = isBossMon ? Math.min(450, rawBombDmg) : rawBombDmg;
+          const dmgRes = mon.takeDamage?.(dmg, player, true, "magic", {});
+          if (Math.random() < 0.40) {
+            mon.applyCC?.("freeze", 4000, { attacker: player });
+          }
+          gameEngine.io?.to(player.mapId).emit("combat_event", { type: "damage", attackerId: player.id, targetId: mon.instanceId, damage: dmgRes?.damageTaken ?? dmg, isCrit: false, x: mon.x, y: mon.y });
+        } else if (isSamum) {
+          // Força inimigos a recuar / bater em retirada validando colisão
+          const dx = mon.x - tx;
+          const dy = mon.y - ty;
+          const len = Math.hypot(dx, dy) || 1;
+          const pushX = mon.x + Math.round((dx / len) * 110);
+          const pushY = mon.y + Math.round((dy / len) * 110);
+          if (!gameEngine?.mapManager?.isBlocked?.(mon.mapId, pushX, pushY)) {
+            mon.x = pushX;
+            mon.y = pushY;
+          }
+          mon.aggroTargetId = null;
+          mon.state = "RETURN";
+          mon.applyCC?.("stun", 1800, { attacker: player });
+        } else if (isDancing) {
+          const pct = isBossMon ? 0.03 : 0.10;
+          const rawBombDmg = Math.max(25, Math.round((mon.maxHp || 300) * pct));
+          const dmg = isBossMon ? Math.min(900, rawBombDmg) : rawBombDmg;
+          const dmgRes = mon.takeDamage?.(dmg, player, true, "magic", { isFire: true });
+          gameEngine.io?.to(player.mapId).emit("combat_event", { type: "damage", attackerId: player.id, targetId: mon.instanceId, damage: dmgRes?.damageTaken ?? dmg, isCrit: false, x: mon.x, y: mon.y });
+        } else if (isDimeritium) {
+          mon.cdDoubledUntil = now + 30000;
+          mon.applyCC?.("silence", 6000, { attacker: player });
+        }
+        if (mon.hp <= 0 && gameEngine.handleMonsterDeath) {
+          gameEngine.handleMonsterDeath(mon, player).catch((err) => console.error("[DEATH ERR]", err));
+        }
+      }
+    }
+    gameEngine?.io?.to(player.mapId).emit("combat_event", {
+      type: "bomb_explode",
+      bombKey: key,
+      x: tx,
+      y: ty,
+      radius: radiusPx,
+      shape: isSamum ? "square" : "circle",
+      casterId: player.id
+    });
+    const bName = itemDef?.name || itemRow?.name || "Bomba";
+    return { used: true, message: `💣 ${bName} detonada! Atingiu ${hitCount} inimigo(s).` };
+  }
+
+  // Fallback legado (poções antigas se existirem)
   if (key === "POT_WHITE_RAFFARD") {
+    if (passives.blocksHealItems) return { used: true, message: "⚠️ Amuleto das Moiras bloqueou a cura!" };
     const amt = Math.round(player.maxHp * 0.60);
     player.heal(amt);
-    return { used: true, message: `Você bebeu Raffard Branco e recuperou ${amt} PV (60% HP) instantaneamente!` };
-  }
-  if (key === "POT_FULL_MOON") {
-    const bonus = 300;
-    player.buffs.set("max_hp_buff", { expiresAt: now + 30000, amount: bonus });
-    player.heal(bonus);
-    return { used: true, message: `Lua Cheia ativa! +${bonus} HP máximo por 30s.` };
-  }
-  if (key === "POT_BLIZZARD") {
-    player.buffs.set("reflex_boost", { expiresAt: now + 30000, dodgePct: 25, hastePct: 20 });
-    return { used: true, message: "Nevasca ativa! Reflexos aguçados (+25% esquiva e velocidade; abates estendem o efeito)." };
-  }
-  if (key === "POT_TAWNY_OWL") {
-    player.buffs.set("energy_regen_boost", { expiresAt: now + 15000, energyPerSec: 20 });
-    return { used: true, message: "Coruja-do-Pantanal ativa! +20 regeneração de vigor/energia por 15s." };
-  }
-  if (key === "POT_CAT") {
-    player.buffs.set("night_vision", { expiresAt: now + 30000 });
-    return { used: true, message: "Poção Gato ativa! Visão noturna aguçada por 30s." };
-  }
-  if (key === "POT_WHITE_HONEY") {
-    player.buffs.clear();
-    return { used: true, message: "Mel Branco consumido! Toda toxicidade e efeitos de poções/buffs ativos foram removidos." };
-  }
-  if (key === "POT_WIVES_TEARS") {
-    for (const deb of ["burn", "poison", "slow", "bleed", "intoxication"]) player.buffs.delete(deb);
-    return { used: true, message: "Lágrimas de Esposas consumidas! Intoxicação por álcool e debuffs leves removidos." };
-  }
-  if (key === "POT_PETRIS_PHILTER") {
-    player.buffs.set("sign_intensity_buff", { expiresAt: now + 20000, bonusPct: 35 });
-    return { used: true, message: "Fórmula de Petri ativa! +35% intensidade de Sinais/Magias por 20s." };
-  }
-  if (key === "POT_MARIBOR_FOREST" || idLow === "item_energy_pot") {
-    player.energy = Math.min(player.maxEnergy, player.energy + 100);
-    player.buffs.set("adrenaline_burst", { expiresAt: now + 25000, bonusPct: 15 });
-    return { used: true, message: "Floresta de Maribor! +100 Vigor e +15% adrenalina de combate por 25s." };
-  }
-  if (key === "POT_KILLER_WHALE") {
-    player.buffs.set("water_breathing", { expiresAt: now + 40000 });
-    return { used: true, message: "Baleia Assassina ativa! Fôlego e visão subaquática por 40s." };
-  }
-  if (key === "POT_GOLDEN_ORIOLE") {
-    player.buffs.delete("poison");
-    player.buffs.set("poison_heal_convert", { expiresAt: now + 60000 });
-    return { used: true, message: "Oriole Dourado ativo! Imunidade a veneno e conversão de dano venenoso em cura por 60s." };
-  }
-  if (key === "POT_BLACK_BLOOD") {
-    player.buffs.set("retaliation_damage", { expiresAt: now + 45000, pct: 40 });
-    return { used: true, message: "Sangue Negro ativo! Vampiros e necrófagos sofrem 40% de dano refletido por 45s." };
-  }
-  if (key === "POT_THUNDERBOLT" || idLow === "item_thunderbolt") {
-    player.buffs.set("atk_buff", { expiresAt: now + 20000, bonusPct: 25, flatAtk: 15 });
-    return { used: true, message: "Trovão ativo! +25% ATK (+15 ATK) por 20s." };
+    return { used: true, message: `Você bebeu Raffard Branco e recuperou ${amt} PV (60% HP)!` };
   }
   if (key === "POT_CLEARANCE") {
     player.cooldowns?.clear();
-    return { used: true, message: "Poção da Limpeza consumida! Todas as recargas de habilidades foram redefinidas." };
+    return { used: true, message: "Poção da Limpeza consumida! Recargas redefinidas." };
   }
-
-  // 2. Decocções (Elixires de Monstros)
   if (DECOCT_MAP[key]) {
     const d = DECOCT_MAP[key];
     player.buffs.set(d.key, { ...d, expiresAt: now + d.durationMs });
     return { used: true, message: `${d.label} ativada por 3 minutos!` };
   }
-
-  // 3. Óleos de Lâmina
   if (OIL_MAP[key]) {
     const o = OIL_MAP[key];
-    player.buffs.set("blade_oil", {
-      targetCat: o.targetCat,
-      bonusPct: o.bonusPct,
-      charges: 25,
-      expiresAt: now + 300000
-    });
-    return { used: true, message: `Óleo contra ${o.label} aplicado à lâmina (+${o.bonusPct}% dano, 25 cargas).` };
-  }
-
-  // 4. Bombas de Bruxo (AoE real nos monstros do mapa)
-  if (BOMB_MAP[key]) {
-    const b = BOMB_MAP[key];
-    let hitCount = 0;
-    const baseDmg = Math.max(25, Math.round((player.attack || 30) * b.dmgMult));
-    if (gameEngine?.monsters) {
-      for (const mon of gameEngine.monsters.values()) {
-        if (mon.mapId !== player.mapId || mon.state === "DEAD") continue;
-        if (mon.ownerPlayerId && mon.ownerPlayerId !== player.id) continue;
-        const dist = Math.hypot(mon.x - player.x, mon.y - player.y);
-        if (dist <= b.radius) {
-          hitCount++;
-          mon.takeDamage?.(baseDmg, player);
-          if (b.status && mon.applyStatusEffect) {
-            mon.applyStatusEffect(b.status, b.durationMs || 4000, Math.round(baseDmg * 0.2));
-          }
-          gameEngine.io?.to(player.mapId).emit("combat_event", {
-            type: "damage",
-            attackerId: player.id,
-            targetId: mon.instanceId,
-            damage: baseDmg,
-            isCrit: false,
-            x: mon.x,
-            y: mon.y
-          });
-          if (mon.hp <= 0 && gameEngine.handleMonsterDeath) {
-            gameEngine.handleMonsterDeath(mon, player);
-          }
-        }
-      }
-    }
-    return {
-      used: true,
-      message: `💣 Bomba ${b.label} arremessada! ${hitCount > 0 ? `Atingiu ${hitCount} inimigo(s) (${baseDmg} dano).` : "Explodiu no terreno."}`
-    };
+    player.buffs.set("blade_oil", { targetCat: o.targetCat, bonusPct: o.bonusPct, charges: 25, expiresAt: now + 300000 });
+    return { used: true, message: `Óleo contra ${o.label} aplicado (+${o.bonusPct}% dano).` };
   }
 
   // 5. Itens de Pacto do Gaunter O'Dimm (ITEM_DO_GAUNTER_*)
@@ -279,7 +422,7 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine) {
     }
     player.flags = player.flags || {};
     player.flags.energy_ascensions = Number(player.flags.energy_ascensions || 0) + 1;
-    player.attack = Number(player.attack || 10) + 2;
+    player.recalculateStats?.();
     player.exp = Number(player.exp || 0) + 250;
     player.markDirty?.("flags");
     db.execute({ sql: "UPDATE characters SET flags = ?, experience = experience + 250 WHERE id = ?", args: [JSON.stringify(player.flags), player.id] }).catch(() => {});
@@ -382,7 +525,7 @@ export function onDealDamage(player, monster, baseDamage, skill = null) {
       }
       if (player._equippedBolt === "explosive") {
         mult += 0.35;
-        monster?.applyStatusEffect?.("burn", 4000, Math.max(6, Math.round(dmg * 0.2)));
+        monster?.applyCC?.("burn", 4000, { dps: Math.max(6, Math.round(dmg * 0.2)), attacker: player });
       } else {
         mult += 0.15;
       }
@@ -410,6 +553,7 @@ export function onTakeDamage(player, monster, incomingDamage) {
   if (!player || !player.buffs) return incomingDamage;
   const now = Date.now();
   let dmg = Number(incomingDamage || 0);
+  if (dmg <= 0) return 0;
 
   // Blizzard reflex dodge
   const blizz = player.buffs.get("reflex_boost");
@@ -421,17 +565,17 @@ export function onTakeDamage(player, monster, incomingDamage) {
   const grif = player.buffs.get("stacking_armor");
   if (grif && grif.expiresAt > now) {
     grif.stacks = Math.min(grif.maxStacks || 15, (grif.stacks || 0) + 1);
-    dmg = Math.max(1, dmg - grif.stacks * (grif.defPerStack || 3));
+    dmg = dmg > 0 ? Math.max(1, dmg - grif.stacks * (grif.defPerStack || 3)) : 0;
   }
 
   const wDef = player.buffs.get("weight_defense_bonus") || player.buffs.get("unshakeable");
   if (wDef && wDef.expiresAt > now) {
-    dmg = Math.max(1, dmg - (wDef.defBonus || 18));
+    dmg = dmg > 0 ? Math.max(1, dmg - (wDef.defBonus || 18)) : 0;
   }
 
   const gShield = player.buffs.get("gaunter_shield");
   if (gShield && gShield.expiresAt > now) {
-    dmg = Math.max(1, Math.round(dmg * 0.7));
+    dmg = dmg > 0 ? Math.max(1, Math.round(dmg * 0.7)) : 0;
   }
 
   // Black Blood retaliation against vampires/necrophages
@@ -440,7 +584,10 @@ export function onTakeDamage(player, monster, incomingDamage) {
     const cat = getMonsterCategory(monster);
     if (cat === "vampire" || cat === "necrophage") {
       const refl = Math.max(5, Math.round(dmg * ((bb.pct || 40) / 100)));
-      monster.takeDamage?.(refl, player);
+      const retRes = monster.takeDamage?.(refl, player);
+      if (retRes?.isDead) {
+        player.gameEngine?.handleMonsterDeath?.(monster, player)?.catch?.((err) => console.error("[DEATH ERR]", err));
+      }
     }
   }
 
@@ -486,20 +633,6 @@ export function onTick(player, dtSec) {
   const sprint = player.buffs.get("infinite_sprint");
   if (sprint && sprint.expiresAt > now) {
     player.energy = Math.min(player.maxEnergy, player.energy + 8 * dtSec);
-  }
-
-  // Gaunter risk DoTs (burn / poison / bleed)
-  const goldenOriole = player.buffs.get("poison_heal_convert");
-  for (const dotKey of ["burn", "poison", "bleed"]) {
-    const d = player.buffs.get(dotKey);
-    if (d && d.expiresAt > now) {
-      const tickAmt = (d.dmgPerSec || 8) * dtSec;
-      if (dotKey === "poison" && goldenOriole && goldenOriole.expiresAt > now) {
-        player.heal(tickAmt);
-      } else {
-        player.hp = Math.max(1, player.hp - tickAmt);
-      }
-    }
   }
 }
 

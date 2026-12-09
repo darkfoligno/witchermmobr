@@ -63,8 +63,16 @@ export const UseEffectActionSchema = z.discriminatedUnion("action", [
     amount: z.number().finite().min(1).max(100000)
   }).strict(),
   z.object({
+    action: z.literal("healHpPct"),
+    pct: z.number().finite().min(1).max(100)
+  }).strict(),
+  z.object({
     action: z.literal("healEnergy"),
     amount: z.number().finite().min(1).max(100000)
+  }).strict(),
+  z.object({
+    action: z.literal("healEnergyPct"),
+    pct: z.number().finite().min(1).max(100)
   }).strict(),
   z.object({
     action: z.literal("healOverTime"),
@@ -95,18 +103,40 @@ export const UseEffectSchema = z.array(UseEffectActionSchema).min(1).max(8);
 
 // 1.2: Schema para special_behaviors de monstros (apenas ações e imunidades com handler real em Monster.js)
 const MonsterActionSchema = z.object({
-  type: z.enum(["teleport", "invisibility", "flee", "healPercent", "shout", "applyEffect", "explode", "buff_speed", "buff_defense"]),
+  type: z.enum([
+    "teleport", "invisibility", "intangible", "retreat_grids", "flee", "healPercent", "shout", "applyEffect",
+    "explode", "buff_speed", "buff_defense",
+    "increase_cooldown", "force_hero_switch", "charm_ally_attack",
+    "necro_antiheal", "pull", "knockback", "lifesteal_rng", "summon", "clone"
+  ]),
   durationMs: z.number().finite().min(0).max(120000).optional(),
+  durationSec: z.number().finite().min(0).max(300).optional(),
+  seconds: z.number().finite().min(0).max(120).optional(),
+  grids: z.number().finite().min(1).max(10).optional(),
+  healOnKillPct: z.number().finite().min(0).max(100).optional(),
+  doubleOneSkill: z.boolean().optional(),
   amount: z.number().finite().min(0).max(100).optional(),
+  minPct: z.number().finite().min(0).max(100).optional(),
+  maxPct: z.number().finite().min(0).max(100).optional(),
   text: z.string().max(160).optional(),
-  effect: z.enum(["slow", "stun", "root", "freeze", "burn", "poison", "bleed"]).optional(),
+  effect: z.enum([
+    "slow", "stun", "root", "freeze", "burn", "poison", "bleed",
+    "blind", "sleep", "paralyze", "confusion_slow", "necro_antiheal"
+  ]).optional(),
   radius: z.number().finite().min(10).max(600).optional(),
-  damage: z.number().finite().min(0).max(50000).optional()
-}).strict();
+  damage: z.number().finite().min(0).max(50000).optional(),
+  templateId: z.string().max(80).optional(),
+  bossPool: z.array(z.string().max(80)).max(20).optional(),
+  count: z.number().int().min(1).max(10).optional(),
+  maxActive: z.number().int().min(1).max(10).optional(),
+  splitHp: z.boolean().optional(),
+  wrongCloneHeals: z.boolean().optional()
+}).passthrough();
 
 const MonsterRuleSchema = z.object({
   trigger: z.enum(["onTimer", "onHpBelow", "onHit", "onAttack", "onTargetDistance", "onDeath"]),
   once: z.boolean().optional(),
+  phaseBar: z.number().int().min(1).max(3).optional(),
   threshold: z.number().finite().min(1).max(100).optional(),
   intervalMs: z.number().finite().min(500).max(300000).optional(),
   chance: z.number().finite().min(0).max(1).optional(),
@@ -135,6 +165,50 @@ export const SpecialBehaviorsSchema = z.object({
   enrageAtkMult: z.number().finite().min(0.5).max(10).optional(),
   explodeBelowHpPercent: z.number().finite().min(0).max(100).optional(),
   teleportOnHit: z.boolean().optional(),
+  physBlockChance: z.number().finite().min(0).max(100).optional(),
+  physDodgeChance: z.number().finite().min(0).max(100).optional(),
+  magicDmgReductionPct: z.number().finite().min(0).max(100).optional(),
+  nonCritDmgMult: z.number().finite().min(0).max(5).optional(),
+  waterTerrainDmgMult: z.number().finite().min(0.1).max(10).optional(),
+  bleedBonusDmgPct: z.number().finite().min(0).max(500).optional(),
+  fullHpBonusDmgPct: z.number().finite().min(0).max(500).optional(),
+  defenseScaling: z.number().finite().min(0).max(10).optional(),
+  speedScaling: z.number().finite().min(0).max(10).optional(),
+  debuffBonus: z.number().finite().min(0).max(500).optional(),
+  magicHitStackAtkPct: z.number().finite().min(0).max(100).optional(),
+  lowHpDoubleCrit: z.boolean().optional(),
+  fireInstantKillExplode: z.boolean().optional(),
+  deathExplodeTargetHpPct: z.number().finite().min(0).max(100).optional(),
+  assistNearbyOnAggro: z.boolean().optional(),
+  assistNearbyOnDeath: z.boolean().optional(),
+  regenIfNotKilledSec: z.number().finite().min(5).max(3600).optional(),
+  critCheckRegenBar: z.object({
+    intervalSec: z.number().finite().min(5).max(600),
+    windowSec: z.number().finite().min(5).max(300)
+  }).optional(),
+  pullFleeingTarget: z.boolean().optional(),
+  counterPoisonChance: z.number().finite().min(0).max(100).optional(),
+  rushParalyzedTarget: z.boolean().optional(),
+  poisonCombustion: z.object({
+    hpBelowPct: z.number().finite().min(1).max(100),
+    durationMs: z.number().finite().min(1000).max(120000),
+    mult: z.number().finite().min(1).max(10)
+  }).optional(),
+  multiTargetDeathDoubleDmg: z.boolean().optional(),
+  cloneMechanic: z.object({
+    splitHp: z.boolean().optional(),
+    wrongCloneHeals: z.boolean().optional()
+  }).optional(),
+  phaseBars: z.number().int().min(1).max(3).optional(),
+  secretSkipToLastBarIfMapCleared: z.boolean().optional(),
+  ignoreDodge: z.boolean().optional(),
+  sequentialCycle: z.object({
+    intervalMs: z.number().finite().min(1000).max(60000),
+    steps: z.array(z.object({
+      chance: z.number().finite().min(0).max(1).optional(),
+      actions: z.array(MonsterActionSchema).min(1).max(6)
+    })).min(1).max(10)
+  }).optional(),
   rules: z.array(MonsterRuleSchema).max(15).optional()
 }).passthrough();
 
@@ -227,9 +301,9 @@ const EventActionSchema = z.object({
   variableId: z.coerce.number().int().min(1).max(100).optional(),
   scope: z.enum(["player", "global"]).optional(),
   value: JsonScalar.optional(),
-  amount: z.coerce.number().finite().optional(),
-  gold: z.coerce.number().finite().optional(),
-  exp: z.coerce.number().finite().optional(),
+  amount: z.coerce.number().finite().min(-1000000).max(1000000).optional(),
+  gold: z.coerce.number().finite().min(0).max(1000000).optional(),
+  exp: z.coerce.number().finite().min(0).max(1000000).optional(),
   itemId: z.string().max(80).optional(),
   qty: z.coerce.number().int().min(1).max(999).optional(),
   mapId: z.string().max(80).optional(),
@@ -399,7 +473,7 @@ export const ItemPayloadSchema = z.object({
   rarity: z.string().max(40).optional(),
   equip_slot: z.string().max(40).nullable().optional(),
   status: z.enum(["active", "unimplemented"]).optional(),
-  use_effect: z.union([z.string().max(16384), UseEffectSchema, BoundedRecord]).nullable().optional(),
+  use_effect: z.union([z.string().max(16384), UseEffectSchema]).nullable().optional(),
   max_stack: intRange(1, 10000000).optional(),
   tradeable: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
   icon_url: z.string().max(300).nullable().optional(),
@@ -654,7 +728,17 @@ export const StatusEffectPayloadSchema = z.object({
   speed_mult: z.coerce.number().finite().min(0).max(3).optional(),
   shield_reflect: z.coerce.number().finite().min(0).max(2).optional(),
   blocks_action: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  blocks_move: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  blocks_attack: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  blocks_skill: z.union([z.boolean(), intRange(0, 1)]).optional(),
   stackable: z.union([z.boolean(), intRange(0, 1)]).optional(),
+  category: z.enum(["buff", "debuff", "dot", "cc"]).optional(),
+  default_duration_ms: intRange(500, 600000).optional(),
+  tick_interval_ms: intRange(0, 60000).nullable().optional(),
+  potency_pct: z.coerce.number().finite().min(0).max(500).optional(),
+  icon_url: z.string().max(200).optional(),
+  tint_color: z.string().max(24).optional(),
+  chat_message: z.string().max(200).optional(),
   description: z.string().max(400).optional()
 }).strict().superRefine((val, ctx) => {
   const isPeriodic = val.type === "dot" || Number(val.dot_damage || 0) > 0 || Number(val.hot_heal || 0) > 0;
@@ -711,7 +795,15 @@ export const GameSettingPayloadSchema = z.object({
     "monster_max_leash_px"
   ]),
   value: z.union([z.string().max(120), z.number().finite(), z.boolean()])
-}).strict();
+}).strict().refine((data) => {
+  const v = Number(data.value);
+  if (data.key === "market_listing_fee_pct") return Number.isFinite(v) && v >= 0 && v <= 100;
+  if (data.key === "combat_log_seconds") return Number.isFinite(v) && v >= 0 && v <= 120;
+  if (data.key === "party_hp_scaling_per_player") return Number.isFinite(v) && v >= 0 && v <= 2;
+  if (data.key === "base_speed_scale") return Number.isFinite(v) && v >= 0.1 && v <= 5;
+  if (data.key === "monster_max_leash_px") return Number.isFinite(v) && v >= 64 && v <= 5000;
+  return true;
+}, { message: "Valor de configuração fora da faixa permitida." });
 
 export const MapUploadHdSchema = z.object({
   filename: z.string().trim().min(1).max(200),

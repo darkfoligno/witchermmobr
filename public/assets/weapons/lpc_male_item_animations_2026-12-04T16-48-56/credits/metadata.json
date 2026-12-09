@@ -1,0 +1,160 @@
+{
+  "exportTimestamp": "2026-12-04T16-48-56",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "thrust": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "walk": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "140 arming_sword__silver_.png",
+        "009 arming_sword__silver_.png"
+      ],
+      "slash": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "shoot": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "hurt": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "140 arming_sword__silver_.png",
+        "009 arming_sword__silver_.png"
+      ],
+      "climb": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png"
+      ],
+      "idle": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "140 arming_sword__silver_.png",
+        "009 arming_sword__silver_.png"
+      ],
+      "jump": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "sit": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "emote": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "run": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "combat": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "140 arming_sword__silver_.png",
+        "009 arming_sword__silver_.png"
+      ],
+      "1h_backslash": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ],
+      "1h_halfslash": [
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png"
+      ]
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {
+      "slash_128": [
+        "008 arming_sword__silver_.png",
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "150 arming_sword__silver_.png"
+      ],
+      "backslash_128": [
+        "008 arming_sword__silver_.png",
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "150 arming_sword__silver_.png"
+      ],
+      "halfslash_128": [
+        "008 arming_sword__silver_.png",
+        "010 body_color__light_.png",
+        "100 human_male__light_.png",
+        "101 neutral__light_.png",
+        "150 arming_sword__silver_.png"
+      ]
+    },
+    "failed": {}
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 13161.2,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 0.9,
+      "render_composite_renderSingleItemAnimation": 3.7,
+      "pngEncode": 13071.6,
+      "zipFile": 11.4,
+      "render_imageLoadDecode_customItemSprite": 0.1,
+      "render_composite_customItemSprite": 9,
+      "drawAndSlice": 48.3,
+      "staticFiles": 1.3
+    },
+    "counters": {
+      "pngEncodeCount": 66,
+      "totalPngBytes": 842958,
+      "drawAndSliceCount": 15,
+      "zipFileEntryCount": 66,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 51,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

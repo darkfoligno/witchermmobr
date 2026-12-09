@@ -1,7 +1,10 @@
+import crypto from "crypto";
 import { db } from "../../db/client.js";
 import { gameData } from "../../game/GameData.js";
 import { AuthManager } from "../../network/auth.js";
 import { exportDatabaseBackupJson } from "../../../scripts/backup_json.mjs";
+import { scheduleRestart, cancelRestart, getRestartState } from "../../game/restartCoordinator.js";
+import { getServerStatus, setServerStatus } from "../../game/serverStatus.js";
 
 export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
   // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
@@ -151,14 +154,18 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       const newAdmin = currentAdmin === 1 ? 0 : 1;
 
       await db.execute({
-        sql: "UPDATE users SET is_admin = ? WHERE id = ?",
+        sql: "UPDATE users SET is_admin = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
         args: [newAdmin, id]
       });
       AuthManager.invalidateSessionCache(id);
+      if (gameEngine?.disconnectUser) {
+        gameEngine.disconnectUser(id, "Seus privilégios administrativos foram alterados. Faça login novamente.");
+      }
 
       res.json({ ok: true, is_admin: newAdmin, message: newAdmin ? "Privilégio de Administrador concedido." : "Privilégio de Administrador revogado." });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Users] Erro em toggle-admin:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao alterar privilégios." });
     }
   });
 
@@ -190,17 +197,41 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
   router.delete("/users/:id", checkAdminAuth, async (req, res) => {
     try {
       const { id } = req.params;
+      if (req.adminUser?.userId && req.adminUser.userId === id) {
+        return res.status(400).json({ ok: false, error: "Você não pode excluir a própria conta administrativa." });
+      }
+      const uRes = await db.execute({ sql: "SELECT id, is_admin FROM users WHERE id = ? LIMIT 1", args: [id] });
+      if (uRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: "Usuário não encontrado." });
+      }
+      if (Number(uRes.rows[0].is_admin || 0) === 1) {
+        return res.status(403).json({ ok: false, error: "Não é permitido excluir uma conta de administrador." });
+      }
+
       AuthManager.invalidateSessionCache(id);
+      if (gameEngine?.players) {
+        for (const [sid, p] of Array.from(gameEngine.players.entries())) {
+          if (p.userId === id) {
+            await gameEngine.removePlayer(sid).catch(() => {});
+          }
+        }
+      }
       if (gameEngine?.disconnectUser) {
         gameEngine.disconnectUser(id, "Sua conta foi excluída pela administração.");
       }
-      await db.execute({ sql: "DELETE FROM inventory WHERE character_id IN (SELECT id FROM characters WHERE user_id = ?)", args: [id] });
-      await db.execute({ sql: "DELETE FROM characters WHERE user_id = ?", args: [id] });
-      await db.execute({ sql: "DELETE FROM users WHERE id = ?", args: [id] });
+
+      await db.batch([
+        { sql: "DELETE FROM inventory WHERE character_id IN (SELECT id FROM characters WHERE user_id = ?)", args: [id] },
+        { sql: "DELETE FROM character_quests WHERE character_id IN (SELECT id FROM characters WHERE user_id = ?)", args: [id] },
+        { sql: "DELETE FROM mail WHERE to_character_id IN (SELECT id FROM characters WHERE user_id = ?)", args: [id] },
+        { sql: "DELETE FROM characters WHERE user_id = ?", args: [id] },
+        { sql: "DELETE FROM users WHERE id = ?", args: [id] }
+      ], "write");
 
       res.json({ ok: true, message: "Conta de usuário e personagens associados excluídos permanentemente." });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Users] Erro ao excluir usuário:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao excluir usuário." });
     }
   });
 
@@ -247,25 +278,20 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
         max: rule.max ?? null,
         label: rule.label
       }));
-      // Inclui quaisquer outras chaves existentes no banco
-      for (const row of rs.rows) {
-        if (!SETTING_RULES[row.key]) {
-          settings.push({ key: row.key, value: String(row.value), type: "string", label: row.key });
-        }
-      }
       res.json({ ok: true, settings });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Settings] Erro ao listar:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao carregar configurações." });
     }
   });
 
   router.put("/settings", checkAdminAuth, async (req, res) => {
     try {
       const { key, value } = req.body || {};
-      const rule = SETTING_RULES[key];
-      if (!rule) {
+      if (!key || !Object.hasOwn(SETTING_RULES, key)) {
         return res.status(400).json({ ok: false, error: `Configuração não permitida ou desconhecida: '${key}'.` });
       }
+      const rule = SETTING_RULES[key];
       let normalizedValue;
       if (rule.type === "int") {
         const n = Number(value);
@@ -355,12 +381,17 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
   router.get("/backup/export", checkAdminAuth, async (_req, res) => {
     try {
       const data = await exportDatabaseBackupJson();
+      if (data?.tables?.users && Array.isArray(data.tables.users)) {
+        data.tables.users = data.tables.users.map(({ password_hash, reset_token, reset_token_expires_at, ...safeUser }) => safeUser);
+      }
       const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      const token = crypto.randomUUID();
       res.setHeader("Content-Type", "application/json; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="witchermmo_backup_${stamp}.json"`);
+      res.setHeader("Content-Disposition", `attachment; filename="witchermmo_backup_${stamp}_${token}.json"`);
       res.send(JSON.stringify(data));
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Backup] Erro ao exportar:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao exportar backup." });
     }
   });
 
@@ -372,6 +403,43 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       await gameEngine.mapManager.loadAllMaps();
       if (gameEngine?.loot) await gameEngine.loot.init();
       res.json({ ok: true, message: "Cache recarregado com sucesso no servidor!" });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 16. REINÍCIO ATÔMICO COM CONTAGEM REGRESSIVA
+  router.post("/system/restart", checkAdminAuth, (req, res) => {
+    const { seconds = 30, reason = "Atualização do servidor" } = req.body || {};
+    const state = scheduleRestart({
+      gameEngine,
+      seconds,
+      reason,
+      actor: req.adminUser?.username || req.adminUser?.userId || "admin_key"
+    });
+    res.json({ ok: true, state });
+  });
+
+  router.post("/system/restart/cancel", checkAdminAuth, (_req, res) => {
+    const out = cancelRestart(gameEngine);
+    res.json({ ok: true, ...out, state: getRestartState() });
+  });
+
+  // 17. MODO MANUTENÇÃO / STATUS DO SERVIDOR
+  router.get("/server-status", checkAdminAuth, (_req, res) => {
+    res.json({ ok: true, ...getServerStatus() });
+  });
+
+  router.put("/server-status", checkAdminAuth, async (req, res) => {
+    try {
+      const next = await setServerStatus(req.body || {});
+      if (next.offline && gameEngine?.io?.sockets?.sockets) {
+        for (const sock of gameEngine.io.sockets.sockets.values()) {
+          sock.emit("server_maintenance", { offline: true, message: next.message });
+          setTimeout(() => { try { sock.disconnect(true); } catch {} }, 150);
+        }
+      }
+      res.json({ ok: true, ...next });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

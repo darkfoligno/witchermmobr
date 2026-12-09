@@ -6,7 +6,8 @@ export function registerGmRoutes(router, { gameEngine, checkAdminAuth }) {
       const players = gameEngine?.getOnlinePlayersSummary ? gameEngine.getOnlinePlayersSummary() : [];
       res.json({ ok: true, count: players.length, players });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[GM] Erro em /gm/online:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao listar jogadores online." });
     }
   });
 
@@ -17,7 +18,7 @@ export function registerGmRoutes(router, { gameEngine, checkAdminAuth }) {
         isAdmin: true,
         userId: req.adminUser?.userId || "admin_key",
         username: req.adminUser?.username || "admin_key",
-        characterId: null
+        characterId: params?.actorCharacterId || req.adminUser?.characterId || null
       };
       const result = await gameEngine.executeGmAction({
         actor,
@@ -27,7 +28,8 @@ export function registerGmRoutes(router, { gameEngine, checkAdminAuth }) {
       });
       return res.status(result.ok ? 200 : (result.status || 400)).json(result);
     } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
+      console.error("[GM] Erro em /gm/action:", err.message);
+      return res.status(500).json({ ok: false, error: "Erro interno ao executar comando GM." });
     }
   });
 
@@ -36,7 +38,8 @@ export function registerGmRoutes(router, { gameEngine, checkAdminAuth }) {
       const rs = await db.execute("SELECT * FROM admin_audit_log WHERE action LIKE 'GM:%' ORDER BY created_at DESC LIMIT 50");
       res.json({ ok: true, logs: rs.rows });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[GM] Erro em /gm/audit:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao carregar auditoria GM." });
     }
   });
 }

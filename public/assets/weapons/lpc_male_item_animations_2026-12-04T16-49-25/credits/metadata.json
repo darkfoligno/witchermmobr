@@ -1,0 +1,97 @@
+{
+  "exportTimestamp": "2026-12-04T16-49-25",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [
+        "140 arming_sword__steel_.png",
+        "009 arming_sword__steel_.png"
+      ],
+      "slash": [],
+      "shoot": [],
+      "hurt": [
+        "140 arming_sword__steel_.png",
+        "009 arming_sword__steel_.png"
+      ],
+      "climb": [],
+      "idle": [
+        "140 arming_sword__steel_.png",
+        "009 arming_sword__steel_.png"
+      ],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [
+        "140 arming_sword__steel_.png",
+        "009 arming_sword__steel_.png"
+      ],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {
+      "slash_128": [
+        "008 arming_sword__steel_.png",
+        "150 arming_sword__steel_.png"
+      ],
+      "backslash_128": [
+        "008 arming_sword__steel_.png",
+        "150 arming_sword__steel_.png"
+      ],
+      "halfslash_128": [
+        "008 arming_sword__steel_.png",
+        "150 arming_sword__steel_.png"
+      ]
+    },
+    "failed": {}
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 296.3,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 0.1,
+      "render_composite_renderSingleItemAnimation": 0.5,
+      "pngEncode": 257,
+      "zipFile": 2.1,
+      "render_imageLoadDecode_customItemSprite": 0.1,
+      "render_composite_customItemSprite": 0.1,
+      "drawAndSlice": 34.5,
+      "staticFiles": 0.1
+    },
+    "counters": {
+      "pngEncodeCount": 14,
+      "totalPngBytes": 155412,
+      "drawAndSliceCount": 6,
+      "zipFileEntryCount": 14,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 8,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

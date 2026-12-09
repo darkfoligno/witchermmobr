@@ -1,15 +1,57 @@
+// Limpa cache local antigo após reset zero do banco de dados
+try {
+  const RESET_EPOCH = "20261206_zero_v1";
+  if (localStorage.getItem("witcher_reset_epoch") !== RESET_EPOCH) {
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem("witcher_reset_epoch", RESET_EPOCH);
+  }
+} catch {}
+
 import { GAME_CONFIG } from "./config.js";
 import { BootScene } from "./scenes/BootScene.js";
 import { GameScene } from "./scenes/GameScene.js";
 import { UIManager } from "./ui/UIManager.js";
+import { initSessionResume } from "./ui/SessionResume.js";
 import "./ui/LoadingScreen.js";
 
-// Conexão com o servidor Socket.io
-const socket = io({ transports: ["websocket"] });
+// Verificação inicial de Modo Manutenção antes de exibir login/personagens
+async function checkInitialMaintenance() {
+  try {
+    const res = await fetch("/api/server-status", { cache: "no-store" });
+    if (!res.ok) return false;
+    const st = await res.json();
+    if (st?.offline) {
+      window.WitcherLoading?.showMaintenance(st.message, async () => {
+        const again = await fetch("/api/server-status", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+        if (again && !again.offline) {
+          window.WitcherLoading?.hideMaintenance();
+          window.location.reload();
+        } else if (again?.message) {
+          window.WitcherLoading?.showMaintenance(again.message);
+        }
+      });
+      return true;
+    }
+  } catch {}
+  return false;
+}
+await checkInitialMaintenance();
 
-// Inicialização da interface DOM
+// Conexão com o servidor Socket.io (origem dinâmica + fallback polling para Cloudflare Tunnel / 4G)
+const socket = io(window.location.origin, {
+  transports: ["websocket", "polling"],
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
+  timeout: 20000
+});
+
+// Inicialização da interface DOM e auto-relogin após restart atômico
 const uiManager = new UIManager(socket);
 window.uiManager = uiManager;
+initSessionResume({ socket, uiManager });
 
 // Carregamento prévio do Manifesto Universal de Sprites (Suporte 3x4, 4x4, Escala e Metadados)
 try {
@@ -36,6 +78,28 @@ const config = {
 const game = new Phaser.Game(config);
 window.__witcherGame = game;
 
+// Redimensionamento e rotação suave (retrato <-> paisagem) em dispositivos móveis sem precisar de Modo Desktop
+let _resizeDebounce = null;
+const handleViewportResize = () => {
+  if (_resizeDebounce) clearTimeout(_resizeDebounce);
+  _resizeDebounce = setTimeout(() => {
+    const w = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
+    const h = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+    if (game?.scale?.resize) {
+      game.scale.resize(w, h);
+    }
+    const gs = game?.scene?.getScene?.("GameScene");
+    if (gs && gs._sceneCreated && gs.cameras?.main) {
+      gs.cameras.main.setViewport(0, 0, w, h);
+      if (gs.localPlayerSprite) {
+        gs.cameras.main.startFollow(gs.localPlayerSprite, true, 0.12, 0.12);
+      }
+    }
+  }, 150);
+};
+window.addEventListener("resize", handleViewportResize);
+window.addEventListener("orientationchange", handleViewportResize);
+
 // Quando o jogador entra no mundo com sucesso
 socket.on("join_success", (data) => {
   if (uiManager._joinTimeout) {
@@ -47,27 +111,40 @@ socket.on("join_success", (data) => {
   // Atualiza o nome da região no minimapa
   const regionElem = document.getElementById("minimap-region");
   if (regionElem) {
-    regionElem.textContent = (data.map && data.map.name) ? data.map.name.toUpperCase() : "VIZIMA — CAPITAL REAL DE TEMÉRIA";
+    regionElem.textContent = (data.map && data.map.name) ? data.map.name.toUpperCase() : "POMAR BRANCO";
   }
 
   // Configura a Hotbar de Habilidades da Classe Escolhida
   uiManager.setupHotbar(data.skills, data.player.heroId);
 
-  // Conecta o GameScene do Phaser ao Socket
-  const gameScene = game.scene.getScene("GameScene");
-  if (gameScene) {
-    gameScene.setSocket(socket, data.player, data.map);
+  // Mantém a tela de transição ativa até o mapa, eventos e assets do jogador terminarem 100% de carregar
+  if (window.WitcherLoading) {
+    window.WitcherLoading.show({
+      title: `Entrando em ${(data.map && data.map.name) ? data.map.name : "Pomar Branco"}...`,
+      subtitle: "Carregando mapa, eventos, NPCs e sprites..."
+    });
   }
 
-  // Finaliza a barra de carregamento e exibe o mundo e HUD com suavidade
-  if (window.WitcherLoading) {
-    window.WitcherLoading.progress(100);
-    setTimeout(() => {
-      window.WitcherLoading.hide();
-      document.getElementById("hud-overlay")?.classList.remove("hidden");
-    }, 400);
+  // Salva payload pendente para eliminar race condition quando BootScene ainda está terminando
+  window.__pendingJoinData = {
+    socket,
+    player: data.player,
+    map: data.map,
+    chests: data.chests || []
+  };
+
+  // Conecta o GameScene do Phaser ao Socket (GameScene só libera o LoadingScreen quando o mapa terminar de renderizar!)
+  const gameScene = game.scene.getScene("GameScene");
+  if (gameScene && gameScene._sceneCreated) {
+    window.__pendingJoinData = null;
+    gameScene.setSocket(socket, data.player, data.map, data.chests || []);
+    game.scene.bringToTop("GameScene");
   } else {
-    document.getElementById("hud-overlay")?.classList.remove("hidden");
+    const bootScene = game.scene.getScene("BootScene");
+    const bootRunning = Boolean(bootScene && bootScene.sys?.isActive?.());
+    if (!bootRunning) {
+      game.scene.start("GameScene");
+    }
   }
 
   // Atualiza HUD, Ficha do Personagem e Inventário com os atributos e itens
@@ -78,4 +155,8 @@ socket.on("join_success", (data) => {
     uiManager.inventory = data.inventory;
     uiManager.renderInventory(data.inventory);
   }
+  uiManager.characterQuestProgress = {};
+  uiManager.initQuestSocketEvents?.();
+  uiManager.renderMiniQuestTracker();
+  socket.emit("quest_sync");
 });

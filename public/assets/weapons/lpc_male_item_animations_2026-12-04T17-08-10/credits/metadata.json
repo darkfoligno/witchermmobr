@@ -1,0 +1,102 @@
+{
+  "exportTimestamp": "2026-12-04T17-08-10",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [
+        "101 neutral__light_.png"
+      ],
+      "thrust": [
+        "101 neutral__light_.png",
+        "0-1 crossbow__crossbow_.png",
+        "140 crossbow__crossbow_.png"
+      ],
+      "walk": [
+        "101 neutral__light_.png",
+        "0-1 crossbow__crossbow_.png",
+        "140 crossbow__crossbow_.png"
+      ],
+      "slash": [
+        "101 neutral__light_.png"
+      ],
+      "shoot": [
+        "101 neutral__light_.png"
+      ],
+      "hurt": [
+        "0-1 crossbow__crossbow_.png",
+        "140 crossbow__crossbow_.png"
+      ],
+      "climb": [],
+      "idle": [
+        "101 neutral__light_.png"
+      ],
+      "jump": [
+        "101 neutral__light_.png"
+      ],
+      "sit": [
+        "101 neutral__light_.png"
+      ],
+      "emote": [
+        "101 neutral__light_.png"
+      ],
+      "run": [
+        "101 neutral__light_.png"
+      ],
+      "combat": [
+        "101 neutral__light_.png"
+      ],
+      "1h_backslash": [
+        "101 neutral__light_.png"
+      ],
+      "1h_halfslash": [
+        "101 neutral__light_.png"
+      ]
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {},
+    "failed": {}
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 416.3,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 274.3,
+      "render_composite_renderSingleItemAnimation": 0.5,
+      "pngEncode": 132.2,
+      "zipFile": 2.9,
+      "staticFiles": 0.6
+    },
+    "counters": {
+      "pngEncodeCount": 19,
+      "totalPngBytes": 112858,
+      "drawAndSliceCount": 0,
+      "zipFileEntryCount": 19,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 19,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

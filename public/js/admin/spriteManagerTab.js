@@ -1,4 +1,4 @@
-import { showToast, customAlert, customConfirm, getHeaders } from "./ui.js";
+import { showToast, customAlert, customConfirm, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createSpriteManagerModule(ctx) {
   let loadedSpriteImage = new Image();
@@ -700,8 +700,7 @@ export function createSpriteManagerModule(ctx) {
 
   async function loadSpritesLibrary() {
     try {
-      const res = await fetch("/api/admin/sprites", { headers: getHeaders() });
-      ctx.state.spritesCache = await res.json();
+      ctx.state.spritesCache = asArray(await apiFetch("/api/admin/sprites"));
       const countBadge = document.getElementById("sprite-count-badge");
       if (countBadge) countBadge.innerText = String(ctx.state.spritesCache.length);
 

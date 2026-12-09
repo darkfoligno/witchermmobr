@@ -41,7 +41,7 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
       await ensureNpcTable();
       const {
         id, name, title, sprite, scale, facing, avatar_url,
-        map_id, x, y, interaction_radius, is_active, has_collision,
+        interaction_radius, is_active, has_collision,
         role_type, behavior, dialogue_data, shop_items, quest_ids
       } = req.body;
 
@@ -82,23 +82,23 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
                 updated_at = CURRENT_TIMESTAMP`,
         args: [
           npcId, name, title || "", sprite || "gaunter",
-          parseFloat(scale) || 0.24, facing || "down", avatar_url || null,
-          parseFloat(interaction_radius) || 60, is_active ? 1 : 0, has_collision ? 1 : 0,
+          Number(scale ?? 0.24) || 0.24, facing || "down", avatar_url || null,
+          Number(interaction_radius ?? 60) || 60, (is_active ?? 1) ? 1 : 0, (has_collision ?? 1) ? 1 : 0,
           role_type || "dialogue", behavior || "static",
           dialogueStr, shopStr, questStr
         ]
       });
 
       if (gameEngine && gameEngine.mapManager) {
-        await gameEngine.mapManager.syncWorldDataFromDB("npcs", map_id);
+        await gameEngine.mapManager.syncWorldDataFromDB("npcs");
       }
 
-      const npcScale = parseFloat(scale) || 0.24;
-      const placedNpc = gameEngine?.mapManager?.npcs?.get(npcId);
+      const npcScale = Number(scale ?? 0.24) || 0.24;
+      const placedNpc = Array.from(gameEngine?.mapManager?.npcs?.values() || []).find((n) => n.npcId === npcId);
       if (gameEngine && gameEngine.io) {
         gameEngine.io.emit("npc_scale_updated", {
           npcId,
-          mapId: placedNpc?.mapId || map_id || null,
+          mapId: placedNpc?.mapId || null,
           sprite: sprite || "gaunter",
           scale: npcScale,
           name
@@ -107,19 +107,29 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
 
       res.json({ ok: true, id: npcId, message: "NPC salvo com sucesso!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/NPCs] Erro ao salvar NPC:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar NPC." });
     }
   });
 
   router.delete("/npcs/:id", checkAdminAuth, async (req, res) => {
     try {
+      const npcId = req.params.id;
+      const qRef = await db.execute({ sql: "SELECT COUNT(*) as c FROM game_quests WHERE npc_id = ?", args: [npcId] });
+      if (Number(qRef.rows?.[0]?.c || 0) > 0) {
+        return res.status(409).json({ ok: false, error: `Não é possível excluir o NPC '${npcId}': referenciado em game_quests.` });
+      }
       await db.execute({
         sql: "DELETE FROM npcs WHERE id = ?",
-        args: [req.params.id]
+        args: [npcId]
       });
+      if (gameEngine && gameEngine.mapManager) {
+        await gameEngine.mapManager.syncWorldDataFromDB("npcs");
+      }
       res.json({ ok: true, message: "NPC removido com sucesso!" });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/NPCs] Erro ao excluir NPC:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao excluir NPC." });
     }
   });
 
@@ -186,18 +196,18 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
         args: [
           monsterId, code, name, type || "necrophage", max_hp, attack_power, defense,
           magicAtkVal, magicDefVal, critResVal, debuffResVal,
-          move_speed, aggro_radius, attack_range || 35, attack_cooldown_ms || 1400,
-          exp_reward, sprite_key || "canoleta", behavior || "passive", scale || 1.0, is_boss || 0, icon_url || null, skills || null, monsterLevel, specialBehaviorsStr
+          move_speed, aggro_radius, attack_range ?? 35, attack_cooldown_ms ?? 1400,
+          exp_reward, sprite_key || "canoleta", behavior || "passive", scale ?? 1.0, is_boss ?? 0, icon_url || null, skills || null, monsterLevel, specialBehaviorsStr
         ]
       });
 
       await gameData.loadAll();
 
-      // Sincroniza em tempo real todas as instâncias ativas do monstro no GameEngine (Critério 3.1/b: sem editar o mapa)
+      // Sincroniza em tempo real apenas instâncias do mesmo templateId
       const newScale = parseFloat(scale);
       if (gameEngine && gameEngine.monsters) {
         for (const m of gameEngine.monsters.values()) {
-          if (m.templateId === monsterId || m.template?.id === monsterId || m.template?.code === code || m.sprite === sprite_key) {
+          if (m.templateId === monsterId) {
             if (!isNaN(newScale)) m.scale = newScale;
             m.maxHp = Number(max_hp) || m.maxHp;
             m.hp = Math.min(m.hp, m.maxHp);
@@ -248,6 +258,10 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
       if (Number(lt.rows[0]?.c || 0) > 0) refs.push(`loot_tables (${lt.rows[0].c})`);
       const wb = await db.execute({ sql: "SELECT COUNT(*) as c FROM world_bosses WHERE monster_id = ?", args: [monsterId] });
       if (Number(wb.rows[0]?.c || 0) > 0) refs.push(`world_bosses (${wb.rows[0].c})`);
+      const bst = await db.execute({ sql: "SELECT COUNT(*) as c FROM bestiary WHERE id IN (?, ?)", args: [monsterId, monCode] });
+      if (Number(bst.rows[0]?.c || 0) > 0) refs.push(`bestiary (${bst.rows[0].c})`);
+      const qst = await db.execute({ sql: "SELECT COUNT(*) as c FROM game_quests WHERE target_id IN (?, ?) OR target_monster_code IN (?, ?)", args: [monsterId, monCode, monsterId, monCode] });
+      if (Number(qst.rows[0]?.c || 0) > 0) refs.push(`game_quests (${qst.rows[0].c})`);
       const mapsRes = await db.execute("SELECT id, draft_data, published_data FROM maps");
       for (const m of mapsRes.rows) {
         const raw = `${m.draft_data || ""} ${m.published_data || ""}`;
@@ -288,6 +302,9 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
     try {
       const { id, monster_id, item_id, drop_chance_percent, min_quantity, max_quantity } = req.body;
       const dropId = id || `drop_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const safeChance = Math.max(0, Math.min(100, Number(drop_chance_percent ?? 0)));
+      const safeMin = Math.max(1, Number(min_quantity ?? 1));
+      const safeMax = Math.max(safeMin, Number(max_quantity ?? safeMin));
 
       await db.execute({
         sql: `INSERT INTO loot_tables (id, monster_id, item_id, drop_chance_percent, min_quantity, max_quantity)
@@ -298,23 +315,25 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
                 drop_chance_percent = excluded.drop_chance_percent,
                 min_quantity = excluded.min_quantity,
                 max_quantity = excluded.max_quantity`,
-        args: [dropId, monster_id, item_id, drop_chance_percent, min_quantity || 1, max_quantity || 1]
+        args: [dropId, monster_id, item_id, safeChance, safeMin, safeMax]
       });
 
-      if (gameEngine?.loot) await gameEngine.loot.init();
+      if (gameEngine?.loot) await (gameEngine.loot.reload ? gameEngine.loot.reload() : gameEngine.loot.init());
       res.json({ ok: true, id: dropId });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Loot] Erro ao salvar drop:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar regra de drop." });
     }
   });
 
   router.delete("/loot-tables/:id", checkAdminAuth, async (req, res) => {
     try {
       await db.execute({ sql: "DELETE FROM loot_tables WHERE id = ?", args: [req.params.id] });
-      if (gameEngine?.loot) await gameEngine.loot.init();
+      if (gameEngine?.loot) await (gameEngine.loot.reload ? gameEngine.loot.reload() : gameEngine.loot.init());
       res.json({ ok: true, message: "Regra de drop removida." });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message });
+      console.error("[Admin/Loot] Erro ao remover drop:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao remover regra de drop." });
     }
   });
 
@@ -336,12 +355,17 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
 
   router.post("/world-bosses", checkAdminAuth, async (req, res) => {
     try {
-      const { id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled } = req.body;
+      const { id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled, fixed_time_brt } = req.body;
       const bossId = id || `wb_${Date.now()}`;
+      const safeMapId = map_id || "kaermorhen";
+      const safeFixedBrt = String(fixed_time_brt || "").trim();
+      if (safeFixedBrt && !/^([01]\d|2[0-3]):[0-5]\d$/.test(safeFixedBrt)) {
+        return res.status(400).json({ ok: false, error: "fixed_time_brt inválido (use HH:MM entre 00:00 e 23:59)." });
+      }
 
       await db.execute({
-        sql: `INSERT INTO world_bosses (id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO world_bosses (id, monster_id, map_id, x, y, interval_min, duration_min, announce_text, reward_gold, reward_item_id, enabled, fixed_time_brt)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 monster_id = excluded.monster_id,
                 map_id = excluded.map_id,
@@ -352,11 +376,27 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
                 announce_text = excluded.announce_text,
                 reward_gold = excluded.reward_gold,
                 reward_item_id = excluded.reward_item_id,
-                enabled = excluded.enabled`,
-        args: [bossId, monster_id, map_id, x, y, interval_min || 60, duration_min || 20, announce_text || "", reward_gold || 500, reward_item_id || null, enabled !== undefined ? enabled : 1]
+                enabled = excluded.enabled,
+                fixed_time_brt = excluded.fixed_time_brt`,
+        args: [bossId, monster_id, safeMapId, x ?? null, y ?? null, interval_min ?? 60, duration_min ?? 20, announce_text || "", reward_gold ?? 500, reward_item_id || null, enabled ?? 1, safeFixedBrt]
       });
 
       res.json({ ok: true, id: bossId });
+    } catch (err) {
+      console.error("[Admin/WorldBoss] Erro ao salvar World Boss:", err.message);
+      res.status(500).json({ ok: false, error: "Erro interno ao salvar World Boss." });
+    }
+  });
+
+  // Disparo manual imediato do World Boss em Kaer Morhen + aviso global
+  router.post("/world-bosses/:id/trigger", checkAdminAuth, async (req, res) => {
+    try {
+      if (!gameEngine || typeof gameEngine.triggerWorldBoss !== "function") {
+        return res.status(500).json({ ok: false, error: "GameEngine indisponível." });
+      }
+      const result = await gameEngine.triggerWorldBoss(req.params.id, { manual: true });
+      if (!result.ok) return res.status(400).json(result);
+      res.json(result);
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

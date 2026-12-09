@@ -103,6 +103,55 @@ export class GameData {
   getStatusEffect(id) {
     return this.statusEffects.get(id) || null;
   }
+
+  resolveStatusEffect(rawKey) {
+    const raw = String(rawKey || "").trim().toLowerCase();
+    if (!raw) return { id: null, def: null };
+    const canonical = STATUS_ALIASES[raw] || raw;
+    const def = this.statusEffects.get(canonical) || this.statusEffects.get(raw) || null;
+    return { id: def?.id || canonical, def };
+  }
 }
+
+export const STATUS_ALIASES = {
+  armor_shred: "def_down",
+  magic_shred: "def_down",
+  heal_over_time: "regen",
+  buff_atk_speed: "atk_speed_up",
+  haste: "speed_up",
+  speed_buff: "speed_up",
+  spd_buff: "speed_up",
+  paralyze: "stun",
+  antiheal: "exhaustion",
+  necro_antiheal: "curse",
+  undying: "cc_immune",
+  death_prevention: "cc_immune",
+  confusion_slow: "slow",
+  retreat_cleanse: "cleanse",
+  cleanse_and_shield: "shield",
+  lifesteal_buff: "lifesteal",
+  buff_crit_cd: "crit_chance_up",
+  crit_boost: "crit_chance_up",
+  igni_burn: "burn",
+  quen_shield: "shield",
+  iron_skin: "def_up",
+  atk_buff: "atk_up",
+  stealth: "invisibility",
+  weaken: "weakness",
+  transformation: "transform",
+  heal_and_atk_buff: "atk_up",
+  heal_and_cc_immune: "cc_immune",
+  cleanse_and_heal: "cleanse",
+  cleanse_heal_aoe: "cleanse",
+  mass_heal_immunity: "cc_immune",
+  dash_shield: "shield",
+  poison_and_antiheal: "poison",
+  reveal_and_shred: "revealed",
+  spin_cc_immune: "cc_immune",
+  shield_cc_immune: "cc_immune",
+  dwarf_fury: "atk_up",
+  bard_damage_boost: "fury",
+  chaos_channeling: "int_up"
+};
 
 export const gameData = new GameData();

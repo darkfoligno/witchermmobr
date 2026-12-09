@@ -1,4 +1,4 @@
-import { escapeHtml, showToast, customAlert, customConfirm, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customConfirm, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createBestiaryQuestsModule(ctx) {
   // =========================================================================
@@ -9,13 +9,10 @@ export function createBestiaryQuestsModule(ctx) {
 
   async function loadWitcherBestiary() {
     try {
-      const res = await fetch("/api/admin/bestiary", { headers: getHeaders() });
-      if (res.ok) {
-        bestiaryCache = await res.json();
-        renderWitcherBestiaryList();
-        if (bestiaryCache.length > 0 && !selectedBestiaryId) {
-          populateBestiaryForm(bestiaryCache[0]);
-        }
+      bestiaryCache = asArray(await apiFetch("/api/admin/bestiary"));
+      renderWitcherBestiaryList();
+      if (bestiaryCache.length > 0 && !selectedBestiaryId) {
+        populateBestiaryForm(bestiaryCache[0]);
       }
     } catch (err) {
       console.error("[Bestiary Admin] Erro:", err);
@@ -275,13 +272,10 @@ export function createBestiaryQuestsModule(ctx) {
   async function loadAdminQuests() {
     try {
       populateQuestDropdowns();
-      const res = await fetch("/api/admin/quests", { headers: getHeaders() });
-      if (res.ok) {
-        questsCache = await res.json();
-        renderAdminQuestsList();
-        if (questsCache.length > 0 && !selectedQuestId) {
-          populateQuestForm(questsCache[0]);
-        }
+      questsCache = asArray(await apiFetch("/api/admin/quests"));
+      renderAdminQuestsList();
+      if (questsCache.length > 0 && !selectedQuestId) {
+        populateQuestForm(questsCache[0]);
       }
     } catch (err) {
       console.error("[Quests Admin] Erro:", err);

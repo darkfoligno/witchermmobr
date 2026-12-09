@@ -4,49 +4,56 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload() {
+    // Limita downloads paralelos para não congelar navegadores nem estourar conexões em túnel externo (trycloudflare)
+    this.load.maxParallelDownloads = 6;
+
     if (window.WitcherLoading) {
-      window.WitcherLoading.show({
+      this._bootLoadingToken = window.WitcherLoading.show({
         title: "Carregando o Universo The Witcher...",
         subtitle: "Baixando mapas HD, spritesheets animados e magias arcanas..."
       });
     }
 
-    // 1. Carrega Mapas HD e Sprites de Sistema
-    this.load.image("vizima_full_map", `/assets/maps/vizima_full.png?v=${Date.now()}`);
-    this.load.image("pomarbranco", `/assets/maps/pomarbranco.png?v=${Date.now()}`);
-    this.load.image("encruzilhadadopomar", `/assets/maps/encruzilhadadopomar.png?v=${Date.now()}`);
-    this.load.json("vizima_collision", "/assets/maps/vizima_collision.json");
+    // 1. Carrega Mapas Iniciais e Sprites de Sistema (cacheável pelo navegador/Cloudflare)
+    const ASSET_VER = "20261206";
+    this.load.image("pomarbranco", `/assets/maps/pomarbranco.png?v=${ASSET_VER}`);
+    this.load.image("encruzilhadadopomar", `/assets/maps/encruzilhadadopomar.png?v=${ASSET_VER}`);
     this.load.spritesheet("system_weapons1", "/assets/system/Weapons1.png", {
       frameWidth: 96,
       frameHeight: 64
     });
     const weaponTypes = ["sword", "axe", "dagger", "lute", "bow", "arrow"];
     for (const wt of weaponTypes) {
-      this.load.image(`weapon_${wt}`, `/assets/weapons/${wt}.png?v=${Date.now()}`);
+      this.load.image(`weapon_${wt}`, `/assets/weapons/${wt}.png?v=${ASSET_VER}`);
     }
 
-    // 2. Carrega Spritesheets Dinâmicos via Manifesto Universal (Suporte 3x4, 4x4, RPG Maker VX/MV/MZ)
+    // 2. Pré-carrega APENAS o núcleo essencial no BootScene (reduz de 47 MB para ~6 MB -> carregamento em ~2s no 4G/túnel!)
+    // Demais heróis/monstros carregam sob demanda (lazy-load) automaticamente no GameScene!
     const manifest = window.SPRITES_MANIFEST || {};
     const loadedKeys = new Set();
+    const CORE_BOOT_KEYS = new Set([
+      "geralt", "yennefer", "triss", "ciri", "dandelion", "lambert", "eskel", "zoltan", "shani", "keira", "cerys",
+      "vesemir", "hathori", "gaunter", "avalach", "vivaldi", "tomira", "vernonroche", "ves", "arminho", "crach", "baraosangrento",
+      "lobo", "afogador", "grifo", "rato", "ovelha"
+    ]);
+
+    const getAssetVer = (meta) => {
+      const ts = meta?.updatedAt ? Date.parse(meta.updatedAt) : NaN;
+      return Number.isFinite(ts) ? String(ts) : "20261206";
+    };
 
     for (const [key, s] of Object.entries(manifest)) {
+      if (!s || !s.url) continue;
+      const pureKey = key.replace(/^hero_/, "");
+      if (!CORE_BOOT_KEYS.has(key) && !CORE_BOOT_KEYS.has(pureKey)) continue;
+      if (key.startsWith("hero_") && manifest[pureKey]) continue;
       const fw = s.frameWidth || (s.cols === 3 ? 48 : 32);
       const fh = s.frameHeight || 48;
-      this.load.spritesheet(key, `${s.url}?v=${Date.now()}`, {
+      this.load.spritesheet(key, `${s.url}?v=${getAssetVer(s)}`, {
         frameWidth: fw,
         frameHeight: fh
       });
       loadedKeys.add(key);
-
-      // Registra alias 'hero_<name>' para heróis
-      if (s.category === "hero" || ["geralt", "triss", "ciri", "yennefer", "keira", "dandelion", "lambert", "eskel", "zoltan", "shani"].includes(key)) {
-        const pureKey = key.replace(/^hero_/, "");
-        this.load.spritesheet(`hero_${pureKey}`, `${s.url}?v=${Date.now()}`, {
-          frameWidth: fw,
-          frameHeight: fh
-        });
-        loadedKeys.add(`hero_${pureKey}`);
-      }
     }
 
     // Fallbacks para heróis padrão caso o manifesto não os contenha
@@ -59,11 +66,11 @@ export class BootScene extends Phaser.Scene {
         const isHd = ["geralt", "triss", "ciri", "yennefer", "keira", "dandelion", "lambert", "eskel", "zoltan", "shani"].includes(key);
         const fw = isHd ? 256 : 48;
         const fh = isHd ? 256 : 48;
-        this.load.spritesheet(key, `/sprites_padronizados/${key}.png?v=${Date.now()}`, {
+        this.load.spritesheet(key, `/sprites_padronizados/${key}.png?v=${ASSET_VER}`, {
           frameWidth: fw,
           frameHeight: fh
         });
-        this.load.spritesheet(`hero_${key}`, `/sprites_padronizados/${key}.png?v=${Date.now()}`, {
+        this.load.spritesheet(`hero_${key}`, `/sprites_padronizados/${key}.png?v=${ASSET_VER}`, {
           frameWidth: fw,
           frameHeight: fh
         });
@@ -81,7 +88,7 @@ export class BootScene extends Phaser.Scene {
         const meta = manifest[mKey];
         const fw = meta?.frameWidth || 256;
         const fh = meta?.frameHeight || 256;
-        this.load.spritesheet(mKey, `/sprites_padronizados/${mKey}.png?v=${Date.now()}`, {
+        this.load.spritesheet(mKey, `/sprites_padronizados/${mKey}.png?v=${ASSET_VER}`, {
           frameWidth: fw,
           frameHeight: fh
         });
@@ -198,7 +205,7 @@ export class BootScene extends Phaser.Scene {
               this.anims.create({
                 key: `${pfx}_walk_${d.name}`,
                 frames: this.anims.generateFrameNumbers(key, { frames: d.frames }),
-                frameRate: 7,
+                frameRate: 10,
                 repeat: -1
               });
             }
@@ -273,7 +280,7 @@ export class BootScene extends Phaser.Scene {
               this.anims.create({
                 key: `${pfx}_walk_${d.name}`,
                 frames: this.anims.generateFrameNumbers(key, { frames: d.frames }),
-                frameRate: 7,
+                frameRate: 10,
                 repeat: -1
               });
             }
@@ -298,11 +305,14 @@ export class BootScene extends Phaser.Scene {
       }
     };
 
+    const inferPattern = (s) => s?.pattern || (s?.cols === 3 ? "3x4" : (s?.cols === 1 ? "1x1" : "4x4"));
+
     // 1. Registra animações para todos os sprites presentes no Manifesto
     for (const [key, s] of Object.entries(manifest)) {
-      registerAnim(key, s.pattern);
+      const pat = inferPattern(s);
+      registerAnim(key, pat);
       if (s.category === "hero" || ["geralt", "triss", "ciri", "yennefer", "keira", "dandelion", "lambert", "eskel", "zoltan", "shani"].includes(key)) {
-        registerAnim(`hero_${key.replace(/^hero_/, "")}`, s.pattern);
+        registerAnim(`hero_${key.replace(/^hero_/, "")}`, pat);
       }
     }
 
@@ -312,8 +322,9 @@ export class BootScene extends Phaser.Scene {
       "dandelion", "lambert", "eskel", "zoltan", "shani"
     ];
     for (const key of defaultHeroKeys) {
-      registerAnim(key, manifest[key]?.pattern || "4x4");
-      registerAnim(`hero_${key}`, manifest[key]?.pattern || "4x4");
+      const pat = inferPattern(manifest[key]);
+      registerAnim(key, pat);
+      registerAnim(`hero_${key}`, pat);
     }
 
     // 3. Garante monstros padrão
@@ -323,7 +334,7 @@ export class BootScene extends Phaser.Scene {
       "rato", "porco", "galinha", "ovelha", "gato", "vaca", "cachorro"
     ];
     for (const mKey of allMonsterKeys) {
-      registerAnim(mKey, manifest[mKey]?.pattern || "4x4");
+      registerAnim(mKey, inferPattern(manifest[mKey]));
     }
 
     // 3.1. Configuração de Mipmaps e Filtro Linear WebGL Real para Sprites e Texturas em Alta Definição (HD 2D)
@@ -346,6 +357,7 @@ export class BootScene extends Phaser.Scene {
         const isPot = (w & (w - 1)) === 0 && (h & (h - 1)) === 0 && w > 0 && h > 0;
         
         if (gl && src.glTexture?.webGLTexture) {
+          const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
           gl.bindTexture(gl.TEXTURE_2D, src.glTexture.webGLTexture);
           if (isPot) {
             gl.generateMipmap(gl.TEXTURE_2D);
@@ -359,6 +371,8 @@ export class BootScene extends Phaser.Scene {
             src.glTexture.minFilter = gl.LINEAR;
             src.glTexture.magFilter = gl.LINEAR;
           }
+          gl.bindTexture(gl.TEXTURE_2D, prevTex || null);
+          game.renderer?.resetTextures?.();
         } else {
           tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
         }
@@ -386,7 +400,7 @@ export class BootScene extends Phaser.Scene {
       if (rpgMakerAnimals.has(texKey)) {
         tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
       } else if (!texKey.startsWith("__")) {
-        enableHeroMipmap(texKey);
+        tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
       }
     }
 
@@ -431,8 +445,9 @@ export class BootScene extends Phaser.Scene {
 
     if (window.WitcherLoading) {
       window.WitcherLoading.progress(100);
+      const bootToken = this._bootLoadingToken;
       setTimeout(() => {
-        window.WitcherLoading.hide();
+        window.WitcherLoading.hide(false, bootToken);
       }, 500);
     }
 

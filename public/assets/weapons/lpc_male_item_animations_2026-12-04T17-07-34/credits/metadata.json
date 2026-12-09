@@ -1,0 +1,112 @@
+{
+  "exportTimestamp": "2026-12-04T17-07-34",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [
+        "101 neutral__light_.png"
+      ],
+      "thrust": [
+        "101 neutral__light_.png"
+      ],
+      "walk": [
+        "101 neutral__light_.png",
+        "009 waraxe__waraxe_.png",
+        "140 waraxe__waraxe_.png"
+      ],
+      "slash": [
+        "101 neutral__light_.png"
+      ],
+      "shoot": [
+        "101 neutral__light_.png"
+      ],
+      "hurt": [
+        "009 waraxe__waraxe_.png",
+        "140 waraxe__waraxe_.png"
+      ],
+      "climb": [],
+      "idle": [
+        "101 neutral__light_.png"
+      ],
+      "jump": [
+        "101 neutral__light_.png"
+      ],
+      "sit": [
+        "101 neutral__light_.png"
+      ],
+      "emote": [
+        "101 neutral__light_.png"
+      ],
+      "run": [
+        "101 neutral__light_.png"
+      ],
+      "combat": [
+        "101 neutral__light_.png"
+      ],
+      "1h_backslash": [
+        "101 neutral__light_.png"
+      ],
+      "1h_halfslash": [
+        "101 neutral__light_.png"
+      ]
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {
+      "slash_oversize": [
+        "008 waraxe__waraxe_.png",
+        "150 waraxe__waraxe_.png"
+      ]
+    },
+    "failed": {
+      "slash_oversize": [
+        "101 neutral__light_.png"
+      ]
+    }
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 411.5,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 296.1,
+      "render_composite_renderSingleItemAnimation": 0.3,
+      "pngEncode": 57,
+      "zipFile": 3.9,
+      "render_imageLoadDecode_customItemSprite": 20.2,
+      "render_composite_customItemSprite": 0,
+      "drawAndSlice": 25.3,
+      "staticFiles": 0.9
+    },
+    "counters": {
+      "pngEncodeCount": 19,
+      "totalPngBytes": 151875,
+      "drawAndSliceCount": 2,
+      "zipFileEntryCount": 19,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 17,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

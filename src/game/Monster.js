@@ -1,6 +1,12 @@
 import { MONSTERS_DATA } from "./data/monsters.js";
 import { gameData } from "./GameData.js";
 
+const MAX_MONSTERS_PER_PLAYER = 3;
+function getMaxAggroPerPlayer() {
+  const v = Number(gameData?.getSetting?.("max_aggro_per_player", MAX_MONSTERS_PER_PLAYER));
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : MAX_MONSTERS_PER_PLAYER;
+}
+
 export class Monster {
   constructor(instanceId, templateId, spawnX, spawnY, mapId, dbTemplate = null, mapManager = null, spawnOpts = {}) {
     this.instanceId = instanceId;
@@ -26,12 +32,12 @@ export class Monster {
     this.magicDef = Number(this.template.magic_defense ?? this.template.magicDef ?? Math.round(this.defense * 0.8)) || 8;
     this.critResistance = Number(this.template.crit_resistance ?? this.template.critResistance ?? 5) || 0;
     this.debuffResistance = Number(this.template.debuff_resistance ?? this.template.debuffResistance ?? 5) || 0;
-    // Velocidade controlada e proporcional ao jogador (sem corrida frenética)
-    const rawMoveSpeed = Number(this.template.move_speed || this.template.speed || 75);
-    this.speed = Math.min(115, Math.max(45, Math.round(rawMoveSpeed * 0.85)));
-    this.aggroRadius = this.template.aggro_radius || this.template.aggroRadius || 160;
-    this.attackRange = this.template.attack_range || this.template.attackRange || 35;
-    this.attackCooldown = this.template.attack_cooldown_ms || this.template.attackCooldown || 1400;
+    // Velocidade calibrada para impedir kiting infinito mantendo mobilidade justa de MMO
+    const rawMoveSpeed = Number(this.template.move_speed || this.template.speed || 85);
+    this.speed = Math.min(155, Math.max(60, Math.round(rawMoveSpeed * (this.template.is_boss ? 1.02 : 0.96))));
+    this.aggroRadius = Math.max(this.template.is_boss ? 240 : 185, Number(this.template.aggro_radius || this.template.aggroRadius) || 185);
+    this.attackRange = Math.max(this.template.is_boss ? 58 : 42, Number(this.template.attack_range || this.template.attackRange) || 42);
+    this.attackCooldown = Math.max(950, Number(this.template.attack_cooldown_ms || this.template.attackCooldown) || 1350);
     this.exp = this.template.exp_reward || this.template.exp || 30;
 
     // MMO Clássico: parado no spawn por padrão (roamRadius = 0); só perambula se configurado no /admin
@@ -90,17 +96,86 @@ export class Monster {
         }
       }
     }
-    this.specialBehaviors = sb || {};
+    this.specialBehaviors = structuredClone(sb || {});
     this.isInvisible = false;
     this.isFleeing = false;
     this.teleported = false;
     this.lastTeleportTime = 0;
     this.lastInvisTime = 0;
     this.lastDamageTime = 0;
+
+    // Estado estendido de mecânicas de Bosses/Monstros (Fases, Clones, Stacks, Contadores)
+    this.combatStartTime = 0;
+    this.magicHitStacks = 0;
+    this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
+    this.currentPhaseBar = 1;
+    this.secretPhaseChecked = false;
+    this.critCheckNextAt = 0;
+    this.critCheckWindowEnd = 0;
+    this.critCheckHitCrit = false;
+    this.lastPullTime = 0;
+    this.combatDeathsCount = 0;
+    this.poisonCombustionUntil = 0;
+    this.poisonCombustionTriggered = false;
+    this.isWrongClone = Boolean(spawnOpts?.isWrongClone);
+    this.parentBossId = spawnOpts?.parentBossId || null;
+    this.isTemporarySummon = Boolean(spawnOpts?.isTemporarySummon);
+    this.summonExpiresAt = Number(spawnOpts?.summonExpiresAt) || 0;
+    this.activeSummonIds = new Set();
+    this.fireExploded = false;
+    this.intangibleUntil = 0;
+    this.invisibleUntil = 0;
+    this.forceFieldUntil = 0;
+    this.forceFieldBreakRemaining = 0;
+    this._deathHandled = false;
+    this.healOnKillPct = 0;
+    this.sequenceIndex = 0;
+    this.lastSequenceAt = 0;
+    this.skillCooldowns = new Map();
+    this.monsterSkills = [];
+    if (this.template.skills) {
+      try {
+        const parsedSk = typeof this.template.skills === "string" ? JSON.parse(this.template.skills) : this.template.skills;
+        if (parsedSk && typeof parsedSk === "object") {
+          if (parsedSk.skill2 && parsedSk.skill2.name) this.monsterSkills.push({ key: "skill2", ...parsedSk.skill2 });
+          if (parsedSk.skill1 && parsedSk.skill1.name) this.monsterSkills.push({ key: "skill1", ...parsedSk.skill1 });
+        }
+      } catch {}
+    }
+    this.gameEngine = spawnOpts?.gameEngine || null;
+  }
+
+  pickReadySkill(dist, now) {
+    if (!this.monsterSkills || this.monsterSkills.length === 0) return null;
+    if (this.ccEffects.has("silence")) return null;
+    for (const sk of this.monsterSkills) {
+      const cdEnd = this.skillCooldowns.get(sk.key) || 0;
+      const skRange = Math.max(this.attackRange, Number(sk.range) || this.attackRange);
+      if (now >= cdEnd && dist <= skRange) {
+        this.skillCooldowns.set(sk.key, now + Math.max(1500, Number(sk.cooldown ?? sk.cooldown_ms) || 5000));
+        return sk;
+      }
+    }
+    return null;
+  }
+
+  countMonstersTargetingPlayer(playerId, engMons = null) {
+    const mons = engMons || this.gameEngine?.monsters;
+    if (!mons || !playerId) return 0;
+    let count = 0;
+    for (const om of mons.values()) {
+      if (om !== this && om.state !== "DEAD" && om.mapId === this.mapId && om.targetPlayerId === playerId) {
+        count++;
+      }
+    }
+    return count;
   }
 
   resolveTargetPlayer(playersMap) {
-    if (!this.targetPlayerId || !playersMap) return null;
+    if (!this.targetPlayerId) return null;
+    const byId = this.gameEngine?.playersById?.get(this.targetPlayerId);
+    if (byId && byId.id === this.targetPlayerId) return byId;
+    if (!playersMap) return null;
     const direct = playersMap.get(this.targetPlayerId);
     if (direct) return direct;
     for (const p of playersMap.values()) {
@@ -210,14 +285,17 @@ export class Monster {
         this.pickNewWanderTarget();
         this.idleTimer = 2500 + Math.random() * 2500;
       } else if (this.state === "RETURNING") {
-        // Se preso ao retornar, realoca suavemente no spawn livre
+        // Se preso ao retornar, realoca suavemente no spawn livre e reseta estado de combate completo
         const freeSpawn = this.mapManager
           ? this.mapManager.findNearestWalkable(this.mapId, this.spawnX, this.spawnY, 10)
           : { x: this.spawnX, y: this.spawnY };
-        this.x = freeSpawn.x;
-        this.y = freeSpawn.y;
+        this.x = freeSpawn?.x ?? this.spawnX;
+        this.y = freeSpawn?.y ?? this.spawnY;
+        this.hp = this.maxHp;
         this.state = "IDLE";
         this.isMoving = false;
+        this.targetPlayerId = null;
+        this.resetCombatState();
       } else if (this.state === "CHASE") {
         // Desvia lateralmente (contorno tático) ou desiste se muito bloqueado
         const angle = Math.random() * Math.PI * 2;
@@ -243,8 +321,9 @@ export class Monster {
   update(dt, playersMap, onMonsterAttack, spatialCtx = null) {
     const now = Date.now();
 
-    // 1. Estado MORTO: contagem regressiva para respawn anti-macro
+    // 1. Estado MORTO: contagem regressiva para respawn anti-macro (World Boss não renasce sozinho)
     if (this.state === "DEAD") {
+      if (this.isWorldBoss) return;
       if (now >= this.respawnAt) {
         this.respawn();
       }
@@ -253,6 +332,7 @@ export class Monster {
 
     // Fase 5 (5.11): Escalonamento dinâmico de HP por jogadores próximos (configurável em game_settings, desligável)
     if (spatialCtx?.playerHash && this.state === "CHASE" && !this._scaledForEncounter) {
+      this._baseMaxHp ??= this.maxHp;
       const enabled = gameData.getSetting("party_hp_scaling_enabled", false);
       if (enabled === true || enabled === "true") {
         const perPlayer = Number(gameData.getSetting("party_hp_scaling_per_player", 0.25)) || 0.25;
@@ -260,7 +340,7 @@ export class Monster {
         const extraPlayers = Math.max(0, nearby.length - 1);
         if (extraPlayers > 0) {
           const mult = 1 + Math.min(2.0, extraPlayers * perPlayer);
-          const baseMax = Number(this.template?.max_hp || this.maxHp);
+          const baseMax = Number(this._baseMaxHp || this.template?.max_hp || this.maxHp);
           const newMax = Math.round(baseMax * mult);
           if (newMax > this.maxHp) {
             const ratio = this.hp / Math.max(1, this.maxHp);
@@ -280,15 +360,38 @@ export class Monster {
       this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * antiHealMult * dtSec));
     }
 
-    // Executa Passiva de Invisibilidade
+    // Campo de Força quebrável + regeneração (ex.: Boss Nithral 70%/35% HP)
+    if (this.forceFieldUntil && now < this.forceFieldUntil) {
+      const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
+      const regenPct = Number(this.forceFieldRegenPctPerSec || 1.8);
+      this.hp = Math.min(this.maxHp, this.hp + ((this.maxHp * regenPct) / 100) * antiHealMult * dtSec);
+    } else if (this.forceFieldUntil && now >= this.forceFieldUntil) {
+      this.forceFieldUntil = 0;
+      this.forceFieldBreakRemaining = 0;
+    }
+
+    // Executa Passiva de Invisibilidade / Intangibilidade
     const invisDur = this.specialBehaviors.invisibilityDurationMs || 0;
     const invisCd = this.specialBehaviors.invisibilityCooldownMs || 15000;
-    if (invisDur > 0) {
-      if (!this.lastInvisTime) this.lastInvisTime = now;
-      const cycle = (now - this.lastInvisTime) % (invisDur + invisCd);
-      this.isInvisible = cycle < invisDur;
+    if (this.intangibleUntil && now < this.intangibleUntil) {
+      this.isInvisible = true;
+    } else if (this.invisibleUntil && now < this.invisibleUntil) {
+      this.isInvisible = true;
     } else {
-      this.isInvisible = false;
+      if (this.invisibleUntil && now >= this.invisibleUntil) {
+        this.invisibleUntil = 0;
+      }
+      if (this.intangibleUntil && now >= this.intangibleUntil) {
+        this.intangibleUntil = 0;
+        this.healOnKillPct = 0;
+      }
+      if (invisDur > 0) {
+        if (!this.lastInvisTime) this.lastInvisTime = now;
+        const cycle = (now - this.lastInvisTime) % (invisDur + invisCd);
+        this.isInvisible = cycle < invisDur;
+      } else {
+        this.isInvisible = false;
+      }
     }
 
     // 2. Limpeza de CCs, DoTs e Buffs expirados
@@ -300,6 +403,18 @@ export class Monster {
     }
     for (const [dotKey, dotData] of this.dotEffects.entries()) {
       if (now >= dotData.expiresAt) {
+        if ((dotData.accumMs || 0) >= 250 && this.state !== "DEAD") {
+          const frac = Math.min(1, (dotData.accumMs || 0) / 1000);
+          const resDmg = Math.max(1, Math.round(dotData.dps * frac));
+          const dotRes = this.takeDamage(resDmg, dotData.attacker || null, dotKey === "burn", "dot", { isDot: true });
+          if (spatialCtx?.onMonsterDotTick && dotRes.damageTaken > 0) {
+            spatialCtx.onMonsterDotTick(this, dotRes.damageTaken, dotKey, dotRes.isDead, dotData.attacker || null);
+          }
+          if (dotRes.isDead) {
+            this.dotEffects.delete(dotKey);
+            return;
+          }
+        }
         this.dotEffects.delete(dotKey);
       } else {
         dotData.accumMs = (dotData.accumMs || 0) + dt;
@@ -308,8 +423,8 @@ export class Monster {
           dotData.accumMs -= ticks * 1000;
           const dotDmg = Math.max(1, Math.round(dotData.dps * ticks));
           const dotRes = this.takeDamage(dotDmg, dotData.attacker || null, dotKey === "burn", "dot", { isDot: true });
-          if (spatialCtx?.onMonsterDotTick) {
-            spatialCtx.onMonsterDotTick(this, dotDmg, dotKey, dotRes.isDead, dotData.attacker || null);
+          if (spatialCtx?.onMonsterDotTick && (dotRes.damageTaken > 0 || dotRes.isDead)) {
+            spatialCtx.onMonsterDotTick(this, dotRes.damageTaken, dotKey, dotRes.isDead, dotData.attacker || null);
           }
           if (dotRes.isDead) return;
         }
@@ -335,6 +450,105 @@ export class Monster {
       return;
     }
 
+    // 2.5 IA de Mascote Aliado (Aura de Necromancia — Arminho / Invocações Temporárias): acompanha o dono e ataca inimigos dele, nunca jogadores
+    if ((this.isAllyPet || this.isAlliedSummon) && this.ownerPlayerId) {
+      if (this.isTemporarySummon && this.expiresAt && now >= this.expiresAt) {
+        this.state = "DEAD";
+        spatialCtx?.engine?.monsters?.delete(this.instanceId);
+        return;
+      }
+      let owner = null;
+      for (const p of playersMap.values()) {
+        if (p && p.id === this.ownerPlayerId) { owner = p; break; }
+      }
+      if (!owner || owner.isDead || owner.hp <= 0) {
+        this.isMoving = false;
+        return;
+      }
+      if (owner.mapId && this.mapId !== owner.mapId) {
+        this.mapId = owner.mapId;
+        this.x = owner.x + 36;
+        this.y = owner.y + 18;
+      }
+      // Procura inimigo que o dono está enfrentando (atacando ou sendo atacado)
+      let enemyTarget = null;
+      let bestDist = 340;
+      const monMap = spatialCtx?.engine?.monsters;
+      if (monMap) {
+        for (const m of monMap.values()) {
+          if (!m || m.isAllyPet || m.isAlliedSummon || m.state === "DEAD" || m.hp <= 0 || m.mapId !== this.mapId) continue;
+          if (m.ownerPlayerId && m.ownerPlayerId !== owner.id) continue;
+          const fightingOwner = m.targetPlayerId === owner.id || m.damageContributors?.has(owner.id);
+          const ownerInCombat = (now - Number(owner.lastCombatTime || 0)) < 6000;
+          const dOwner = Math.hypot(m.x - owner.x, m.y - owner.y);
+          if (fightingOwner || (ownerInCombat && dOwner <= 220)) {
+            if (dOwner < bestDist) {
+              bestDist = dOwner;
+              enemyTarget = m;
+            }
+          }
+        }
+      }
+      if (enemyTarget) {
+        const dx = enemyTarget.x - this.x;
+        const dy = enemyTarget.y - this.y;
+        const dist = Math.hypot(dx, dy);
+        this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+        if (dist > Math.max(48, this.attackRange || 55)) {
+          this.isMoving = true;
+          this.state = "CHASE";
+          this.moveWithSliding(dx, dy, Math.max(this.moveSpeed, owner.moveSpeed || 120) * (dt / 1000));
+        } else {
+          this.isMoving = false;
+          this.state = "ATTACK";
+          if (now - (this.lastAttackTime || 0) >= (this.attackCooldown || 1200)) {
+            this.lastAttackTime = now;
+            const isOwl = this.allyRole === "coruja_arcana";
+            const petDmg = isOwl
+              ? Math.max(16, Math.round((owner.magicAtk || owner.attack || 35) * 0.95))
+              : Math.max(12, Math.round(this.attack || 25));
+            const res = enemyTarget.takeDamage?.(petDmg, owner, isOwl, isOwl ? "magic" : "physical", {});
+            if (isOwl && enemyTarget.state !== "DEAD" && typeof enemyTarget.applyCC === "function") {
+              enemyTarget.applyCC(Math.random() < 0.5 ? "mark" : "blind", 4500, { attacker: owner });
+            }
+            spatialCtx?.engine?.io?.to(this.mapId).emit("combat_event", {
+              type: "combat_hit",
+              attackerId: owner.id,
+              targetId: enemyTarget.instanceId,
+              damage: res?.damageTaken ?? petDmg,
+              isCrit: false,
+              isDead: Boolean(res?.isDead || enemyTarget.hp <= 0),
+              x: enemyTarget.x,
+              y: enemyTarget.y
+            });
+            if (enemyTarget.hp <= 0 && spatialCtx?.engine?.handleMonsterDeath) {
+              spatialCtx.engine.handleMonsterDeath(enemyTarget, owner).catch((err) => console.error("[DEATH ERR]", err));
+            }
+          }
+        }
+      } else {
+        const followX = owner.x - 36;
+        const followY = owner.y + 18;
+        const dx = followX - this.x;
+        const dy = followY - this.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 280) {
+          this.x = followX;
+          this.y = followY;
+          this.isMoving = false;
+        } else if (dist > 28) {
+          this.isMoving = true;
+          this.state = "CHASE";
+          this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+          this.moveWithSliding(dx, dy, Math.max(this.moveSpeed, owner.moveSpeed || 125) * (dt / 1000));
+        } else {
+          this.isMoving = false;
+          this.state = "IDLE";
+        }
+      }
+      return;
+    }
+
     // 3. Validação do Alvo Atual (playersMap é indexado por socketId; targetPlayerId é characterId)
     let target = this.resolveTargetPlayer(playersMap);
 
@@ -343,7 +557,6 @@ export class Monster {
     if (!target || target.hp <= 0 || target.isDead || target.mapId !== this.mapId || targetInSafeZone) {
       if (this.targetPlayerId) {
         this.targetPlayerId = null;
-        this.damageContributors.clear();
       }
       target = null;
 
@@ -357,10 +570,37 @@ export class Monster {
           : playersMap.values();
         for (const player of candidates) {
           if (this.ownerPlayerId && player.id !== this.ownerPlayerId) continue;
+          if (player.gmInvisible) continue;
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           if (player.buffs?.has("stealth")) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
+          if (player.aggroIsolationUntil && now < player.aggroIsolationUntil) continue;
           if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
+          // Limite específico para lobos em encruzilhadadopomar: máximo 2 lobos atacando/perseguindo o mesmo jogador
+          const isLoboEncruzilhada = this.mapId === "encruzilhadadopomar"
+            && String(this.template?.code || this.template?.id || this.code || this.id || "").toLowerCase().includes("lobo");
+          if (isLoboEncruzilhada) {
+            const mons = spatialCtx?.engine?.monsters || this.gameEngine?.monsters;
+            if (mons) {
+              let wolfAggroCount = 0;
+              for (const om of mons.values()) {
+                if (om !== this && om.state !== "DEAD" && om.mapId === "encruzilhadadopomar" && om.targetPlayerId === player.id) {
+                  const omCode = String(om.template?.code || om.template?.id || om.code || om.id || "").toLowerCase();
+                  if (omCode.includes("lobo")) wolfAggroCount++;
+                }
+              }
+              if (wolfAggroCount >= 2) continue;
+            }
+          }
+          // Limite rígido O(1) de monstros por jogador (zero loop aninhado -> zero lag!)
+          const maxAggro = getMaxAggroPerPlayer();
+          const aggroMap = spatialCtx?.aggroCountByPlayer;
+          const curAggro = aggroMap
+            ? (aggroMap.get(player.id) || 0)
+            : this.countMonstersTargetingPlayer(player.id, spatialCtx?.engine?.monsters);
+          if (!this.isBoss && curAggro >= maxAggro) {
+            continue;
+          }
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
           if (dist <= closestDist) {
             closestDist = dist;
@@ -371,23 +611,103 @@ export class Monster {
           this.targetPlayerId = target.id;
           this.state = "CHASE";
           target.lastCombatTime = now;
+          if (spatialCtx?.aggroCountByPlayer) {
+            spatialCtx.aggroCountByPlayer.set(target.id, (spatialCtx.aggroCountByPlayer.get(target.id) || 0) + 1);
+          }
+          if (!this.combatStartTime) this.combatStartTime = now;
+          this.onAcquireAggro(target, spatialCtx);
         }
       }
 
       // Se não há alvo e não está em retorno/descanso, volta ao spawn imediatamente
       if (!target && this.state !== "RETURNING" && this.state !== "IDLE" && this.state !== "DEAD") {
         this.targetPlayerId = null;
-        this.damageContributors.clear();
         this.state = "RETURNING";
         this.isMoving = true;
       }
     }
 
-    // Avalia regras dinâmicas da IA Gemini por tick
-    this.evaluateRules("onTimer", { playersMap, dtSec });
+    // Avalia regras dinâmicas onTimer SOMENTE quando o monstro está ativamente em combate
+    if ((this.state === "CHASE" || this.state === "ATTACK") && Boolean(target)) {
+      this.evaluateRules("onTimer", { playersMap, dtSec, engine: spatialCtx?.engine || this.gameEngine });
+    }
     if (target) {
-      this.evaluateRules("onHpBelow", { player: target, playersMap, dtSec });
-      this.evaluateRules("onTargetDistance", { player: target, playersMap, dtSec });
+      if (!this.combatStartTime) this.combatStartTime = now;
+
+      // Fetulho: secretSkipToLastBarIfMapCleared (se jogador/grupo já matou todos os monstros do mapa, pula para Fase 3)
+      if (!this.secretPhaseChecked && this.specialBehaviors.secretSkipToLastBarIfMapCleared && this.totalPhaseBars > 1) {
+        this.secretPhaseChecked = true;
+        const eng = spatialCtx?.engine || this.gameEngine;
+        if (eng?.hasClearedMapMonsters?.(target, this.mapId)) {
+          this.currentPhaseBar = this.totalPhaseBars;
+          this.latestShout = { text: "O mapa foi purgado... Fase Final despertada!", time: now };
+        }
+      }
+
+      // Gárgula: regenIfNotKilledSec (se ficar X segundos em combate sem morrer, cura 100%)
+      if (this.specialBehaviors.regenIfNotKilledSec > 0 && (now - this.combatStartTime) >= this.specialBehaviors.regenIfNotKilledSec * 1000) {
+        this.hp = this.maxHp;
+        this.combatStartTime = now;
+        this.latestShout = { text: "A pedra se recompõe por completo!", time: now };
+      }
+
+      // Ekkimu: critCheckRegenBar (a cada intervalSec abre janela de windowSec; sem crítico = cura 100%)
+      if (this.specialBehaviors.critCheckRegenBar) {
+        const { intervalSec = 40, windowSec = 30 } = this.specialBehaviors.critCheckRegenBar;
+        if (!this.critCheckNextAt) this.critCheckNextAt = now + intervalSec * 1000;
+        if (this.critCheckWindowEnd > 0) {
+          if (now >= this.critCheckWindowEnd) {
+            if (!this.critCheckHitCrit) {
+              this.hp = this.maxHp;
+              this.latestShout = { text: "Nenhum golpe crítico! Regeneração total!", time: now };
+            }
+            this.critCheckWindowEnd = 0;
+            this.critCheckHitCrit = false;
+            this.critCheckNextAt = now + intervalSec * 1000;
+          }
+        } else if (now >= this.critCheckNextAt) {
+          this.critCheckWindowEnd = now + windowSec * 1000;
+          this.critCheckHitCrit = false;
+          this.latestShout = { text: `Acerte um CRÍTICO em ${windowSec}s ou me curarei!`, time: now };
+        }
+      }
+
+      // Aracna Venenosa / Harrisi: pullFleeingTarget (puxa alvo fugindo para frente)
+      if (this.specialBehaviors.pullFleeingTarget && now - this.lastPullTime >= 6000) {
+        const dPull = Math.hypot(target.x - this.x, target.y - this.y);
+        if (dPull > this.attackRange + 55 && dPull <= 320) {
+          this.lastPullTime = now;
+          this.executeActions([{ type: "pull" }], { player: target, playersMap, engine: spatialCtx?.engine || this.gameEngine });
+        }
+      }
+
+      // Combustão Tóxica (poisonCombustion): abaixo de hpBelowPct ativa janela de dano multiplicado
+      if (this.specialBehaviors.poisonCombustion && !this.poisonCombustionTriggered) {
+        const pc = this.specialBehaviors.poisonCombustion;
+        if ((this.hp / Math.max(1, this.maxHp)) * 100 <= pc.hpBelowPct) {
+          this.poisonCombustionTriggered = true;
+          this.poisonCombustionUntil = now + (pc.durationMs || 15000);
+          this.latestShout = { text: "Combustão tóxica!", time: now };
+        }
+      }
+
+      // Ciclo Sequencial Estrito (ex.: Demônio 1->2->3)
+      if (this.specialBehaviors.sequentialCycle && !this.ccEffects.has("silence")) {
+        const sc = this.specialBehaviors.sequentialCycle;
+        const stepInterval = Number(sc.intervalMs) || 8000;
+        if (!this.lastSequenceAt) this.lastSequenceAt = now;
+        if (Array.isArray(sc.steps) && sc.steps.length > 0 && (now - this.lastSequenceAt) >= stepInterval) {
+          this.lastSequenceAt = now;
+          const step = sc.steps[this.sequenceIndex % sc.steps.length];
+          this.sequenceIndex = (this.sequenceIndex + 1) % sc.steps.length;
+          if (step && (!step.chance || Math.random() <= step.chance)) {
+            this.executeActions(step.actions, { player: target, playersMap, engine: spatialCtx?.engine || this.gameEngine });
+          }
+        }
+      }
+
+      this.evaluateRules("onHpBelow", { player: target, playersMap, dtSec, engine: spatialCtx?.engine || this.gameEngine });
+      this.evaluateRules("onTargetDistance", { player: target, playersMap, dtSec, engine: spatialCtx?.engine || this.gameEngine });
     }
 
     // Executa Fuga quando HP estiver abaixo do limiar (ex: 30%) ou sob efeito de Medo (Fear)
@@ -432,15 +752,16 @@ export class Monster {
       const dy = target.y - this.y;
       const dist = Math.hypot(dx, dy);
 
-      // Verificação de Limite de Perseguição (Leash configurável em game_settings.monster_max_leash_px)
+      // Verificação de Limite de Perseguição (se tomou dano à distância recentemente, expande o leash em +320px para perseguir o agressor)
       const distFromSpawn = Math.hypot(this.x - this.spawnX, this.y - this.spawnY);
       const cfgLeash = Number(gameData.settings?.get("monster_max_leash_px"));
-      const maxLeashDist = (Number.isFinite(cfgLeash) && cfgLeash >= 200)
+      const baseLeash = (Number.isFinite(cfgLeash) && cfgLeash >= 200)
         ? Math.max(cfgLeash, this.leashRange)
         : Math.max(650, this.leashRange * 1.5);
+      const underRecentFire = (now - (this.lastDamageTime || 0)) < 8000;
+      const maxLeashDist = underRecentFire ? (baseLeash + 320) : baseLeash;
       if (distFromSpawn > maxLeashDist) {
         this.targetPlayerId = null;
-        this.damageContributors.clear();
         this.state = "RETURNING";
         this.isMoving = true;
         return;
@@ -453,20 +774,67 @@ export class Monster {
         this.facing = dy > 0 ? "down" : "up";
       }
 
-      // Ao alcance de ataque: desfere golpe quando o cooldown permitir
-      if (dist <= this.attackRange) {
+      // Ao alcance de ataque ou skill: prioriza skill1/skill2 fora de cooldown antes do ataque básico
+      const readySkill = (now - this.lastAttackTime >= this.attackCooldown) ? this.pickReadySkill(dist, now) : null;
+      const combatRingDist = Math.max(24, this.attackRange);
+      if (readySkill || dist <= combatRingDist) {
         this.isMoving = false;
         if (now - this.lastAttackTime >= this.attackCooldown) {
           this.lastAttackTime = now;
-          this.evaluateRules("onAttack", { player: target });
+          this.evaluateRules("onAttack", { player: target, playersMap, engine: spatialCtx?.engine || this.gameEngine });
           if (onMonsterAttack) {
-            onMonsterAttack(this, target);
+            onMonsterAttack(this, target, readySkill);
+          }
+          // Debuffs reais de monstros (20%–35% de chance conforme espécie)
+          if (target && !target.isDead && typeof target.applyCC === "function") {
+            const mCode = String(this.template?.code || this.code || "").toLowerCase();
+            let debuffSpec = null;
+            if (/afogador|damadapeste|arachna|aracna|bruxaquatica|carnical|endriuga|harrisi/.test(mCode)) {
+              debuffSpec = { key: "poison", chance: 0.30, dur: 5000 };
+            } else if (/aparicao|jenny|liche|bruxasepulcral|nithral/.test(mCode)) {
+              debuffSpec = { key: "slow", chance: 0.25, dur: 4500 };
+            } else if (/lobo|urso|grifo|cocatriz|ekkimu|fiend|fetulho|barghest/.test(mCode)) {
+              debuffSpec = { key: "bleed", chance: 0.22, dur: 5000 };
+            }
+            if (debuffSpec && Math.random() < debuffSpec.chance) {
+              const applied = target.applyCC(debuffSpec.key, debuffSpec.dur);
+              if (applied) {
+                const engIo = (spatialCtx?.engine || this.gameEngine)?.io;
+                engIo?.to(this.mapId).emit("combat_event", {
+                  type: "debuff_applied",
+                  playerId: target.id,
+                  effect: debuffSpec.key,
+                  durationMs: debuffSpec.dur
+                });
+                if (target.socketId) {
+                  engIo?.to(target.socketId).emit("self_stats", target.toSelfStats());
+                }
+              }
+            }
+            if ((this.isBoss || this.template?.is_boss) && Math.random() < 0.15) {
+              const dispApplied = target.applyCC("dispel", 1000);
+              if (dispApplied) {
+                const engIo = (spatialCtx?.engine || this.gameEngine)?.io;
+                engIo?.to(this.mapId).emit("combat_event", {
+                  type: "debuff_applied",
+                  playerId: target.id,
+                  effect: "dispel",
+                  durationMs: 1000
+                });
+                if (target.socketId) {
+                  engIo?.to(target.socketId).emit("self_stats", target.toSelfStats());
+                }
+              }
+            }
           }
         }
       } else if (!this.ccEffects.has("root")) {
         // Persegue em direção ao jogador com colisão deslizante (X e Y independentes)
         let currentSpeed = this.speed * 0.82;
         if (this.buffs.has("buff_speed")) currentSpeed *= 1.35;
+        if (this.specialBehaviors.rushParalyzedTarget && (target.buffs?.has("paralyze") || target.buffs?.has("stun"))) {
+          currentSpeed *= 1.85;
+        }
         if (this.ccEffects.has("slow")) currentSpeed *= 0.5;
 
         const step = currentSpeed * dtSec;
@@ -497,7 +865,7 @@ export class Monster {
         this.state = "IDLE";
         this.isMoving = false;
         this.targetPlayerId = null;
-        this.damageContributors.clear();
+        this.resetCombatState();
       } else {
         const step = this.speed * 0.9 * dtSec;
         this.moveWithSliding(dx, dy, step);
@@ -505,47 +873,53 @@ export class Monster {
         this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
       }
     } else if (this.state === "IDLE") {
-      // MMO Clássico: parado no ponto exato de spawn por padrão (roamRadius === 0)
-      if (this.moveMode !== "roam" || this.roamRadius <= 0) {
-        this.isMoving = false;
-        this.targetWanderX = this.spawnX;
-        this.targetWanderY = this.spawnY;
-      } else {
-        // Patrulha suave dentro da área configurada no /admin
-        this.idleTimer -= dt;
-        if (this.idleTimer <= 0) {
-          this.idleTimer = 3000 + Math.random() * 3500;
-          this.pickNewWanderTarget();
-        }
+      // Patrulha curta lenta ao redor do ponto de spawn (35px–85px, ~35% da velocidade, com pausas naturais)
+      const effectiveRoam = (this.roamRadius && this.roamRadius > 0)
+        ? Math.min(120, Math.max(35, Number(this.roamRadius)))
+        : (this.isBoss ? 45 : 70);
 
-        const dx = this.targetWanderX - this.x;
-        const dy = this.targetWanderY - this.y;
-        const dist = Math.hypot(dx, dy);
-
-        if (dist > 4) {
-          const step = (this.speed * 0.35) * dtSec;
-          const moved = this.moveWithSliding(dx, dy, step);
-          if (moved < 0.05) {
-            this.pickNewWanderTarget();
-            this.isMoving = false;
-          } else {
-            this.isMoving = true;
-            if (Math.abs(dx) > Math.abs(dy)) {
-              this.facing = dx > 0 ? "right" : "left";
-            } else {
-              this.facing = dy > 0 ? "down" : "up";
-            }
-          }
+      this.idleTimer -= dt;
+      if (this.idleTimer <= 0) {
+        this.idleTimer = 2800 + Math.random() * 3200;
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 35 + Math.random() * Math.max(10, effectiveRoam - 35);
+        const candX = this.spawnX + Math.cos(angle) * radius;
+        const candY = this.spawnY + Math.sin(angle) * radius;
+        if (!this.isPositionBlocked(candX, candY)) {
+          this.targetWanderX = candX;
+          this.targetWanderY = candY;
         } else {
-          this.isMoving = false;
+          this.targetWanderX = this.spawnX;
+          this.targetWanderY = this.spawnY;
         }
+      }
+
+      const dx = (this.targetWanderX ?? this.spawnX) - this.x;
+      const dy = (this.targetWanderY ?? this.spawnY) - this.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 4) {
+        const step = (this.speed * 0.36) * dtSec;
+        const moved = this.moveWithSliding(dx, dy, step);
+        if (moved < 0.05) {
+          this.targetWanderX = this.spawnX;
+          this.targetWanderY = this.spawnY;
+          this.idleTimer = 1800 + Math.random() * 1500;
+          this.isMoving = false;
+        } else {
+          this.isMoving = true;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            this.facing = dx > 0 ? "right" : "left";
+          } else {
+            this.facing = dy > 0 ? "down" : "up";
+          }
+        }
+      } else {
+        this.isMoving = false;
       }
     }
 
-    // Fase 5 (5.1): Separação suave entre monstros em perseguição/movimento (não desloca monstros parados no spawn)
-    if (spatialCtx?.monsterHash && this.state !== "DEAD" && (this.state === "CHASE" || this.isMoving)) {
-      this.applySoftMonsterSeparation(dtSec, spatialCtx.monsterHash);
-    }
+    // Padrão MMORPG 2D: sem colisão sólida monstro <-> monstro (entidades colidem apenas com obstáculos do mapa via isBlocked)
 
     // Detector Anti-Stuck: impede qualquer monstro de ficar travado > 1.5s em árvores/bordas
     this.checkAntiStuck(dt);
@@ -555,12 +929,13 @@ export class Monster {
    * Fase 5 (5.1): Separação suave entre monstros próximos para formar arco sem sobreposição total, respeitando paredes.
    */
   applySoftMonsterSeparation(dtSec, monsterHash) {
-    const minSep = 36;
-    const neighbors = monsterHash.queryRadius(this.x, this.y, minSep + 6);
+    const minSep = 30;
+    const neighbors = monsterHash.queryRadius(this.x, this.y, minSep + 8);
     if (neighbors.length <= 1) return;
 
     let pushX = 0;
     let pushY = 0;
+    let maxOverlap = 0;
     for (let i = 0; i < neighbors.length; i++) {
       const other = neighbors[i];
       if (other === this || other.state === "DEAD" || other.mapId !== this.mapId) continue;
@@ -575,14 +950,17 @@ export class Monster {
         dy = Math.sin(seed);
         dist = 1;
       }
-      const strength = (minSep - dist) / minSep;
+      const overlap = minSep - dist;
+      if (overlap > maxOverlap) maxOverlap = overlap;
+      const strength = overlap / minSep;
       pushX += (dx / dist) * strength;
       pushY += (dy / dist) * strength;
     }
 
     const mag = Math.hypot(pushX, pushY);
     if (mag > 0.01) {
-      const step = Math.min(18, Math.max(2.5, this.speed * 0.55 * dtSec * Math.min(1.5, mag)));
+      // Separação reforçada: mantém mínimo ~24-28px entre sprites mesmo em perseguição/combate
+      const step = Math.min(20, Math.max(4.5, maxOverlap * 0.45, this.speed * 0.75 * dtSec * Math.min(1.8, mag)));
       const nx = this.x + (pushX / mag) * step;
       const ny = this.y + (pushY / mag) * step;
       if (!this.isPositionBlocked(nx, ny)) {
@@ -596,9 +974,100 @@ export class Monster {
     }
   }
 
+  getActiveAttackersCount(contextPlayer = null) {
+    const engaged = new Set();
+    const partyIds = new Set();
+    const playersMap = this.gameEngine?.players;
+    const playersById = this.gameEngine?.playersById;
+
+    if (contextPlayer && contextPlayer.id) {
+      engaged.add(contextPlayer.id);
+      if (contextPlayer.partyId) partyIds.add(contextPlayer.partyId);
+    }
+
+    if (this.damageContributors && this.damageContributors.size > 0) {
+      for (const pid of this.damageContributors.keys()) {
+        if (!playersMap && !playersById) {
+          engaged.add(pid);
+          continue;
+        }
+        const p = playersById?.get(pid) || playersMap?.get(pid);
+        if (p && p.mapId === this.mapId && !p.isDead && p.hp > 0) {
+          engaged.add(pid);
+          if (p.partyId) partyIds.add(p.partyId);
+        }
+      }
+    }
+
+    // Aliados do mesmo grupo a até 650px do monstro contam como engajados no combate
+    if (playersMap && partyIds.size > 0) {
+      for (const p of playersMap.values()) {
+        if (!p || p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+        if (p.partyId && partyIds.has(p.partyId)) {
+          if (Math.hypot(p.x - this.x, p.y - this.y) <= 650) {
+            engaged.add(p.id);
+          }
+        }
+      }
+    }
+
+    return Math.max(1, engaged.size);
+  }
+
+  getGroupDamageTakenMultiplier(attackerPlayer = null) {
+    const count = this.getActiveAttackersCount(attackerPlayer);
+    if (count <= 1) return 1.0;
+    const isBoss = Boolean(this.isBoss || this.template?.is_boss);
+    if (isBoss) {
+      if (count === 2) return 0.65;
+      if (count === 3) return 0.50;
+      return 0.38;
+    }
+    if (count === 2) return 0.72;
+    if (count === 3) return 0.56;
+    return 0.44;
+  }
+
+  getGroupDamageDealtMultiplier(targetPlayer = null) {
+    const count = this.getActiveAttackersCount(targetPlayer);
+    if (count >= 2) {
+      return 1 + Math.min(0.40, (count - 1) * 0.12);
+    }
+    const monLvl = Number(this.level || this.template?.level || 1);
+    return monLvl >= 10 ? 1.15 : 1.0;
+  }
+
   takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical", options = {}) {
-    if (this.state === "DEAD") {
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       return { damageTaken: 0, isDead: false };
+    }
+    if (this.state === "DEAD" || this.hp <= 0 || this._deathHandled) {
+      return { damageTaken: 0, isDead: false };
+    }
+
+    // Intangibilidade Real (ex.: Liche <34% HP por 20s): anula 100% de TODO dano (inclusive DoT)
+    if (this.intangibleUntil && Date.now() < this.intangibleUntil) {
+      return { damageTaken: 0, intangible: true, isDead: false };
+    }
+
+    if (attackerPlayer && !options.levelScaled) {
+      const monLvl = Number(this.level || this.template?.level || 1);
+      const plyLvl = Number(attackerPlayer.level || 1);
+      if (monLvl > plyLvl) {
+        const diff = Math.min(10, monLvl - plyLvl);
+        amount = Math.max(1, Math.round(amount * (1 - diff * 0.04)));
+      }
+    }
+
+    // Campo de Força (ex.: Nithral 70%/35%): reduz dano recebido em 80% e quebra ao acumular dano de ruptura
+    if (this.forceFieldUntil && Date.now() < this.forceFieldUntil) {
+      const redPct = Math.min(95, Math.max(0, Number(this.forceFieldReductionPct || 80)));
+      amount = Math.max(1, Math.round(amount * (1 - redPct / 100)));
+      this.forceFieldBreakRemaining = Math.max(0, Number(this.forceFieldBreakRemaining || 0) - amount);
+      if (this.forceFieldBreakRemaining <= 0) {
+        this.forceFieldUntil = 0;
+        this.latestShout = { text: "Campo de Força rompido! A regeneração foi interrompida!", time: Date.now() };
+      }
     }
 
     // Validação de Imunidades Especiais (Passivas IA)
@@ -615,14 +1084,54 @@ export class Monster {
       }
     }
 
-    // Redução de dano pela defesa física ou mágica do monstro (com shreds, perfuração e vulnerabilidade)
-    const rawDefBase = isMagic ? (this.magicDef ?? this.defense) : this.defense;
-    let effectiveDefense = this.buffs.has("buff_defense") ? Math.round(rawDefBase * 1.5) : rawDefBase;
-    if (!isMagic && this.ccEffects.has("armor_shred")) {
-      effectiveDefense = Math.round(effectiveDefense * 0.55);
+    // Clone errado (Aparição Noturna): atacar o clone errado cura o boss e dissolve o clone
+    if (this.isWrongClone && this.parentBossId && !options.isDot) {
+      const parent = this.gameEngine?.monsters?.get(this.parentBossId);
+      if (parent && parent.state !== "DEAD") {
+        parent.hp = Math.min(parent.maxHp, parent.hp + Math.round(parent.maxHp * 0.15));
+        parent.latestShout = { text: "Ilusão! Sua lâmina me fortalece!", time: Date.now() };
+      }
+      this.hp = 0;
+      this.state = "DEAD";
+      this.isMoving = false;
+      this.summonExpiresAt = Date.now();
+      return { damageTaken: 0, immune: true, isDead: false, wrongClone: true };
     }
-    if (isMagic && this.ccEffects.has("magic_shred")) {
-      effectiveDefense = Math.round(effectiveDefense * 0.55);
+
+    // Necroso: fireInstantKillExplode (golpe de fogo causa morte instantânea + explosão)
+    if (this.specialBehaviors.fireInstantKillExplode && options.isFire && !options.isDot) {
+      this.fireExploded = true;
+      const lethal = Math.max(1, Math.round(this.hp));
+      this.hp = 0;
+      this.state = "DEAD";
+      this.isMoving = false;
+      this.evaluateRules("onDeath", { player: attackerPlayer, engine: this.gameEngine });
+      const jitter = (Math.random() * 0.4 - 0.2) * this.respawnSec;
+      this.respawnAt = Date.now() + Math.max(5, this.respawnSec + jitter) * 1000;
+      return { damageTaken: lethal, isDead: true, reflected: 0, fireExploded: true };
+    }
+
+    // Bloqueio / Esquiva Física (physBlockChance / physDodgeChance)
+    if (!isMagic && !options.isDot) {
+      if (this.specialBehaviors.physBlockChance > 0 && Math.random() * 100 < this.specialBehaviors.physBlockChance) {
+        return { damageTaken: 0, blocked: true, isDead: false };
+      }
+      if (this.specialBehaviors.physDodgeChance > 0 && Math.random() * 100 < this.specialBehaviors.physDodgeChance) {
+        return { damageTaken: 0, dodged: true, isDead: false };
+      }
+    }
+
+    if (this.ccEffects.has("sleep")) this.ccEffects.delete("sleep");
+    // Redução de dano pela defesa física ou mágica do monstro (com shreds, def_down, curse, perfuração e vulnerabilidade)
+    const rawDefBase = isMagic ? (this.magicDef ?? this.defense) : this.defense;
+    let effectiveDefense = (this.buffs.has("buff_defense") || this.buffs.has("def_up")) ? Math.round(rawDefBase * 1.25) : rawDefBase;
+    if ((!isMagic && this.ccEffects.has("armor_shred")) || (isMagic && this.ccEffects.has("magic_shred")) || this.ccEffects.has("def_down")) {
+      const dPct = Number(gameData?.getStatusEffect?.("def_down")?.potency_pct || 25);
+      effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - dPct / 100)));
+    }
+    if (this.ccEffects.has("curse")) {
+      const cPct = Number(gameData?.getStatusEffect?.("curse")?.potency_pct || 12);
+      effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - cPct / 100)));
     }
     if (options.ignoreDef) {
       effectiveDefense = 0;
@@ -632,8 +1141,40 @@ export class Monster {
 
     const reduction = effectiveDefense / (effectiveDefense + 70);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
+    if (isMagic && this.specialBehaviors.magicDmgReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(95, this.specialBehaviors.magicDmgReductionPct) / 100)));
+    }
+    if (!options.isCrit && this.specialBehaviors.nonCritDmgMult > 0 && !options.isDot) {
+      netDamage = Math.max(1, Math.round(netDamage * this.specialBehaviors.nonCritDmgMult));
+    }
     if (this.ccEffects.has("vulnerability")) {
-      netDamage = Math.round(netDamage * 1.30);
+      const vPct = Number(gameData?.getStatusEffect?.("vulnerability")?.potency_pct || 20);
+      netDamage = Math.round(netDamage * (1 + vPct / 100));
+    }
+    if (this.ccEffects.has("mark")) {
+      const mkPct = Number(gameData?.getStatusEffect?.("mark")?.potency_pct || 15);
+      netDamage = Math.round(netDamage * (1 + mkPct / 100));
+    }
+
+    // Escala Dinâmica de Grupo (2-4+ jogadores): aumenta resistência efetiva sem alterar maxHp no meio da luta
+    const groupResMult = this.getGroupDamageTakenMultiplier(attackerPlayer);
+    if (groupResMult < 1) {
+      netDamage = Math.max(1, Math.round(netDamage * groupResMult));
+    }
+
+    // Liche: magicHitStackAtkPct (+5% ATK acumulativo ao levar dano mágico)
+    if (isMagic && this.specialBehaviors.magicHitStackAtkPct > 0 && !options.isDot) {
+      this.magicHitStacks = Math.min(20, (this.magicHitStacks || 0) + 1);
+    }
+
+    // Ekkimu: marca crítico na janela ativa de critCheckRegenBar
+    if (options.isCrit && this.critCheckWindowEnd > Date.now()) {
+      this.critCheckHitCrit = true;
+    }
+
+    // Contra-veneno ao receber golpe (counterPoisonChance)
+    if (attackerPlayer && !options.isDot && this.specialBehaviors.counterPoisonChance > 0 && Math.random() * 100 < this.specialBehaviors.counterPoisonChance) {
+      attackerPlayer.applyCC?.("poison", 4000);
     }
 
     this.hp -= netDamage;
@@ -645,30 +1186,57 @@ export class Monster {
       this.damageContributors.set(attackerPlayer.id, prev + netDamage);
     }
 
-    // Passiva de Dano Refletido (Retaliação / Espelho)
+    // Passiva de Dano Refletido (Retaliação / Espelho — para bosses com phaseBars, ativa na Fase 1)
     let reflectedDamage = 0;
-    if (this.specialBehaviors.reflectDamagePercent && this.specialBehaviors.reflectDamagePercent > 0 && attackerPlayer) {
+    const reflectActive = this.totalPhaseBars <= 1 || this.currentPhaseBar === 1;
+    if (reflectActive && this.specialBehaviors.reflectDamagePercent && this.specialBehaviors.reflectDamagePercent > 0 && attackerPlayer) {
       reflectedDamage = Math.round(netDamage * (this.specialBehaviors.reflectDamagePercent / 100));
       if (reflectedDamage > 0) {
+        if (this.gameEngine?.damagePlayer) {
+        this.gameEngine.damagePlayer(attackerPlayer, reflectedDamage, {}, this.name || "Reflexão");
+      } else {
         attackerPlayer.takeDamage(reflectedDamage);
       }
-    }
-
-    // Regra Ouro MMO: Ao tomar dano fora do estado DEAD, atrai aggro imediato para o agressor (respeitando Taunt ativo)
-    if (attackerPlayer && this.state !== "DEAD") {
-      if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
-        this.targetPlayerId = attackerPlayer.id;
       }
-      this.state = "CHASE";
     }
 
-    this.evaluateRules("onHit", { player: attackerPlayer, damage: netDamage });
+    // Regra Ouro MMO: Ao tomar dano fora do estado DEAD, atrai aggro respeitando teto de 3 atacantes simultâneos
+    if (attackerPlayer && this.state !== "DEAD") {
+      const wasIdle = this.state === "IDLE" || !this.targetPlayerId;
+      const alreadyTargeting = this.targetPlayerId === attackerPlayer.id;
+      const maxAggro = getMaxAggroPerPlayer();
+      const underCap = this.isBoss || alreadyTargeting || this.countMonstersTargetingPlayer(attackerPlayer.id) < maxAggro;
+      if (underCap) {
+        if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
+          this.targetPlayerId = attackerPlayer.id;
+        }
+        this.state = "CHASE";
+        if (!this.combatStartTime) this.combatStartTime = Date.now();
+        if (wasIdle) this.onAcquireAggro(attackerPlayer, { engine: this.gameEngine });
+      }
+    }
 
     if (this.hp <= 0) {
+      // Múltiplas Barras de Fase (ex.: Fetulho 3 fases)
+      if (this.currentPhaseBar < this.totalPhaseBars) {
+        this.currentPhaseBar += 1;
+        this.hp = this.maxHp;
+        this.latestShout = { text: `FASE ${this.currentPhaseBar} / ${this.totalPhaseBars}!`, time: Date.now() };
+        // Fase 1 -> 2 do Fetulho: invoca boss anterior aleatório por 30s (máx 2 ativos)
+        if (this.currentPhaseBar === 2 && this.specialBehaviors.phaseBars >= 3) {
+          this.executeActions([{ type: "summon", durationSec: 30, maxActive: 2 }], { player: attackerPlayer, engine: this.gameEngine });
+        }
+        return { damageTaken: netDamage, isDead: false, phaseChanged: this.currentPhaseBar, reflected: reflectedDamage };
+      }
+
       this.hp = 0;
       this.state = "DEAD";
       this.isMoving = false;
-      this.evaluateRules("onDeath", { player: attackerPlayer });
+      this.targetPlayerId = null;
+      this.ccEffects.clear();
+      this.dotEffects.clear();
+      this.forceFieldUntil = 0;
+      this.evaluateRules("onDeath", { player: attackerPlayer, engine: this.gameEngine });
 
       // Tempo de respawn com variação de ±20%
       const jitter = (Math.random() * 0.4 - 0.2) * this.respawnSec;
@@ -677,6 +1245,8 @@ export class Monster {
 
       return { damageTaken: netDamage, isDead: true, reflected: reflectedDamage };
     }
+
+    this.evaluateRules("onHit", { player: attackerPlayer, damage: netDamage, engine: this.gameEngine });
 
     return { damageTaken: netDamage, isDead: false, reflected: reflectedDamage };
   }
@@ -691,18 +1261,95 @@ export class Monster {
         case "teleport": {
           const tgt = player || this.resolveTargetPlayer(playersMap);
           if (tgt) {
-            const angle = Math.random() * Math.PI * 2;
             const offset = 45;
-            this.x = tgt.x + Math.cos(angle) * offset;
-            this.y = tgt.y + Math.sin(angle) * offset;
-            this.teleported = true;
+            let destX = null;
+            let destY = null;
+            for (let attempt = 0; attempt < 8; attempt++) {
+              const angle = (Math.PI * 2 * attempt) / 8 + Math.random() * 0.4;
+              const cx = tgt.x + Math.cos(angle) * offset;
+              const cy = tgt.y + Math.sin(angle) * offset;
+              if (!this.isPositionBlocked(cx, cy) && !this.mapManager?.isInSafeZone?.(this.mapId, cx, cy)) {
+                destX = cx;
+                destY = cy;
+                break;
+              }
+            }
+            if (destX === null && this.mapManager?.findNearestWalkable) {
+              const safePos = this.mapManager.findNearestWalkable(this.mapId, tgt.x, tgt.y, 6);
+              if (safePos && !this.mapManager.isInSafeZone?.(this.mapId, safePos.x, safePos.y)) {
+                destX = safePos.x;
+                destY = safePos.y;
+              }
+            }
+            if (destX !== null && destY !== null) {
+              this.x = destX;
+              this.y = destY;
+              this.teleported = true;
+            }
+          }
+          break;
+        }
+        case "teleport_center": {
+          let cx = this.spawnX;
+          let cy = this.spawnY;
+          if (this.isPositionBlocked(cx, cy) || this.mapManager?.isInSafeZone?.(this.mapId, cx, cy)) {
+            const fb = this.mapManager?.findNearestWalkable?.(this.mapId, cx, cy, 8);
+            if (fb && !this.mapManager?.isInSafeZone?.(this.mapId, fb.x, fb.y)) {
+              cx = fb.x;
+              cy = fb.y;
+            }
+          }
+          this.x = cx;
+          this.y = cy;
+          this.teleported = true;
+          break;
+        }
+        case "force_field": {
+          const dur = Number(act.durationMs) || 10000;
+          this.forceFieldUntil = now + dur;
+          this.forceFieldReductionPct = Number(act.damageReductionPct ?? 80);
+          this.forceFieldRegenPctPerSec = Number(act.regenPctPerSec ?? 1.8);
+          this.forceFieldBreakRemaining = Number(act.breakDamage ?? 1800);
+          if (this.gameEngine?.io) {
+            this.gameEngine.io.to(this.mapId).emit("combat_event", {
+              type: "boss_vfx",
+              monsterId: this.instanceId,
+              x: this.x,
+              y: this.y,
+              vfx: act.vfx || "anim_30FPS_FA01_09_Barrier"
+            });
+          }
+          break;
+        }
+        case "apply_status": {
+          const st = act.status || act.effect;
+          if (player && st && typeof player.applyCC === "function") {
+            player.applyCC(st, Number(act.durationMs) || 2200);
           }
           break;
         }
         case "invisibility": {
-          const dur = act.durationMs || 3000;
+          const dur = Number(act.durationMs) || 3000;
+          this.invisibleUntil = now + dur;
           this.isInvisible = true;
           this.lastInvisTime = now;
+          break;
+        }
+        case "intangible": {
+          const dur = Number(act.durationMs) || 20000;
+          this.intangibleUntil = now + dur;
+          this.isInvisible = true;
+          this.healOnKillPct = Number(act.healOnKillPct) || 0;
+          break;
+        }
+        case "retreat_grids": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt) {
+            const grids = Number(act.grids) || 3;
+            const fx = this.x - tgt.x;
+            const fy = this.y - tgt.y;
+            this.moveWithSliding(fx, fy, grids * 32);
+          }
           break;
         }
         case "flee": {
@@ -712,7 +1359,10 @@ export class Monster {
         }
         case "healPercent": {
           const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
-          const amt = ((this.maxHp * (act.amount || 10)) / 100) * antiHealMult;
+          const pct = (act.minPct !== undefined && act.maxPct !== undefined)
+            ? Math.floor(Number(act.minPct) + Math.random() * (Number(act.maxPct) - Number(act.minPct) + 1))
+            : (Number(act.amount) || 10);
+          const amt = ((this.maxHp * pct) / 100) * antiHealMult;
           this.hp = Math.min(this.maxHp, this.hp + amt);
           break;
         }
@@ -722,7 +1372,33 @@ export class Monster {
         }
         case "applyEffect": {
           if (player && act.effect && typeof player.applyCC === "function") {
-            player.applyCC(act.effect, act.durationMs || 3000);
+            const extraOpts = (act.effect === "poison" && this.specialBehaviors?.poisonExtendMs > 0)
+              ? { extendMs: Number(this.specialBehaviors.poisonExtendMs), maxTotalMs: 25000 }
+              : {};
+            const ok = player.applyCC(act.effect, act.durationMs || 3000, extraOpts);
+            if (ok && player.socketId) {
+              (context?.engine || this.gameEngine)?.io?.to(player.socketId).emit("self_stats", player.toSelfStats());
+            }
+          }
+          break;
+        }
+        case "apply_random_debuff": {
+          if (player && typeof player.applyCC === "function" && gameData?.statusEffects) {
+            const negPool = [];
+            for (const st of gameData.statusEffects.values()) {
+              const cat = String(st.category || st.type || "").toLowerCase();
+              if ((cat === "debuff" || cat === "cc" || cat === "dot") && st.id !== "cleanse" && st.id !== "dispel") {
+                negPool.push(st);
+              }
+            }
+            if (negPool.length > 0) {
+              const picked = negPool[Math.floor(Math.random() * negPool.length)];
+              const dur = Number(picked.default_duration_ms || picked.duration_ms || 4000);
+              const ok = player.applyCC(picked.id, dur);
+              if (ok && player.socketId) {
+                (context?.engine || this.gameEngine)?.io?.to(player.socketId).emit("self_stats", player.toSelfStats());
+              }
+            }
           }
           break;
         }
@@ -739,13 +1415,161 @@ export class Monster {
           const dmg = act.damage || 50;
           if (playersMap) {
             for (const p of playersMap.values()) {
-              if (p.mapId === this.mapId && !p.isDead && Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
-                p.takeDamage(dmg);
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (p.spawnProtectionUntil && now < p.spawnProtectionUntil) continue;
+              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+              if (!this.isPlayerEngagedInFight(p, playersMap)) continue;
+              if (Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
+                const eng = context?.engine || this.gameEngine;
+                if (eng?.damagePlayer) {
+                  eng.damagePlayer(p, dmg, {}, this.name || "Inimigo");
+                } else {
+                  p.takeDamage(dmg);
+                }
               }
             }
           }
           break;
         }
+        case "increase_cooldown": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && typeof tgt.increaseSkillCooldowns === "function") {
+            tgt.increaseSkillCooldowns(Number(act.seconds) || 4, Boolean(act.doubleOneSkill));
+          }
+          break;
+        }
+        case "force_hero_switch": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          const eng = context?.engine || this.gameEngine;
+          if (tgt && eng?.forcePlayerHeroSwitch) {
+            eng.forcePlayerHeroSwitch(tgt, this);
+          }
+          break;
+        }
+        case "charm_ally_attack": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && this.damageContributors.size > 1) {
+            tgt.buffs.set("charm_ally_attack", {
+              expiresAt: now + (Number(act.durationMs) || 10000),
+              lastTickAt: 0
+            });
+          }
+          break;
+        }
+        case "necro_antiheal": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt) {
+            tgt.buffs.set("necro_antiheal", { expiresAt: now + 300000, sourceMonsterId: this.instanceId });
+          }
+          break;
+        }
+        case "pull": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            const angle = Math.atan2(tgt.y - this.y, tgt.x - this.x);
+            const destX = Math.round(this.x + Math.cos(angle) * 34);
+            const destY = Math.round(this.y + Math.sin(angle) * 34);
+            const free = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, destX, destY, 4) : { x: destX, y: destY };
+            tgt.x = free.x;
+            tgt.y = free.y;
+            tgt.resetMovementBudget?.();
+            const eng = context?.engine || this.gameEngine;
+            const sock = eng?.io?.sockets?.sockets?.get(tgt.socketId);
+            sock?.emit("correct_position", { x: tgt.x, y: tgt.y });
+          }
+          break;
+        }
+        case "knockback": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead && !tgt.getStanceMods?.()?.knockbackImmune) {
+            const angle = Math.atan2(tgt.y - this.y, tgt.x - this.x);
+            const destX = Math.round(tgt.x + Math.cos(angle) * 70);
+            const destY = Math.round(tgt.y + Math.sin(angle) * 70);
+            const free = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, destX, destY, 4) : { x: destX, y: destY };
+            tgt.x = free.x;
+            tgt.y = free.y;
+            tgt.resetMovementBudget?.();
+            const eng = context?.engine || this.gameEngine;
+            const sock = eng?.io?.sockets?.sockets?.get(tgt.socketId);
+            sock?.emit("correct_position", { x: tgt.x, y: tgt.y });
+          }
+          break;
+        }
+        case "lifesteal_rng": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            const minP = Number(act.minPct) || 5;
+            const maxP = Number(act.maxPct) || 20;
+            const pct = minP + Math.random() * Math.max(0, maxP - minP);
+            const drainAmt = Math.max(10, Math.round(tgt.hp * (pct / 100)));
+            const engDrain = context?.engine || this.gameEngine;
+          const res = engDrain?.damagePlayer
+            ? engDrain.damagePlayer(tgt, drainAmt, { ignoreArmor: true }, this.name || "Dreno")
+            : tgt.takeDamage(drainAmt, true);
+            if (res.damageTaken > 0) {
+              this.hp = Math.min(this.maxHp, this.hp + res.damageTaken);
+            }
+          }
+          break;
+        }
+        case "summon": {
+          const eng = context?.engine || this.gameEngine;
+          if (eng?.spawnTemporarySummon) {
+            // Fallback seguro se templateId não for informado explicitamente (evita falha silenciosa)
+            const safeAct = act.templateId
+              ? act
+              : { ...act, templateId: this.isBoss ? "lobo" : (this.templateId || "lobo") };
+            eng.spawnTemporarySummon(this, safeAct);
+          }
+          break;
+        }
+        case "clone": {
+          const eng = context?.engine || this.gameEngine;
+          if (eng?.spawnBossClone) {
+            eng.spawnBossClone(this, act);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  isPlayerEngagedInFight(player, playersMap) {
+    if (!player) return false;
+    if (!this.isBoss && this.damageContributors.size === 0 && !this.targetPlayerId) return true;
+    if (player.id === this.targetPlayerId || this.damageContributors.has(player.id)) return true;
+    if (player.partyId && playersMap) {
+      for (const other of playersMap.values()) {
+        if (other.partyId === player.partyId && (other.id === this.targetPlayerId || this.damageContributors.has(other.id))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  onAcquireAggro(targetPlayer, ctx = {}) {
+    if (!this.specialBehaviors.assistNearbyOnAggro || !targetPlayer) return;
+    if (targetPlayer.aggroIsolationUntil && Date.now() < targetPlayer.aggroIsolationUntil) return;
+    const eng = ctx?.engine || this.gameEngine;
+    if (!eng?.monsters) return;
+    const maxAggro = getMaxAggroPerPlayer();
+    const aggroMap = ctx?.aggroCountByPlayer;
+    let activeCount = aggroMap
+      ? (aggroMap.get(targetPlayer.id) || 1)
+      : (1 + this.countMonstersTargetingPlayer(targetPlayer.id, eng.monsters));
+    if (activeCount >= maxAggro) return;
+    for (const other of eng.monsters.values()) {
+      if (activeCount >= maxAggro) break;
+      if (other === this || other.state === "DEAD" || other.mapId !== this.mapId) continue;
+      if (other.templateId !== this.templateId) continue;
+      if (other.targetPlayerId) continue;
+      if (Math.hypot(other.x - this.x, other.y - this.y) <= 320) {
+        other.targetPlayerId = targetPlayer.id;
+        other.state = "CHASE";
+        other.combatStartTime = Date.now();
+        activeCount++;
+        if (aggroMap) aggroMap.set(targetPlayer.id, activeCount);
       }
     }
   }
@@ -757,6 +1581,7 @@ export class Monster {
     const now = Date.now();
     for (const rule of rules) {
       if (rule.trigger !== trigger) continue;
+      if (rule.phaseBar && Number(rule.phaseBar) !== this.currentPhaseBar) continue;
       if (rule._executedOnce && rule.once) continue;
 
       if (rule.trigger === "onHpBelow") {
@@ -790,23 +1615,91 @@ export class Monster {
     }
   }
 
-  applyCC(effectType, durationMs, extra = {}) {
-    const exp = Date.now() + durationMs;
-    this.ccEffects.set(effectType, exp);
-    if (effectType === "taunt" && extra.tauntedByPlayerId) {
+  applyCC(effectType, durationMs = null, extra = {}) {
+    const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
+    const canonId = resolved.id || effectType;
+    const seDef = resolved.def;
+    if (canonId === "cleanse") {
+      this.ccEffects.clear();
+      this.dotEffects.clear();
+      return;
+    }
+    if (canonId === "dispel") {
+      this.buffs.clear();
+      return;
+    }
+    if (canonId === "revealed" || canonId === "mark") {
+      this.isInvisible = false;
+      this.invisibleUntil = 0;
+    }
+    const dur = Number(durationMs || seDef?.default_duration_ms || seDef?.duration_ms || 4000);
+    const exp = Date.now() + dur;
+    this.ccEffects.set(canonId, exp);
+    if (canonId === "taunt" && extra.tauntedByPlayerId) {
       this.tauntedByPlayerId = extra.tauntedByPlayerId;
       this.targetPlayerId = extra.tauntedByPlayerId;
       if (this.state !== "DEAD") this.state = "CHASE";
     }
-    if (["burn", "bleed", "poison"].includes(effectType)) {
-      const dps = Math.max(4, Number(extra.dps) || 14);
-      this.dotEffects.set(effectType, {
+    if (["burn", "bleed", "poison"].includes(canonId)) {
+      const dps = Math.max(4, Number(extra.dps || seDef?.dot_damage || 14));
+      const existingDot = this.dotEffects.get(canonId);
+      this.dotEffects.set(canonId, {
         dps,
-        expiresAt: exp,
-        attacker: extra.attacker || null,
-        accumMs: 0
+        expiresAt: existingDot ? Math.max(existingDot.expiresAt || 0, exp) : exp,
+        attacker: extra.attacker || existingDot?.attacker || null,
+        accumMs: existingDot ? Number(existingDot.accumMs || 0) : 0
       });
     }
+  }
+
+  resetCombatState() {
+    this.ccEffects.clear();
+    this.dotEffects.clear();
+    this.tauntedByPlayerId = null;
+    this.buffs.clear();
+    this.damageContributors.clear();
+    if (this._baseMaxHp) {
+      this.maxHp = this._baseMaxHp;
+      this.hp = Math.min(this.hp, this.maxHp);
+    }
+    this._scaledForEncounter = false;
+    this.respawnAt = 0;
+    this.combatStartTime = 0;
+    this.magicHitStacks = 0;
+    this.currentPhaseBar = 1;
+    this.secretPhaseChecked = false;
+    this.critCheckNextAt = 0;
+    this.critCheckWindowEnd = 0;
+    this.critCheckHitCrit = false;
+    this.combatDeathsCount = 0;
+    this.poisonCombustionUntil = 0;
+    this.poisonCombustionTriggered = false;
+    this.fireExploded = false;
+    this.intangibleUntil = 0;
+    this.invisibleUntil = 0;
+    this.forceFieldUntil = 0;
+    this.forceFieldBreakRemaining = 0;
+    this._deathHandled = false;
+    this.healOnKillPct = 0;
+    this.isInvisible = false;
+    this.sequenceIndex = 0;
+    this.lastSequenceAt = 0;
+    this.skillCooldowns.clear();
+    if (Array.isArray(this.specialBehaviors?.rules)) {
+      for (const r of this.specialBehaviors.rules) {
+        r._executedOnce = false;
+        r._lastTriggerTime = 0;
+      }
+    }
+    this.gameEngine?.onBossReset?.(this);
+    if (this.gameEngine?.monsters) {
+      for (const [mid, m] of this.gameEngine.monsters.entries()) {
+        if (m && m.parentBossId === this.instanceId) {
+          this.gameEngine.monsters.delete(mid);
+        }
+      }
+    }
+    this.activeSummonIds.clear();
   }
 
   /**
@@ -835,14 +1728,22 @@ export class Monster {
     this.state = "IDLE";
     this.targetPlayerId = null;
     this.isMoving = false;
-    this.ccEffects.clear();
-    this.dotEffects.clear();
-    this.tauntedByPlayerId = null;
-    this.buffs.clear();
-    this.damageContributors.clear();
+    this.resetCombatState();
   }
 
   toSnapshot() {
+    const now = Date.now();
+    let specialTimer = null;
+    if (this.state !== "DEAD" && this.targetPlayerId) {
+      if (this.critCheckWindowEnd > now && this.specialBehaviors.critCheckRegenBar) {
+        const totalMs = (Number(this.specialBehaviors.critCheckRegenBar.windowSec) || 30) * 1000;
+        specialTimer = { label: "CRÍTICO!", remainingMs: Math.max(0, this.critCheckWindowEnd - now), totalMs, type: "crit" };
+      } else if (this.specialBehaviors.regenIfNotKilledSec > 0 && this.combatStartTime > 0) {
+        const totalMs = Number(this.specialBehaviors.regenIfNotKilledSec) * 1000;
+        const rem = Math.max(0, totalMs - (now - this.combatStartTime));
+        specialTimer = { label: "REGEN", remainingMs: rem, totalMs, type: "regen" };
+      }
+    }
     return {
       instanceId: this.instanceId,
       templateId: this.templateId,
@@ -860,11 +1761,31 @@ export class Monster {
       isMoving: this.isMoving,
       hp: Math.round(this.hp),
       maxHp: this.maxHp,
+      phaseBar: this.currentPhaseBar,
+      totalPhaseBars: this.totalPhaseBars,
+      specialTimer,
       state: this.state,
       isInvisible: !!this.isInvisible,
+      isIntangible: Boolean(this.intangibleUntil && now < this.intangibleUntil),
       isFleeing: !!this.isFleeing,
       teleported: !!this.teleported,
-      shout: (this.latestShout && (Date.now() - this.latestShout.time < 3500)) ? this.latestShout.text : null
+      shout: (this.latestShout && (now - this.latestShout.time < 3500)) ? this.latestShout.text : null,
+      ...(() => {
+        const active = [];
+        for (const [k, exp] of this.ccEffects.entries()) {
+          if (exp > now) {
+            const se = gameData?.resolveStatusEffect?.(k)?.def;
+            active.push({ k, iconUrl: se?.icon_url || `/assets/icons/status/${k}.svg`, tint: se?.tint_color || "#e53e3e", debuff: true });
+          }
+        }
+        for (const [k, exp] of this.buffs.entries()) {
+          if (exp > now) {
+            const { id: cid, def: se } = gameData?.resolveStatusEffect?.(k) || { id: k, def: null };
+            active.push({ k: cid, iconUrl: se?.icon_url || `/assets/icons/status/${cid}.svg`, tint: se?.tint_color || "#f6e05e", debuff: false });
+          }
+        }
+        return active.length > 0 ? { effects: active } : {};
+      })()
     };
   }
 }

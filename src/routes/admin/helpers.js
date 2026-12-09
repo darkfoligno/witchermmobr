@@ -2,6 +2,7 @@ import crypto from "crypto";
 import path from "path";
 import { execFile } from "child_process";
 import { fileURLToPath } from "url";
+import { z } from "zod";
 import { db } from "../../db/client.js";
 import { AuthManager } from "../../network/auth.js";
 import {
@@ -43,8 +44,12 @@ const __dirname = path.dirname(__filename);
 export const rootDir = path.resolve(__dirname, "../../..");
 
 let heavyTaskChain = Promise.resolve();
-export function runHeavyTask(fn) {
-  const next = heavyTaskChain.catch(() => {}).then(() => fn());
+export function runHeavyTask(fn, timeoutMs = 30000) {
+  const runWithTimeout = () => Promise.race([
+    Promise.resolve().then(() => fn()),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout na execução de tarefa pesada")), timeoutMs))
+  ]);
+  const next = heavyTaskChain.catch(() => {}).then(runWithTimeout);
   heavyTaskChain = next.catch(() => {});
   return next;
 }
@@ -58,34 +63,99 @@ export function execFileAsync(cmd, args, options = {}) {
   });
 }
 
+const adminAuthFailures = new Map(); // ip -> { count, windowStart, blockedUntil }
+const ADMIN_AUTH_MAX_FAILS = 10;
+const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
+
+function timingSafeKeyEqual(provided, expected) {
+  if (typeof provided !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function createAdminAuthMiddleware(ADMIN_KEY) {
   return async function checkAdminAuth(req, res, next) {
-    const key = req.headers["x-admin-key"] || req.query.key;
-    if (key === ADMIN_KEY) {
-      return next();
-    }
+    const ip = req.ip || req.socket?.remoteAddress || "127.0.0.1";
+    const now = Date.now();
+    const rec = adminAuthFailures.get(ip);
+
     const authHeader = req.headers["authorization"];
     if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.slice(7);
-      const user = await AuthManager.verifySession(token);
-      if (user && user.isAdmin) {
-        req.adminUser = user;
-        return next();
-      }
+      try {
+        const token = authHeader.slice(7);
+        const user = await AuthManager.verifySession(token);
+        if (user && user.isAdmin) {
+          adminAuthFailures.delete(ip);
+          req.adminUser = user;
+          return next();
+        }
+      } catch {}
     }
+
+    if (rec && rec.blockedUntil && now < rec.blockedUntil) {
+      return res.status(429).json({ ok: false, error: "Muitas tentativas inválidas. Tente novamente mais tarde." });
+    }
+
+    const key = req.headers["x-admin-key"];
+    if (key && timingSafeKeyEqual(String(key), String(ADMIN_KEY))) {
+      adminAuthFailures.delete(ip);
+      req.adminUser = req.adminUser || { username: "admin_key", userId: "admin_key", isAdmin: true };
+      return next();
+    }
+
+    const cur = (!rec || now - rec.windowStart > ADMIN_AUTH_WINDOW_MS)
+      ? { count: 1, windowStart: now, blockedUntil: 0 }
+      : { ...rec, count: rec.count + 1 };
+    if (cur.count >= ADMIN_AUTH_MAX_FAILS) {
+      cur.blockedUntil = now + ADMIN_AUTH_WINDOW_MS;
+    }
+    adminAuthFailures.set(ip, cur);
     return res.status(401).json({ ok: false, error: "Acesso negado: Chave Administrativa ou sessão de Admin inválida." });
   };
 }
 
+let auditTableEnsured = false;
+async function ensureAuditTable() {
+  if (auditTableEnsured) return;
+  try {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS admin_audit_log (
+        id TEXT PRIMARY KEY,
+        admin_user_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT,
+        details TEXT,
+        ip TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    auditTableEnsured = true;
+  } catch (err) {
+    console.warn("[AdminAudit] Aviso ao criar admin_audit_log:", err.message);
+  }
+}
+
 export function createAdminValidationAndAuditMiddleware() {
+  ensureAuditTable().catch(() => {});
+
+  const EmptyOrOptionalObj = z.object({}).passthrough();
+  const UploadBase64Schema = z.object({
+    filename: z.string().min(1).max(200),
+    base64Data: z.string().min(1).max(20 * 1024 * 1024)
+  }).passthrough();
+
   const ADMIN_MUTATION_SCHEMAS = [
     { method: "POST", re: /^\/npcs$/, schema: NpcPayloadSchema },
     { method: "POST", re: /^\/monsters$/, schema: MonsterPayloadSchema },
     { method: "POST", re: /^\/items$/, schema: ItemPayloadSchema },
     { method: "POST", re: /^\/users\/[^/]+\/reset-password$/, schema: ResetPasswordAdminSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/toggle-(?:ban|admin)$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/loot-tables$/, schema: LootTablePayloadSchema },
     { method: "POST", re: /^\/skills\/[^/]+$/, schema: SkillPayloadSchema },
     { method: "POST", re: /^\/world-bosses$/, schema: WorldBossPayloadSchema },
+    { method: "POST", re: /^\/world-bosses\/[^/]+\/trigger$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/patch-notes$/, schema: PatchNotePayloadSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+\/bgm$/, schema: MapBgmPayloadSchema },
     { method: "POST", re: /^\/maps$/, schema: MapCreatePayloadSchema },
@@ -96,26 +166,36 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/animations$/, schema: AnimationPayloadSchema },
     { method: "POST", re: /^\/animations\/clone$/, schema: AnimationCloneSchema },
     { method: "POST", re: /^\/bestiary$/, schema: BestiaryPayloadSchema },
+    { method: "POST", re: /^\/bestiary\/upload-icon$/, schema: UploadBase64Schema },
     { method: "POST", re: /^\/quests$/, schema: QuestPayloadSchema },
     { method: "POST", re: /^\/gm\/action$/, schema: GmActionPayloadSchema },
     { method: "POST", re: /^\/ai\/draft$/, schema: AiDraftPayloadSchema },
     { method: "POST", re: /^\/ai\/apply$/, schema: AiApplyPayloadSchema },
     { method: "POST", re: /^\/ai\/undo$/, schema: AiUndoPayloadSchema },
+    { method: "POST", re: /^\/ai\/[^/]+$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/status-effects$/, schema: StatusEffectPayloadSchema },
+    { method: "PUT",  re: /^\/status-effects\/[^/]+$/, schema: StatusEffectPayloadSchema },
     { method: "POST", re: /^\/game-events$/, schema: GameEventPayloadSchema },
     { method: "POST", re: /^\/heroes\/[^/]+\/skills$/, schema: HeroSkillsBatchSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+$/, schema: MapUpdatePayloadSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+\/draft$/, schema: MapUpdatePayloadSchema },
     { method: "POST", re: /^\/maps\/upload-hd$/, schema: MapUploadHdSchema },
     { method: "POST", re: /^\/maps\/[^/]+\/patch-image$/, schema: MapPatchImageSchema },
+    { method: "POST", re: /^\/maps\/[^/]+\/(?:publish|rollback|teleport-all)$/, schema: EmptyOrOptionalObj },
+    { method: "PUT",  re: /^\/maps\/[^/]+\/set-default-spawn$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/sprites\/upload$/, schema: UploadBase64Schema },
+    { method: "POST", re: /^\/bgm\/upload$/, schema: UploadBase64Schema },
+    { method: "POST", re: /^\/reload-cache$/, schema: EmptyOrOptionalObj },
     { method: "PUT",  re: /^\/settings$/, schema: GameSettingPayloadSchema }
   ];
 
   return (req, res, next) => {
     if (!["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) return next();
 
+    const normPath = req.path.replace(/\/+$/, "") || "/";
+
     // Valida segmento de ID na URL para DELETE e rotas com parâmetro dinâmico (evita caracteres perigosos/traversal)
-    const idMatch = req.path.match(/^\/(?:npcs|monsters|items|users|loot-tables|skills|world-bosses|maps|tilesets|switches|variables|sprites|heroes|animations|bestiary|quests)\/([^/]+)/);
+    const idMatch = normPath.match(/^\/(?:npcs|monsters|items|users|loot-tables|skills|world-bosses|maps|tilesets|switches|variables|sprites|heroes|animations|bestiary|quests)\/([^/]+)/);
     if (idMatch) {
       const seg = decodeURIComponent(idMatch[1]);
       if (!["ai-generate", "ai-behavior", "generate-script-ai", "upload-parallax", "upload-hd", "upload", "repair-ai", "clone", "upload-icon", "apply"].includes(seg)) {
@@ -126,24 +206,27 @@ export function createAdminValidationAndAuditMiddleware() {
       }
     }
 
-    const rule = ADMIN_MUTATION_SCHEMAS.find((r) => r.method === req.method && r.re.test(req.path));
-    if (rule) {
+    if (["POST", "PUT", "PATCH"].includes(req.method)) {
+      const rule = ADMIN_MUTATION_SCHEMAS.find((r) => r.method === req.method && r.re.test(normPath));
+      if (!rule) {
+        return res.status(400).json({ ok: false, error: `Rota administrativa sem schema de validação registrado: ${req.method} ${normPath}` });
+      }
       const parsed = rule.schema.safeParse(req.body || {});
       if (!parsed.success) {
         const first = parsed.error.issues[0];
         const pathStr = first?.path?.length ? ` (${first.path.join(".")})` : "";
         return res.status(400).json({ ok: false, error: `Payload inválido${pathStr}: ${first?.message || "dados fora do schema"}` });
       }
+      req.body = parsed.data;
     }
 
-    // Fase 3.5 (Item C): Auditoria segura em `admin_audit_log` — redige password/token/secret/hash,
-    // limita details a 2 KB (para mapas grava apenas sha256 + bytes), só status < 400 e usuário admin real.
-    if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method)) {
-      res.on("finish", () => {
-        if (res.statusCode >= 400) return;
-        const logId = `aud_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    // Fase 3.5 (Item C): Auditoria segura em `admin_audit_log` (inclui tentativas negadas >= 400)
+    res.on("finish", async () => {
+      try {
+        await ensureAuditTable();
+        const logId = `aud_${crypto.randomUUID()}`;
         const adminId = req.adminUser?.username || req.adminUser?.userId || "admin_key";
-        const target = req.body?.id || req.params?.id || req.path;
+        const target = req.body?.id || req.params?.id || normPath;
 
         const SENSITIVE_RE = /password|token|secret|hash|apikey|api_key/i;
         const redactDeep = (val, depth = 0) => {
@@ -161,27 +244,27 @@ export function createAdminValidationAndAuditMiddleware() {
         };
 
         let detailsObj;
-        if (/^\/maps(\/|$)/.test(req.path)) {
+        if (/^\/maps(\/|$)/.test(normPath)) {
           const rawBody = JSON.stringify(req.body || {});
           const hash = crypto.createHash("sha256").update(rawBody).digest("hex");
-          detailsObj = { status: res.statusCode, path: req.path, bytes: Buffer.byteLength(rawBody, "utf8"), sha256: hash };
+          detailsObj = { status: res.statusCode, path: normPath, bytes: Buffer.byteLength(rawBody, "utf8"), sha256: hash };
         } else {
-          detailsObj = { status: res.statusCode, path: req.path, body: redactDeep(req.body || {}) };
+          detailsObj = { status: res.statusCode, path: normPath, body: redactDeep(req.body || {}) };
         }
 
         let detailsStr = JSON.stringify(detailsObj);
         if (Buffer.byteLength(detailsStr, "utf8") > 2048) {
-          const fallback = { status: res.statusCode, path: req.path, truncated: true, bytes: Buffer.byteLength(detailsStr, "utf8") };
+          const fallback = { status: res.statusCode, path: normPath, truncated: true, bytes: Buffer.byteLength(detailsStr, "utf8") };
           detailsStr = JSON.stringify(fallback).slice(0, 2048);
         }
 
-        db.execute({
+        await db.execute({
           sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
                 VALUES (?, ?, ?, ?, ?, ?)`,
-          args: [logId, String(adminId), `${req.method} ${req.path}`, String(target).slice(0, 120), detailsStr, req.ip || "127.0.0.1"]
-        }).catch(() => {});
-      });
-    }
+          args: [logId, String(adminId), `${req.method} ${normPath}`, String(target).slice(0, 120), detailsStr, req.ip || "127.0.0.1"]
+        });
+      } catch {}
+    });
 
     return next();
   };
@@ -250,7 +333,10 @@ export async function ensureSwitchesAndVariables() {
     }
 }
 
+let npcTableEnsured = false;
+
 export async function ensureNpcTable() {
+    if (npcTableEnsured) return;
     try {
       await db.execute(`
         CREATE TABLE IF NOT EXISTS npcs (
@@ -261,9 +347,6 @@ export async function ensureNpcTable() {
           scale REAL DEFAULT 0.24,
           facing TEXT DEFAULT 'down',
           avatar_url TEXT,
-          map_id TEXT DEFAULT 'pomarbranco',
-          x REAL DEFAULT 680,
-          y REAL DEFAULT 650,
           interaction_radius REAL DEFAULT 60,
           is_active INTEGER DEFAULT 1,
           has_collision INTEGER DEFAULT 1,
@@ -358,6 +441,7 @@ export async function ensureNpcTable() {
         });
         console.log("[Admin] Gaunter O'Dimm cadastrado com sucesso na tabela npcs!");
       }
+      npcTableEnsured = true;
     } catch (err) {
       console.error("[Admin] Erro ao garantir tabela de NPCs:", err.message);
     }

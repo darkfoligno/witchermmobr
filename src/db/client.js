@@ -49,8 +49,29 @@ export async function enableForeignKeys() {
       await db.execute("PRAGMA journal_mode = WAL");
       await db.execute("PRAGMA busy_timeout = 5000");
     }
+    // Limpa eventuais conflitos de slot_index antes de garantir índice único e índices de performance
+    await db.execute(`
+      DELETE FROM inventory
+      WHERE slot_index IS NOT NULL
+        AND rowid NOT IN (
+          SELECT MIN(rowid) FROM inventory WHERE slot_index IS NOT NULL GROUP BY character_id, slot_index
+        )
+    `).catch((e) => console.warn("[Turso DB] Aviso ao limpar duplicatas de inventory:", e.message));
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_char_slot ON inventory(character_id, slot_index)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_inventory_char_slot:", e.message));
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_inventory_char_item ON inventory(character_id, item_id)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_inventory_char_item:", e.message));
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_market_status_ends ON market_listings(status, ends_at)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_market_status_ends:", e.message));
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_char_quests_char ON character_quests(character_id)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_char_quests_char:", e.message));
+    await db.execute("ALTER TABLE characters ADD COLUMN save_ts INTEGER DEFAULT 0").catch(() => {});
+    await db.execute(`
+      DELETE FROM friends
+      WHERE rowid NOT IN (
+        SELECT MIN(rowid) FROM friends GROUP BY character_id, friend_id
+      )
+    `).catch(() => {});
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_friends_pair ON friends(character_id, friend_id)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_friends_pair:", e.message));
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_friends_friend_id ON friends(friend_id)").catch((e) => console.warn("[Turso DB] Erro ao criar idx_friends_friend_id:", e.message));
   } catch (err) {
-    console.warn("[Turso DB] Aviso ao ativar PRAGMAs:", err.message);
+    console.warn("[Turso DB] Aviso ao ativar PRAGMAs/índices:", err.message);
   }
 }
 

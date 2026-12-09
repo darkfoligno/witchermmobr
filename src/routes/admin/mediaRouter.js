@@ -12,6 +12,13 @@ import {
 } from "../../storage/mediaStorage.js";
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
 
+let manifestWriteChain = Promise.resolve();
+function withManifestLock(fn) {
+  const next = manifestWriteChain.catch(() => {}).then(fn);
+  manifestWriteChain = next.catch(() => {});
+  return next;
+}
+
 export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
   // Fase 3.5 (Item I): Lista entradas marcadas como 'missing' em media_manifest
   router.get("/media-manifest/missing", checkAdminAuth, async (_req, res) => {
@@ -224,8 +231,14 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
 
       cols = Number(cols) || (pattern === "3x4" ? 3 : (pattern === "8chars_12x8" ? 12 : 4));
       rows = Number(rows) || (pattern === "8chars_12x8" ? 8 : 4);
-      const frameWidth = Number(frame_w) || Math.floor(totalW / cols);
-      const frameHeight = Number(frame_h) || Math.floor(totalH / rows);
+      if (!Number.isInteger(cols) || cols < 1 || cols > 64 || !Number.isInteger(rows) || rows < 1 || rows > 64) {
+        return res.status(400).json({ ok: false, error: "cols e rows devem ser inteiros entre 1 e 64." });
+      }
+      const frameWidth = frame_w !== undefined ? Number(frame_w) : Math.floor(totalW / cols);
+      const frameHeight = frame_h !== undefined ? Number(frame_h) : Math.floor(totalH / rows);
+      if (!Number.isFinite(frameWidth) || frameWidth < 1 || !Number.isFinite(frameHeight) || frameHeight < 1) {
+        return res.status(400).json({ ok: false, error: "Dimensões do frame (frameWidth/frameHeight) devem ser >= 1." });
+      }
       pattern = pattern || (cols === 3 ? "3x4" : (cols === 12 ? "8chars_12x8" : "4x4"));
       scale = Number(scale) || 1.0;
       category = category || "hero";
@@ -233,7 +246,8 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
       const spritesDir = path.join(rootDir, "public", "sprites_padronizados");
       if (!fs.existsSync(spritesDir)) fs.mkdirSync(spritesDir, { recursive: true });
 
-      const filePath = path.join(spritesDir, `${cleanKey}.png`);
+      const filePath = safeResolveInside(spritesDir, `${cleanKey}.png`);
+      if (!filePath) return res.status(400).json({ ok: false, error: "Chave de sprite inválida." });
       fs.writeFileSync(filePath, buffer);
 
       const metadata = {
@@ -252,12 +266,27 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
       };
 
       const manifestPath = path.join(spritesDir, "sprites_manifest.json");
-      let manifest = {};
-      if (fs.existsSync(manifestPath)) {
-        try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch(e) {}
+      const manifestOk = await withManifestLock(async () => {
+        let manifest = {};
+        if (fs.existsSync(manifestPath)) {
+          try {
+            manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+            if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+              throw new Error("Manifesto inválido");
+            }
+          } catch {
+            return false;
+          }
+        }
+        manifest[cleanKey] = metadata;
+        const tmpManifest = `${manifestPath}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpManifest, JSON.stringify(manifest, null, 2), "utf8");
+        fs.renameSync(tmpManifest, manifestPath);
+        return true;
+      });
+      if (!manifestOk) {
+        return res.status(500).json({ ok: false, error: "sprites_manifest.json corrompido; operação abortada para evitar perda de dados." });
       }
-      manifest[cleanKey] = metadata;
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
 
       // Fase 2 (Item 2.10): Não grava mais na tabela `assets`; envia para R2 (se configurado) ou local e registra em media_manifest
       const uploaded = await saveUploadedMedia({
@@ -347,8 +376,12 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
 
       if (manifestRow?.storage === "local" && manifestRow.url) {
         const rel = String(manifestRow.url).replace(/^\/+/, "");
-        const resolved = safeResolveInside(publicDir, rel);
-        if (resolved && !candidatePaths.includes(resolved)) candidatePaths.push(resolved);
+        const resolvedPublic = path.resolve(publicDir);
+        const absCandidate = path.resolve(resolvedPublic, rel);
+        if (absCandidate.startsWith(resolvedPublic + path.sep)) {
+          const checked = safeResolveInside(path.dirname(absCandidate), path.basename(absCandidate));
+          if (checked && !candidatePaths.includes(checked)) candidatePaths.push(checked);
+        }
       }
 
       for (const filePath of candidatePaths) {

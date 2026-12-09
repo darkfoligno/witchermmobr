@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>The Witcher MMO 2D - Retrô Pixel Art</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=3.0">
+  <link rel="stylesheet" href="/css/style.css?v=4.1">
   <script src="/js/i18n.js"></script>
 </head>
 <body>
@@ -294,41 +297,41 @@
                 </div>
               </div>
 
-              <!-- Atributos em Barras Horizontais -->
+              <!-- Atributos em Barras Horizontais (0-100% proporcionais) -->
               <div class="showcase-stats-section">
-                <h4 class="showcase-section-title">ATRIBUTOS BÁSICOS</h4>
+                <h4 class="showcase-section-title">ATRIBUTOS DE COMBATE (NV. 1)</h4>
                 <div class="showcase-stat-row">
-                  <span class="stat-name">Vida Máxima (HP):</span>
+                  <span class="stat-name">❤️ Vida (HP)</span>
                   <div class="stat-bar-track"><div id="bar-hero-hp" class="stat-bar-fill hp-fill" style="width: 75%;"></div></div>
-                  <span id="val-hero-hp" class="stat-val">550</span>
+                  <span id="val-hero-hp" class="stat-val">220</span>
                 </div>
                 <div class="showcase-stat-row">
-                  <span class="stat-name">Vigor / Energia:</span>
-                  <div class="stat-bar-track"><div id="bar-hero-energy" class="stat-bar-fill energy-fill" style="width: 60%;"></div></div>
-                  <span id="val-hero-energy" class="stat-val">180</span>
-                </div>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">Poder de Ataque:</span>
+                  <span class="stat-name">⚔️ Ataque Físico (ATK)</span>
                   <div class="stat-bar-track"><div id="bar-hero-attack" class="stat-bar-fill atk-fill" style="width: 65%;"></div></div>
                   <span id="val-hero-attack" class="stat-val">48</span>
                 </div>
                 <div class="showcase-stat-row">
-                  <span class="stat-name">Mitigação de Defesa:</span>
+                  <span class="stat-name">✨ Poder Mágico (MATK)</span>
+                  <div class="stat-bar-track"><div id="bar-hero-matk" class="stat-bar-fill matk-fill" style="width: 50%;"></div></div>
+                  <span id="val-hero-matk" class="stat-val">25</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">🛡️ Defesa (DEF)</span>
                   <div class="stat-bar-track"><div id="bar-hero-defense" class="stat-bar-fill def-fill" style="width: 50%;"></div></div>
                   <span id="val-hero-defense" class="stat-val">25</span>
                 </div>
                 <div class="showcase-stat-row">
-                  <span class="stat-name">Velocidade de Movimento:</span>
+                  <span class="stat-name">💨 Velocidade (SPD)</span>
                   <div class="stat-bar-track"><div id="bar-hero-speed" class="stat-bar-fill speed-fill" style="width: 55%;"></div></div>
-                  <span id="val-hero-speed" class="stat-val">80 px/s</span>
+                  <span id="val-hero-speed" class="stat-val">125</span>
                 </div>
               </div>
 
-              <!-- Biografia / Lore do Herói -->
+              <!-- Classe • Subclasse + Estilo de Combate (2 linhas) -->
               <div class="showcase-lore-section">
-                <h4 class="showcase-section-title">HISTÓRIA & BIOGRAFIA</h4>
+                <div id="showcase-class-badge" class="showcase-class-badge">⚔️ Bruxo • Combatente Híbrido</div>
                 <p id="showcase-hero-desc" class="showcase-desc-text">
-                  Mestre espadachim da Escola do Lobo. Conjurador dos sinais de bruxo e especialista em combate contra criaturas amaldiçoadas.
+                  Combate corpo a corpo com espadas e Sinais. Alterna entre ataques rápidos com sangramento e golpes pesados.
                 </p>
               </div>
 
@@ -471,6 +474,7 @@
           <div id="hud-energy-fill" style="display: none !important;"></div>
           <div id="hud-exp-fill" style="display: none !important;"></div>
         </div>
+        <div id="hud-status-effects" class="hud-status-effects"></div>
       </div>
 
       <!-- HUD DOS MEMBROS DO GRUPO (ABAIXO DA HUD DO JOGADOR) -->
@@ -606,17 +610,11 @@
           <button type="button" class="zoom-btn" id="btn-zoom-in" title="Aproximar Câmera (Foco em Detalhes)">+</button>
         </div>
 
-        <!-- RASTREADOR DE MISSÕES ATIVAS THE WITCHER 3 (TEXTO FLUTUANTE LIMPO SEM CAIXA / BORDA) -->
+        <!-- RASTREADOR DE MISSÕES ATIVAS EM MINIATURA COM BARRA ROLANTE -->
         <div class="tw3-floating-quest-tracker" id="quest-tracker">
-          <div id="quest-content" class="tw3-floating-quest-content">
-            <div class="tw3-quest-active-item">
-              <div class="tw3-quest-title" id="tw3-track-title">PRAGA DE ENDRIUGAS (NV. 3)</div>
-              <div class="tw3-quest-main-objective" id="tw3-track-desc">ELIMINAR A INFESTAÇÃO NO BOSQUE REAL</div>
-              <div class="tw3-quest-sub-objectives" id="tw3-track-objs">
-                <div class="tw3-quest-sub-step">○ Derrotar 5 Endriugas Operárias (0/5)</div>
-                <div class="tw3-quest-sub-step">○ Destruir o casulo da Rainha</div>
-              </div>
-            </div>
+          <div style="font-size:0.66rem; color:#ecc94b; font-weight:800; letter-spacing:0.04em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px;">📜 MISSÕES ATIVAS (0)</div>
+          <div id="mini-quest-scroll-list" style="max-height:112px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; margin-top:4px; padding-right:2px;">
+            <div style="font-size:0.64rem; color:#a0998b; font-style:italic;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>
           </div>
         </div>
       </aside>
@@ -740,6 +738,31 @@
           <div id="joystick-base" class="joystick-base">
             <div id="joystick-thumb" class="joystick-thumb"></div>
           </div>
+        </div>
+
+        <!-- Botões Toggle Mobile para Menus, Tela Cheia, Mochila, Chat e Missões -->
+        <div class="mobile-hud-toggles" id="mobile-hud-toggles">
+          <button type="button" id="btn-mobile-toggle-menus" class="mobile-hud-toggle-btn" title="Exibir / Ocultar Menus">☰ Menus</button>
+          <button type="button" id="btn-mobile-fullscreen" class="mobile-hud-toggle-btn" title="Tela Cheia">⛶</button>
+          <button type="button" id="btn-mobile-open-inv" class="mobile-hud-toggle-btn" title="Abrir Mochila / Inventário [I]">🎒</button>
+          <button type="button" id="btn-mobile-toggle-chat" class="mobile-hud-toggle-btn" title="Mostrar/Ocultar Chat">💬</button>
+          <button type="button" id="btn-mobile-toggle-quest" class="mobile-hud-toggle-btn" title="Mostrar/Ocultar Missões">📜</button>
+        </div>
+
+        <!-- Gaveta Completa de Menus Mobile (Exibir / Ocultar) -->
+        <div id="mobile-menus-drawer" class="mobile-menus-drawer hidden">
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-char">🧙 Personagem</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-inv">🎒 Inventário</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-skills">✨ Talentos</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-quests">📋 Quadro</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-map">🗺️ Mapa</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-market">⚖️ Loja/Leilão</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-quick-achieve">🏆 Conquistas</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-quick-party">👥 Grupo</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-quick-mail">✉️ Correio</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-quick-menu">📖 Bestiário</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-changelog">📜 Novidades</button>
+          <button type="button" class="mobile-drawer-item" data-target="btn-menu-config">⚙️ Config.</button>
         </div>
 
         <!-- Menu de Habilidades Mobile Pentagonal The Witcher 3 (hudmobiletw.png) -->
@@ -1185,83 +1208,19 @@
       </div>
     </div>
 
-    <!-- 8. MODAL DO MERCADO / LEILÃO DE JOGADORES -->
+    <!-- 8. MODAL DA CASA DE LEILÕES (5 ABAS THE WITCHER) -->
     <div id="modal-market" class="witcher-modal hidden">
       <div class="modal-backdrop"></div>
-      <div class="modal-window medieval-panel market-modal-window">
-        <div class="panel-header-corner tl"></div>
-        <div class="panel-header-corner tr"></div>
-        <div class="panel-header-corner bl"></div>
-        <div class="panel-header-corner br"></div>
-        <div class="modal-header">
-          <h2 class="modal-title">⚖️ CASA DE LEILÕES & MERCADO DE JOGADORES</h2>
-          <div class="tw3-modal-header-stats">
-            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
-            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
-            <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
-              ⚔️ <span class="val-level">Nv. 1</span>
-              <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
-            </span>
-          </div>
-          <button class="modal-close-btn" id="btn-close-market">&times;</button>
-        </div>
-
-        <div class="market-tabs-row">
-          <button class="market-tab-btn active" data-market-tab="browse">Anúncios Ativos</button>
-          <button class="market-tab-btn" data-market-tab="sell">Vender Item</button>
-        </div>
-
-        <div class="modal-body">
-          <div class="market-tab-content" id="market-browse-content">
-            <div class="market-listings-table-wrap">
-              <table class="market-table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Qtd</th>
-                    <th>Vendedor</th>
-                    <th>Preço Compra Imediata</th>
-                    <th>Ação</th>
-                  </tr>
-                </thead>
-                <tbody id="market-listings-tbody">
-                  <tr><td colspan="5" class="empty-tip">Nenhum item à venda no momento.</td></tr>
-                </tbody>
-              </table>
+      <div class="modal-window medieval-panel market-modal-window" style="max-width: 980px; width: 96vw;">
+        <div class="ah-shell">
+          <div class="ah-header">
+            <div>
+              <h2>Casa de Leilões</h2>
+              <div class="ah-subtitle">Equipamentos, cartas de Gwent e materiais • Maior lance vence</div>
             </div>
+            <button type="button" id="ah-btn-close" class="witcher-btn" style="padding:6px 12px;font-size:0.78rem;">Fechar</button>
           </div>
-
-          <div class="market-tab-content hidden" id="market-sell-content">
-            <div class="market-sell-form">
-              <div class="form-group">
-                <label>Selecione um item do seu alforje:</label>
-                <select id="market-sell-item-select" class="witcher-select">
-                  <option value="">Selecione um item...</option>
-                </select>
-              </div>
-              <div class="form-row">
-                <div class="form-group">
-                  <label>Quantidade:</label>
-                  <input type="number" id="market-sell-qty" value="1" min="1" max="99">
-                </div>
-                <div class="form-group">
-                  <label>Preço Imediato (Coroas):</label>
-                  <input type="number" id="market-sell-price" value="50" min="1">
-                </div>
-                <div class="form-group">
-                  <label>Duração:</label>
-                  <select id="market-sell-duration" class="witcher-select">
-                    <option value="4">4 Horas</option>
-                    <option value="8">8 Horas</option>
-                    <option value="12">12 Horas</option>
-                    <option value="24" selected>24 Horas</option>
-                  </select>
-                </div>
-              </div>
-              <p class="tax-info">A Casa de Leilões retém 5% de taxa administrativa sobre vendas concluídas.</p>
-              <button id="btn-market-publish" class="witcher-btn primary-btn">COLOCAR EM LEILÃO</button>
-            </div>
-          </div>
+          <div style="text-align:center;padding:32px;color:#a89b82;">Carregando anúncios...</div>
         </div>
       </div>
     </div>
@@ -1269,39 +1228,39 @@
     <!-- 8.5. JANELA LIMPA DE LOJA DE NPC (COMPRAR EM GRADE 20 SLOTS + VENDER 50%) -->
     <div id="modal-npc-shop" class="witcher-modal hidden">
       <div class="modal-backdrop"></div>
-      <div class="witcher-window medieval-panel" style="max-width: 760px; width: 94%;">
+      <div class="witcher-window medieval-panel" style="max-width: 520px; width: 92%;">
         <div class="panel-header-corner tl"></div>
         <div class="panel-header-corner tr"></div>
         <div class="panel-header-corner bl"></div>
         <div class="panel-header-corner br"></div>
-        <header class="window-header">
-          <h2 id="npc-shop-title">🌿 Loja de Suprimentos</h2>
-          <span id="npc-shop-gold" style="margin-left:auto; margin-right:16px; color:#f6e05e; font-weight:bold; font-size:0.9rem;">💰 0 Coroas</span>
+        <header class="window-header" style="padding:8px 12px;">
+          <h2 id="npc-shop-title" style="font-size:0.95rem;">🌿 Loja de Suprimentos</h2>
+          <span id="npc-shop-gold" style="margin-left:auto; margin-right:10px; color:#f6e05e; font-weight:bold; font-size:0.78rem;">💰 0 Coroas</span>
           <button class="modal-close-btn" id="btn-close-npc-shop">&times;</button>
         </header>
-        <div class="window-body" style="padding:14px;">
-          <div style="display:flex; gap:8px; margin-bottom:12px;">
-            <button type="button" id="btn-npc-shop-tab-buy" class="witcher-btn primary-btn" style="padding:6px 14px; font-size:0.82rem;">🛒 Comprar (20 Slots)</button>
-            <button type="button" id="btn-npc-shop-tab-sell" class="witcher-btn" style="padding:6px 14px; font-size:0.82rem;">💰 Vender Itens (50% do Valor)</button>
+        <div class="window-body" style="padding:10px;">
+          <div style="display:flex; gap:6px; margin-bottom:8px;">
+            <button type="button" id="btn-npc-shop-tab-buy" class="witcher-btn primary-btn" style="padding:4px 10px; font-size:0.74rem;">🛒 Comprar</button>
+            <button type="button" id="btn-npc-shop-tab-sell" class="witcher-btn" style="padding:4px 10px; font-size:0.74rem;">💰 Vender (50%)</button>
           </div>
 
           <div id="npc-shop-buy-pane">
-            <div id="npc-shop-grid" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:8px;"></div>
-            <div id="npc-shop-selected-bar" style="margin-top:12px; padding:10px; background:rgba(12,9,6,0.85); border:1px solid #5a4228; border-radius:4px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-              <div style="flex:1; min-width:200px;">
-                <div id="npc-shop-sel-name" style="color:#f6e05e; font-weight:bold; font-size:0.9rem;">Selecione um slot acima</div>
-                <div id="npc-shop-sel-desc" style="color:#cbd5e0; font-size:0.78rem;">Passe o mouse ou clique em um item para ver preço e efeito.</div>
+            <div id="npc-shop-grid" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:5px;"></div>
+            <div id="npc-shop-selected-bar" style="margin-top:8px; padding:7px 9px; background:rgba(12,9,6,0.9); border:1px solid #5a4228; border-radius:5px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div style="flex:1; min-width:160px;">
+                <div id="npc-shop-sel-name" style="color:#f6e05e; font-weight:bold; font-size:0.78rem;">Selecione um item acima</div>
+                <div id="npc-shop-sel-desc" style="color:#cbd5e0; font-size:0.7rem; line-height:1.25;">Clique em um slot para ver detalhes e comprar.</div>
               </div>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <button type="button" id="btn-npc-shop-buy-1" class="witcher-btn primary-btn" disabled style="padding:6px 12px; font-size:0.8rem;">Comprar 1x</button>
-                <button type="button" id="btn-npc-shop-buy-5" class="witcher-btn" disabled style="padding:6px 12px; font-size:0.8rem;">Comprar 5x</button>
+              <div style="display:flex; align-items:center; gap:5px;">
+                <button type="button" id="btn-npc-shop-buy-1" class="witcher-btn primary-btn" disabled style="padding:4px 9px; font-size:0.72rem;">Comprar 1x</button>
+                <button type="button" id="btn-npc-shop-buy-5" class="witcher-btn" disabled style="padding:4px 9px; font-size:0.72rem;">5x</button>
               </div>
             </div>
           </div>
 
           <div id="npc-shop-sell-pane" class="hidden">
-            <p style="font-size:0.78rem; color:#a0aec0; margin-bottom:8px;">O comerciante compra seus itens pagando exatamente <strong>50%</strong> do valor cadastrado no banco de dados.</p>
-            <div id="npc-shop-sell-list" style="display:flex; flex-direction:column; gap:6px; max-height:310px; overflow-y:auto;"></div>
+            <p style="font-size:0.72rem; color:#a0aec0; margin-bottom:6px;">O comerciante paga <strong>50%</strong> do valor base de cada item.</p>
+            <div id="npc-shop-sell-list" style="display:flex; flex-direction:column; gap:4px; max-height:240px; overflow-y:auto;"></div>
           </div>
         </div>
       </div>
@@ -1313,9 +1272,11 @@
         <span class="context-player-name" id="ctx-player-name">Outro Jogador</span>
       </div>
       <div class="context-menu-actions">
-        <button class="ctx-btn" id="ctx-btn-party">Convidar para Grupo</button>
-        <button class="ctx-btn" id="ctx-btn-whisper">Sussurrar</button>
-        <button class="ctx-btn" id="ctx-btn-inspect">Inspecionar</button>
+        <button class="ctx-btn" id="ctx-btn-party">👥 Convidar para Grupo</button>
+        <button class="ctx-btn" id="ctx-btn-friend">⭐ Adicionar Amigo</button>
+        <button class="ctx-btn" id="ctx-btn-follow">👣 Seguir Jogador</button>
+        <button class="ctx-btn" id="ctx-btn-whisper">💬 Sussurrar</button>
+        <button class="ctx-btn" id="ctx-btn-inspect">🔍 Inspecionar</button>
         <button class="ctx-btn close" id="ctx-btn-close">Fechar</button>
       </div>
     </div>

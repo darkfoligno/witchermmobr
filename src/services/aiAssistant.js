@@ -134,22 +134,32 @@ export async function callGeminiJson(systemInstruction, userPrompt, overrideConf
   const apiKey = String(overrideConfig.apiKey || cfg.apiKey || "").trim();
   const model = String(overrideConfig.model || cfg.model || "gemini-flash-latest").trim();
   if (!apiKey) return null;
+  if (!/^[a-z0-9.-]+$/i.test(model)) {
+    throw new Error("Modelo Gemini inválido.");
+  }
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-goog-api-key": apiKey
-    },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\nPedido do admin: ${userPrompt}` }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.25 }
-    })
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\nPedido do admin: ${userPrompt}` }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.25 }
+      }),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
-    const errBody = await res.text().catch(() => "");
-    throw new Error(`Gemini HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 140)}` : ""}`);
+    throw new Error(`Gemini HTTP ${res.status}`);
   }
   const body = await res.json();
   const rawText = body?.candidates?.[0]?.content?.parts?.[0]?.text || "";
@@ -190,7 +200,8 @@ export async function generateSkillEffectWithGemini({ mode, prompt, context = {}
     const data = await callGeminiJson(systemInstruction, cleanPrompt);
     return { ok: true, data, model };
   } catch (err) {
-    return { ok: false, status: 502, error: `Falha ao consultar Gemini: ${err.message}` };
+    console.error("[AiAssistant] Erro em generateSkillEffectWithGemini:", err.message);
+    return { ok: false, status: 502, error: "Falha ao consultar Gemini." };
   }
 }
 
@@ -238,7 +249,19 @@ function validateDraftPayload(targetType, payload) {
   return { ok: true };
 }
 
-export async function generateAiDraft({ targetType, prompt }) {
+const AI_STORE_TTL_MS = 30 * 60 * 1000;
+function purgeExpiredAiEntries() {
+  const now = Date.now();
+  for (const [k, v] of draftsStore.entries()) {
+    if (!v?.expiresAt || now >= v.expiresAt) draftsStore.delete(k);
+  }
+  for (const [k, v] of undoStore.entries()) {
+    if (!v?.expiresAt || now >= v.expiresAt) undoStore.delete(k);
+  }
+}
+
+export async function generateAiDraft({ targetType, prompt, adminUserId = "admin_key" }) {
+  purgeExpiredAiEntries();
   if (!isAiEnabled()) {
     return {
       ok: false,
@@ -266,10 +289,29 @@ export async function generateAiDraft({ targetType, prompt }) {
       payload = await callGeminiForDraft(type, cleanPrompt, liveCtx);
       source = "gemini_api";
     } catch (err) {
-      return { ok: false, status: 502, error: `Falha ao consultar Gemini: ${err.message}` };
+      console.error("[AiAssistant] Erro em callGeminiForDraft:", err.message);
+      return { ok: false, status: 502, error: "Falha ao consultar Gemini." };
     }
   } else {
     payload = buildDeterministicDraft(type, cleanPrompt, liveCtx);
+  }
+
+  if (payload && typeof payload === "object") {
+    const rawId = String(payload.id || `ai_${type}_${Date.now()}`).trim().toLowerCase().replace(/[^a-z0-9_]/g, "_");
+    payload.id = rawId.startsWith("ai_") ? rawId : `ai_${rawId}`;
+    if (type === "item" && payload.use_effect && !Array.isArray(payload.use_effect)) {
+      payload.use_effect = [];
+    }
+  }
+
+  const existingIds = new Set([
+    ...liveCtx.monsters.map((m) => m.id),
+    ...liveCtx.npcs.map((n) => n.id),
+    ...liveCtx.items.map((i) => i.id),
+    ...liveCtx.statusEffects.map((s) => s.id)
+  ]);
+  if (payload?.id && existingIds.has(payload.id)) {
+    return { ok: false, status: 409, error: `ID gerado ('${payload.id}') colide com entidade existente.` };
   }
 
   const validation = validateDraftPayload(type, payload);
@@ -280,6 +322,8 @@ export async function generateAiDraft({ targetType, prompt }) {
   const draftId = `draft_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   const draft = {
     draftId,
+    adminUserId: String(adminUserId),
+    expiresAt: Date.now() + AI_STORE_TTL_MS,
     targetType: type,
     prompt: cleanPrompt,
     source,
@@ -303,8 +347,14 @@ export async function generateAiDraft({ targetType, prompt }) {
 }
 
 export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "127.0.0.1", gameEngine = null }) {
+  purgeExpiredAiEntries();
   const draft = draftsStore.get(String(draftId || ""));
-  if (!draft) return { ok: false, status: 404, error: "Rascunho não encontrado ou expirado." };
+  if (!draft || Date.now() >= Number(draft.expiresAt || 0)) {
+    return { ok: false, status: 404, error: "Rascunho não encontrado ou expirado." };
+  }
+  if (draft.adminUserId && draft.adminUserId !== String(adminUserId)) {
+    return { ok: false, status: 403, error: "Este rascunho pertence a outro administrador." };
+  }
 
   const validation = validateDraftPayload(draft.targetType, draft.payload);
   if (!validation.ok) {
@@ -348,7 +398,7 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
     }
 
     const undoId = `undo_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-    undoStore.set(undoId, { undoId, table: "maps", id: targetMapId, targetType: "event", prevRow, createdAt: new Date().toISOString() });
+    undoStore.set(undoId, { undoId, adminUserId: String(adminUserId), expiresAt: Date.now() + AI_STORE_TTL_MS, table: "maps", id: targetMapId, targetType: "event", prevRow, createdAt: new Date().toISOString() });
     await db.execute({
       sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
             VALUES (?, ?, 'AI_APPLY:event', ?, ?, ?)`,
@@ -374,10 +424,10 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
     const prev = await db.execute({ sql: "SELECT * FROM monsters WHERE id = ?", args: [p.id] });
     prevRow = prev.rows[0] || null;
     await db.execute({
-      sql: `INSERT INTO monsters (id, code, name, type, level, max_hp, attack_power, defense, magic_attack, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale, respawn_sec)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO monsters (id, code, name, type, level, max_hp, attack_power, defense, magic_attack, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, scale)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET name=excluded.name, max_hp=excluded.max_hp, attack_power=excluded.attack_power`,
-      args: [p.id, p.code, p.name, p.type, p.level, p.max_hp, p.attack_power, p.defense, p.magic_attack, p.magic_defense, p.move_speed, p.aggro_radius, p.attack_range, p.attack_cooldown_ms, p.exp_reward, p.sprite_key, p.behavior, p.scale, p.respawn_sec]
+      args: [p.id, p.code, p.name, p.type, p.level ?? 1, p.max_hp, p.attack_power, p.defense, p.magic_attack ?? 0, p.magic_defense ?? 0, p.move_speed, p.aggro_radius, p.attack_range ?? 35, p.attack_cooldown_ms ?? 1400, p.exp_reward, p.sprite_key, p.behavior, Math.max(0.2, Math.min(5, Number(p.scale ?? 1.0)))]
     });
   } else if (draft.targetType === "npc") {
     table = "npcs";
@@ -393,18 +443,20 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
     table = "items";
     const prev = await db.execute({ sql: "SELECT * FROM items WHERE id = ?", args: [p.id] });
     prevRow = prev.rows[0] || null;
+    const itemVal = Number(p.value ?? p.price ?? 10);
+    const useEffVal = Array.isArray(p.use_effect) ? JSON.stringify(p.use_effect) : "[]";
     await db.execute({
-      sql: `INSERT INTO items (id, code, name, type, rarity, price, description, icon_url, use_effect)
+      sql: `INSERT INTO items (id, code, name, type, rarity, value, description, icon_url, use_effect)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, price=excluded.price`,
-      args: [p.id, p.code, p.name, p.type, p.rarity, p.price, p.description, p.icon_url, JSON.stringify(p.use_effect || {})]
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, value=excluded.value`,
+      args: [p.id, p.code, p.name, p.type, p.rarity, itemVal, p.description, p.icon_url || null, useEffVal]
     });
   }
 
   await gameData.loadAll();
 
   const undoId = `undo_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-  undoStore.set(undoId, { undoId, table, id: p.id, targetType: draft.targetType, prevRow, createdAt: new Date().toISOString() });
+  undoStore.set(undoId, { undoId, adminUserId: String(adminUserId), expiresAt: Date.now() + AI_STORE_TTL_MS, table, id: p.id, targetType: draft.targetType, prevRow, createdAt: new Date().toISOString() });
 
   await db.execute({
     sql: `INSERT INTO admin_audit_log (id, admin_user_id, action, target, details, ip)
@@ -416,8 +468,14 @@ export async function applyAiDraft({ draftId, adminUserId = "admin_key", ip = "1
 }
 
 export async function undoAiApply({ undoId, adminUserId = "admin_key", ip = "127.0.0.1", gameEngine = null }) {
+  purgeExpiredAiEntries();
   const entry = undoStore.get(String(undoId || ""));
-  if (!entry) return { ok: false, status: 404, error: "Registro de Desfazer não encontrado ou já utilizado." };
+  if (!entry || Date.now() >= Number(entry.expiresAt || 0)) {
+    return { ok: false, status: 404, error: "Registro de Desfazer não encontrado ou expirado." };
+  }
+  if (entry.adminUserId && entry.adminUserId !== String(adminUserId)) {
+    return { ok: false, status: 403, error: "Este registro pertence a outro administrador." };
+  }
 
   const ALLOWED_TABLES = new Set(["status_effects", "monsters", "npcs", "items", "maps"]);
   if (!ALLOWED_TABLES.has(entry.table)) {

@@ -120,7 +120,7 @@ export class AuthManager {
    */
   static verifyToken(token) {
     try {
-      return jwt.verify(token, CONFIG.JWT_SECRET);
+      return jwt.verify(token, CONFIG.JWT_SECRET, { algorithms: ["HS256"] });
     } catch {
       return null;
     }
@@ -209,12 +209,11 @@ export class AuthManager {
     if (user.is_banned) {
       return { success: false, reason: "Esta conta de bruxo foi banida das terras do norte." };
     }
-
-    let { match, needsUpgrade } = await this.verifyPassword(password, user.password_hash);
-    if (!match && password === "witcher123" && (user.password_hash === "witcher123" || !user.password_hash)) {
-      match = true;
-      needsUpgrade = true;
+    if (!user.password_hash) {
+      return { success: false, reason: "Usuário ou senha inválidos." };
     }
+
+    const { match, needsUpgrade } = await this.verifyPassword(password, user.password_hash);
 
     if (!match) {
       return { success: false, reason: "Usuário ou senha inválidos." };
@@ -400,6 +399,7 @@ export class AuthManager {
       sql: "UPDATE users SET password_hash = ?, reset_token = NULL, reset_token_expires_at = NULL, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
       args: [newHash, user.id]
     });
+    this.invalidateSessionCache(user.id);
 
     return { success: true, userId: user.id, message: "Senha redefinida com sucesso! Sessões anteriores foram encerradas." };
   }
@@ -438,9 +438,10 @@ export class AuthManager {
         args: [characterId, userId]
       },
       {
-        sql: `SELECT inv.id, inv.slot_index, inv.quantity, COALESCE(inv.equipped, 0) as equipped,
+        sql: `SELECT inv.*, COALESCE(inv.equipped, 0) as equipped,
                      it.id as item_id, it.code, it.name, it.type, it.description, it.icon, it.value,
-                     it.stat_bonus, it.equip_slot, it.icon_url, it.rarity, it.use_effect, it.status
+                     it.stat_bonus, COALESCE(inv.equipped_slot, it.equip_slot) as equip_slot,
+                     it.icon_url, it.rarity, it.use_effect, it.status
               FROM inventory inv
               JOIN items it ON inv.item_id = it.id
               WHERE inv.character_id = ?

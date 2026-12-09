@@ -1,4 +1,4 @@
-import { escapeHtml, showToast, customAlert, customConfirm, customPrompt, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customConfirm, customPrompt, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createWorldBossesUsersModule(ctx) {
   // =========================================================================
@@ -8,8 +8,7 @@ export function createWorldBossesUsersModule(ctx) {
 
   async function loadBosses() {
     try {
-      const res = await fetch("/api/admin/world-bosses", { headers: getHeaders() });
-      bossesCache = await res.json();
+      bossesCache = asArray(await apiFetch("/api/admin/world-bosses"));
       renderBossesTable();
     } catch (err) {
       console.warn("[Bosses] Erro ao carregar:", err);
@@ -33,14 +32,25 @@ export function createWorldBossesUsersModule(ctx) {
         <td style="color:#f6e05e; font-weight:bold;">👑 ${b.name || b.monster_name || b.id}</td>
         <td>${b.map_id}</td>
         <td>(${b.x}, ${b.y})</td>
-        <td>${b.interval_min} min</td>
+        <td>${b.fixed_time_brt ? `🕒 ${escapeHtml(b.fixed_time_brt)} BRT` : `${b.interval_min} min`}</td>
         <td>${b.duration_min} min</td>
         <td>💰 ${b.reward_gold || 500} Coroas</td>
         <td><span style="color:${b.enabled ? '#48bb78' : '#e53e3e'}">${b.enabled ? 'Ativo' : 'Pausado'}</span></td>
-        <td>
+        <td style="display:flex; gap:4px;">
+          <button type="button" class="btn-micro btn-trigger-wb" data-id="${b.id}" title="Disparar World Boss agora em Kaer Morhen + Aviso Global" style="background:#b7791f; color:#fff;">⚡ Spawnar</button>
           <button type="button" class="btn-micro danger btn-del-wb" data-id="${b.id}" title="Excluir Boss">🗑️</button>
         </td>
       `;
+      tr.querySelector(".btn-trigger-wb")?.addEventListener("click", async () => {
+        if (!await customConfirm(`Disparar World Boss '${b.monster_name || b.id}' agora em ${b.map_id || "kaermorhen"} com aviso global?`)) return;
+        const res = await fetch(`/api/admin/world-bosses/${b.id}/trigger`, { method: "POST", headers: getHeaders() });
+        const data = await res.json();
+        if (data.ok) {
+          showToast(`👑 World Boss ${data.bossName} disparado em ${data.mapId}!`, "success");
+        } else {
+          showToast("Erro ao disparar: " + (data.error || "desconhecido"), "error");
+        }
+      });
       tr.querySelector(".btn-del-wb")?.addEventListener("click", async () => {
         if (!await customConfirm(`Remover o World Boss '${b.id}'?`)) return;
         const res = await fetch(`/api/admin/world-bosses/${b.id}`, { method: "DELETE", headers: getHeaders() });
@@ -56,10 +66,10 @@ export function createWorldBossesUsersModule(ctx) {
 
   document.getElementById("btn-new-boss")?.addEventListener("click", () => {
     document.getElementById("wb-id").value = "wb_" + Math.floor(Math.random() * 899 + 100);
-    document.getElementById("wb-name").value = "Grifo Real de Teméria";
-    document.getElementById("wb-map").value = "vizima";
-    document.getElementById("wb-x").value = 480;
-    document.getElementById("wb-y").value = 320;
+    document.getElementById("wb-name").value = "Nithral — Guerreiro da Caçada";
+    document.getElementById("wb-map").value = "kaermorhen";
+    document.getElementById("wb-x").value = 640;
+    document.getElementById("wb-y").value = 420;
     document.getElementById("wb-interval").value = 30;
     document.getElementById("wb-duration").value = 15;
     document.getElementById("wb-gold").value = 500;
@@ -537,8 +547,7 @@ export function createWorldBossesUsersModule(ctx) {
     if (!tbody) return;
     tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; padding:12px; color:#a0aec0;'>Carregando logs de auditoria...</td></tr>";
     try {
-      const res = await fetch("/api/admin/security-logs", { headers: getHeaders() });
-      const logs = await res.json();
+      const logs = asArray(await apiFetch("/api/admin/security-logs"));
       if (!Array.isArray(logs) || logs.length === 0) {
         tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; color:#48bb78; padding:16px;'>🛡️ Nenhuma violação registrada. Todos os sistemas seguros.</td></tr>";
         return;

@@ -210,7 +210,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 0.54,
     "filter": "linear",
     "category": "monster"
   },
@@ -976,7 +976,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.31,
     "filter": "linear",
     "category": "monster"
   },
@@ -988,7 +988,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.48,
+    "scale": 0.44,
     "filter": "linear",
     "category": "boss"
   },
@@ -1084,7 +1084,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.31,
     "filter": "linear",
     "category": "monster"
   },
@@ -1096,7 +1096,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.27,
     "filter": "linear",
     "category": "monster"
   },
@@ -1108,7 +1108,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.25,
     "filter": "linear",
     "category": "monster"
   },
@@ -1132,7 +1132,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.48,
+    "scale": 0.58,
     "filter": "linear",
     "category": "boss"
   },
@@ -1144,7 +1144,7 @@
     "frameWidth": 32,
     "frameHeight": 32,
     "pattern": "3x4",
-    "scale": 1,
+    "scale": 1.1,
     "filter": "nearest",
     "category": "fauna"
   },
@@ -1168,7 +1168,7 @@
     "frameWidth": 32,
     "frameHeight": 32,
     "pattern": "3x4",
-    "scale": 1,
+    "scale": 1.2,
     "filter": "nearest",
     "category": "fauna"
   },
@@ -1192,7 +1192,7 @@
     "frameWidth": 40,
     "frameHeight": 40,
     "pattern": "3x4",
-    "scale": 1,
+    "scale": 1.45,
     "filter": "nearest",
     "category": "fauna"
   },
@@ -1204,7 +1204,7 @@
     "frameWidth": 71,
     "frameHeight": 58,
     "pattern": "4x4",
-    "scale": 0.45,
+    "scale": 0.72,
     "filter": "nearest",
     "category": "monster"
   },
@@ -1312,7 +1312,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.56,
+    "scale": 0.52,
     "filter": "linear",
     "category": "boss"
   },
@@ -1324,7 +1324,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 2.4,
     "filter": "linear",
     "category": "monster"
   },
@@ -1336,7 +1336,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 0.46,
     "filter": "linear",
     "category": "monster"
   },
@@ -1348,7 +1348,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.3,
     "filter": "linear",
     "category": "monster"
   },
@@ -1360,7 +1360,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 0.55,
     "filter": "linear",
     "category": "monster"
   },
@@ -1372,7 +1372,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 1.95,
     "filter": "linear",
     "category": "monster"
   },
@@ -1384,7 +1384,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 0.62,
     "filter": "linear",
     "category": "monster"
   },
@@ -1396,7 +1396,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 0.5,
     "filter": "linear",
     "category": "monster"
   },
@@ -1408,7 +1408,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.33,
     "filter": "linear",
     "category": "monster"
   },
@@ -1420,7 +1420,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.27,
     "filter": "linear",
     "category": "monster"
   },
@@ -1432,7 +1432,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 2.15,
     "filter": "linear",
     "category": "monster"
   },
@@ -1444,7 +1444,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.42,
     "filter": "linear",
     "category": "monster"
   },
@@ -1468,7 +1468,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 1.15,
     "filter": "linear",
     "category": "monster"
   },
@@ -1480,7 +1480,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 1.45,
     "filter": "linear",
     "category": "monster"
   },
@@ -1492,7 +1492,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 1.55,
     "filter": "linear",
     "category": "monster"
   },
@@ -1504,7 +1504,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 1.45,
     "filter": "linear",
     "category": "monster"
   },
@@ -1516,7 +1516,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.24,
     "filter": "linear",
     "category": "monster"
   },
@@ -1528,7 +1528,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.32,
     "filter": "linear",
     "category": "monster"
   },
@@ -1540,7 +1540,7 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 2.4,
     "filter": "linear",
     "category": "monster"
   },
@@ -1552,8 +1552,68 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.52,
+    "scale": 2.3,
     "filter": "linear",
     "category": "monster"
+  },
+  "golem": {
+    "key": "golem",
+    "url": "/sprites_padronizados/golem.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.5,
+    "filter": "linear",
+    "category": "monster"
+  },
+  "aparicaonoturna": {
+    "key": "aparicaonoturna",
+    "url": "/sprites_padronizados/aparicaonoturna.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.35,
+    "filter": "linear",
+    "category": "monster"
+  },
+  "gargula": {
+    "key": "gargula",
+    "url": "/sprites_padronizados/gargula.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.44,
+    "filter": "linear",
+    "category": "monster"
+  },
+  "cerberus_cacada": {
+    "key": "cerberus_cacada",
+    "url": "/sprites_padronizados/cerberus_cacada.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.33,
+    "filter": "linear",
+    "category": "monster"
+  },
+  "coruja_arcana": {
+    "key": "coruja_arcana",
+    "url": "/sprites_padronizados/coruja_arcana.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 32,
+    "frameHeight": 32,
+    "pattern": "4x4",
+    "scale": 1.15,
+    "filter": "nearest",
+    "category": "creature"
   }
 }

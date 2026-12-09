@@ -1,0 +1,5646 @@
+# 05 — Cliente UIManager (Lógica JS Completa sem HTML/CSS)
+
+
+
+```js
+// FILE: public/js/ui/UIManager.js (L1-L6849)
+import { escapeHtml, renderChatMessageHtml, renderPartyMemberRowHtml } from "./safeRender.js";
+import { getHeroBothStances, getHeroStanceConfig } from "../data/HeroStances.js";
+export class UIManager {
+ constructor(socket) {
+  this.socket = socket;
+  this.selectedHeroId = null;
+  this.userId = null;
+  this.username = null;
+  this.currentHero = null;
+  this.localPlayerState = null;
+  this.currentSkills = [];
+  this.inventory = [];
+  this.currentChatTab = "general";
+  this.selectedMailId = null;
+  this.contextPlayer = null;
+  this.initCustomModalSystem();
+  this.initAuthScreen();
+  this.initChat();
+  this.initQuestTracker();
+  this.initQuestSocketEvents();
+  this.initModals();
+  this.initRegionalMaps();
+  this.initMobileControls();
+  this.setupSwordToggle();
+  this.setupHotbarCollapse();
+  this.setupZoomAndHeaderControls();
+  if (typeof window !== "undefined" && !window.__witcherFallbackListenerBound) {
+   window.__witcherFallbackListenerBound = true;
+   document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.tagName === "IMG" && img.dataset?.fallback && !img.dataset.fallbackApplied) {
+     img.dataset.fallbackApplied = "1";
+     img.src = img.dataset.fallback;
+    }
+   }, true);
+   ["auth-form", "forgot-pwd-form", "confirm-email-form"].forEach((fid) => {
+    document.getElementById(fid)?.addEventListener("submit", (ev) => ev.preventDefault());
+   });
+  }
+  this.setupListeners();
+ }
+ initCustomModalSystem() {
+  let toastContainer = document.getElementById("tw3-toast-container");
+  if (!toastContainer) {
+   toastContainer = document.createElement("div");
+   toastContainer.id = "tw3-toast-container";
+   toastContainer.style.cssText = "";
+   document.body.appendChild(toastContainer);
+  }
+  const showGameToast = (msg, type = "info", duration = 3500) => {
+   if (!toastContainer) return;
+   const toast = document.createElement("div");
+   const icon = type === "success" ? "⚔️" : type === "warning" ? "⚠️" : type === "error" ? "💀" : "🐺";
+   const borderColor = type === "success" ? "#48bb78" : type === "warning" ? "#ecc94b" : type === "error" ? "#f56565" : "#d4af37";
+   toast.style.cssText = ``;
+   toast.innerHTML = ``;
+   toastContainer.appendChild(toast);
+   requestAnimationFrame(() => {
+    toast.style.opacity = "1";
+    toast.style.transform = "translateY(0)";
+   });
+   setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transform = "translateY(-10px)";
+    setTimeout(() => toast.remove(), 300);
+   }, duration);
+  };
+  this.showGameToast = showGameToast;
+  window.showGameToast = showGameToast;
+  let modalEl = document.getElementById("witcher-custom-modal");
+  if (!modalEl) {
+   modalEl = document.createElement("div");
+   modalEl.id = "witcher-custom-modal";
+   modalEl.className = "witcher-modal-backdrop hidden";
+   modalEl.style.cssText = "";
+   modalEl.innerHTML = ``;
+   document.body.appendChild(modalEl);
+  }
+  const showModalDialog = ({ title = "The Witcher MMO", message = "", isConfirm = false, isPrompt = false, defaultValue = "" }) => {
+   return new Promise((resolve) => {
+    const titleEl = document.getElementById("witcher-modal-title");
+    const bodyEl = document.getElementById("witcher-modal-body");
+    const inputContainer = document.getElementById("witcher-modal-input-container");
+    const inputEl = document.getElementById("witcher-modal-input");
+    const btnCancel = document.getElementById("witcher-modal-btn-cancel");
+    const btnConfirm = document.getElementById("witcher-modal-btn-confirm");
+    if (titleEl) titleEl.innerText = title;
+    if (bodyEl) bodyEl.innerText = message;
+    if (isPrompt) {
+     inputContainer.style.display = "block";
+     inputEl.value = defaultValue || "";
+     setTimeout(() => inputEl.focus(), 60);
+    } else {
+     inputContainer.style.display = "none";
+    }
+    if (isConfirm || isPrompt) {
+     btnCancel.style.display = "block";
+    } else {
+     btnCancel.style.display = "none";
+    }
+    modalEl.style.display = "flex";
+    modalEl.classList.remove("hidden");
+    const cleanup = () => {
+     modalEl.style.display = "none";
+     modalEl.classList.add("hidden");
+     btnConfirm.onclick = null;
+     btnCancel.onclick = null;
+    };
+    btnConfirm.onclick = () => {
+     cleanup();
+     if (isPrompt) resolve(inputEl.value);
+     else if (isConfirm) resolve(true);
+     else resolve();
+    };
+    btnCancel.onclick = () => {
+     cleanup();
+     if (isPrompt) resolve(null);
+     else if (isConfirm) resolve(false);
+     else resolve();
+    };
+   });
+  };
+  window.customAlert = (msg, title = "Aviso de Teméria") => {
+   showGameToast(msg, "warning");
+   return Promise.resolve();
+  };
+  window.customConfirm = (msg, title = "Confirmação de Caçada") => {
+   return showModalDialog({ title, message: msg, isConfirm: true });
+  };
+  window.customPrompt = (msg, def = "", title = "Entrada Requerida") => {
+   return showModalDialog({ title, message: msg, isPrompt: true, defaultValue: def });
+  };
+  window.alert = (msg) => showGameToast(String(msg), "warning");
+  window.confirm = (msg) => {
+   console.warn("[MMO UI] Intercepted native confirm:", msg);
+   return false;
+  };
+  window.prompt = (msg, def) => {
+   console.warn("[MMO UI] Intercepted native prompt:", msg);
+   return def || null;
+  };
+ }
+ setupListeners() {
+  window.addEventListener("local_player_update", (e) => {
+   const prevLevel = this.localPlayerState?.level;
+   this.localPlayerState = Object.assign(this.localPlayerState || {}, e.detail);
+   this.updatePlayerHUD(this.localPlayerState);
+   this.updateMinimap(this.localPlayerState);
+   if (this.currentSkills && this.currentSkills.length > 0 && prevLevel !== undefined && Number(this.localPlayerState.level) !== Number(prevLevel)) {
+    this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState.heroId);
+   }
+  });
+  window.addEventListener("skills_updated", (e) => {
+   if (e.detail?.skills) {
+    this.currentSkills = e.detail.skills;
+    this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState?.heroId);
+   }
+  });
+  window.addEventListener("hero_swapped", (e) => {
+   if (e.detail?.skills) {
+    this.currentSkills = e.detail.skills;
+   }
+   if (this.currentSkills) {
+    this.setupHotbar(this.currentSkills, e.detail?.heroId || this.selectedHeroId || this.localPlayerState?.heroId);
+   }
+  });
+  window.addEventListener("player_level_up", (e) => {
+   if (this.currentSkills) {
+    this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState?.heroId);
+   }
+  });
+  window.addEventListener("boss_hud_update", (e) => {
+   this.updateBossBar(e.detail);
+  });
+  window.addEventListener("boss_hud_hide", () => {
+   this.hideBossBar();
+  });
+  this._deathCountdownInterval = null;
+  window.addEventListener("local_player_died", (e) => {
+   const data = e.detail || {};
+   const modal = document.getElementById("modal-death-screen");
+   if (modal) modal.classList.remove("hidden");
+   const killerEl = document.getElementById("death-killer-msg");
+   if (killerEl) {
+    killerEl.textContent = data.killer ? `Você caiu em combate contra ${data.killer}.` : (data.message || "Você caiu em combate nas terras selvagens.");
+   }
+   const expEl = document.getElementById("death-exp-lost");
+   if (expEl) {
+    expEl.textContent = `-${data.lostExp || 0} EXP (10%)`;
+   }
+   const timerEl = document.getElementById("death-countdown-timer");
+   let count = data.respawnSeconds || 5;
+   if (timerEl) timerEl.textContent = count;
+   if (this._deathCountdownInterval) clearInterval(this._deathCountdownInterval);
+   this._deathCountdownInterval = setInterval(() => {
+    count--;
+    if (timerEl) timerEl.textContent = Math.max(0, count);
+    if (count <= 0) {
+     clearInterval(this._deathCountdownInterval);
+     this._deathCountdownInterval = null;
+    }
+   }, 1000);
+  });
+  window.addEventListener("local_player_respawned", (e) => {
+   const modal = document.getElementById("modal-death-screen");
+   if (modal) modal.classList.add("hidden");
+   if (this._deathCountdownInterval) {
+    clearInterval(this._deathCountdownInterval);
+    this._deathCountdownInterval = null;
+   }
+   if (this.localPlayerState) {
+    Object.assign(this.localPlayerState, e.detail);
+    this.updatePlayerHUD(this.localPlayerState);
+   }
+  });
+  this.socket?.on("boss_ranking_result", (data) => {
+   const modal = document.getElementById("modal-boss-ranking");
+   const listEl = document.getElementById("boss-ranking-list");
+   const titleEl = document.getElementById("boss-ranking-title");
+   if (!modal || !listEl) return;
+   if (titleEl) {
+    titleEl.textContent = `⚔️ VITÓRIA CONTRA ${data.bossName ? data.bossName.toUpperCase() : 'CHEFE'} ⚔️`;
+   }
+   listEl.innerHTML = "";
+   (data.ranking || []).forEach(r => {
+    const card = document.createElement("div");
+    card.className = `boss-rank-card ${r.position === 1 ? 'first-place' : ''}`;
+    const badgeIcon = r.position === 1 ? '👑 1º' : r.position === 2 ? '🥈 2º' : r.position === 3 ? '🥉 3º' : `#${r.position}`;
+    const sprite = r.sprite || "geralt";
+    let lootHtml = "";
+    if (r.loot && r.loot.length > 0) {
+     lootHtml = r.loot.map(item => `
+      <span class="boss-loot-chip" title="${escapeHtml(item.name || 'Drop')} (x${Number(item.quantity) || 1})">
+      ${this.renderItemIconHtml(item.icon || item.icon_url || '🦴', item.name || 'Loot', 20)}
+      <span>x${Number(item.quantity) || 1}</span>
+      </span>
+     `).join("");
+    }
+    card.innerHTML = ``<div class="boss-rank-loot">${lootHtml}</div>` : ''}
+    `;
+    listEl.appendChild(card);
+   });
+   modal.classList.remove("hidden");
+  });
+  document.getElementById("btn-close-boss-ranking")?.addEventListener("click", () => {
+   document.getElementById("modal-boss-ranking")?.classList.add("hidden");
+  });
+  this.socket.on("self_stats", (stats) => {
+   if (this.localPlayerState) {
+    Object.assign(this.localPlayerState, stats);
+    this.updatePlayerHUD(this.localPlayerState);
+   }
+  });
+  this.socket.on("player_characters_list", (data) => {
+   this.renderSwitchHeroModal(data);
+  });
+  this.socket.on("switch_hero_success", (data) => {
+   if (this._switchHeroTimeout) {
+    clearTimeout(this._switchHeroTimeout);
+    this._switchHeroTimeout = null;
+   }
+   const swBtn = document.getElementById("btn-switch-hero");
+   if (swBtn) swBtn.disabled = false;
+   this.closeModal("modal-switch-hero");
+   if (data.player) {
+    this.localPlayerState = data.player;
+    this.updatePlayerHUD(data.player);
+    this.updateCharacterSheet(data.player);
+    if (data.skills) {
+     this.setupHotbar(data.skills, data.player.heroId);
+    }
+    if (data.inventory) {
+     this.inventory = data.inventory;
+     this.cachedInventory = data.inventory;
+     this.renderInventory(data.inventory);
+    }
+   }
+   this.startHeroSwitchCooldown(data.cooldownMs || 10000);
+   window.dispatchEvent(new CustomEvent("local_player_hero_switched", { detail: data }));
+  });
+  this.socket.on("switch_hero_error", (msg) => {
+   if (this._switchHeroTimeout) {
+    clearTimeout(this._switchHeroTimeout);
+    this._switchHeroTimeout = null;
+   }
+   if (window.WitcherLoading) window.WitcherLoading.hide();
+   this.showGameToast(msg, "warning");
+   const btn = document.getElementById("btn-switch-hero");
+   if (btn) btn.disabled = false;
+  });
+  this.socket.on("bestiary_updated", (payload = {}) => {
+   if (payload.flags && this.localPlayerState) {
+    this.localPlayerState.flags = { ...(this.localPlayerState.flags || {}), ...payload.flags };
+   }
+   const bestModal = document.getElementById("modal-bestiary");
+   if (bestModal && !bestModal.classList.contains("hidden") && typeof this.loadBestiary === "function") {
+    this.loadBestiary();
+   }
+  });
+  window.addEventListener("world_entities_update", (e) => {
+   this.lastWorldEntities = e.detail;
+   if (this.localPlayerState) {
+    this.updateMinimap(this.localPlayerState);
+   }
+  });
+  window.addEventListener("skill_cooldown_start", (e) => {
+   this.triggerCooldownVisual(e.detail.slot || e.detail.keySlot, e.detail.cooldownMs);
+  });
+  window.addEventListener("toggle_inventory_intent", () => {
+   this.toggleModal("modal-inventory");
+   this.socket.emit("get_inventory");
+  });
+  window.addEventListener("quick_potion_intent", () => {
+   const pot = (this.inventory || []).find((i) => i.item_id === "item_swallow" || i.item_id === "item_energy_pot");
+   if (pot) {
+    this.socket.emit("use_item", { inventoryId: pot.id });
+   }
+  });
+  window.addEventListener("keydown", (e) => {
+   const authScreen = document.getElementById("auth-screen");
+   const selectScreen = document.getElementById("select-screen");
+   if ((authScreen && !authScreen.classList.contains("hidden")) || (selectScreen && !selectScreen.classList.contains("hidden"))) {
+    return;
+   }
+   if (e.key === "Escape") {
+    const openModal = document.querySelector(".witcher-modal:not(.hidden)");
+    if (openModal) {
+     openModal.classList.add("hidden");
+     this.updateTopNavActiveState();
+     return;
+    }
+   }
+   if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
+   if (!e.key) return;
+   const key = e.key.toLowerCase();
+   if (key === "r") {
+    if (this.hotbarItemBindings && this.hotbarItemBindings[7]) this.useBoundItem(7, this.hotbarItemBindings[7]);
+    else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+   }
+   if (key === "t") {
+    if (this.hotbarItemBindings && this.hotbarItemBindings[9]) this.useBoundItem(9, this.hotbarItemBindings[9]);
+    else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+   }
+   if (key === "i") this.toggleModal("modal-inventory");
+   if (key === "c") this.toggleModal("modal-character");
+   if (key === "k") this.toggleModal("modal-skills");
+   if (key === "p") this.toggleModal("modal-market");
+   if (key === "j") this.toggleModal("modal-quests");
+   if (key === "m") this.toggleModal("modal-map");
+   if (key === "escape") {
+    const openModal = document.querySelector(".witcher-modal:not(.hidden)");
+    if (openModal) {
+     openModal.classList.add("hidden");
+    } else {
+     this.toggleModal("modal-config");
+    }
+   }
+   if (key === "y") this.toggleModal("modal-achievements");
+   if (key === "f") this.toggleModal("modal-party");
+   if (key === "l") this.toggleModal("modal-mailbox");
+   if (key === "b") this.toggleModal("modal-grimoire");
+   if (key === "g") {
+    this.showGameToast("🛡️ Sistema de Guildas em breve!", "info");
+    this.toggleModal("modal-guild");
+   }
+  });
+  window.addEventListener("player_clicked", (e) => {
+   this.showPlayerContextMenu(e.detail.player, e.detail.screenX, e.detail.screenY);
+  });
+  window.addEventListener("show_npc_dialog", (e) => {
+   this.showNpcDialog(
+    e.detail.speaker,
+    e.detail.text,
+    e.detail.options,
+    e.detail.avatar,
+    e.detail.onSelectOption,
+    e.detail.title
+   );
+  });
+  window.addEventListener("open_market_dialog", () => {
+   if (document.getElementById("modal-market")?.classList.contains("hidden")) {
+    this.toggleModal("modal-market");
+   } else {
+    this.renderMarketBrowse(this._marketListings || []);
+    this.socket.emit("market_browse");
+   }
+  });
+  window.addEventListener("open_npc_shop_dialog", (e) => {
+   this.openNpcShopWindow(e.detail || {});
+  });
+  window.addEventListener("open_mail_dialog", () => {
+   this.toggleModal("modal-mailbox");
+   this.socket.emit("mail_list");
+  });
+ }
+ initAuthScreen() {
+  const authForm = document.getElementById("auth-form");
+  const btnToggle = document.getElementById("btn-toggle-register");
+  const btnSubmit = document.getElementById("btn-login");
+  const errorBox = document.getElementById("auth-error-box");
+  let isRegisterMode = false;
+  this.initLoginCanvasVFX();
+  this.initWallpaperControls();
+  this.initSynthesizedAudio();
+  const setupPwdToggle = (btnId, inputId) => {
+   const btn = document.getElementById(btnId);
+   const input = document.getElementById(inputId);
+   if (!btn || !input) return;
+   btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (input.type === "password") {
+     input.type = "text";
+     btn.textContent = "🙈";
+    } else {
+     input.type = "password";
+     btn.textContent = "👁️";
+    }
+   });
+  };
+  setupPwdToggle("btn-toggle-password", "auth-password");
+  setupPwdToggle("btn-toggle-password-confirm", "auth-password-confirm");
+  setupPwdToggle("btn-toggle-forgot-pwd", "forgot-new-pwd");
+  setupPwdToggle("btn-toggle-forgot-confirm-pwd", "forgot-confirm-pwd");
+  const showError = (msg) => {
+   if (errorBox) {
+    errorBox.className = "auth-error-banner";
+    errorBox.textContent = `⚠️ ${msg}`;
+    errorBox.classList.remove("hidden");
+   }
+   if (btnSubmit) {
+    const textSpan = btnSubmit.querySelector(".btn-text");
+    if (textSpan) textSpan.textContent = isRegisterMode ? "CRIAR CONTA" : "ENTRAR NO CONTINENTE";
+    btnSubmit.disabled = false;
+   }
+  };
+  const clearError = () => {
+   if (errorBox) {
+    errorBox.textContent = "";
+    errorBox.classList.add("hidden");
+   }
+  };
+  btnToggle?.addEventListener("click", () => {
+   clearError();
+   isRegisterMode = !isRegisterMode;
+   const emailGroup = document.getElementById("group-auth-email");
+   const confirmPwdGroup = document.getElementById("group-auth-confirm-password");
+   const labelUsername = document.getElementById("label-auth-username");
+   const inputUsername = document.getElementById("auth-username");
+   const textSpan = btnSubmit?.querySelector(".btn-text");
+   if (isRegisterMode) {
+    emailGroup?.classList.remove("hidden");
+    confirmPwdGroup?.classList.remove("hidden");
+    if (labelUsername) labelUsername.textContent = "NOME DE USUÁRIO";
+    if (inputUsername) inputUsername.placeholder = "Escolha seu nome de usuário...";
+    if (textSpan) textSpan.textContent = "CRIAR CONTA";
+    if (btnToggle) btnToggle.textContent = "Já possuo uma conta (Entrar)";
+   } else {
+    emailGroup?.classList.add("hidden");
+    confirmPwdGroup?.classList.add("hidden");
+    if (labelUsername) labelUsername.textContent = "USUÁRIO / E-MAIL";
+    if (inputUsername) inputUsername.placeholder = "Digite seu usuário ou e-mail...";
+    if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+    if (btnToggle) btnToggle.textContent = "Criar Nova Conta";
+   }
+  });
+  authForm?.addEventListener("submit", (e) => {
+   e.preventDefault();
+   clearError();
+   const username = document.getElementById("auth-username")?.value.trim() || "";
+   const password = document.getElementById("auth-password")?.value.trim() || "";
+   if (isRegisterMode) {
+    const email = document.getElementById("auth-email")?.value.trim() || "";
+    const confirmPwd = document.getElementById("auth-password-confirm")?.value.trim() || "";
+    if (!username || username.length < 3) {
+     return showError("O nome de usuário deve ter pelo menos 3 caracteres.");
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+     return showError("Por favor, informe um endereço de e-mail válido.");
+    }
+    if (!password || password.length < 4) {
+     return showError("A senha deve ter pelo menos 4 caracteres.");
+    }
+    if (password !== confirmPwd) {
+     return showError("As senhas não coincidem. Digite a mesma senha nos dois campos.");
+    }
+    const textSpan = btnSubmit?.querySelector(".btn-text");
+    if (textSpan) textSpan.textContent = "CRIANDO CONTA...";
+    if (btnSubmit) btnSubmit.disabled = true;
+    this.socket.emit("auth_register", { username, password, email });
+   } else {
+    if (!username || !password) {
+     return showError("Preencha usuário/e-mail e senha.");
+    }
+    const textSpan = btnSubmit?.querySelector(".btn-text");
+    if (textSpan) textSpan.textContent = "CONECTANDO AO CONTINENTE...";
+    if (btnSubmit) btnSubmit.disabled = true;
+    this.socket.emit("auth_login", { username, password });
+   }
+  });
+  const modalForgot = document.getElementById("modal-forgot-pwd");
+  const linkForgot = document.getElementById("link-forgot-pwd");
+  const btnCloseForgot = document.getElementById("btn-close-forgot-modal");
+  const btnCancelForgot = document.getElementById("btn-cancel-forgot");
+  const forgotForm = document.getElementById("forgot-pwd-form");
+  const forgotMsgBox = document.getElementById("forgot-msg-box");
+  const showForgotMsg = (msg, isSuccess = false) => {
+   if (!forgotMsgBox) return;
+   forgotMsgBox.textContent = (isSuccess ? "✅ " : "⚠️ ") + msg;
+   forgotMsgBox.className = isSuccess ? "auth-success-banner" : "auth-error-banner";
+   forgotMsgBox.classList.remove("hidden");
+  };
+  const hideForgotMsg = () => {
+   if (!forgotMsgBox) return;
+   forgotMsgBox.textContent = "";
+   forgotMsgBox.classList.add("hidden");
+  };
+  linkForgot?.addEventListener("click", () => {
+   hideForgotMsg();
+   const curUser = document.getElementById("auth-username")?.value.trim();
+   if (curUser) {
+    const identInput = document.getElementById("forgot-identifier");
+    if (identInput) identInput.value = curUser;
+   }
+   modalForgot?.classList.remove("hidden");
+  });
+  btnCloseForgot?.addEventListener("click", () => modalForgot?.classList.add("hidden"));
+  btnCancelForgot?.addEventListener("click", () => modalForgot?.classList.add("hidden"));
+  forgotForm?.addEventListener("submit", (e) => {
+   e.preventDefault();
+   hideForgotMsg();
+   const identifier = document.getElementById("forgot-identifier")?.value.trim();
+   const newPassword = document.getElementById("forgot-new-pwd")?.value.trim();
+   const confirmPwd = document.getElementById("forgot-confirm-pwd")?.value.trim();
+   if (!identifier) return showForgotMsg("Informe seu usuário ou e-mail.");
+   if (!newPassword || newPassword.length < 4) return showForgotMsg("A nova senha deve ter no mínimo 4 caracteres.");
+   if (newPassword !== confirmPwd) return showForgotMsg("As senhas informadas não conferem.");
+   const btnSubForgot = document.getElementById("btn-submit-forgot");
+   const textSpan = btnSubForgot?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "ATUALIZANDO...";
+   if (btnSubForgot) btnSubForgot.disabled = true;
+   this.socket.emit("auth_forgot_password", { identifier, newPassword });
+  });
+  this.socket.on("forgot_password_success", (msg) => {
+   showForgotMsg(msg, true);
+   const btnSubForgot = document.getElementById("btn-submit-forgot");
+   const textSpan = btnSubForgot?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "REDEFINIR SENHA";
+   if (btnSubForgot) btnSubForgot.disabled = false;
+   setTimeout(() => {
+    modalForgot?.classList.add("hidden");
+    const ident = document.getElementById("forgot-identifier")?.value.trim();
+    if (ident) {
+     const authUser = document.getElementById("auth-username");
+     if (authUser) authUser.value = ident;
+    }
+    if (errorBox) {
+     errorBox.className = "auth-success-banner";
+     errorBox.textContent = `✅ ${msg} Faça login com sua nova senha.`;
+     errorBox.classList.remove("hidden");
+    }
+   }, 1200);
+  });
+  this.socket.on("forgot_password_error", (msg) => {
+   showForgotMsg(msg, false);
+   const btnSubForgot = document.getElementById("btn-submit-forgot");
+   const textSpan = btnSubForgot?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "REDEFINIR SENHA";
+   if (btnSubForgot) btnSubForgot.disabled = false;
+  });
+  const modalConfirm = document.getElementById("modal-confirm-email");
+  const linkConfirm = document.getElementById("link-confirm-email");
+  const btnCloseConfirm = document.getElementById("btn-close-confirm-modal");
+  const btnCancelConfirm = document.getElementById("btn-cancel-confirm-email");
+  const confirmForm = document.getElementById("confirm-email-form");
+  const confirmMsgBox = document.getElementById("confirm-email-box");
+  const showConfirmMsg = (msg, isSuccess = false) => {
+   if (!confirmMsgBox) return;
+   confirmMsgBox.textContent = (isSuccess ? "✅ " : "⚠️ ") + msg;
+   confirmMsgBox.className = isSuccess ? "auth-success-banner" : "auth-error-banner";
+   confirmMsgBox.classList.remove("hidden");
+  };
+  const hideConfirmMsg = () => {
+   if (!confirmMsgBox) return;
+   confirmMsgBox.textContent = "";
+   confirmMsgBox.classList.add("hidden");
+  };
+  linkConfirm?.addEventListener("click", () => {
+   hideConfirmMsg();
+   const curUser = document.getElementById("auth-username")?.value.trim();
+   if (curUser) {
+    const identInput = document.getElementById("confirm-email-identifier");
+    if (identInput) identInput.value = curUser;
+   }
+   modalConfirm?.classList.remove("hidden");
+  });
+  btnCloseConfirm?.addEventListener("click", () => modalConfirm?.classList.add("hidden"));
+  btnCancelConfirm?.addEventListener("click", () => modalConfirm?.classList.add("hidden"));
+  confirmForm?.addEventListener("submit", (e) => {
+   e.preventDefault();
+   hideConfirmMsg();
+   const identifier = document.getElementById("confirm-email-identifier")?.value.trim();
+   const code = document.getElementById("confirm-email-code")?.value.trim();
+   if (!identifier) return showConfirmMsg("Informe seu usuário ou e-mail.");
+   const btnSubConfirm = document.getElementById("btn-submit-confirm-email");
+   const textSpan = btnSubConfirm?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "CONFIRMANDO...";
+   if (btnSubConfirm) btnSubConfirm.disabled = true;
+   this.socket.emit("auth_confirm_email", { identifier, code });
+  });
+  this.socket.on("email_confirmed_success", (msg) => {
+   showConfirmMsg(msg, true);
+   const btnSubConfirm = document.getElementById("btn-submit-confirm-email");
+   const textSpan = btnSubConfirm?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "CONFIRMAR E-MAIL";
+   if (btnSubConfirm) btnSubConfirm.disabled = false;
+   setTimeout(() => {
+    modalConfirm?.classList.add("hidden");
+    if (errorBox) {
+     errorBox.className = "auth-success-banner";
+     errorBox.textContent = `✅ ${msg}`;
+     errorBox.classList.remove("hidden");
+    }
+   }, 1200);
+  });
+  this.socket.on("email_confirmed_error", (msg) => {
+   showConfirmMsg(msg, false);
+   const btnSubConfirm = document.getElementById("btn-submit-confirm-email");
+   const textSpan = btnSubConfirm?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "CONFIRMAR E-MAIL";
+   if (btnSubConfirm) btnSubConfirm.disabled = false;
+  });
+  const quickStrip = document.getElementById("user-quick-login-strip");
+  const quickList = document.getElementById("quick-accounts-list");
+  const cachedUser = localStorage.getItem("witcher_cached_user");
+  if (quickStrip && quickList) {
+   if (cachedUser) {
+    quickStrip.classList.remove("hidden");
+    quickList.innerHTML = ``;
+    document.getElementById("btn-quick-cached")?.addEventListener("click", () => {
+     clearError();
+     document.getElementById("auth-username").value = cachedUser;
+     const cachedPwd = localStorage.getItem("witcher_cached_pwd") || "";
+     if (cachedPwd) document.getElementById("auth-password").value = cachedPwd;
+     const textSpan = btnSubmit?.querySelector(".btn-text");
+     if (textSpan) textSpan.textContent = `ENTRANDO COMO ${cachedUser.toUpperCase()}...`;
+     if (btnSubmit) btnSubmit.disabled = true;
+     this.socket.emit("auth_login", { username: cachedUser, password: cachedPwd });
+    });
+   } else {
+    quickStrip.classList.add("hidden");
+   }
+  }
+  this.socket.on("auth_error", (msg) => {
+   showError(msg);
+  });
+  this.socket.on("register_success", (msg) => {
+   clearError();
+   if (errorBox) {
+    errorBox.className = "auth-success-banner";
+    errorBox.textContent = `✅ ${msg}`;
+    errorBox.classList.remove("hidden");
+   }
+   isRegisterMode = false;
+   document.getElementById("group-auth-email")?.classList.add("hidden");
+   document.getElementById("group-auth-confirm-password")?.classList.add("hidden");
+   const labelUsername = document.getElementById("label-auth-username");
+   if (labelUsername) labelUsername.textContent = "USUÁRIO / E-MAIL";
+   const textSpan = btnSubmit?.querySelector(".btn-text");
+   if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+   if (btnSubmit) btnSubmit.disabled = false;
+   if (btnToggle) btnToggle.textContent = "Criar Nova Conta";
+  });
+  this.socket.on("auth_success", (data) => {
+   clearError();
+   this.userId = data.userId;
+   this.username = data.username;
+   this.token = data.token;
+   if (data.token) localStorage.setItem("witcher_token", data.token);
+   localStorage.setItem("witcher_cached_user", data.username);
+   const curPwd = document.getElementById("auth-password")?.value;
+   if (curPwd) localStorage.setItem("witcher_cached_pwd", curPwd);
+   this.fadeAmbientAudio();
+   document.getElementById("auth-screen").classList.add("hidden");
+   this.socket.emit("get_heroes");
+  });
+  this.socket.on("heroes_list", (heroes) => {
+   this.renderHeroesSelection(heroes);
+  });
+  this.socket.on("join_error", (msg) => {
+   if (this._joinTimeout) {
+    clearTimeout(this._joinTimeout);
+    this._joinTimeout = null;
+   }
+   if (window.WitcherLoading) {
+    window.WitcherLoading.hide();
+   }
+   showError(msg);
+   if (typeof this.showGameToast === "function") {
+    this.showGameToast(`⚠️ ${msg}`, "error");
+   }
+   const btnConfirm = document.getElementById("btn-confirm-hero");
+   if (btnConfirm) {
+    btnConfirm.disabled = false;
+    btnConfirm.style.opacity = "1";
+   }
+   document.getElementById("select-screen")?.classList.remove("hidden");
+   document.getElementById("hud-overlay")?.classList.add("hidden");
+  });
+ }
+ initLoginCanvasVFX() {
+  const canvas = document.getElementById("fx-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  let width = (canvas.width = window.innerWidth);
+  let height = (canvas.height = window.innerHeight);
+  window.addEventListener("resize", () => {
+   width = canvas.width = window.innerWidth;
+   height = canvas.height = window.innerHeight;
+  });
+  const mistCount = 28;
+  const mistParticles = [];
+  for (let i = 0; i < mistCount; i++) {
+   mistParticles.push({
+    x: Math.random() * width,
+    y: Math.random() * height,
+    radius: 60 + Math.random() * 90,
+    vx: 0.15 + Math.random() * 0.25,
+    alpha: 0.03 + Math.random() * 0.05,
+    baseAlpha: 0.03 + Math.random() * 0.05
+   });
+  }
+  const emberCount = 65;
+  const emberParticles = [];
+  for (let i = 0; i < emberCount; i++) {
+   emberParticles.push({
+    x: Math.random() * width,
+    y: Math.random() * height,
+    size: 1.2 + Math.random() * 2.8,
+    vy: 0.5 + Math.random() * 1.4,
+    swaySpeed: 0.015 + Math.random() * 0.03,
+    swayAmplitude: 0.8 + Math.random() * 1.5,
+    offset: Math.random() * Math.PI * 2,
+    color: Math.random() > 0.4 ? "#ff6600" : (Math.random() > 0.5 ? "#ffa500" : "#ffd700"),
+    alpha: 0.4 + Math.random() * 0.6
+   });
+  }
+  let time = 0;
+  const animate = () => {
+   const authScreen = document.getElementById("auth-screen");
+   if (!authScreen || authScreen.classList.contains("hidden")) {
+    return;
+   }
+   ctx.clearRect(0, 0, width, height);
+   time += 0.02;
+   for (const m of mistParticles) {
+    m.x += m.vx;
+    if (m.x - m.radius > width) m.x = -m.radius;
+    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.radius);
+    grad.addColorStop(0, `rgba(160, 180, 205, ${m.alpha})`);
+    grad.addColorStop(1, "rgba(160, 180, 205, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+    ctx.fill();
+   }
+   for (const e of emberParticles) {
+    e.y -= e.vy;
+    e.x += Math.sin(time + e.offset) * e.swayAmplitude;
+    if (e.y < -10) {
+     e.y = height + 10;
+     e.x = Math.random() * width;
+    }
+    ctx.save();
+    ctx.globalAlpha = e.alpha;
+    ctx.fillStyle = e.color;
+    ctx.shadowColor = e.color;
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+   }
+   requestAnimationFrame(animate);
+  };
+  requestAnimationFrame(animate);
+ }
+ initWallpaperControls() {
+  const bgLayer = document.getElementById("bg-image");
+  if (!bgLayer) return;
+  const presetBtns = document.querySelectorAll(".preset-btn");
+  presetBtns.forEach((btn) => {
+   btn.addEventListener("click", () => {
+    const url = btn.dataset.url;
+    if (url) {
+     bgLayer.style.backgroundImage = `url('${url}')`;
+    }
+   });
+  });
+  const urlInput = document.getElementById("custom-bg-input");
+  const btnApply = document.getElementById("btn-apply-bg");
+  const applyCustomUrl = () => {
+   const url = urlInput?.value.trim();
+   if (url) {
+    bgLayer.style.backgroundImage = `url('${url}')`;
+   }
+  };
+  btnApply?.addEventListener("click", applyCustomUrl);
+  urlInput?.addEventListener("keydown", (e) => {
+   if (e.key === "Enter") applyCustomUrl();
+  });
+ }
+ initSynthesizedAudio() {
+  const toggleBtn = document.getElementById("btn-ambient-audio");
+  const iconSpan = document.getElementById("audio-icon");
+  const labelSpan = document.getElementById("audio-label");
+  if (!toggleBtn) return;
+  this.audioCtx = null;
+  this.audioPlaying = false;
+  this.masterGain = null;
+  toggleBtn.addEventListener("click", () => {
+   if (!this.audioCtx) {
+    try {
+     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+     this.audioCtx = new AudioContextClass();
+     this.setupProceduralAtmosphere();
+    } catch (err) {
+     console.warn("[WebAudio] Erro ao iniciar sintetizador de áudio:", err);
+     return;
+    }
+   }
+   if (this.audioCtx.state === "suspended") {
+    this.audioCtx.resume();
+   }
+   this.audioPlaying = !this.audioPlaying;
+   if (this.audioPlaying) {
+    this.masterGain.gain.setTargetAtTime(0.35, this.audioCtx.currentTime, 0.4);
+    if (iconSpan) iconSpan.textContent = "🔊";
+    if (labelSpan) labelSpan.textContent = "Áudio Ativo";
+   } else {
+    this.masterGain.gain.setTargetAtTime(0.0001, this.audioCtx.currentTime, 0.3);
+    if (iconSpan) iconSpan.textContent = "🔇";
+    if (labelSpan) labelSpan.textContent = "Som Ambiente";
+   }
+  });
+ }
+ setupProceduralAtmosphere() {
+  const ctx = this.audioCtx;
+  this.masterGain = ctx.createGain();
+  this.masterGain.gain.value = 0.0001;
+  this.masterGain.connect(ctx.destination);
+  const bufferSize = ctx.sampleRate * 2;
+  const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const output = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+   output[i] = Math.random() * 2 - 1;
+  }
+  const whiteNoise = ctx.createBufferSource();
+  whiteNoise.buffer = noiseBuffer;
+  whiteNoise.loop = true;
+  const windFilter = ctx.createBiquadFilter();
+  windFilter.type = "lowpass";
+  windFilter.frequency.value = 320;
+  windFilter.Q.value = 3.5;
+  const windLFO = ctx.createOscillator();
+  windLFO.frequency.value = 0.18;
+  const lfoGain = ctx.createGain();
+  lfoGain.gain.value = 180;
+  windLFO.connect(lfoGain);
+  lfoGain.connect(windFilter.frequency);
+  const windGain = ctx.createGain();
+  windGain.gain.value = 0.18;
+  whiteNoise.connect(windFilter);
+  windFilter.connect(windGain);
+  windGain.connect(this.masterGain);
+  whiteNoise.start();
+  windLFO.start();
+  const oscD = ctx.createOscillator();
+  oscD.type = "sine";
+  oscD.frequency.value = 73.42;
+  const oscA = ctx.createOscillator();
+  oscA.type = "sine";
+  oscA.frequency.value = 110.00;
+  const droneGain = ctx.createGain();
+  droneGain.gain.value = 0.14;
+  oscD.connect(droneGain);
+  oscA.connect(droneGain);
+  droneGain.connect(this.masterGain);
+  oscD.start();
+  oscA.start();
+ }
+ fadeAmbientAudio() {
+  if (this.masterGain && this.audioCtx) {
+   this.masterGain.gain.setTargetAtTime(0.0001, this.audioCtx.currentTime, 0.8);
+  }
+ }
+ updateHeroShowcase(h) {
+  if (!h) return;
+  const spriteKey = h.sprite_key || h.sprite || h.id;
+  const portraitEl = document.getElementById("showcase-portrait-img");
+  if (portraitEl) {
+   portraitEl.src = `/assets/portraits/${spriteKey}_bust.png`;
+   portraitEl.onerror = () => { portraitEl.src = `/sprites_padronizados/${spriteKey}.png`; };
+  }
+  const nameEl = document.getElementById("showcase-hero-name");
+  if (nameEl) nameEl.textContent = h.name;
+  const titleEl = document.getElementById("showcase-hero-title");
+  if (titleEl) titleEl.textContent = h.title || "";
+  const archLabel = h.subclass ? `${h.archetype || "Herói"} • ${h.subclass}` : (h.archetype || "Herói de Teméria");
+  const archEl = document.getElementById("showcase-hero-archetype");
+  if (archEl) archEl.textContent = `⚔️ ${archLabel}`;
+  const classBadgeEl = document.getElementById("showcase-class-badge");
+  if (classBadgeEl) classBadgeEl.textContent = `⚔️ ${archLabel}`;
+  const st = h.lv1Stats || {};
+  const hp = Number(st.hp ?? h.hp ?? h.base_hp ?? 220);
+  const attack = Number(st.attack ?? h.attack ?? h.base_attack ?? 32);
+  const magicAttack = Number(st.magicAttack ?? st.magic_attack ?? h.magic_attack ?? Math.round(attack * 0.5));
+  const defense = Number(st.defense ?? h.defense ?? h.base_defense ?? 14);
+  const speed = Math.round(Number(st.speed ?? h.move_speed ?? h.speed ?? h.base_speed ?? 125));
+  const valHp = document.getElementById("val-hero-hp");
+  const barHp = document.getElementById("bar-hero-hp");
+  if (valHp) valHp.textContent = `${hp}`;
+  if (barHp) barHp.style.width = `${Math.min(100, Math.max(8, Math.round((hp / 360) * 100)))}%`;
+  const valAtk = document.getElementById("val-hero-attack");
+  const barAtk = document.getElementById("bar-hero-attack");
+  if (valAtk) valAtk.textContent = `${attack}`;
+  if (barAtk) barAtk.style.width = `${Math.min(100, Math.max(8, Math.round((attack / 55) * 100)))}%`;
+  const valMatk = document.getElementById("val-hero-matk");
+  const barMatk = document.getElementById("bar-hero-matk");
+  if (valMatk) valMatk.textContent = `${magicAttack}`;
+  if (barMatk) barMatk.style.width = `${Math.min(100, Math.max(8, Math.round((magicAttack / 55) * 100)))}%`;
+  const valDef = document.getElementById("val-hero-defense");
+  const barDef = document.getElementById("bar-hero-defense");
+  if (valDef) valDef.textContent = `${defense}`;
+  if (barDef) barDef.style.width = `${Math.min(100, Math.max(8, Math.round((defense / 35) * 100)))}%`;
+  const valSpd = document.getElementById("val-hero-speed");
+  const barSpd = document.getElementById("bar-hero-speed");
+  if (valSpd) valSpd.textContent = `${speed}`;
+  if (barSpd) barSpd.style.width = `${Math.min(100, Math.max(8, Math.round((speed / 160) * 100)))}%`;
+  const descEl = document.getElementById("showcase-hero-desc");
+  if (descEl) descEl.textContent = h.description || "Personagem explorando os reinos do Continente.";
+  const skillsList = document.getElementById("showcase-skills-list");
+  if (skillsList) {
+   skillsList.innerHTML = "";
+   const dbSkills = Array.isArray(h.skills) && h.skills.length > 0 ? h.skills.slice(0, 6).map(s => s.name).filter(Boolean) : null;
+   const heroSkillsMap = {
+    geralt: ["Aard", "Igni", "Quen", "Yrden", "Axii", "Torvelinho"],
+    triss: ["Bola de Fogo", "Chuva de Meteoros", "Escudo de Chamas", "Chama Vital"],
+    ciri: ["Lampejo Dimensional", "Corte Temporal", "Fúria das Deusas", "Salto Etéreo"],
+    yennefer: ["Raios de Alzur", "Tempestade do Caos", "Corvos Espectrais", "Teletransporte"],
+    keira: ["Espinhos Arcanos", "Ilusão Hipnótica", "Névoa Protetora", "Brilho Cegante"],
+    dandelion: ["Balada Heroica", "Canção Desorientadora", "Harmonia Curativa", "Ritmo Acelerado"],
+    lambert: ["Disparo Preciso", "Virote Perfurante", "Bomba de Fragmentação", "Armadilha"],
+    eskel: ["Postura Defensiva", "Égide do Lobo", "Contra-Ataque Brutal", "Golpe Sísmico"],
+    zoltan: ["Golpe de Machado", "Ira dos Anões", "Grito de Batalha", "Pancada com Escudo"]
+   };
+   const skillNames = dbSkills || heroSkillsMap[h.id] || ["Golpe Básico", "Habilidade Especial", "Ataque Pesado"];
+   skillNames.forEach(skName => {
+    const chip = document.createElement("span");
+    chip.className = "showcase-skill-chip";
+    chip.style.cssText = "";
+    chip.innerHTML = ``;
+    skillsList.appendChild(chip);
+   });
+  }
+ }
+ renderHeroesSelection(heroes) {
+  const selectScreen = document.getElementById("select-screen");
+  const container = document.getElementById("heroes-grid-container");
+  const btnConfirm = document.getElementById("btn-confirm-hero");
+  const btnBack = document.getElementById("btn-back-to-login");
+  container.innerHTML = "";
+  selectScreen.classList.remove("hidden");
+  const unlockedCount = heroes.filter((h) => !h.isLocked).length;
+  const lockedCount = heroes.length - unlockedCount;
+  const rosterTitle = document.getElementById("roster-header-title");
+  if (rosterTitle) rosterTitle.textContent = `HERÓIS (${unlockedCount} DESBLOQUEADOS • ${lockedCount} GAUNTER)`;
+  if (btnBack) {
+   btnBack.onclick = () => {
+    selectScreen.classList.add("hidden");
+    document.getElementById("auth-screen")?.classList.remove("hidden");
+   };
+  }
+  const sortedHeroes = [...heroes].sort((a, b) => (a.isLocked ? 1 : 0) - (b.isLocked ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  this._heroSelectFilter = this._heroSelectFilter || "all";
+  const filterBar = document.createElement("div");
+  filterBar.style.cssText = "display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; grid-column: 1 / -1;";
+  const filters = [
+   { key: "all", label: `Todos (${heroes.length})` },
+   { key: "unlocked", label: `🔓 Desbloqueados (${unlockedCount})` },
+   { key: "locked", label: `🔒 Gaunter (${lockedCount})` }
+  ];
+  const gridWrap = document.createElement("div");
+  gridWrap.style.cssText = "";
+  const selectHeroCard = (h, cardEl) => {
+   gridWrap.querySelectorAll(".hero-card").forEach((c) => c.classList.remove("selected"));
+   if (cardEl) cardEl.classList.add("selected");
+   this.selectedHeroId = h.id;
+   this.currentHero = h;
+   this.updateHeroShowcase(h);
+   if (btnConfirm) {
+    const textSpan = btnConfirm.querySelector(".btn-text");
+    if (h.isLocked) {
+     btnConfirm.disabled = true;
+     btnConfirm.style.opacity = "0.55";
+     if (textSpan) textSpan.textContent = "🔒 DESBLOQUEIE COM GAUNTER O'DIMM";
+    } else {
+     btnConfirm.disabled = false;
+     btnConfirm.style.opacity = "1";
+     if (textSpan) textSpan.textContent = "ENTRAR NO CONTINENTE";
+    }
+   }
+  };
+  const renderGrid = () => {
+   gridWrap.innerHTML = "";
+   const visible = sortedHeroes.filter((h) => {
+    if (this._heroSelectFilter === "unlocked") return !h.isLocked;
+    if (this._heroSelectFilter === "locked") return Boolean(h.isLocked);
+    return true;
+   });
+   let firstUnlockedCard = null;
+   let firstUnlockedHero = null;
+   visible.forEach((h) => {
+    const card = document.createElement("div");
+    card.className = `hero-card${h.isLocked ? " hero-card-locked" : ""}`;
+    card.dataset.heroId = h.id;
+    card.style.cssText = ``;
+    const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
+    const portraitSrc = `/assets/portraits/${spriteKey}_bust.png`;
+    const fallbackSrc = `/sprites_padronizados/${spriteKey}.png`;
+    card.innerHTML = ``<span style="position:absolute; top:4px; right:5px; f...">🔒 Gaunter</span>` : ""}
+     <div class="hero-avatar" style="width:54px; height:54px; ${h.isLocked ? "filter:grayscale(0.75) brightness(0.75);" : ""}">
+      <img src="${portraitSrc}" data-fallback="${fallbackSrc}" alt="${escapeHtml(h.name)}">
+     </div>
+     <div class="hero-info" style="width:100%;">
+      <h3 style="margin:0; font-size:0.84rem; color:#f0e6d2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.name)}</h3>
+      <span style="font-size:0.68rem; color:#c89b3c; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.archetype || h.title || "")}</span>
+      <div style="font-size:0.64rem; color:${h.isLocked ? "#f6ad55" : "#48bb78"}; margin-top:2px;">
+      ${h.isLocked ? "Troca com Gaunter O'Dimm" : "Nv. 1 • Disponível"}
+      </div>
+     </div>
+    `;
+    card.addEventListener("click", () => selectHeroCard(h, card));
+    gridWrap.appendChild(card);
+    if (!firstUnlockedCard && !h.isLocked) {
+     firstUnlockedCard = card;
+     firstUnlockedHero = h;
+    }
+   });
+   const defaultHero = firstUnlockedHero || visible[0];
+   const defaultCard = firstUnlockedCard || gridWrap.querySelector(".hero-card");
+   if (defaultHero && defaultCard) {
+    selectHeroCard(defaultHero, defaultCard);
+   }
+  };
+  filters.forEach((f) => {
+   const fBtn = document.createElement("button");
+   fBtn.type = "button";
+   const updateStyle = () => {
+    const active = this._heroSelectFilter === f.key;
+    fBtn.style.cssText = ``;
+   };
+   fBtn.textContent = f.label;
+   updateStyle();
+   fBtn.onclick = () => {
+    this._heroSelectFilter = f.key;
+    Array.from(filterBar.children).forEach((b, idx) => {
+     const active = this._heroSelectFilter === filters[idx].key;
+     b.style.borderColor = active ? "#ecc94b" : "#4a3828";
+     b.style.background = active ? "#3a2816" : "rgba(20,16,12,0.85)";
+     b.style.color = active ? "#fff5d6" : "#cbd5e0";
+     b.style.fontWeight = active ? "bold" : "normal";
+    });
+    renderGrid();
+   };
+   filterBar.appendChild(fBtn);
+  });
+  container.style.display = "block";
+  container.appendChild(filterBar);
+  container.appendChild(gridWrap);
+  renderGrid();
+  if (btnConfirm) {
+   btnConfirm.onclick = () => {
+    if (!this.selectedHeroId) return;
+    selectScreen.classList.add("hidden");
+    if (window.WitcherLoading) {
+     window.WitcherLoading.show({
+      title: "Entrando no Continente...",
+      subtitle: `Conectando ao servidor como ${this.currentHero?.name || "Bruxo"} e carregando o mapa...`
+     });
+    }
+    if (this._joinTimeout) clearTimeout(this._joinTimeout);
+    this._joinTimeout = setTimeout(() => {
+     if (window.WitcherLoading && !document.getElementById("witcher-loading-screen")?.classList.contains("hidden")) {
+      window.WitcherLoading.hide();
+      selectScreen.classList.remove("hidden");
+      btnConfirm.disabled = false;
+      btnConfirm.style.opacity = "1";
+      const msg = "Tempo limite de resposta do servidor ao carregar o mundo. Tente novamente.";
+      if (typeof this.showGameToast === "function") this.showGameToast(`⚠️ ${msg}`, "error");
+      else if (typeof this.showAuthError === "function") this.showAuthError(msg);
+     }
+    }, 60000);
+    const urlParams = new URLSearchParams(window.location.search);
+    const testMapParam = urlParams.get("testMap") || urlParams.get("map") || undefined;
+    const payload = {
+     token: this.token || localStorage.getItem("witcher_token"),
+     userId: this.userId,
+     charName: this.username,
+     heroId: this.selectedHeroId,
+     testMap: testMapParam
+    };
+    const emitJoin = () => this.socket.emit("join_game", payload);
+    if (this.socket.connected) {
+     emitJoin();
+    } else {
+     this.socket.connect();
+     this.socket.once("connect", emitJoin);
+    }
+   };
+  }
+ }
+ setupHotbar(skills, heroId) {
+  this.currentSkills = skills;
+  this.hotbarItemBindings = this.hotbarItemBindings || {};
+  const signsBox = document.getElementById("hud-hotbar-signs");
+  if (signsBox) signsBox.innerHTML = "";
+  this.currentHeroSkills = skills;
+  const rawLvl = Number(this.localPlayerState?.level || 1);
+  const maxUnlockedLvl = Number(this.localPlayerState?.flags?.max_unlocked_level || rawLvl);
+  const playerLvl = Math.max(rawLvl, maxUnlockedLvl);
+  this._lastHotbarLevel = playerLvl;
+  for (let slot = 1; slot <= 8; slot++) {
+   const slotDiv = document.createElement("div");
+   const keyLabel = String(slot);
+   slotDiv.id = `slot-${keyLabel}`;
+   slotDiv.dataset.slot = slot;
+   let sk = null;
+   if (slot <= 8) {
+    sk = skills.find(s => Number(s.slot) === slot || Number(s.slot_index) === slot);
+    if (!sk && slot <= skills.length) {
+     sk = skills[slot - 1];
+    }
+   }
+   let signClass = "type-combat";
+   if (sk) {
+    const sName = (sk.name || "").toLowerCase();
+    if (sName.includes("igni") || sName.includes("fogo")) signClass = "type-igni sign-igni";
+    else if (sName.includes("aard") || sName.includes("ar") || sName.includes("vento")) signClass = "type-aard sign-aard";
+    else if (sName.includes("quen") || sName.includes("escudo")) signClass = "type-quen sign-quen";
+    else if (sName.includes("yrden") || sName.includes("armadilha") || sName.includes("caos")) signClass = "type-yrden sign-yrden";
+    else if (sName.includes("axii") || sName.includes("mente") || sName.includes("veneno")) signClass = "type-axii sign-axii";
+    else {
+     const defaultSigns = ["type-aard sign-aard", "type-igni sign-igni", "type-yrden sign-yrden", "type-quen sign-quen", "type-axii sign-axii", "type-combat"];
+     signClass = defaultSigns[slot - 1] || "type-combat";
+    }
+   } else if (slot === 7) {
+    signClass = "type-potion";
+   } else if (slot === 8) {
+    signClass = "type-oil";
+   } else {
+    const defaultSigns = ["type-aard sign-aard", "type-igni sign-igni", "type-yrden sign-yrden", "type-quen sign-quen", "type-axii sign-axii", "type-combat"];
+    signClass = defaultSigns[slot - 1] || "type-combat";
+   }
+   slotDiv.className = `skill-slot tw3-arc-slot tw3-wheel-slot slot-node-${slot} ${signClass}`;
+   if (sk) {
+    this.hotbarSlotSkillMapping = this.hotbarSlotSkillMapping || {};
+    this.hotbarSlotSkillMapping[slot] = sk.slot || sk.slot_index || slot;
+    const reqLevel = Number(sk.required_level ?? sk.unlockLevel ?? sk.unlock_level ?? 1);
+    const isLocked = Number(playerLvl) < reqLevel;
+    const iconSrc = sk.icon_url || `/assets/icons/hud_slot_${keyLabel}.png`;
+    if (isLocked) {
+     slotDiv.classList.add("skill-slot-locked");
+     slotDiv.innerHTML = ``;
+     slotDiv.addEventListener("click", () => {
+      this.showGameToast(`🔒 Habilidade Bloqueada: ${sk.name} requer Nível ${reqLevel}. (Seu nível: ${playerLvl})`, "warning");
+     });
+     slotDiv.addEventListener("mouseenter", (e) => {
+      this.showFloatingTooltip(e, `${sk.name} [${keyLabel}]`, `🔒 Requer Nível ${reqLevel}`, sk.description || "Habilidade ainda não desbloqueada.");
+     });
+     slotDiv.addEventListener("mousemove", (e) => {
+      this.positionFloatingTooltip(e);
+     });
+     slotDiv.addEventListener("mouseleave", () => {
+      this.hideFloatingTooltip();
+     });
+    } else {
+     slotDiv.innerHTML = ``;
+     const fireSkill = (e) => {
+      if (e) {
+      if (e.type === "touchstart") e.preventDefault();
+      e.stopPropagation();
+      }
+      this.hideFloatingTooltip?.();
+      const now = Date.now();
+      if (slotDiv._lastFireAt && now - slotDiv._lastFireAt < 180) return;
+      slotDiv._lastFireAt = now;
+      window.dispatchEvent(new CustomEvent("cast_skill_intent", { detail: { slot, targetSlot: sk.slot || sk.slot_index || slot } }));
+     };
+     slotDiv.addEventListener("touchstart", fireSkill, { passive: false });
+     slotDiv.addEventListener("click", fireSkill);
+     const costStr = sk.energy_cost > 0 ? `${sk.energy_cost} Vigor` : "Livre de Vigor";
+     const cdStr = `Recarga: ${((sk.cooldown_ms || 1000) / 1000).toFixed(1)}s`;
+     slotDiv.addEventListener("mouseenter", (e) => {
+      this.showFloatingTooltip(e, `${sk.name} [${keyLabel}]`, `${costStr} • ${cdStr}`, sk.description || "Habilidade de combate / sinal de bruxo.");
+     });
+     slotDiv.addEventListener("mousemove", (e) => {
+      this.positionFloatingTooltip(e);
+     });
+     slotDiv.addEventListener("mouseleave", () => {
+      this.hideFloatingTooltip();
+     });
+    }
+   } else if (slot === 7) {
+    slotDiv.innerHTML = ``;
+    slotDiv.addEventListener("click", () => {
+     window.dispatchEvent(new CustomEvent("use_consumable", { detail: { slot: 1 } }));
+    });
+    slotDiv.addEventListener("mouseenter", (e) => {
+     this.showFloatingTooltip(e, "Poção Andorinha [7]", "Consumível Alquímico Rápido", "Regenera vitalidade acelerada ao longo do combate.");
+    });
+    slotDiv.addEventListener("mousemove", (e) => {
+     this.positionFloatingTooltip(e);
+    });
+    slotDiv.addEventListener("mouseleave", () => {
+     this.hideFloatingTooltip();
+    });
+   } else if (slot === 8) {
+    slotDiv.innerHTML = ``;
+    slotDiv.addEventListener("click", () => {
+     window.dispatchEvent(new CustomEvent("use_consumable", { detail: { slot: 2 } }));
+    });
+    slotDiv.addEventListener("mouseenter", (e) => {
+     this.showFloatingTooltip(e, "Óleo de Lâmina [8]", "Unguento Especializado", "Aumenta o dano de corte das lâminas contra alvos.");
+    });
+    slotDiv.addEventListener("mousemove", (e) => {
+     this.positionFloatingTooltip(e);
+    });
+    slotDiv.addEventListener("mouseleave", () => {
+     this.hideFloatingTooltip();
+    });
+   } else {
+    slotDiv.className = `skill-slot tw3-arc-slot tw3-wheel-slot slot-node-${slot} skill-slot-locked`;
+    slotDiv.innerHTML = ``;
+    slotDiv.addEventListener("mouseenter", (e) => {
+     this.showFloatingTooltip(e, `Runa Bloqueada [${keyLabel}]`, "🔒 Nível Superior Requerido", "Avance o nível do personagem para desbloquear novas runas.");
+    });
+    slotDiv.addEventListener("mousemove", (e) => {
+     this.positionFloatingTooltip(e);
+    });
+    slotDiv.addEventListener("mouseleave", () => {
+     this.hideFloatingTooltip();
+    });
+   }
+   if (signsBox) signsBox.appendChild(slotDiv);
+  }
+  this.setupConsumableSlots();
+  this.renderSkillsModal(skills);
+  this.syncHeroStanceUI(heroId || this.localPlayerState?.heroId || this.selectedHeroId || "geralt", this.currentStanceMode || "mode_a");
+ }
+ setupConsumableSlots() {
+  const bindDrop = (el, slotNum) => {
+   if (!el) return;
+   el.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    el.style.transform = "scale(1.15)";
+   });
+   el.addEventListener("dragleave", () => {
+    el.style.transform = "";
+   });
+   el.addEventListener("drop", (e) => {
+    e.preventDefault();
+    el.style.transform = "";
+    try {
+     const itemData = JSON.parse(e.dataTransfer.getData("application/json"));
+     if (itemData) this.bindItemToHotbar(slotNum, itemData);
+    } catch (err) {
+     console.error("Drop err:", err);
+    }
+   });
+  };
+  const slotR = document.getElementById("slot-r");
+  const slotF = document.getElementById("slot-f");
+  const slotT = document.getElementById("slot-t");
+  const slotBag = document.getElementById("slot-bag");
+  bindDrop(slotR, 7);
+  bindDrop(slotF, 8);
+  bindDrop(slotT, 9);
+  if (slotR) {
+   const bound7 = this.hotbarItemBindings[7];
+   if (bound7) {
+    slotR.title = `${bound7.name} [Tecla R / 7]\nItem Consumível Vinculado`;
+    this.applyItemIconToSlot(slotR, bound7.icon_url || bound7.icon, "/assets/icons/witcher3/icon_tw3_pocion_001.png", 28);
+   }
+   slotR.onclick = () => {
+    if (this.hotbarItemBindings[7]) this.useBoundItem(7, this.hotbarItemBindings[7]);
+    else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+   };
+  }
+  if (slotF) {
+   const bound8 = this.hotbarItemBindings[8];
+   if (bound8) {
+    slotF.title = `${bound8.name} [Tecla F / 8]\nItem Consumível Vinculado`;
+    this.applyItemIconToSlot(slotF, bound8.icon_url || bound8.icon, "/assets/icons/witcher3/icon_tw3_aceite_001.png", 28);
+   }
+   slotF.onclick = () => {
+    if (this.hotbarItemBindings[8]) this.useBoundItem(8, this.hotbarItemBindings[8]);
+    else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+   };
+  }
+  if (slotT) {
+   const bound9 = this.hotbarItemBindings[9];
+   if (bound9) {
+    slotT.title = `${bound9.name} [Tecla T / 9]\nItem Consumível Vinculado`;
+    this.applyItemIconToSlot(slotT, bound9.icon_url || bound9.icon, "/assets/icons/witcher3/icon_tw3_pocion_001.png", 28);
+   }
+   slotT.onclick = () => {
+    if (this.hotbarItemBindings[9]) this.useBoundItem(9, this.hotbarItemBindings[9]);
+    else window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+   };
+  }
+  if (slotBag) {
+   slotBag.onclick = () => {
+    window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+   };
+  }
+ }
+ updateConsumableQuantities() {
+  if (!this.inventory) return;
+  const swallow = (this.inventory || []).filter(i => (i.item_id || "").includes("swallow") || (i.item_id || "").includes("potion_red"));
+  const qtyR = swallow.reduce((acc, i) => acc + (i.quantity || 1), 0);
+  const rEl = document.getElementById("consumable-qty-r");
+  if (rEl) rEl.innerText = qtyR > 0 ? qtyR : (this.hotbarItemBindings[7]?.quantity || 1);
+  const vigor = (this.inventory || []).filter(i => (i.item_id || "").includes("energy") || (i.item_id || "").includes("potion_blue"));
+  const qtyF = vigor.reduce((acc, i) => acc + (i.quantity || 1), 0);
+  const fEl = document.getElementById("consumable-qty-f");
+  if (fEl) fEl.innerText = qtyF > 0 ? qtyF : (this.hotbarItemBindings[8]?.quantity || 1);
+  const food = (this.inventory || []).filter(i => (i.item_id || "").includes("bread") || (i.item_id || "").includes("meat") || (i.item_id || "").includes("comida"));
+  const qtyT = food.reduce((acc, i) => acc + (i.quantity || 1), 0);
+  const tEl = document.getElementById("consumable-qty-t");
+  if (tEl) tEl.innerText = qtyT > 0 ? qtyT : (this.hotbarItemBindings[9]?.quantity || 1);
+ }
+ showCombatNotice(title, desc, color = "#ecc94b") {
+  let notice = document.getElementById("hud-combat-notice");
+  if (!notice) {
+   notice = document.createElement("div");
+   notice.id = "hud-combat-notice";
+   notice.style.position = "fixed";
+   notice.style.top = "115px";
+   notice.style.left = "50%";
+   notice.style.transform = "translateX(-50%)";
+   notice.style.background = "linear-gradient(180deg, rgba(22, 18, 14, 0.96), rgba(10, 8, 6, 0.98))";
+   notice.style.border = "1px solid #785a28";
+   notice.style.boxShadow = "0 6px 24px rgba(0, 0, 0, 0.85), 0 0 12px rgba(200, 150, 40, 0.35)";
+   notice.style.padding = "10px 24px";
+   notice.style.borderRadius = "4px";
+   notice.style.zIndex = "9999";
+   notice.style.pointerEvents = "none";
+   notice.style.textAlign = "center";
+   notice.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+   notice.style.opacity = "0";
+   document.body.appendChild(notice);
+  }
+  notice.innerHTML = ``;
+  notice.style.opacity = "1";
+  notice.style.transform = "translateX(-50%) translateY(0)";
+  if (this._combatNoticeTimer) clearTimeout(this._combatNoticeTimer);
+  this._combatNoticeTimer = setTimeout(() => {
+   if (notice) {
+    notice.style.opacity = "0";
+    notice.style.transform = "translateX(-50%) translateY(-10px)";
+   }
+  }, 2400);
+ }
+ setupHotbarCollapse() {
+  const hotbar = document.getElementById("tw3-hotbar");
+  const toggleBtn = document.getElementById("btn-toggle-hotbar");
+  if (!hotbar || !toggleBtn) return;
+  let isCollapsed = false;
+  const toggle = () => {
+   isCollapsed = !isCollapsed;
+   hotbar.classList.toggle("collapsed", isCollapsed);
+   toggleBtn.innerText = isCollapsed ? "▲" : "▼";
+   toggleBtn.title = isCollapsed ? "Expandir Roda de Habilidades [Tecla H]" : "Recolher Roda de Habilidades [Tecla H]";
+  };
+  toggleBtn.addEventListener("click", (e) => {
+   e.stopPropagation();
+   toggle();
+  });
+  window.addEventListener("keydown", (e) => {
+   if (e.code === "KeyH" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+    toggle();
+   }
+  });
+  window.addEventListener("player_entered_combat", () => {
+   hotbar.classList.add("in-combat");
+  });
+  window.addEventListener("player_left_combat", () => {
+   hotbar.classList.remove("in-combat");
+  });
+ }
+ syncHeroStanceUI(heroId, stanceMode = null) {
+  const cleanHero = String(heroId || this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
+  const isWitcher = ["geralt", "lambert", "eskel"].includes(cleanHero);
+  const both = getHeroBothStances(cleanHero);
+  const activeKey = (stanceMode === "mode_b" || stanceMode === "silver" || stanceMode === "strong") ? "mode_b" : "mode_a";
+  this.currentStanceMode = activeKey;
+  this.currentSword = activeKey === "mode_b" ? "silver" : "steel";
+  this.currentStance = activeKey === "mode_b" ? "strong" : "agile";
+  const witcherSwordsGroup = document.getElementById("group-witcher-swords");
+  const combatStancesGroup = document.getElementById("group-combat-stances");
+  if (isWitcher) {
+   witcherSwordsGroup?.classList.remove("hidden");
+   combatStancesGroup?.classList.add("hidden");
+  } else {
+   witcherSwordsGroup?.classList.add("hidden");
+   combatStancesGroup?.classList.remove("hidden");
+  }
+  const bindBtnMeta = (btn, cfg, isActive) => {
+   if (!btn || !cfg) return;
+   btn.classList.toggle("active", isActive);
+   const iconEl = btn.querySelector(".sword-icon");
+   const nameEl = btn.querySelector(".sword-name");
+   if (iconEl) iconEl.textContent = cfg.icon;
+   if (nameEl) nameEl.textContent = cfg.shortLabel;
+   btn.title = `${cfg.name} [Tecla Z]\n${cfg.desc}`;
+   btn.onmouseenter = (e) => {
+    this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Postura Ativa" : "Clique ou pressione [Z] para alternar", cfg.desc);
+   };
+   btn.onmousemove = (e) => this.positionFloatingTooltip(e);
+   btn.onmouseleave = () => this.hideFloatingTooltip();
+  };
+  bindBtnMeta(document.getElementById("btn-sword-steel"), both.mode_a, activeKey === "mode_a");
+  bindBtnMeta(document.getElementById("btn-sword-silver"), both.mode_b, activeKey === "mode_b");
+  bindBtnMeta(document.getElementById("btn-stance-agile"), both.mode_a, activeKey === "mode_a");
+  bindBtnMeta(document.getElementById("btn-stance-strong"), both.mode_b, activeKey === "mode_b");
+ }
+ setupSwordToggle() {
+  this.currentStanceMode = "mode_a";
+  this.currentSword = "steel";
+  this.currentStance = "agile";
+  this._lastStanceToggleMs = 0;
+  const steelBtn = document.getElementById("btn-sword-steel");
+  const silverBtn = document.getElementById("btn-sword-silver");
+  const agileBtn = document.getElementById("btn-stance-agile");
+  const strongBtn = document.getElementById("btn-stance-strong");
+  const activateHeroMode = (targetMode, interactive = true) => {
+   const now = Date.now();
+   if (interactive && now - this._lastStanceToggleMs < 1500) {
+    const rem = ((1500 - (now - this._lastStanceToggleMs)) / 1000).toFixed(1);
+    this.showGameToast(`⏳ Aguarde ${rem}s para alternar de postura novamente.`, "info");
+    return;
+   }
+   if (interactive) this._lastStanceToggleMs = now;
+   const heroKey = String(this.localPlayerState?.heroId || this.localPlayerState?.sprite || this.selectedHeroId || "geralt").toLowerCase();
+   const normalized = (targetMode === "mode_b" || targetMode === "silver" || targetMode === "strong") ? "mode_b" : "mode_a";
+   const cfg = getHeroStanceConfig(heroKey, normalized);
+   this.syncHeroStanceUI(heroKey, normalized);
+   if (this.localPlayerState) {
+    this.localPlayerState.activeStance = normalized;
+   }
+   if (interactive) {
+    this.showCombatNotice(`${cfg.icon} ${cfg.name}`, cfg.desc, cfg.color);
+    if (this.socket) {
+     this.socket.emit("player_toggle_stance", { stance: normalized });
+    }
+   }
+   window.dispatchEvent(new CustomEvent("combat_stance_toggled", {
+    detail: { stance: normalized, heroId: heroKey, config: cfg }
+   }));
+   if (["geralt", "lambert", "eskel"].includes(heroKey)) {
+    window.dispatchEvent(new CustomEvent("sword_toggled", {
+     detail: { sword: normalized === "mode_b" ? "silver" : "steel", stance: normalized, config: cfg }
+    }));
+   }
+  };
+  const handleBtnClick = (desiredMode) => {
+   if (window.innerWidth <= 820 || this.currentStanceMode === desiredMode) {
+    activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
+   } else {
+    activateHeroMode(desiredMode, true);
+   }
+  };
+  steelBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
+  silverBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
+  agileBtn?.addEventListener("click", () => handleBtnClick("mode_a"));
+  strongBtn?.addEventListener("click", () => handleBtnClick("mode_b"));
+  window.addEventListener("keydown", (e) => {
+   if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+   if (e.repeat || !e.key) return;
+   if (e.key.toLowerCase() === "z") {
+    activateHeroMode(this.currentStanceMode === "mode_a" ? "mode_b" : "mode_a", true);
+   }
+  });
+ }
+ bindItemToHotbar(slot, itemData) {
+  this.hotbarItemBindings[slot] = itemData;
+  this.setupHotbar(this.currentSkills, this.selectedHeroId);
+ }
+ isBombItem(item) {
+  if (!item) return false;
+  return String(item.type || "").toLowerCase() === "bomb" || String(item.item_id || "").toLowerCase().startsWith("bomb_");
+ }
+ triggerItemUseOrBombAim(itemRow, fromHotbar = false) {
+  if (!itemRow) return;
+  if (this.isBombItem(itemRow)) {
+   document.getElementById("modal-inventory")?.classList.add("hidden");
+   window.dispatchEvent(new CustomEvent("start_bomb_aim", { detail: itemRow }));
+   this.showCombatNotice("💣 MIRA DE BOMBA", `Clique no mapa para lançar ${itemRow.name} (ESC cancela)`, "#f6ad55");
+   if (!fromHotbar) this.promptQuickbarShortcut(itemRow);
+   return;
+  }
+  this.socket.emit("use_item", { inventoryId: itemRow.id });
+  if (!fromHotbar) this.promptQuickbarShortcut(itemRow);
+ }
+ promptQuickbarShortcut(itemRow) {
+  if (!itemRow || !itemRow.item_id) return;
+  const t = String(itemRow.type || "").toLowerCase();
+  if (!["consumable", "potion", "elixir", "bomb", "oil"].includes(t)) return;
+  this.hotbarItemBindings = this.hotbarItemBindings || {};
+  const alreadyBound = Object.values(this.hotbarItemBindings).some((b) => b && b.item_id === itemRow.item_id);
+  if (alreadyBound) return;
+  let pop = document.getElementById("modal-quickbar-prompt");
+  if (!pop) {
+   pop = document.createElement("div");
+   pop.id = "modal-quickbar-prompt";
+   pop.style.cssText = "";
+   document.body.appendChild(pop);
+  }
+  pop.innerHTML = ``;
+  pop.style.display = "block";
+  pop.querySelectorAll(".qb-pick-btn").forEach((b) => {
+   b.onclick = () => {
+    const sl = Number(b.dataset.slot);
+    this.hotbarItemBindings[sl] = { ...itemRow };
+    this.setupHotbar(this.currentSkills, this.selectedHeroId);
+    this.updateConsumableQuantities?.();
+    pop.style.display = "none";
+    this.showCombatNotice("⚡ Atalho Atribuído", `${itemRow.name} vinculado ao slot ${sl === 7 ? "R" : (sl === 8 ? "F" : "T")}!`, "#68d391");
+   };
+  });
+  pop.querySelector("#qb-pick-dismiss").onclick = () => { pop.style.display = "none"; };
+ }
+ useBoundItem(slot, boundItem) {
+  if (this.socket && boundItem) {
+   const liveRow = (this.inventory || []).find((i) => i.id === boundItem.id || i.item_id === boundItem.item_id) || boundItem;
+   this.triggerItemUseOrBombAim(liveRow, true);
+  }
+ }
+ openSwitchHeroModal() {
+  this.openModal("modal-switch-hero");
+  const m = document.getElementById("modal-switch-hero");
+  if (m) m.classList.remove("hidden");
+  if (this.socket) {
+   this.socket.emit("get_player_characters");
+  }
+ }
+ renderSwitchHeroModal(data) {
+  const ring = document.getElementById("switch-hero-radial-ring");
+  const avatarEl = document.getElementById("switch-hero-selected-avatar");
+  const nameEl = document.getElementById("switch-hero-selected-name");
+  const classEl = document.getElementById("switch-hero-selected-class");
+  const btnConfirm = document.getElementById("btn-confirm-switch-hero");
+  if (!ring) return;
+  ring.innerHTML = "";
+  const characters = data.characters || [];
+  const currentHeroId = data.currentHeroId || this.localPlayerState?.heroId || this.selectedHeroId;
+  const isGlobalCd = (data.cooldownRemainingMs || 0) > 0 || this.heroSwitchCooldownActive;
+  let selectedChar = characters.find(c => c.heroId === currentHeroId) || characters[0];
+  const updateCenter = (char) => {
+   selectedChar = char;
+   const isCurrent = char.heroId === currentHeroId;
+   const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
+   if (avatarEl) {
+    avatarEl.innerHTML = ``;
+   }
+   if (nameEl) nameEl.textContent = char.heroName;
+   if (classEl) classEl.textContent = `${char.archetype || "Guerreiro"} • Nv. ${char.level || 1}`;
+   if (btnConfirm) {
+    btnConfirm.disabled = isCurrent || isGlobalCd;
+    btnConfirm.textContent = isCurrent ? "✓ PERSONAGEM ATUAL" : (isGlobalCd ? "⏳ EM RECARGA..." : "⚔️ JOGAR COM ESTE PERSONAGEM");
+    btnConfirm.onclick = () => {
+     if (!isCurrent && !isGlobalCd) {
+      this.requestHeroSwitch(char.heroId);
+     }
+    };
+   }
+  };
+  const count = characters.length;
+  const centerX = 230;
+  const centerY = 220;
+  characters.forEach((char, idx) => {
+   const node = document.createElement("div");
+   const isCurrent = char.heroId === currentHeroId;
+   node.className = `radial-hero-node ${isCurrent ? "current" : ""}`;
+   node.title = `${char.heroName} (${char.archetype || "Personagem"})\nNível ${char.level || 1}`;
+   let x, y;
+   if (count > 10) {
+    const innerCount = 9;
+    const outerCount = count - innerCount;
+    if (idx < innerCount) {
+     const radius = 132;
+     const angle = (idx * (2 * Math.PI / innerCount)) - (Math.PI / 2);
+     x = Math.round(centerX + radius * Math.cos(angle));
+     y = Math.round(centerY + radius * Math.sin(angle));
+    } else {
+     const radius = 196;
+     const outerIdx = idx - innerCount;
+     const angle = (outerIdx * (2 * Math.PI / outerCount)) - (Math.PI / 2) + (Math.PI / outerCount);
+     x = Math.round(centerX + radius * Math.cos(angle));
+     y = Math.round(centerY + radius * Math.sin(angle));
+    }
+   } else {
+    const radius = 160;
+    const angle = (idx * (2 * Math.PI / count)) - (Math.PI / 2);
+    x = Math.round(centerX + radius * Math.cos(angle));
+    y = Math.round(centerY + radius * Math.sin(angle));
+   }
+   node.style.left = `${x}px`;
+   node.style.top = `${y}px`;
+   const spKey = encodeURIComponent(char.spriteKey || char.heroId || "geralt");
+   node.innerHTML = ``;
+   node.addEventListener("click", () => {
+    document.querySelectorAll(".radial-hero-node").forEach(n => n.classList.remove("selected"));
+    node.classList.add("selected");
+    updateCenter(char);
+   });
+   if (selectedChar && char.heroId === selectedChar.heroId) {
+    node.classList.add("selected");
+   }
+   ring.appendChild(node);
+  });
+  if (selectedChar) {
+   updateCenter(selectedChar);
+  }
+ }
+ requestHeroSwitch(heroId) {
+  if (this.heroSwitchCooldownActive) {
+   this.showGameToast("⏳ Aguarde o tempo de recarga de 10 segundos para trocar de personagem novamente.", "warning");
+   return;
+  }
+  if (this.socket) {
+   const btn = document.getElementById("btn-switch-hero");
+   if (btn) btn.disabled = true;
+   if (this._switchHeroTimeout) clearTimeout(this._switchHeroTimeout);
+   if (window.WitcherLoading) {
+    window.WitcherLoading.show({
+     title: "Trocando de Personagem...",
+     subtitle: "Carregando spritesheet do herói..."
+    });
+   }
+   this._switchHeroTimeout = setTimeout(() => {
+    this._switchHeroTimeout = null;
+    if (window.WitcherLoading) window.WitcherLoading.hide();
+    const b = document.getElementById("btn-switch-hero");
+    if (b) b.disabled = false;
+    this.showGameToast("⚠️ O servidor não respondeu à troca de herói. Tente novamente.", "warning");
+   }, 30000);
+   this.socket.emit("switch_hero_in_game", { heroId });
+  }
+ }
+ startHeroSwitchCooldown(durationMs = 10000) {
+  this.heroSwitchCooldownActive = true;
+  const btn = document.getElementById("btn-switch-hero");
+  const cdTag = document.getElementById("btn-switch-hero-cd");
+  if (btn) btn.classList.add("on-cooldown");
+  if (cdTag) cdTag.classList.remove("hidden");
+  const endTime = Date.now() + durationMs;
+  if (this.switchCdInterval) clearInterval(this.switchCdInterval);
+  this.switchCdInterval = setInterval(() => {
+   const remaining = Math.max(0, endTime - Date.now());
+   const secs = Math.ceil(remaining / 1000);
+   if (cdTag) cdTag.textContent = `${secs}s`;
+   const modalPillVal = document.getElementById("switch-hero-global-cd-val");
+   if (modalPillVal) modalPillVal.textContent = `${secs}s`;
+   if (remaining <= 0) {
+    clearInterval(this.switchCdInterval);
+    this.heroSwitchCooldownActive = false;
+    if (btn) btn.classList.remove("on-cooldown");
+    if (cdTag) cdTag.classList.add("hidden");
+    const modalPill = document.getElementById("switch-hero-global-cd");
+    if (modalPill) modalPill.classList.add("hidden");
+    const actionBtns = document.querySelectorAll(".switch-hero-action-btn:not(.active-badge)");
+    actionBtns.forEach(b => {
+     b.disabled = false;
+     b.textContent = "SELECIONAR PERSONAGEM";
+    });
+   }
+  }, 250);
+ }
+ renderSkillsModal(skills) {
+  const grid = document.getElementById("skills-compact-grid");
+  const detailPane = document.getElementById("skill-detail-pane");
+  if (!grid || !detailPane) return;
+  grid.innerHTML = "";
+  const skillList = Array.isArray(skills) ? [...skills] : [];
+  if (!this.selectedModalSkill || !skillList.some(s => s.id === this.selectedModalSkill.id)) {
+   this.selectedModalSkill = skillList[0];
+  }
+  skillList.forEach((sk, idx) => {
+   const card = document.createElement("div");
+   const sName = (sk.name || "").toLowerCase();
+   let signClass = "type-combat";
+   if (sName.includes("igni") || sName.includes("fogo")) signClass = "type-igni sign-igni";
+   else if (sName.includes("aard") || sName.includes("ar") || sName.includes("vento")) signClass = "type-aard sign-aard";
+   else if (sName.includes("quen") || sName.includes("escudo")) signClass = "type-quen sign-quen";
+   else if (sName.includes("yrden") || sName.includes("armadilha") || sName.includes("caos")) signClass = "type-yrden sign-yrden";
+   else if (sName.includes("axii") || sName.includes("mente") || sName.includes("veneno")) signClass = "type-axii sign-axii";
+   const isSelected = this.selectedModalSkill && (this.selectedModalSkill.id === sk.id || this.selectedModalSkill.name === sk.name);
+   card.className = `skill-compact-card ${signClass} ${isSelected ? "selected" : ""}`;
+   const iconUrl = sk.icon_url || `/assets/icons/hud_slot_${idx + 1}.png`;
+   card.innerHTML = ``${Number(sk.energy_cost)} Vigor` : "Livre"}</span>
+    </div>
+   `;
+   card.addEventListener("click", () => {
+    document.querySelectorAll(".skill-compact-card").forEach(c => c.classList.remove("selected"));
+    card.classList.add("selected");
+    this.selectedModalSkill = sk;
+    this.renderSkillDetail(sk);
+   });
+   grid.appendChild(card);
+  });
+  if (this.selectedModalSkill) {
+   this.renderSkillDetail(this.selectedModalSkill);
+  }
+ }
+ renderSkillDetail(sk) {
+  const pane = document.getElementById("skill-detail-pane");
+  if (!pane || !sk) return;
+  const boundSlot = this.getBoundSlotForSkill ? this.getBoundSlotForSkill(sk) : (this.skillBindings?.[sk.id] || (sk.slot || 1));
+  const cooldownSec = ((sk.cooldown_ms || 1000) / 1000).toFixed(1);
+  const iconUrl = sk.icon_url || "/assets/icons/hud_slot_1.png";
+  pane.innerHTML = ``${Number(sk.energy_cost)} Vigor / Caos` : "Livre de Custo"}</span>
+     </div>
+    </div>
+    <div class="skill-detail-stats-row">
+     <div class="detail-stat-pill">⏳ Cooldown: <strong>${cooldownSec}s</strong></div>
+     <div class="detail-stat-pill">⚡ Custo: <strong>${Number(sk.energy_cost) || 0}</strong></div>
+     <div class="detail-stat-pill">🎯 Alcance: <strong>${Number(sk.range_px) || 60}px</strong></div>
+    </div>
+    <div class="skill-detail-lore">
+     <h4 class="detail-subtitle">Descrição da Habilidade</h4>
+     <p class="skill-lore-desc">${escapeHtml(sk.description || "Habilidade arcana ou golpe marcial característico dos bruxos e guerreiros do Continente.")}</p>
+    </div>
+    <div class="skill-detail-hotkey-assign">
+     <h4 class="detail-subtitle">Vincular ao Atalho Rápido [1 a 6]:</h4>
+     <div class="hotbar-slot-pills">
+      ${[1, 2, 3, 4, 5, 6].map(num => `
+      <button type="button" class="slot-pill-btn ${boundSlot === num ? "active" : ""}" data-slot="${num}">${num}</button>
+      `).join("")}
+      <button type="button" class="slot-pill-btn btn-remove-binding" title="Remover do Atalho" style="color: #fc8181;">✕</button>
+     </div>
+    </div>
+   </div>
+   <div class="skill-detail-actions" style="margin-top: 14px;">
+    <button type="button" class="witcher-btn primary-btn btn-test-animation" id="btn-test-skill-anim">
+     🎬 TESTAR ANIMAÇÃO (VFX)
+    </button>
+   </div>
+  `;
+  pane.querySelectorAll(".slot-pill-btn[data-slot]").forEach(btn => {
+   btn.addEventListener("click", () => {
+    const targetSlot = parseInt(btn.dataset.slot, 10);
+    this.bindSkillToSlot(sk, targetSlot);
+    this.renderSkillsModal(this.currentSkills);
+   });
+  });
+  pane.querySelector(".btn-remove-binding")?.addEventListener("click", () => {
+   this.unbindSkill(sk);
+   this.renderSkillsModal(this.currentSkills);
+  });
+  pane.querySelector("#btn-test-skill-anim")?.addEventListener("click", () => {
+   this.playSkillPreviewGame(sk);
+  });
+ }
+ playSkillPreviewGame(skill) {
+  const modal = document.getElementById("modal-game-skill-preview");
+  if (!modal) return;
+  document.getElementById("game-preview-skill-title").textContent = `🎬 Prévia: ${skill.name || 'Habilidade'}`;
+  document.getElementById("game-preview-skill-desc").textContent = `${skill.description || 'Habilidade'} (Custo: ${skill.energy_cost || 0} Vigor, CD: ${((skill.cooldown_ms || 1000)/1000).toFixed(1)}s)`;
+  modal.classList.remove("hidden");
+  const canvas = document.getElementById("game-preview-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  let animId = null;
+  const startTime = performance.now();
+  const duration = 1200;
+  const heroKey = (this.selectedHeroId || this.localPlayerState?.sprite || "geralt").toLowerCase();
+  const heroImg = new Image();
+  heroImg.src = `/sprites_padronizados/${heroKey}.png`;
+  const monsterImg = new Image();
+  monsterImg.src = "/sprites_padronizados/m_rat_charset.png";
+  const frame = (now) => {
+   const elapsed = now - startTime;
+   ctx.clearRect(0, 0, canvas.width, canvas.height);
+   ctx.imageSmoothingEnabled = false;
+   ctx.fillStyle = "#0c0906";
+   ctx.fillRect(0, 0, canvas.width, canvas.height);
+   ctx.strokeStyle = "#1b140d";
+   ctx.lineWidth = 1;
+   for (let x = 0; x < canvas.width; x += 20) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+   }
+   for (let y = 0; y < canvas.height; y += 20) {
+    ctx.beginPath();
+    ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+   }
+   const cx = canvas.width / 2 - 40;
+   const cy = canvas.height / 2 + 15;
+   const tx = canvas.width / 2 + 45;
+   const ty = cy;
+   ctx.fillStyle = "rgba(0,0,0,0.45)";
+   ctx.beginPath(); ctx.ellipse(cx, cy + 18, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
+   ctx.beginPath(); ctx.ellipse(tx, ty + 18, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
+   let lungeX = 0;
+   if (elapsed >= 180 && elapsed <= 480) {
+    const p = (elapsed - 180) / 300;
+    lungeX = Math.sin(p * Math.PI) * 12;
+   }
+   const hx = cx + lungeX;
+   if (heroImg.complete && heroImg.naturalWidth > 0) {
+    const heroCols = heroImg.naturalWidth === 96 ? 3 : 4;
+    const heroRows = 4;
+    const heroFw = heroImg.naturalWidth / heroCols;
+    const heroFh = heroImg.naturalHeight / heroRows;
+    const heroCol = Math.floor((elapsed / 160) % heroCols);
+    ctx.drawImage(heroImg, heroCol * heroFw, 2 * heroFh, heroFw, heroFh, hx - 16, cy - 24, 32, 48);
+   } else {
+    ctx.fillStyle = "#2b6cb0";
+    ctx.fillRect(hx - 8, cy - 20, 16, 26);
+    ctx.fillStyle = "#ecc94b";
+    ctx.beginPath(); ctx.arc(hx, cy - 24, 7, 0, Math.PI * 2); ctx.fill();
+   }
+   const isHit = (elapsed >= 280 && elapsed <= 550);
+   const shakeX = isHit ? Math.sin((elapsed - 280) * 0.14) * 4 : 0;
+   const mx = tx + shakeX;
+   if (monsterImg.complete && monsterImg.naturalWidth > 0) {
+    const mCols = 4;
+    const mRows = 4;
+    const mFw = monsterImg.naturalWidth / mCols;
+    const mFh = monsterImg.naturalHeight / mRows;
+    const mCol = Math.floor((elapsed / 180) % mCols);
+    ctx.save();
+    if (isHit) {
+     ctx.filter = "brightness(1.6) sepia(1) hue-rotate(-50deg)";
+    }
+    ctx.drawImage(monsterImg, mCol * mFw, 1 * mFh, mFw, mFh, mx - 26, ty - 22, 52, 44);
+    ctx.restore();
+   } else {
+    ctx.fillStyle = isHit ? "#e53e3e" : "#705335";
+    ctx.fillRect(mx - 10, ty - 16, 20, 24);
+   }
+   ctx.fillStyle = "#111";
+   ctx.fillRect(tx - 24, ty - 34, 48, 5);
+   const hpWidth = isHit ? 30 : 46;
+   ctx.fillStyle = "#e53e3e";
+   ctx.fillRect(tx - 23, ty - 33, hpWidth, 3);
+   ctx.fillStyle = "#cbd5e0";
+   ctx.font = "bold 9px 'Cinzel', serif";
+   ctx.fillText("Rato (Lv. 25)", tx - 24, ty - 38);
+   const skName = (skill.name || "").toLowerCase();
+   const skId = (skill.id || "").toLowerCase();
+   if (elapsed >= 280 && elapsed <= 620) {
+    const p = (elapsed - 280) / 340;
+    ctx.save();
+    if (skName.includes("igni") || skName.includes("fogo") || skId.includes("fire")) {
+     ctx.strokeStyle = `rgba(255, 120, 20, ${1 - p})`;
+     ctx.lineWidth = 3.5;
+     ctx.beginPath();
+     ctx.arc(tx - 4, ty - 8, 20 + p * 8, -Math.PI * 0.4, Math.PI * 0.4);
+     ctx.stroke();
+     for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + p;
+      ctx.fillStyle = i % 2 === 0 ? "#ffdd00" : "#ff4500";
+      ctx.fillRect(tx + Math.cos(a) * p * 18, ty - 8 + Math.sin(a) * p * 18, 3, 3);
+     }
+    } else if (skName.includes("aard") || skName.includes("ar") || skId.includes("aard")) {
+     ctx.strokeStyle = `rgba(180, 230, 255, ${0.9 * (1 - p)})`;
+     ctx.lineWidth = 4;
+     ctx.beginPath();
+     ctx.arc(hx + 10 + p * 25, ty - 6, 16 + p * 6, -Math.PI * 0.35, Math.PI * 0.35);
+     ctx.stroke();
+    } else if (skName.includes("quen") || skName.includes("escudo")) {
+     ctx.strokeStyle = `rgba(72, 187, 120, ${1 - p})`;
+     ctx.lineWidth = 3;
+     ctx.beginPath();
+     ctx.arc(hx, cy - 8, 24, 0, Math.PI * 2);
+     ctx.stroke();
+    } else if (skName.includes("yrden") || skName.includes("armadilha")) {
+     ctx.strokeStyle = `rgba(180, 100, 255, ${1 - p})`;
+     ctx.lineWidth = 2.5;
+     ctx.beginPath();
+     ctx.ellipse(tx, ty + 12, 32, 14, 0, 0, Math.PI * 2);
+     ctx.stroke();
+    } else if (skName.includes("axii") || skName.includes("música") || skName.includes("alaúde")) {
+     for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = "#ecc94b";
+      ctx.font = "bold 14px serif";
+      ctx.fillText("♪", tx - 10 + i * 8, ty - 20 - p * 20);
+     }
+    } else {
+     ctx.strokeStyle = `rgba(255, 255, 255, ${1 - p})`;
+     ctx.lineWidth = 2;
+     ctx.beginPath();
+     ctx.arc(tx - 4, ty - 6, 18, -Math.PI * 0.35, Math.PI * 0.35);
+     ctx.stroke();
+     ctx.strokeStyle = `rgba(99, 179, 237, ${0.8 * (1 - p)})`;
+     ctx.lineWidth = 3;
+     ctx.beginPath();
+     ctx.arc(tx - 4, ty - 6, 20, -Math.PI * 0.35, Math.PI * 0.35);
+     ctx.stroke();
+     for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + p;
+      ctx.fillStyle = i % 2 === 0 ? "#ecc94b" : "#63b3ed";
+      ctx.fillRect(tx + Math.cos(a) * p * 14, ty - 6 + Math.sin(a) * p * 14, 2, 2);
+     }
+    }
+    ctx.restore();
+   }
+   if (elapsed >= 300) {
+    const floatP = Math.min(1, (elapsed - 300) / 450);
+    ctx.fillStyle = "#ecc94b";
+    ctx.font = "bold 12px 'Cinzel', serif";
+    ctx.fillText("CRÍTICO! -165", tx - 22, ty - 48 - (floatP * 16));
+   }
+   if (elapsed < duration) {
+    animId = requestAnimationFrame(frame);
+   }
+  };
+  animId = requestAnimationFrame(frame);
+  const close = () => {
+   if (animId) cancelAnimationFrame(animId);
+   modal.classList.add("hidden");
+  };
+  document.getElementById("btn-close-game-preview").onclick = close;
+  document.getElementById("btn-dismiss-game-preview").onclick = close;
+  document.getElementById("btn-replay-game-preview").onclick = () => this.playSkillPreviewGame(skill);
+ }
+ bindSkillToSlot(skill, slot) {
+  this.skillBindings = this.skillBindings || {};
+  this.skillBindings[skill.id] = slot;
+  if (this.currentSkills) {
+   const sk = this.currentSkills.find(s => s.id === skill.id);
+   if (sk) sk.slot = slot;
+   this.setupHotbar(this.currentSkills, this.selectedHeroId);
+  }
+  this.showGameToast(`[Atalhos] Habilidade "${skill.name}" vinculada ao atalho [${slot}] com sucesso!`, "success");
+ }
+ unbindSkill(skill) {
+  this.skillBindings = this.skillBindings || {};
+  delete this.skillBindings[skill.id];
+  if (this.currentSkills) {
+   const sk = this.currentSkills.find(s => s.id === skill.id);
+   if (sk) sk.slot = null;
+   this.setupHotbar(this.currentSkills, this.selectedHeroId);
+  }
+  this.showGameToast(`[Atalhos] Habilidade "${skill.name}" removida da barra de atalhos.`, "info");
+ }
+ triggerCooldownVisual(slot, durationMs) {
+  const cdEl = document.getElementById(`cd-${slot}`);
+  if (!cdEl) return;
+  cdEl.classList.remove("hidden");
+  const startTime = Date.now();
+  const interval = 100;
+  const timer = setInterval(() => {
+   const elapsed = Date.now() - startTime;
+   const remainingSec = Math.max(0, (durationMs - elapsed) / 1000).toFixed(1);
+   if (elapsed >= durationMs) {
+    clearInterval(timer);
+    cdEl.classList.add("hidden");
+    cdEl.innerText = "";
+   } else {
+    cdEl.innerText = remainingSec;
+   }
+  }, interval);
+ }
+ updateHUD(player) {
+  return this.updatePlayerHUD(player);
+ }
+ updatePlayerHUD(player) {
+  const portraitEl = document.getElementById("hud-portrait");
+  if (portraitEl && player.sprite) {
+   portraitEl.style.backgroundImage = `url('/assets/portraits/${player.sprite}_bust.png')`;
+   portraitEl.style.backgroundRepeat = "no-repeat";
+   portraitEl.style.backgroundPosition = "center";
+   portraitEl.style.backgroundSize = "contain";
+  }
+  if (window.location.search.includes("test_hud_50=1")) {
+   player.hp = Math.round(player.maxHp * 0.5);
+   player.energy = Math.round(player.maxEnergy * 0.5);
+   player.exp = Math.round((player.expToNext || 100) * 0.5);
+  }
+  const displayName = player.heroName || player.hero?.name || player.name || "Geralt de Rívia";
+  const nameEl = document.getElementById("hud-player-name");
+  if (nameEl) nameEl.innerText = displayName;
+  document.getElementById("hud-player-level").innerText = `Lv. ${player.level || 1}`;
+  const hpPercent = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+  const svgHpFill = document.getElementById("svg-hp-fill");
+  if (svgHpFill) {
+   svgHpFill.setAttribute("width", `${(2185 * (hpPercent / 100)).toFixed(1)}`);
+  }
+  const legacyHpFill = document.getElementById("hud-hp-fill");
+  if (legacyHpFill) legacyHpFill.style.width = `${hpPercent}%`;
+  document.getElementById("hud-hp-text").innerText = `${player.hp} / ${player.maxHp}`;
+  const heroKey = (player.sprite || player.heroId || this.selectedHeroId || "geralt").toLowerCase();
+  const isWitcher = ["geralt", "lambert", "eskel"].includes(heroKey);
+  const isMage = ["yennefer", "triss", "keira"].includes(heroKey);
+  const isWarrior = ["vernon_roche", "roche", "zoltan", "hjalmar", "cerys"].includes(heroKey);
+  const isCiri = heroKey === "ciri";
+  const isRegis = heroKey === "regis";
+  const isJaskier = heroKey === "jaskier";
+  let resourceName = "Vigor";
+  let resourceClass = "hero-resource-vigor";
+  let resourceSvgGrad = "url(#mana-grad-vigor)";
+  if (isMage) {
+   resourceName = "Caos";
+   resourceClass = "hero-resource-chaos";
+   resourceSvgGrad = "url(#mana-grad-chaos)";
+  } else if (isWarrior) {
+   resourceName = "Fúria";
+   resourceClass = "hero-resource-fury";
+   resourceSvgGrad = "url(#mana-grad-vigor)";
+  } else if (isCiri) {
+   resourceName = "Poder Ancestral";
+   resourceClass = "hero-resource-elder";
+   resourceSvgGrad = "url(#mana-grad-elder)";
+  } else if (isRegis) {
+   resourceName = "Sede de Sangue";
+   resourceClass = "hero-resource-blood";
+   resourceSvgGrad = "url(#mana-grad-blood)";
+  } else if (isJaskier) {
+   resourceName = "Inspiração";
+   resourceClass = "hero-resource-inspire";
+   resourceSvgGrad = "url(#mana-grad-inspire)";
+  }
+  const enPercent = Math.max(0, Math.min(100, (player.energy / player.maxEnergy) * 100));
+  const svgManaFill = document.getElementById("svg-mana-fill");
+  if (svgManaFill) {
+   const dashOffset = Math.max(0, Math.min(100, 100 - enPercent));
+   svgManaFill.setAttribute("stroke-dashoffset", `${dashOffset.toFixed(1)}`);
+   svgManaFill.setAttribute("stroke", resourceSvgGrad);
+  }
+  const energyFill = document.getElementById("hud-energy-fill");
+  const energyText = document.getElementById("hud-energy-text");
+  if (energyFill) {
+   energyFill.style.width = `${enPercent}%`;
+   energyFill.className = `fantasy-bar-fill fantasy-vigor-fill ${resourceClass}`;
+  }
+  if (energyText) {
+   energyText.innerText = `${player.energy} / ${player.maxEnergy}`;
+  }
+  const vigorCavity = document.getElementById("hud-vigor-hitbox") || document.querySelector(".fantasy-vigor-cavity");
+  if (vigorCavity) {
+   vigorCavity.title = `${resourceName.toUpperCase()}: ${player.energy} / ${player.maxEnergy} (${Math.round(enPercent)}%)`;
+   vigorCavity.onmouseenter = (e) => {
+    this.showFloatingTooltip(e, `${resourceName.toUpperCase()}`, `${player.energy} / ${player.maxEnergy} (${Math.round(enPercent)}%)`, "Energia necessária para conjurar sinais e habilidades especiais.");
+   };
+   vigorCavity.onmousemove = (e) => {
+    this.positionFloatingTooltip(e);
+   };
+   vigorCavity.onmouseleave = () => {
+    this.hideFloatingTooltip();
+   };
+  }
+  const targetHeroKey = String(player.heroId || player.sprite || this.selectedHeroId || "geralt").toLowerCase();
+  const targetStance = player.activeStance || this.currentStanceMode || "mode_a";
+  if (this._lastSyncedStanceHero !== targetHeroKey || this._lastSyncedStanceMode !== targetStance) {
+   this._lastSyncedStanceHero = targetHeroKey;
+   this._lastSyncedStanceMode = targetStance;
+   this.syncHeroStanceUI(targetHeroKey, targetStance);
+  }
+  const lvl = player.level || 1;
+  if (player.exp !== undefined && player.exp !== null) {
+   this.lastKnownExp = Number(player.exp);
+  }
+  const curExp = this.lastKnownExp !== undefined ? this.lastKnownExp : (Number(player.exp) || 0);
+  const maxExp = player.expToNext || Math.floor(100 * Math.pow(lvl, 1.6) + (lvl - 1) * 25);
+  const expPercent = Math.max(0, Math.min(100, (curExp / maxExp) * 100));
+  const svgExpFill = document.getElementById("svg-exp-fill");
+  if (svgExpFill) {
+   svgExpFill.setAttribute("width", `${(1440 * (expPercent / 100)).toFixed(1)}`);
+  }
+  const expFillEl = document.getElementById("hud-exp-fill");
+  const expTextEl = document.getElementById("hud-exp-text");
+  if (expFillEl) expFillEl.style.width = `${expPercent}%`;
+  if (expTextEl) {
+   expTextEl.innerText = `EXP ${Math.round(expPercent)}%`;
+   expTextEl.title = `Experiência: ${curExp} / ${maxExp} (${Math.round(expPercent)}%)`;
+  }
+  const expCavityEl = document.getElementById("hud-exp-cavity");
+  if (expCavityEl) {
+   expCavityEl.title = `Experiência: ${curExp} / ${maxExp} (${Math.round(expPercent)}%)`;
+  }
+  if (player.gold !== undefined && player.gold !== null) {
+   this.cachedGold = Number(player.gold);
+  }
+  const stableGold = this.cachedGold !== undefined ? this.cachedGold : (Number(player.gold) || 50);
+  this.currentGold = Number(stableGold || 0);
+  const goldEl = document.getElementById("player-gold-amount");
+  if (goldEl) {
+   goldEl.innerText = stableGold;
+  }
+  const shopGoldEl = document.getElementById("npc-shop-gold");
+  if (shopGoldEl) {
+   shopGoldEl.innerHTML = ``;
+  }
+  if (!this._coinIconsPatched) {
+   this._coinIconsPatched = true;
+   document.querySelectorAll(".coin-icon-img").forEach((img) => {
+    img.src = "/assets/icons/witcher3/icon_tw3_misc_251.png";
+    img.style.width = "16px";
+    img.style.height = "16px";
+    img.style.verticalAlign = "middle";
+   });
+   document.querySelectorAll(".tw3-modal-stat-badge.gold").forEach((badge) => {
+    if (badge.innerHTML.includes("🪙")) {
+     badge.innerHTML = badge.innerHTML.replace("🪙", `<span class="tw-coin-dot"></span>`);
+    }
+   });
+  }
+  document.querySelectorAll(".val-gold").forEach(el => {
+   el.innerText = stableGold.toLocaleString();
+  });
+  document.querySelectorAll(".val-level").forEach(el => {
+   el.innerText = `Nv. ${player.level || 1}`;
+  });
+  const gsLive = window.__witcherGame?.scene?.getScene?.("GameScene");
+  if (gsLive?.localPlayer && player.level) {
+   gsLive.localPlayer.level = Math.max(Number(gsLive.localPlayer.level || 1), Number(player.level || 1));
+  }
+  document.querySelectorAll(".val-exp-fill").forEach(el => {
+   el.style.width = `${expPercent}%`;
+  });
+  const buffsContainer = document.getElementById("hud-buffs-container");
+  if (buffsContainer && player.buffs) {
+   buffsContainer.innerHTML = "";
+   if (player.isMeditating) {
+    buffsContainer.innerHTML += ``;
+   }
+   player.buffs.forEach((b) => {
+    const isObj = b && typeof b === "object";
+    const key = isObj ? (b.key || b.name || "buff") : String(b);
+    const label = isObj ? (b.name || key) : key;
+    const isArminhoAura = String(key).startsWith("aura_");
+    const icon = isArminhoAura
+     ? `<img src="/assets/icons/witcher3/icon_tw3_misc_013.png" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:3px;">`
+     : (isObj ? (b.icon || (b.isDebuff ? "⚠️" : "✨")) : "✨");
+    const sec = isObj && b.remainingMs ? ` ${Math.ceil(Number(b.remainingMs) / 1000)}s` : "";
+    const isDebuff = isObj && Boolean(b.isDebuff);
+    const bg = isDebuff ? "rgba(120,24,24,0.9)" : "rgba(24,52,40,0.88)";
+    const brd = isDebuff ? "#fc8181" : "#68d391";
+    buffsContainer.innerHTML += ``;
+   });
+  }
+  this.updateCharacterSheet(player);
+ }
+ updatePlayerStats(player) {
+  const prevLvl = Number(this._lastHotbarLevel || 0);
+  if (player) {
+   this.localPlayerState = Object.assign(this.localPlayerState || {}, player);
+  }
+  this.updatePlayerHUD(player);
+  const rawLvl = Number(this.localPlayerState?.level || 1);
+  const maxUnlocked = Number(this.localPlayerState?.flags?.max_unlocked_level || rawLvl);
+  const effectiveLvl = Math.max(rawLvl, maxUnlocked);
+  if (effectiveLvl !== prevLvl && this.currentSkills) {
+   this._lastHotbarLevel = effectiveLvl;
+   this.setupHotbar(this.currentSkills, this.localPlayerState?.heroId || this.selectedHeroId);
+  }
+ }
+ updateBossBar(boss) {
+  const container = document.getElementById("boss-hud-container");
+  if (!container) return;
+  container.classList.remove("hidden");
+  const nameEl = document.getElementById("boss-name");
+  const lvlEl = document.getElementById("boss-level");
+  const fillEl = document.getElementById("boss-hp-fill");
+  const textEl = document.getElementById("boss-hp-text");
+  if (nameEl) nameEl.innerText = (boss.name || "CHEFÃO").toUpperCase();
+  if (lvlEl) lvlEl.innerText = `CHEFÃO • NV. ${boss.level || 15}`;
+  const maxHp = boss.maxHp || boss.hp || 1;
+  const hpPercent = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
+  if (fillEl) fillEl.style.width = `${hpPercent}%`;
+  if (textEl) textEl.innerText = `${Math.floor(hpPercent)}% (${boss.hp.toLocaleString()} / ${maxHp.toLocaleString()} HP)`;
+ }
+ hideBossBar() {
+  const container = document.getElementById("boss-hud-container");
+  if (container) container.classList.add("hidden");
+ }
+ updateCharacterSheet(player) {
+  const sheetAvatar = document.getElementById("char-sheet-avatar");
+  if (sheetAvatar) {
+   const spriteKey = encodeURIComponent(player.sprite || player.heroId || "geralt");
+   sheetAvatar.innerHTML = ``;
+  }
+  const nameEl = document.getElementById("char-sheet-name");
+  const heroDisplayName = (this.currentHero && this.currentHero.name) || player.hero_name || player.heroName || player.hero?.name || "Keira Metz";
+  if (nameEl) nameEl.innerText = heroDisplayName;
+  const titleEl = document.getElementById("char-sheet-title");
+  if (titleEl) {
+   const arch = player.archetype || "Aventureiro";
+   const title = player.title ? ` - ${player.title}` : "";
+   titleEl.innerText = `${arch}${title}`;
+  }
+  const descEl = document.getElementById("char-sheet-desc");
+  if (descEl) {
+   descEl.innerText = player.description || "Personagem explorando os reinos do Continente.";
+  }
+  const lvlEl = document.getElementById("stat-level");
+  if (lvlEl) lvlEl.innerText = player.level;
+  const hpEl = document.getElementById("stat-hp");
+  if (hpEl) hpEl.innerText = `${player.hp} / ${player.maxHp}`;
+  const enEl = document.getElementById("stat-energy");
+  if (enEl) enEl.innerText = `${player.energy} / ${player.maxEnergy}`;
+  const atkEl = document.getElementById("stat-attack");
+  if (atkEl) atkEl.innerText = player.attack || 48;
+  const defEl = document.getElementById("stat-defense");
+  if (defEl) defEl.innerText = player.defense || 25;
+  const spdEl = document.getElementById("stat-speed");
+  if (spdEl) spdEl.innerText = `${player.speed || 80} px/s`;
+  const expEl = document.getElementById("stat-exp");
+  const charMaxExp = player.expToNext || Math.floor(100 * Math.pow(player.level || 1, 1.6) + ((player.level || 1) - 1) * 25);
+  if (expEl) expEl.innerText = `${player.exp || 0} / ${charMaxExp} EXP`;
+  const expRow = expEl?.closest(".stat-row") || expEl?.parentElement;
+  const statsContainer = expRow?.parentElement;
+  if (statsContainer) {
+   let advGrid = document.getElementById("char-sheet-16-stats");
+   if (!advGrid) {
+    advGrid = document.createElement("div");
+    advGrid.id = "char-sheet-16-stats";
+    advGrid.style.cssText = "";
+    statsContainer.appendChild(advGrid);
+   }
+   const rows16 = [
+    ["Poder Mágico", `${player.magicAtk ?? 0}`],
+    ["Defesa Mágica", `${player.magicDef ?? 0}`],
+    ["Chance Crít.", `${player.critChance ?? 15}%`],
+    ["Dano Crít.", `${player.critDamage ?? 165}%`],
+    ["Esquiva", `${player.evasion ?? 8}%`],
+    ["Regen. HP", `${player.hpRegen ?? 6}/s`],
+    ["Regen. Energia", `${player.energyRegen ?? 8}/s`],
+    ["Res. Física", `${player.physResistance ?? 10}%`],
+    ["Res. Elemental", `${player.elemResistance ?? 10}%`],
+    ["Res. Debuff", `${player.debuffResistance ?? 15}%`],
+    ["Res. Dano Crít.", `${player.critDamageResistance ?? player.critResistance ?? 15}%`]
+   ];
+   advGrid.innerHTML = rows16.map(([lbl, val]) =>
+    `<div style="display:flex;justify-content:space-between;gap:6px;"><span style="color:#a89b82;">${lbl}:</span><strong style="color:#f6e05e;">${val}</strong></div>`
+   ).join("");
+  }
+ }
+ updateMinimap(player) {
+  const canvas = document.getElementById("minimap-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const radarR = Math.min(w, h) / 2 - 3;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radarR, 0, Math.PI * 2);
+  ctx.clip();
+  const gradBg = ctx.createRadialGradient(cx, cy, 10, cx, cy, radarR);
+  gradBg.addColorStop(0, "#1c1610");
+  gradBg.addColorStop(0.7, "#14100c");
+  gradBg.addColorStop(1, "#0d0a08");
+  ctx.fillStyle = gradBg;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(180, 140, 60, 0.18)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radarR * 0.35, 0, Math.PI * 2);
+  ctx.arc(cx, cy, radarR * 0.70, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(180, 140, 60, 0.12)";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - radarR); ctx.lineTo(cx, cy + radarR);
+  ctx.moveTo(cx - radarR, cy); ctx.lineTo(cx + radarR, cy);
+  ctx.stroke();
+  const worldScale = 0.18;
+  const activeScene = window.gameScene || window.phaserGame?.scene?.getScene("GameScene");
+  const safeZones = activeScene?.safeZones;
+  if (Array.isArray(safeZones) && safeZones.length > 0) {
+   ctx.save();
+   ctx.fillStyle = "rgba(56, 178, 172, 0.28)";
+   ctx.strokeStyle = "rgba(104, 211, 145, 0.90)";
+   ctx.lineWidth = 1.6;
+   ctx.font = "9px sans-serif";
+   ctx.textAlign = "center";
+   ctx.textBaseline = "middle";
+   for (const z of safeZones) {
+    const zx = cx + (Number(z.x || 0) - player.x) * worldScale;
+    const zy = cy + (Number(z.y || 0) - player.y) * worldScale;
+    const zw = Number(z.w || z.width || 0) * worldScale;
+    const zh = Number(z.h || z.height || 0) * worldScale;
+    if (zw > 0 && zh > 0) {
+     ctx.fillRect(zx, zy, zw, zh);
+     ctx.strokeRect(zx, zy, zw, zh);
+     if (zw >= 12 && zh >= 12) {
+      ctx.fillText("🛡️", zx + zw / 2, zy + zh / 2);
+     }
+    }
+   }
+   ctx.restore();
+  }
+  const npcSprites = activeScene?.npcSprites;
+  const npcIndicators = activeScene?.npcQuestIndicators || {};
+  if (npcSprites && typeof npcSprites.entries === "function") {
+   for (const [id, npc] of npcSprites.entries()) {
+    if (!npc || npc.localHidden || !npc.sprite || !npc.sprite.visible) continue;
+    const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
+    const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
+    const qState = npcIndicators[npcKey] || npcIndicators[sprKey] || "none";
+    if (qState !== "available" && qState !== "turn_in") continue;
+    const dx = (npc.sprite.x - player.x) * worldScale;
+    const dy = (npc.sprite.y - player.y) * worldScale;
+    const dist = Math.hypot(dx, dy);
+    let nx = cx + dx;
+    let ny = cy + dy;
+    if (dist > radarR - 7) {
+     const ang = Math.atan2(dy, dx);
+     nx = cx + Math.cos(ang) * (radarR - 7);
+     ny = cy + Math.sin(ang) * (radarR - 7);
+    }
+    ctx.save();
+    ctx.fillStyle = "#ffd700";
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = 2.5;
+    ctx.font = "bold 12px 'Cinzel', Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const sym = qState === "turn_in" ? "?" : "!";
+    ctx.strokeText(sym, nx, ny);
+    ctx.fillText(sym, nx, ny);
+    if (qState === "turn_in" && dist > radarR - 7) {
+     const ang = Math.atan2(dy, dx);
+     const pulse = 0.7 + 0.3 * Math.sin(Date.now() / 220);
+     ctx.save();
+     ctx.translate(cx + Math.cos(ang) * (radarR - 2), cy + Math.sin(ang) * (radarR - 2));
+     ctx.rotate(ang);
+     ctx.fillStyle = `rgba(255, 215, 0, ${pulse})`;
+     ctx.beginPath();
+     ctx.moveTo(4, 0);
+     ctx.lineTo(-3, -3.5);
+     ctx.lineTo(-3, 3.5);
+     ctx.closePath();
+     ctx.fill();
+     ctx.restore();
+    }
+    ctx.restore();
+   }
+  }
+  const activeQuestMonTargets = new Set();
+  const qProg = this.characterQuestProgress || {};
+  for (const q of (this.cachedQuestsList || [])) {
+   const cq = qProg[q.id];
+   if (cq && cq.status === "active" && Number(cq.progress || 0) < Number(cq.target_count || q.target_count || 1)) {
+    if (q.target_type) activeQuestMonTargets.add(String(q.target_type).toLowerCase());
+   }
+  }
+  if (this.lastWorldEntities?.monsters) {
+   const questPulse = 0.65 + 0.35 * Math.sin(Date.now() / 240);
+   for (const m of this.lastWorldEntities.monsters) {
+    if (m.state === "DEAD") continue;
+    const mCode = String(m.code || m.templateId || "").toLowerCase();
+    const isQuestTarget = activeQuestMonTargets.has(mCode);
+    const dx = (m.x - player.x) * worldScale;
+    const dy = (m.y - player.y) * worldScale;
+    const dist = Math.hypot(dx, dy);
+    let mx = cx + dx;
+    let my = cy + dy;
+    const isClamped = dist > radarR - 7;
+    if (isClamped) {
+     const angle = Math.atan2(dy, dx);
+     mx = cx + Math.cos(angle) * (radarR - 7);
+     my = cy + Math.sin(angle) * (radarR - 7);
+    }
+    ctx.save();
+    ctx.translate(mx, my);
+    if (isQuestTarget) {
+     ctx.strokeStyle = `rgba(255, 215, 0, ${questPulse})`;
+     ctx.lineWidth = 2;
+     ctx.beginPath();
+     ctx.arc(0, 0, m.isBoss ? 9 : 6, 0, Math.PI * 2);
+     ctx.stroke();
+     if (isClamped) {
+      const ang = Math.atan2(dy, dx);
+      ctx.rotate(ang);
+      ctx.fillStyle = `rgba(255, 215, 0, ${questPulse})`;
+      ctx.beginPath();
+      ctx.moveTo(7, 0);
+      ctx.lineTo(1, -3.5);
+      ctx.lineTo(1, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.rotate(-ang);
+     }
+    }
+    if (m.isBoss) {
+     ctx.fillStyle = "#e53e3e";
+     ctx.strokeStyle = "#1a0000";
+     ctx.lineWidth = 1.6;
+     ctx.beginPath();
+     ctx.arc(0, -1, 6.2, 0, Math.PI * 2);
+     ctx.fill();
+     ctx.stroke();
+     ctx.fillRect(-3.2, 3, 6.4, 3.2);
+     ctx.strokeRect(-3.2, 3, 6.4, 3.2);
+     ctx.fillStyle = "#1a0000";
+     ctx.beginPath();
+     ctx.arc(-2.2, -1.5, 1.4, 0, Math.PI * 2);
+     ctx.arc(2.2, -1.5, 1.4, 0, Math.PI * 2);
+     ctx.fill();
+     ctx.fillRect(-0.8, 0.8, 1.6, 1.5);
+    } else {
+     ctx.fillStyle = isClamped ? "#cbd5e0" : "#f7fafc";
+     ctx.strokeStyle = "#000000";
+     ctx.lineWidth = 1.1;
+     ctx.beginPath();
+     ctx.arc(0, -0.5, 3.3, 0, Math.PI * 2);
+     ctx.fill();
+     ctx.stroke();
+     ctx.fillRect(-1.8, 1.8, 3.6, 1.8);
+     ctx.fillStyle = "#000000";
+     ctx.fillRect(-1.7, -1.3, 1.1, 1.1);
+     ctx.fillRect(0.6, -1.3, 1.1, 1.1);
+    }
+    ctx.restore();
+   }
+  }
+  if (this.lastWorldEntities?.players) {
+   for (const p of this.lastWorldEntities.players) {
+    const dx = (p.x - player.x) * worldScale;
+    const dy = (p.y - player.y) * worldScale;
+    const dist = Math.hypot(dx, dy);
+    let px = cx + dx;
+    let py = cy + dy;
+    if (dist > radarR - 5) {
+     const angle = Math.atan2(dy, dx);
+     px = cx + Math.cos(angle) * (radarR - 5);
+     py = cy + Math.sin(angle) * (radarR - 5);
+    }
+    ctx.fillStyle = "#3182ce";
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+   }
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  let angle = Math.PI / 2;
+  if (player.facing === "up") angle = -Math.PI / 2;
+  else if (player.facing === "down") angle = Math.PI / 2;
+  else if (player.facing === "left") angle = Math.PI;
+  else if (player.facing === "right") angle = 0;
+  ctx.save();
+  ctx.rotate(angle);
+  const fovGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
+  fovGrad.addColorStop(0, "rgba(236, 201, 75, 0.35)");
+  fovGrad.addColorStop(1, "rgba(236, 201, 75, 0)");
+  ctx.fillStyle = fovGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 32, -Math.PI * 0.25, Math.PI * 0.25);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#ecc94b";
+  ctx.strokeStyle = "#1a202c";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(8, 0);
+  ctx.lineTo(-5, -5);
+  ctx.lineTo(-2, 0);
+  ctx.lineTo(-5, 5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = "#947648";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radarR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#f6e05e";
+  ctx.font = "bold 9px 'Cinzel', serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("N", cx, cy - radarR + 6);
+  ctx.restore();
+  const coordsEl = document.getElementById("minimap-coords");
+  if (coordsEl && !document.getElementById("btn-hud-unstuck")) {
+   const btnUnstuck = document.createElement("button");
+   btnUnstuck.type = "button";
+   btnUnstuck.id = "btn-hud-unstuck";
+   btnUnstuck.title = "Destravar personagem";
+   btnUnstuck.textContent = "🧭 Destravar";
+   btnUnstuck.style.cssText = "";
+   btnUnstuck.addEventListener("click", () => {
+    const now = Date.now();
+    if (this._unstuckCdUntil && now < this._unstuckCdUntil) {
+     const left = Math.ceil((this._unstuckCdUntil - now) / 1000);
+     this.showGameToast(`⏳ Aguarde ${left}s para destravar novamente.`, "warning");
+     return;
+    }
+    this._unstuckCdUntil = now + 10000;
+    btnUnstuck.disabled = true;
+    btnUnstuck.style.opacity = "0.55";
+    this.socket?.emit("player_unstuck");
+    setTimeout(() => {
+     btnUnstuck.disabled = false;
+     btnUnstuck.style.opacity = "1";
+    }, 10000);
+   });
+   coordsEl.parentElement?.appendChild(btnUnstuck);
+  }
+  if (coordsEl) {
+   coordsEl.innerText = `X: ${Math.round(player.x)}, Y: ${Math.round(player.y)}`;
+  }
+ }
+ initChat() {
+  const chatInput = document.getElementById("chat-input");
+  const container = document.getElementById("chat-messages-container");
+  const btnSend = document.getElementById("btn-send-chat");
+  const btnToggle = document.getElementById("btn-toggle-chat");
+  const chatWidget = document.getElementById("chat-widget");
+  const sendMessage = () => {
+   const text = chatInput.value.trim();
+   if (text.length > 0) {
+    let channel = this.currentChatTab === "party" ? "party" : "general";
+    let whisperTarget = null;
+    let cleanText = text;
+    if (text.startsWith("/p ")) {
+     channel = "party";
+     cleanText = text.slice(3).trim();
+    } else if (text.startsWith("/w ")) {
+     const parts = text.slice(3).trim().split(" ");
+     whisperTarget = parts[0];
+     cleanText = parts.slice(1).join(" ");
+     channel = "whisper";
+    }
+    this.socket.emit("send_chat", { text: cleanText, channel, to: whisperTarget });
+    chatInput.value = "";
+    chatInput.blur();
+   }
+  };
+  chatInput.addEventListener("keydown", (e) => {
+   if (e.key === "Enter") {
+    sendMessage();
+    chatInput.blur();
+   } else if (e.key === "Escape") {
+    chatInput.blur();
+   }
+  });
+  btnSend.addEventListener("click", () => {
+   sendMessage();
+   chatInput.blur();
+  });
+  document.getElementById("game-container")?.addEventListener("pointerdown", () => {
+   if (document.activeElement === chatInput) {
+    chatInput.blur();
+   }
+  });
+  const btnMobileOpen = document.getElementById("btn-mobile-chat-open");
+  if (btnMobileOpen) {
+   btnMobileOpen.addEventListener("click", () => {
+    chatWidget.classList.toggle("mobile-chat-open");
+   });
+  }
+  btnToggle.addEventListener("click", () => {
+   if (window.innerWidth <= 820) {
+    chatWidget.classList.remove("mobile-chat-open");
+   } else {
+    chatWidget.classList.toggle("minimized");
+    btnToggle.innerText = chatWidget.classList.contains("minimized") ? "+" : "✕";
+   }
+  });
+  document.querySelectorAll(".chat-tab").forEach((tab) => {
+   tab.addEventListener("click", () => {
+    document.querySelectorAll(".chat-tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    this.currentChatTab = tab.dataset.tab;
+    this.filterChatMessages();
+   });
+  });
+  this.socket.on("chat_broadcast", (data) => {
+   const msg = document.createElement("div");
+   msg.className = `chat-msg ${data.channel || "general"}`;
+   msg.dataset.channel = data.channel || "general";
+   msg.innerHTML = renderChatMessageHtml(data);
+   container.appendChild(msg);
+   this.filterChatMessages();
+   container.scrollTop = container.scrollHeight;
+  });
+  this.socket.on("system_event", (data) => {
+   const msg = document.createElement("div");
+   msg.className = `chat-msg ${data.category || "events"}`;
+   msg.dataset.channel = "events";
+   msg.innerText = `[Aviso] ${data.text}`;
+   container.appendChild(msg);
+   this.filterChatMessages();
+   container.scrollTop = container.scrollHeight;
+   if (data?.text && this.showGameToast) {
+    const lower = String(data.text).toLowerCase();
+    const isErr = /não pode|insuficiente|inválid|bloquead|erro|aproxime|desequipe|incompatível|volte até/.test(lower);
+    const isOk = /equipou|desequipou|vendido|compra concluída|concluíd|recompensa|desbloquead/.test(lower);
+    const tType = isErr ? "warning" : (isOk ? "success" : "info");
+    this.showGameToast(data.text, tType, isErr ? 4200 : 2800);
+   }
+  });
+  this.socket.on("arena_state", (st = {}) => {
+   let hud = document.getElementById("arena-drakkar-hud");
+   if (!hud) {
+    hud = document.createElement("div");
+    hud.id = "arena-drakkar-hud";
+    hud.style.cssText = "";
+    document.body.appendChild(hud);
+   }
+   hud.style.display = "flex";
+   const m = Math.floor(Number(st.remainingSec || 0) / 60);
+   const s = Number(st.remainingSec || 0) % 60;
+   const clock = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+   hud.innerHTML = ``;
+   hud.querySelector("#btn-arena-leave")?.addEventListener("click", () => {
+    this.socket.emit("arena_leave");
+   });
+  });
+  this.socket.on("arena_deck_offer", (data = {}) => {
+   let overlay = document.getElementById("modal-arena-deck");
+   if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "modal-arena-deck";
+    overlay.className = "modal-overlay";
+    overlay.style.cssText = "";
+    document.body.appendChild(overlay);
+   }
+   overlay.style.display = "flex";
+   const choices = data.choices || [];
+   overlay.innerHTML = ``
+      <button type="button" class="arena-card-pick" data-card-id="${escapeHtml(c.id)}" style="background:rgba(30,22,14,0.95); border:1...">
+      <div style="font-size:1.6rem;">${c.icon || "🃏"}</div>
+      <div style="font-weight:bold; color:#f6e05e; margin:4px 0; font-size:0.86rem;">${escapeHtml(c.name)}</div>
+      <div style="font-size:0.74rem; color:#cbd5e0;">${escapeHtml(c.desc)}</div>
+      </button>
+      `).join("")}
+     </div>
+    </div>
+   `;
+   overlay.querySelectorAll(".arena-card-pick").forEach((btn) => {
+    btn.addEventListener("click", () => {
+     this.socket.emit("arena_choose_card", { cardId: btn.dataset.cardId });
+     overlay.style.display = "none";
+    });
+   });
+  });
+  this.socket.off("arena_left");
+  this.socket.on("arena_left", () => {
+   const hud = document.getElementById("arena-drakkar-hud");
+   if (hud) hud.remove();
+   const deck = document.getElementById("modal-arena-deck");
+   if (deck) deck.style.display = "none";
+  });
+  this.socket.off("arena_match_ended");
+  this.socket.on("arena_match_ended", (res = {}) => {
+   const hud = document.getElementById("arena-drakkar-hud");
+   if (hud) hud.remove();
+   this.showGameToast(`🏆 Arena 3v3: ${res.outcome || "Encerrada"} (${res.scoreA} × ${res.scoreB}) • Histórico: ${res.wins || 0}V / ${res.losses || 0}D`, "success");
+  });
+  this.socket.on("world_boss_announced", (data = {}) => {
+   const existing = document.getElementById("world-boss-global-banner");
+   if (existing) existing.remove();
+   const banner = document.createElement("div");
+   banner.id = "world-boss-global-banner";
+   banner.style.cssText = "";
+   banner.innerHTML = ``World Boss ${data.bossName || ""} ativo em Kaer Morhen!`)}</span>
+    <button type="button" id="btn-wb-global-tp" style="padding:6px 12px; min-height:38px; backg...">⚔️ Ir para Kaer Morhen (TP)</button>
+    <button type="button" id="btn-wb-global-close" style="padding:4px 8px; background:transparent; color:#cbd5e0; border:1px solid #4a5568; border-radius:4px; cursor:pointer;">✕</button>
+   `;
+   document.body.appendChild(banner);
+   banner.querySelector("#btn-wb-global-tp")?.addEventListener("click", () => {
+    this.socket.emit("world_boss_teleport");
+    banner.remove();
+   });
+   banner.querySelector("#btn-wb-global-close")?.addEventListener("click", () => banner.remove());
+   setTimeout(() => banner.remove(), 45000);
+  });
+  this.openHattoriModal = () => {
+   this.closeNpcDialog?.();
+   this.socket.emit("hattori_open");
+  };
+  this.socket.on("hattori_result", (res = {}) => {
+   this.showGameToast(res.text || "Ação concluída.", res.ok ? "success" : "warning");
+  });
+  this.socket.on("hattori_data", (data = {}) => {
+   this.closeNpcDialog?.();
+   this._lastHattoriData = data;
+   let overlay = document.getElementById("modal-hattori-forge");
+   if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "modal-hattori-forge";
+    overlay.className = "modal-overlay";
+    overlay.style.cssText = "";
+    document.body.appendChild(overlay);
+   }
+   overlay.classList.remove("hidden");
+   overlay.style.display = "flex";
+   const weapons = data.weapons || [];
+   const allMats = data.materials || [];
+   if (!this._selectedHattoriId || !weapons.some((w) => w.inventoryId === this._selectedHattoriId)) {
+    this._selectedHattoriId = weapons[0]?.inventoryId || null;
+    this._hattoriSelectedMats = {};
+   }
+   this._hattoriSelectedMats = this._hattoriSelectedMats || {};
+   const isMatCompatible = (matId, cat) => {
+    if (matId === "mat_eter" || matId === "mat_vermillion") return true;
+    if (cat === "boots") return matId === "mat_vitriol";
+    if (cat === "accessory") return matId === "mat_rubedo";
+    if (cat === "armor") return matId === "mat_prata_meteorica";
+    return matId === "mat_lingote_aco_negro" || matId === "mat_lingote_meteorito";
+   };
+   const renderHattori = () => {
+    const sel = weapons.find((w) => w.inventoryId === this._selectedHattoriId) || weapons[0] || null;
+    const coin = `<span class="tw-coin-dot"></span>`;
+    const selCat = sel?.category || "weapon";
+    let totalChance = 0;
+    const activeMatsList = [];
+    for (const m of allMats) {
+     const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
+     const curQty = compat ? Math.max(0, Math.min(Number(m.qty || 0), Number(this._hattoriSelectedMats[m.itemId] || 0))) : 0;
+     this._hattoriSelectedMats[m.itemId] = curQty;
+     if (curQty > 0) {
+      const addPct = curQty * Number(m.chancePerUnit || 0);
+      totalChance += addPct;
+      activeMatsList.push({ ...m, selectedQty: curQty, addPct });
+     }
+    }
+    totalChance = Math.min(100, totalChance);
+    const equipsHtml = weapons.length === 0
+     ? `<div style="padding:14px;text-align:center;color:#a0aec0;font-size:0.78rem;">Nenhum equipamento na mochila.</div>`
+     : weapons.map((w) => {
+      const active = sel && w.inventoryId === sel.inventoryId;
+      return ``<span style="color:#f6e05e;">+${w.upgradeLevel}</span>` : ""}</div>
+      <div style="font-size:0.64rem;color:#a0aec0;">Dur: <b style="color:${w.durability <= 0 ? "#fc8181" : "#e2e8f0"};">${w.durability}/${w.maxDurability}</b> ${w.equipped ? `• <span style="color:#68d391;">Equipado</span>` : ""}</div>
+      </div>
+      </button>
+      `;
+      }).join("");
+    const matsHtml = allMats.map((m) => {
+     const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
+     const owned = Number(m.qty || 0);
+     const curQ = Number(this._hattoriSelectedMats[m.itemId] || 0);
+     const disabled = !compat || owned <= 0;
+     return ``;
+    }).join("");
+    let rightHtml = `<div style="padding:20px;text-align:center;color:#a0aec0;font-size:0.82rem;">Selecione um equipamento à esquerda para colocar na Bigorna.</div>`;
+    if (sel) {
+     const statLbl = sel.isArmorOrBoots ? "DEF / HP" : "ATK / MAT";
+     const curPct = sel.upgradeLevel * 12;
+     const nu = sel.nextUpgrade;
+     const hasGold = nu ? Number(data.gold || 0) >= Number(nu.gold || 0) : false;
+     const barColor = totalChance >= 80 ? "#48bb78" : (totalChance >= 40 ? "#ecc94b" : "#f56565");
+     rightHtml = `
+      <div style="display:flex;align-items:center;gap:12px;border-bottom:1px solid #3d2c1c;padding-bottom:10px;margin-bottom:10px;">
+      ${this.renderItemIconHtml(sel.iconUrl || "⚔️", sel.name, 48)}
+      <div>
+      <div style="color:#f6e05e;font-size:0.95rem;font-weight:800;">${escapeHtml(sel.name)} ${sel.upgradeLevel > 0 ? `+${sel.upgradeLevel}` : ""}</div>
+      <div style="font-size:0.72rem;color:#cbd5e0;">Raridade: <b>${escapeHtml(String(sel.rarity || "common").toUpperCase())}</b> • Durabilidade: <b>${sel.durability}/${sel.maxDurability}</b></div>
+      </div>
+      </div>
+      <div style="background:rgba(22,16,11,0.94);border:1p...">
+      <div>Bônus atual: <b style="color:#68d391;">+${curPct}% ${statLbl}</b></div>
+      ${nu ? `
+      <div>Próximo nível (<b>+${sel.upgradeLevel} → +${nu.targetLevel}</b>): <b style="color:#f6e05e;">+${nu.bonusPreviewPct}% ${statLbl}</b></div>
+      <div style="margin-top:6px;">Custo da Forja: ${coin} <b style="color:${hasGold ? "#f6e05e" : "#fc8181"};">${nu.gold.toLocaleString()} Coroas</b></div>
+      <div style="margin-top:8px;">
+      <div style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:3px;">
+      <span>Chance de Sucesso:</span>
+      <b style="color:${barColor};">${totalChance}%</b>
+      </div>
+      <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
+      <div style="width:${totalChance}%;height:100%;background:${barColor};transition:width 0.15s ease;"></div>
+      </div>
+      </div>
+      <div style="margin-top:8px;font-size:0.7rem;color:#cbd5e0;">
+      ${activeMatsList.length > 0
+      ? `Materiais na Bigorna: ${activeMatsList.map((m) => `<b>${m.selectedQty}x ${escapeHtml(m.name)}</b> (+${m.addPct}%)`).join(", ")}`
+      : `<span style="color:#fc8181;">Adicione materiais compatíveis à esquerda para aumentar a chance até 100%.</span>`}
+      </div>
+      ` : `<div style="color:#68d391;font-weight:700;margin-top:4px;">✨ Equipamento no nível máximo (+10)!</div>`}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+      ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-...">🔥 Aprimorar (${totalChance}%)</button>` : `<button type="button" disabled style="padding:8px 10px;font-size:0.78rem;background:#2d3748;color:#a0aec0;border:none;border-radius:5px;">✨ Máximo</button>`}
+      <button type="button" class="hattori-act" data-act="repair" data-id="${escapeHtml(sel.inventoryId)}" ${sel.repairCost <= 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-...">🛠️ Reparar (${sel.repairCost}g)</button>
+      <button type="button" class="hattori-act" data-act="dismantle" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-...">⚒️ Desmontar</button>
+      <button type="button" class="hattori-act" data-act="sell" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-...">Vender (10%: <span class="tw-coin-dot"></span> ${sel.sellPrice}g)</button>
+      </div>
+     `;
+    }
+    overlay.innerHTML = ``;
+    overlay.querySelector("#btn-close-hattori")?.addEventListener("click", () => {
+     overlay.classList.add("hidden");
+     overlay.style.display = "none";
+    });
+    overlay.querySelectorAll(".hattori-select-row").forEach((rBtn) => {
+     rBtn.addEventListener("click", () => {
+      this._selectedHattoriId = rBtn.dataset.id;
+      this._hattoriSelectedMats = {};
+      renderHattori();
+     });
+    });
+    overlay.querySelectorAll(".hattori-mat-minus").forEach((btn) => {
+     btn.addEventListener("click", () => {
+      const mid = btn.dataset.mat;
+      this._hattoriSelectedMats[mid] = Math.max(0, Number(this._hattoriSelectedMats[mid] || 0) - 1);
+      renderHattori();
+     });
+    });
+    overlay.querySelectorAll(".hattori-mat-plus").forEach((btn) => {
+     btn.addEventListener("click", () => {
+      const mid = btn.dataset.mat;
+      this._hattoriSelectedMats[mid] = Number(this._hattoriSelectedMats[mid] || 0) + 1;
+      renderHattori();
+     });
+    });
+    overlay.querySelectorAll(".hattori-act").forEach((btn) => {
+     btn.addEventListener("click", () => {
+      const act = btn.dataset.act;
+      const inventoryId = btn.dataset.id;
+      if (act === "repair") this.socket.emit("hattori_repair_weapon", { inventoryId });
+      else if (act === "upgrade") {
+      const materials = Object.entries(this._hattoriSelectedMats || {})
+      .filter(([, q]) => Number(q) > 0)
+      .map(([itemId, qty]) => ({ itemId, qty: Number(qty) }));
+      this.socket.emit("hattori_upgrade_weapon", { inventoryId, materials });
+      }
+      else if (act === "dismantle") this.socket.emit("hattori_dismantle_weapon", { inventoryId });
+      else if (act === "sell") this.socket.emit("hattori_sell_weapon", { inventoryId });
+     });
+    });
+   };
+   renderHattori();
+  });
+  this.openArminhoLabModal = () => {
+   this.closeNpcDialog?.();
+   this.socket?.emit("arminho_lab_open");
+  };
+  this.socket.on("arminho_lab_result", (res = {}) => {
+   this.showGameToast(res.text || "Síntese concluída.", res.ok ? "success" : "warning");
+  });
+  this.socket.on("arminho_lab_data", (data = {}) => {
+   this.closeNpcDialog?.();
+   let overlay = document.getElementById("modal-arminho-lab");
+   if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "modal-arminho-lab";
+    overlay.className = "modal-overlay";
+    overlay.style.cssText = "";
+    document.body.appendChild(overlay);
+   }
+   overlay.classList.remove("hidden");
+   overlay.style.display = "flex";
+   const mats = data.materials || [];
+   const recipes = data.recipes || [];
+   this._arminhoSelectedMats = this._arminhoSelectedMats || {};
+   if (!this._arminhoSelectedRecipeId && recipes[0]) {
+    this._arminhoSelectedRecipeId = recipes[0].id;
+   }
+   const renderLab = () => {
+    let somaPct = 0;
+    for (const m of mats) {
+     const clamped = Math.max(0, Math.min(Number(m.qty || 0), Number(this._arminhoSelectedMats[m.itemId] || 0)));
+     this._arminhoSelectedMats[m.itemId] = clamped;
+     somaPct += clamped * Number(m.pctPerUnit || 0);
+    }
+    const matsHtml = mats.map((m) => {
+     const owned = Number(m.qty || 0);
+     const curQ = Number(this._arminhoSelectedMats[m.itemId] || 0);
+     return ``;
+    }).join("");
+    const selRec = recipes.find((r) => r.id === this._arminhoSelectedRecipeId) || recipes[0];
+    const chancePct = selRec ? (somaPct >= selRec.costPct ? 100 : Math.min(99, Math.round((somaPct / selRec.costPct) * 100))) : 0;
+    const barCol = chancePct >= 80 ? "#48bb78" : (chancePct >= 40 ? "#ecc94b" : "#f56565");
+    const recipesHtml = recipes.map((r) => {
+     const active = selRec && selRec.id === r.id;
+     const isElixir = r.id === "elixir_elfico";
+     const recIconSrc = isElixir
+      ? "/assets/icons/witcher3/icon_tw3_misc_010.png"
+      : "/assets/icons/witcher3/icon_tw3_misc_013.png";
+     return ``;
+    }).join("");
+    overlay.innerHTML = ``
+      <div style="margin-top:8px;padding:8px 10px;background:rgba(16,12,8,0.95);border:1px solid #4a3828;border-radius:5px;">
+      <div style="display:flex;justify-content:space-between;font-size:0.75rem;margin-bottom:4px;">
+      <span>Alvo: <b>${escapeHtml(selRec.name)}</b> (${somaPct}% / ${selRec.costPct}%)</span>
+      <b style="color:${barCol};">${chancePct}% sucesso</b>
+      </div>
+      <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
+      <div style="width:${chancePct}%;height:100%;background:${barCol};transition:width 0.15s ease;"></div>
+      </div>
+      <button type="button" id="btn-arminho-craft" class="witcher-btn primary-btn" ${somaPct <= 0 ? "disabled" : ""} style="width:100%;margin-top:8px;padding:8px;font-size:0.8rem;font-weight:800;">🧪 Sintetizar (${chancePct}%)</button>
+      </div>
+      ` : ""}
+      </div>
+      </div>
+     </div>
+    `;
+    overlay.querySelector("#btn-close-arminho")?.addEventListener("click", () => {
+     overlay.classList.add("hidden");
+     overlay.style.display = "none";
+    });
+    overlay.querySelectorAll(".arminho-mat-minus").forEach((b) => {
+     b.addEventListener("click", () => {
+      const mid = b.dataset.mat;
+      this._arminhoSelectedMats[mid] = Math.max(0, Number(this._arminhoSelectedMats[mid] || 0) - 1);
+      renderLab();
+     });
+    });
+    overlay.querySelectorAll(".arminho-mat-plus").forEach((b) => {
+     b.addEventListener("click", () => {
+      const mid = b.dataset.mat;
+      this._arminhoSelectedMats[mid] = Number(this._arminhoSelectedMats[mid] || 0) + 1;
+      renderLab();
+     });
+    });
+    overlay.querySelectorAll(".arminho-rec-btn").forEach((b) => {
+     b.addEventListener("click", () => {
+      this._arminhoSelectedRecipeId = b.dataset.rec;
+      renderLab();
+     });
+    });
+    overlay.querySelector("#btn-arminho-craft")?.addEventListener("click", () => {
+     if (!selRec) return;
+     const materials = Object.entries(this._arminhoSelectedMats || {})
+      .filter(([, q]) => Number(q) > 0)
+      .map(([itemId, qty]) => ({ itemId, qty: Number(qty) }));
+     this.socket?.emit("arminho_lab_craft", { recipeId: selRec.id, materials });
+    });
+   };
+   renderLab();
+  });
+  this.socket.on("shop_buy_success", (bought) => {
+   if (!bought) return;
+   const t = String(bought.type || "").toLowerCase();
+   if (["consumable", "potion", "elixir", "bomb", "oil"].includes(t)) {
+    const invItem = (this.inventory || []).find((i) => i.item_id === bought.itemId) || {
+     id: bought.inventoryId, item_id: bought.itemId, name: bought.name, type: bought.type, icon_url: bought.icon_url, quantity: bought.quantity
+    };
+    this.promptQuickbarShortcut(invItem);
+   }
+  });
+  this.socket.on("fast_travel_error", (msgText) => {
+   if (window.WitcherLoading) {
+    window.WitcherLoading.hide();
+   }
+   const text = typeof msgText === "string" ? msgText : (msgText?.message || "⚔️ Não foi possível viajar agora.");
+   let toast = document.getElementById("combat-travel-toast");
+   if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "combat-travel-toast";
+    toast.style.cssText = [
+     "position:fixed",
+     "top:84px",
+     "left:50%",
+     "transform:translateX(-50%)",
+     "z-index:99999",
+     "background:rgba(24,12,12,0.94)",
+     "border:1px solid #e53e3e",
+     "box-shadow:0 6px 24px rgba(0,0,0,0.65)",
+     "color:#fed7d7",
+     "padding:10px 20px",
+     "border-radius:8px",
+     "font-family:'Cinzel',Georgia,serif",
+     "font-size:14px",
+     "font-weight:bold",
+     "letter-spacing:0.3px",
+     "pointer-events:none",
+     "transition:opacity 0.25s ease"
+    ].join(";");
+    document.body.appendChild(toast);
+   }
+   toast.textContent = text;
+   toast.style.opacity = "1";
+   toast.style.display = "block";
+   clearTimeout(toast._hideTimer);
+   toast._hideTimer = setTimeout(() => {
+    toast.style.opacity = "0";
+    setTimeout(() => { toast.style.display = "none"; }, 260);
+   }, 3200);
+  });
+  this.socket.on("loot_collected", (data) => {
+   const msg = document.createElement("div");
+   msg.className = "chat-msg loot";
+   msg.dataset.channel = "loot";
+   msg.innerText = `[Saque] Você obteve: ${data.item.quantity}x ${data.item.name}!`;
+   container.appendChild(msg);
+   this.filterChatMessages();
+   container.scrollTop = container.scrollHeight;
+   this.socket.emit("get_inventory");
+  });
+  this.socket.on("gold_gained", (data) => {
+   const msg = document.createElement("div");
+   msg.className = "chat-msg loot";
+   msg.dataset.channel = "loot";
+   msg.innerText = `[Ouro] ${data.amount >= 0 ? `+${data.amount}` : data.amount} Coroas Temerianas.`;
+   container.appendChild(msg);
+   this.filterChatMessages();
+   container.scrollTop = container.scrollHeight;
+  });
+  this.socket.on("quest_progress_updated", (data) => {
+   if (!data || !data.monsterCode) return;
+   const code = String(data.monsterCode).trim();
+   const killCount = Number(data.killCount || 1);
+   this.localPlayerState = this.localPlayerState || {};
+   this.localPlayerState.flags = this.localPlayerState.flags || {};
+   const prev = Number(this.localPlayerState.flags[`kills_${code}`] || 0);
+   this.localPlayerState.flags[`kills_${code}`] = Math.max(prev + 1, killCount);
+   if (Array.isArray(this.bestiaryData)) {
+    this.renderBestiaryCategories();
+    if (this.activeBestiaryCreature) {
+     this.selectBestiaryCreature(this.activeBestiaryCreature);
+    }
+   }
+   if (prev === 0) {
+    this.showGameToast?.(`📖 Bestiário atualizado: nova criatura registrada (${code})!`, "success");
+   }
+  });
+  this.socket.on("exp_gained", (data) => {
+   const msg = document.createElement("div");
+   msg.className = "chat-msg exp";
+   msg.dataset.channel = "loot";
+   msg.innerText = `[EXP] +${data.amount} Pontos de Experiência obtidos!`;
+   if (this.localPlayerState) {
+    const prevLvl = Number(this.localPlayerState.level || 1);
+    if (data.level) this.localPlayerState.level = Number(data.level);
+    if (data.currentExp !== undefined) this.localPlayerState.exp = data.currentExp;
+    this.updatePlayerHUD(this.localPlayerState);
+    if (data.leveledUp || (data.level && Number(data.level) !== prevLvl)) {
+     if (this.currentSkills) {
+      this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState.heroId);
+     }
+     window.dispatchEvent(new CustomEvent("player_level_up", { detail: { level: Number(data.level) } }));
+    }
+   }
+   if (data.leveledUp) {
+    msg.innerHTML += ``;
+   }
+   container.appendChild(msg);
+   this.filterChatMessages();
+   container.scrollTop = container.scrollHeight;
+  });
+  this.socket.on("inventory_data", (data) => {
+   const items = data.items || data;
+   this.inventory = items;
+   this.cachedInventory = items;
+   if (data.gold !== undefined) {
+    this.currentGold = Number(data.gold || 0);
+    if (this.localPlayerState) {
+     this.localPlayerState.gold = this.currentGold;
+     this.updatePlayerHUD(this.localPlayerState);
+    } else {
+     const shopGoldEl = document.getElementById("npc-shop-gold");
+     if (shopGoldEl) shopGoldEl.innerHTML = ``;
+    }
+   }
+   this.renderInventory(items);
+   this.populateMarketSellDropdown(items);
+   const sellPane = document.getElementById("npc-shop-sell-pane");
+   if (sellPane && !sellPane.classList.contains("hidden")) {
+    this._renderNpcSellList();
+   }
+  });
+  this.socket.on("mail_data", (mails) => {
+   this.renderMailbox(mails);
+  });
+  this.socket.on("market_data", (data = {}) => {
+   this._marketListings = Array.isArray(data.listings) ? data.listings : [];
+   this._marketServerNow = Number(data.serverNow || Date.now());
+   if (data.gold !== undefined) {
+    this.currentGold = Number(data.gold || 0);
+    if (this.localPlayerState) this.localPlayerState.gold = this.currentGold;
+   }
+   this.renderMarketBrowse(this._marketListings);
+  });
+ }
+ filterChatMessages() {
+  const container = document.getElementById("chat-messages-container");
+  if (!container) return;
+  const tab = this.currentChatTab;
+  container.childNodes.forEach((node) => {
+   if (node.nodeType !== 1) return;
+   const ch = node.dataset.channel || "general";
+   if (tab === "general") {
+    node.style.display = "";
+   } else if (tab === "party") {
+    node.style.display = (ch === "party") ? "" : "none";
+   } else if (tab === "guild") {
+    node.style.display = (ch === "guild") ? "" : "none";
+   } else if (tab === "events") {
+    node.style.display = (ch === "events" || ch === "system") ? "" : "none";
+   } else if (tab === "loot") {
+    node.style.display = (ch === "loot" || ch === "exp") ? "" : "none";
+   }
+  });
+ }
+ initQuestTracker() {
+  const btnToggle = document.getElementById("btn-toggle-quest");
+  const content = document.getElementById("quest-content");
+  const trackerBox = document.getElementById("quest-tracker");
+  const isMobileViewport = window.innerWidth <= 920 || window.innerHeight <= 500 || ("ontouchstart" in window);
+  if (btnToggle && content) {
+   if (isMobileViewport) {
+    content.classList.add("hidden");
+    btnToggle.innerText = "+";
+   }
+   const toggleFn = () => {
+    content.classList.toggle("hidden");
+    btnToggle.innerText = content.classList.contains("hidden") ? "+" : "−";
+   };
+   btnToggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleFn();
+   });
+   trackerBox?.querySelector(".quest-tracker-header, .tw3-quest-header")?.addEventListener("click", toggleFn);
+  }
+  this.initQuestsModal();
+  this.initBestiaryModal();
+ }
+ initQuestsModal() {
+  const tabBtns = document.querySelectorAll(".quest-tab-btn");
+  tabBtns.forEach(btn => {
+   btn.addEventListener("click", () => {
+    tabBtns.forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    this.currentQuestCategory = btn.dataset.qcat;
+    this.renderQuestsList();
+   });
+  });
+  this.currentQuestCategory = "missoes";
+  this.renderQuestsList();
+ }
+ async renderQuestsList() {
+  const listContainer = document.getElementById("quest-list-items");
+  if (!listContainer) return;
+  if (!this.cachedQuestsList || this.cachedQuestsList.length === 0) {
+   try {
+    const res = await fetch("/api/quests");
+    if (res.ok) {
+     const rows = await res.json();
+     this.cachedQuestsList = rows.map(r => ({
+      id: r.id,
+      category: r.category || "missoes",
+      title: r.title,
+      level: r.level_req || 1,
+      desc: r.description,
+      lore: r.lore || r.description,
+      target_type: r.target_type,
+      target_count: r.target_count || 1,
+      objectives: [
+      { text: r.description || "Completar os requerimentos deste contrato.", done: false }
+      ],
+      rewards: `${r.reward_gold || 50} Coroas • ${r.reward_exp || 150} EXP`,
+      status: r.status || "active",
+      tracked: false
+     }));
+    }
+   } catch (err) {
+    console.warn("[Quests] Erro ao carregar missões da API:", err);
+   }
+  }
+  const allQuests = this.cachedQuestsList || [];
+  const activeCategory = this.currentQuestCategory || "missoes";
+  const progressMap = this.characterQuestProgress || {};
+  const filtered = allQuests.filter(q => {
+   const prog = progressMap[q.id];
+   if (!prog) return false;
+   if (activeCategory === "done") return prog.status === "completed" || prog.status === "done";
+   return q.category === activeCategory && prog.status === "active";
+  });
+  listContainer.innerHTML = "";
+  if (filtered.length === 0) {
+   listContainer.innerHTML = ``;
+   const emptyState = document.getElementById("notice-empty-state");
+   const activeView = document.getElementById("notice-active-view");
+   if (emptyState) emptyState.classList.remove("hidden");
+   if (activeView) activeView.classList.add("hidden");
+   return;
+  }
+  this.initQuestSocketEvents();
+  if (this.socket && !this._questSyncRequested) {
+   this._questSyncRequested = true;
+   this.socket.emit("quest_sync");
+  }
+  const progMap = this.characterQuestProgress || {};
+  filtered.forEach((q, idx) => {
+   const cq = progMap[q.id];
+   const cleanLevel = escapeHtml(String(q.level || 1).replace(/^nv\.?\s*/i, ''));
+   const sheet = document.createElement("div");
+   sheet.className = `notice-parchment-sheet ${idx === 0 ? "active" : ""}`;
+   const statusSeal = cq
+    ? (cq.status === "completed" ? "✓ Concluída" : `⚔️ Progresso: ${Number(cq.progress || 0)}/${Number(cq.target_count || q.target_count || 1)}`)
+    : (q.tracked ? "★ Rastreando" : "◆ Disponível");
+   sheet.innerHTML = ``;
+   sheet.addEventListener("click", () => {
+    document.querySelectorAll(".notice-parchment-sheet").forEach(s => s.classList.remove("active"));
+    sheet.classList.add("active");
+    this.selectNoticeContract(q);
+   });
+   listContainer.appendChild(sheet);
+  });
+  if (filtered[0]) {
+   this.selectNoticeContract(filtered[0]);
+   const trackedQuest = filtered.find(q => q.tracked) || filtered[0];
+   this.showQuestDetails(trackedQuest);
+  }
+ }
+ selectNoticeContract(q) {
+  if (!q) return;
+  this.selectedNotice = q;
+  const emptyState = document.getElementById("notice-empty-state");
+  const activeView = document.getElementById("notice-active-view");
+  if (emptyState) emptyState.classList.add("hidden");
+  if (activeView) activeView.classList.remove("hidden");
+  const lvlEl = document.getElementById("notice-view-level");
+  const catEl = document.getElementById("notice-view-category");
+  const titleEl = document.getElementById("notice-view-title");
+  const loreEl = document.getElementById("notice-view-lore");
+  const objEl = document.getElementById("notice-view-objectives");
+  const rewEl = document.getElementById("notice-view-rewards");
+  const trackBtn = document.getElementById("btn-track-notice");
+  const cq = (this.characterQuestProgress || {})[q.id];
+  const progress = Number(cq?.progress || 0);
+  const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
+  const isAccepted = Boolean(cq && cq.status === "active");
+  const isCompleted = Boolean(cq && cq.status === "completed");
+  const canTurnIn = isAccepted && (progress >= targetCount || Boolean(q.target_item_id));
+  const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
+  if (lvlEl) lvlEl.textContent = `Nv. ${cleanLevel}`;
+  if (catEl) catEl.textContent = q.category === "contratos" ? "🐺 CONTRATO DE BRUXO" : "📜 AVISO OFICIAL";
+  if (titleEl) titleEl.textContent = q.title;
+  if (loreEl) loreEl.textContent = `"${q.lore || q.desc}"`;
+  if (rewEl) rewEl.innerHTML = ``;
+  if (objEl) {
+   const progLine = isCompleted
+    ? `<li style="color:#68d391;font-weight:bold;">✓ Missão concluída (${targetCount}/${targetCount})</li>`
+    : (isAccepted
+     ? `<li style="color:#ecc94b;font-weight:bold;">⚔️ Progresso atual: ${progress}/${targetCount}</li>`
+     : `<li style="color:#a0aec0;">○ Ainda não aceita (Meta: ${targetCount})</li>`);
+   objEl.innerHTML = (q.objectives || [{ text: q.desc }]).map(o => `
+    <li>• ${escapeHtml(o.text || o)}</li>
+   `).join('') + progLine;
+  }
+  if (trackBtn) {
+   trackBtn.disabled = isCompleted;
+   if (isCompleted) {
+    trackBtn.textContent = "✓ MISSÃO CONCLUÍDA";
+    trackBtn.onclick = null;
+   } else if (canTurnIn) {
+    trackBtn.textContent = `🎁 ENTREGAR MISSÃO (${progress}/${targetCount})`;
+    trackBtn.onclick = () => {
+     if (trackBtn.disabled) return;
+     trackBtn.disabled = true;
+     this.socket?.emit("quest_turn_in", { questId: q.id, npcId: q.npc_id || null });
+     setTimeout(() => { trackBtn.disabled = false; }, 1800);
+    };
+   } else if (isAccepted) {
+    trackBtn.textContent = `★ EM PROGRESSO (${progress}/${targetCount}) — RASTREAR`;
+    trackBtn.onclick = () => {
+     q.tracked = true;
+     this.showQuestDetails(q);
+     this.showGameToast(`Missão "${q.title}" fixada no HUD (${progress}/${targetCount}).`, "info");
+    };
+   } else {
+    trackBtn.textContent = "⚔️ ACEITAR MISSÃO";
+    trackBtn.onclick = () => {
+     q.tracked = true;
+     this.socket?.emit("quest_accept", { questId: q.id });
+     this.showQuestDetails(q);
+    };
+   }
+  }
+ }
+ showQuestDetails(q) {
+  const tracker = document.getElementById("quest-content");
+  if (!tracker) return;
+  if (!q) {
+   tracker.innerHTML = ``;
+   return;
+  }
+  const cq = (this.characterQuestProgress || {})[q.id];
+  const progress = Number(cq?.progress || 0);
+  const targetCount = Math.max(1, Number(cq?.target_count || q.target_count || 1));
+  const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
+  const titleText = `${q.title} (NV. ${cleanLevel})`.toUpperCase();
+  const progBadge = cq ? ` (${progress}/${targetCount})` : "";
+  const questHeaderTitle = document.querySelector("#quest-tracker .quest-tracker-title, #quest-tracker .tw3-quest-header-title");
+  if (questHeaderTitle) {
+   questHeaderTitle.textContent = `${q.title}${progBadge}`;
+  }
+  const rawObjectives = (q.objectives && q.objectives.length > 0)
+   ? q.objectives
+   : [{ text: q.desc || "Completar os objetivos deste contrato.", done: false }];
+  const seenTexts = new Set();
+  const uniqueObjectives = rawObjectives.filter((obj) => {
+   const txt = String(typeof obj === "object" ? obj.text : obj || "").trim();
+   const norm = txt.toLowerCase();
+   if (!txt || seenTexts.has(norm)) return false;
+   seenTexts.add(norm);
+   return true;
+  });
+  tracker.innerHTML = ``${rawText.slice(0, 87)}...` : rawText;
+      return `` <strong style="color:#ecc94b;">(${progress}/${targetCount})</strong>` : ""}
+      </div>
+      `;
+     }).join('')}
+    </div>
+   </div>
+  `;
+ }
+ async initBestiaryModal() {
+  try {
+   const res = await fetch("/api/bestiary");
+   if (res.ok) {
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0) {
+     this.bestiaryData = data;
+     this.renderBestiaryCategories();
+     this.selectBestiaryCreature(this.bestiaryData[0]);
+     return;
+    }
+   }
+  } catch (err) {
+   console.warn("[Bestiary] Falha ao consultar /api/bestiary, usando dados locais:", err);
+  }
+  this.bestiaryData = [
+   {
+    id: "afogador",
+    name: "Afogador",
+    category: "Necrófagos",
+    danger: "AMEAÇA MODERADA • ESPADA DE PRATA",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_001.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_001.png",
+    quote: "À beira d'água, todo cuidado é pouco. Onde há carniça e lodo, haverá afogadores famintos.",
+    lore: "Criaturas imundas nascidas de corpos lan...",
+    weaknesses: [
+     { name: "Óleo Necrófago", icon: "/assets/icons/witcher3/icon_tw3_aceite_001.png" },
+     { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
+     { name: "Bomba Samum", icon: "/assets/icons/witcher3/icon_tw3_bomba_002.png" }
+    ]
+   },
+   {
+    id: "ghoul",
+    name: "Ghoul Voraz",
+    category: "Necrófagos",
+    danger: "AMEAÇA ELEVADA • COMBATE EM GRUPO",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_003.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_003.png",
+    quote: "O cheiro de terra revolvida e carne em decomposição anuncia sua aproximação fétida.",
+    lore: "Carniçais que saqueiam campos de batalha...",
+    weaknesses: [
+     { name: "Óleo Necrófago", icon: "/assets/icons/witcher3/icon_tw3_aceite_001.png" },
+     { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
+     { name: "Estrela Dançante", icon: "/assets/icons/witcher3/icon_tw3_bomba_001.png" }
+    ]
+   },
+   {
+    id: "nekker",
+    name: "Bando de Nekkers",
+    category: "Ogroides",
+    danger: "AMEAÇA COLETIVA • EMBOSCADA SUBTERRÂNEA",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_007.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_007.png",
+    quote: "Um nekker sozinho é covarde; dez nekkers cercam um cavalo e o derrubam em segundos.",
+    lore: "Pequenos e ferozes ogroides que constroe...",
+    weaknesses: [
+     { name: "Óleo de Ogroide", icon: "/assets/icons/witcher3/icon_tw3_aceite_005.png" },
+     { name: "Vento do Norte", icon: "/assets/icons/witcher3/icon_tw3_bomba_005.png" },
+     { name: "Sinal Aard", icon: "/assets/icons/witcher3/icon_tw3_runa_003.png" }
+    ]
+   },
+   {
+    id: "noonwraith",
+    name: "Dama do Meio-Dia",
+    category: "Espectros",
+    danger: "AMEAÇA INCÓRPOREA • MALDIÇÃO DO SOL",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_012.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_012.png",
+    quote: "Dança nos campos de trigo sob o sol ardente, cegando os incautos com poeira e espelhismo.",
+    lore: "Espectro vingativo nascido de donzelas m...",
+    weaknesses: [
+     { name: "Sinal Yrden", icon: "/assets/icons/witcher3/icon_tw3_runa_004.png" },
+     { name: "Poeira Lunar", icon: "/assets/icons/witcher3/icon_tw3_bomba_004.png" },
+     { name: "Óleo de Espectro", icon: "/assets/icons/witcher3/icon_tw3_aceite_002.png" }
+    ]
+   },
+   {
+    id: "griffin",
+    name: "Grifo Real",
+    category: "Relíquias",
+    danger: "AMEAÇA LENDÁRIA • PREDADOR AÉREO",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_015.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_015.png",
+    quote: "Metade leão, metade águia. O rei dos céus de Velen e o terror dos comboios reais.",
+    lore: "Fera majestosa e letal que nidifica em p...",
+    weaknesses: [
+     { name: "Óleo Híbrido", icon: "/assets/icons/witcher3/icon_tw3_aceite_008.png" },
+     { name: "Sinal Aard", icon: "/assets/icons/witcher3/icon_tw3_runa_003.png" },
+     { name: "Bomba Samum", icon: "/assets/icons/witcher3/icon_tw3_bomba_002.png" }
+    ]
+   },
+   {
+    id: "werewolf",
+    name: "Lobisomem de Velen",
+    category: "Feras",
+    danger: "ALTA REGENERAÇÃO • AMALDIÇOADO",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_020.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_020.png",
+    quote: "O lobo dentro do homem é voraz; a besta amaldiçoada nunca dorme nem se sacia.",
+    lore: "Homens aprisionados sob a maldição da li...",
+    weaknesses: [
+     { name: "Óleo Amaldiçoado", icon: "/assets/icons/witcher3/icon_tw3_aceite_004.png" },
+     { name: "Bomba Dimetrio", icon: "/assets/icons/witcher3/icon_tw3_bomba_003.png" },
+     { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" }
+    ]
+   },
+   {
+    id: "rat",
+    name: "Rato Gigante",
+    category: "Feras",
+    danger: "PRAGA DE ESGOTO • VETOR DE DOENÇAS",
+    icon: "/assets/icons/witcher3/icon_tw3_monstruoso_025.png",
+    sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_025.png",
+    quote: "Roedores mutados por resíduos alquímicos que infestam as galerias de esgoto de Vizima.",
+    lore: "Criaturas mutadas pelo lixo de esgotos a...",
+    weaknesses: [
+     { name: "Óleo de Fera", icon: "/assets/icons/witcher3/icon_tw3_aceite_006.png" },
+     { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
+     { name: "Espada de Aço", icon: "/assets/icons/witcher3/icon_tw3_arma_001.png" }
+    ]
+   }
+  ];
+  this.renderBestiaryCategories();
+  this.selectBestiaryCreature(this.bestiaryData[0]);
+ }
+ renderBestiaryCategories() {
+  const container = document.getElementById("bestiary-categories-container");
+  if (!container) return;
+  container.innerHTML = "";
+  const grouped = {};
+  for (const c of this.bestiaryData) {
+   if (!grouped[c.category]) grouped[c.category] = [];
+   grouped[c.category].push(c);
+  }
+  for (const [catName, creatures] of Object.entries(grouped)) {
+   const groupDiv = document.createElement("div");
+   groupDiv.className = "bestiary-cat-group";
+   const titleEl = document.createElement("div");
+   titleEl.className = "bestiary-cat-title";
+   titleEl.innerHTML = ``;
+   const listDiv = document.createElement("div");
+   listDiv.className = "bestiary-cat-list";
+   const playerFlags = this.localPlayerState?.flags || {};
+   creatures.forEach((creature, idx) => {
+    const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
+    const unlocked = kills >= 1;
+    const itemEl = document.createElement("div");
+    itemEl.className = `bestiary-entry-item ${creature.id === (this.activeBestiaryCreature?.id || "afogador") ? "active" : ""}`;
+    itemEl.dataset.creatureId = creature.id;
+    itemEl.innerHTML = ``;
+    itemEl.addEventListener("click", () => {
+     document.querySelectorAll(".bestiary-entry-item").forEach(el => el.classList.remove("active"));
+     itemEl.classList.add("active");
+     this.selectBestiaryCreature(creature);
+    });
+    listDiv.appendChild(itemEl);
+   });
+   titleEl.addEventListener("click", () => {
+    listDiv.style.display = listDiv.style.display === "none" ? "block" : "none";
+   });
+   groupDiv.appendChild(titleEl);
+   groupDiv.appendChild(listDiv);
+   container.appendChild(groupDiv);
+  }
+ }
+ selectBestiaryCreature(creature) {
+  if (!creature) return;
+  this.activeBestiaryCreature = creature;
+  const playerFlags = this.localPlayerState?.flags || {};
+  const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
+  const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
+  const unlocked = kills >= 1;
+  const spriteEl = document.getElementById("bestiary-creature-sprite");
+  const dangerEl = document.getElementById("bestiary-creature-danger");
+  const catEl = document.getElementById("bestiary-creature-category");
+  const nameEl = document.getElementById("bestiary-creature-name");
+  const quoteEl = document.getElementById("bestiary-creature-quote");
+  const descEl = document.getElementById("bestiary-creature-desc");
+  const weakListEl = document.getElementById("bestiary-weakness-icons");
+  if (spriteEl) {
+   spriteEl.src = creature.sprite || creature.icon;
+   spriteEl.alt = unlocked ? creature.name : "???";
+   spriteEl.style.filter = unlocked ? "" : "brightness(0.12) contrast(1.4)";
+  }
+  if (dangerEl) {
+   dangerEl.textContent = unlocked
+    ? `${creature.danger} · ⚔️ Abates: ${kills} · 💀 Derrotas: ${deaths}`
+    : `DESCONHECIDO · ⚔️ Abates: 0 · 💀 Derrotas: ${deaths}`;
+  }
+  if (catEl) catEl.textContent = creature.category.toUpperCase();
+  if (nameEl) nameEl.textContent = unlocked ? creature.name : "???";
+  if (quoteEl) quoteEl.textContent = unlocked ? `"${creature.quote}"` : `"??? (Derrote esta criatura para desbloquear)"`;
+  if (descEl) descEl.textContent = unlocked ? creature.lore : "Registro bloqueado. Derrote esta criatura ao menos uma vez com este personagem para revelar sua história e fraquezas.";
+  if (weakListEl) {
+   if (!unlocked) {
+    weakListEl.innerHTML = ``;
+   } else {
+    weakListEl.innerHTML = (creature.weaknesses || []).map(w => `
+     <div class="weakness-item-card" title="${escapeHtml(w.name)}">
+      <div class="weakness-icon-box">
+      <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" />
+      </div>
+      <span class="weakness-label">${escapeHtml(w.name)}</span>
+     </div>
+    `).join('');
+   }
+  }
+ }
+ initPartySystem() {
+  this.partyMembers = [];
+  const inviteBtn = document.getElementById("btn-party-invite");
+  const inviteInput = document.getElementById("input-party-invite");
+  const leaveBtn = document.getElementById("btn-party-leave");
+  inviteBtn?.addEventListener("click", () => {
+   const name = inviteInput?.value.trim();
+   if (!name) {
+    this.showGameToast("[Grupo] Digite o nome do companheiro para convidar.", "warning");
+    return;
+   }
+   inviteInput.value = "";
+   this.socket.emit("party_invite", { targetName: name });
+  });
+  leaveBtn?.addEventListener("click", () => {
+   this.socket.emit("party_leave");
+  });
+  this.socket?.on("party_invite_received", async (data) => {
+   const accept = await window.customConfirm(
+    `⚔️ ${data.fromName} (${data.fromHero}, Nv. ${data.fromLevel}) convidou você para o grupo de caça.\n\nDeseja aceitar e compartilhar EXP e Missões?`,
+    "Convite de Grupo de Caçada"
+   );
+   if (accept) {
+    this.socket.emit("party_accept", { fromId: data.fromId });
+   }
+  });
+  this.socket?.on("party_update", (members) => {
+   this.partyMembers = members || [];
+   this.updatePartyHUD(members);
+  });
+  const tabParty = document.getElementById("tab-btn-party");
+  const tabFriends = document.getElementById("tab-btn-friends");
+  const partyView = document.getElementById("party-member-view");
+  tabParty?.addEventListener("click", () => {
+   tabParty.classList.add("active");
+   tabFriends?.classList.remove("active");
+   if (partyView) partyView.style.display = "";
+   const friendsView = document.getElementById("friends-list-view");
+   if (friendsView) friendsView.style.display = "none";
+  });
+  tabFriends?.addEventListener("click", () => {
+   tabFriends.classList.add("active");
+   tabParty?.classList.remove("active");
+   if (partyView) partyView.style.display = "none";
+   let friendsView = document.getElementById("friends-list-view");
+   if (!friendsView) {
+    friendsView = document.createElement("div");
+    friendsView.id = "friends-list-view";
+    friendsView.style.marginTop = "8px";
+    partyView?.parentElement?.appendChild(friendsView);
+   }
+   friendsView.style.display = "";
+   friendsView.innerHTML = ``;
+   this.socket.emit("friends_list");
+  });
+  this.socket?.on("friends_data", (friends) => {
+   const friendsView = document.getElementById("friends-list-view");
+   if (!friendsView) return;
+   friendsView.innerHTML = "";
+   if (!friends || friends.length === 0) {
+    friendsView.innerHTML = ``;
+    document.getElementById("btn-add-friend")?.addEventListener("click", () => {
+     const fn = document.getElementById("input-add-friend")?.value.trim();
+     if (fn) this.socket.emit("friend_add", { friendName: fn });
+    });
+    return;
+   }
+   friends.forEach(f => {
+    const row = document.createElement("div");
+    row.style.cssText = "";
+    if (f.status === "pending" && f.incoming) {
+     row.innerHTML = ``;
+    } else {
+     row.innerHTML = ``<button class="witcher-btn btn-invite-friend" data-name="${escapeHtml(f.name)}" style="padding:4px 8px; font-size:0.7rem;">Convidar Grupo</button>` : ''}
+      </div>
+     `;
+    }
+    friendsView.appendChild(row);
+   });
+   friendsView.querySelectorAll(".btn-invite-friend").forEach(b => {
+    b.addEventListener("click", () => {
+     this.socket.emit("party_invite", { targetName: b.dataset.name });
+    });
+   });
+   friendsView.querySelectorAll(".btn-accept-friend").forEach(b => {
+    b.addEventListener("click", () => {
+     this.socket.emit("friend_accept", { friendUserId: b.dataset.uid });
+     setTimeout(() => this.socket.emit("friends_list"), 200);
+    });
+   });
+   friendsView.querySelectorAll(".btn-reject-friend").forEach(b => {
+    b.addEventListener("click", () => {
+     this.socket.emit("friend_reject", { friendUserId: b.dataset.uid });
+     setTimeout(() => this.socket.emit("friends_list"), 200);
+    });
+   });
+  });
+  this.socket.on("friend_request_received", ({ fromUserId, fromName } = {}) => {
+   if (!fromUserId) return;
+   let box = document.getElementById("friend-request-popup");
+   if (box) box.remove();
+   box = document.createElement("div");
+   box.id = "friend-request-popup";
+   box.style.cssText = "";
+   box.innerHTML = ``;
+   document.body.appendChild(box);
+   box.querySelector("#btn-pop-friend-accept")?.addEventListener("click", () => {
+    this.socket.emit("friend_accept", { friendUserId: fromUserId });
+    this.socket.emit("friends_list");
+    box.remove();
+   });
+   box.querySelector("#btn-pop-friend-reject")?.addEventListener("click", () => {
+    this.socket.emit("friend_reject", { friendUserId: fromUserId });
+    this.socket.emit("friends_list");
+    box.remove();
+   });
+  });
+ }
+ addPartyMember(member) {
+  this.partyMembers = this.partyMembers || [];
+  if (!this.partyMembers.some(m => m.name.toLowerCase() === member.name.toLowerCase())) {
+   this.partyMembers.push(member);
+   this.updatePartyHUD(this.partyMembers);
+  }
+ }
+ updatePartyHUD(members) {
+  const container = document.getElementById("party-hud-list");
+  const alliesListInModal = document.getElementById("party-allies-list");
+  if (!container) return;
+  container.innerHTML = "";
+  if (alliesListInModal) alliesListInModal.innerHTML = "";
+  const allies = (members || []).filter(m => m.id !== this.localPlayerState?.id);
+  allies.forEach(m => {
+   const card = document.createElement("div");
+   card.className = "party-member-hud-card";
+   const sprite = m.sprite || "geralt";
+   const hpPct = Math.max(0, Math.min(100, (m.hp / (m.maxHp || 1)) * 100));
+   const energyPct = Math.max(0, Math.min(100, (m.energy / (m.maxEnergy || 1)) * 100));
+   const isFollowing = (this._followingPartyMemberId === m.id);
+   card.innerHTML = ``;
+   card.querySelector(".btn-party-teleport")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    this.socket?.emit("party_teleport_to", { targetId: m.id });
+   });
+   card.querySelector(".btn-party-follow")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    if (this._followingPartyMemberId === m.id) {
+     this._followingPartyMemberId = null;
+     btn.classList.remove("active-following");
+     btn.textContent = "🐾 Seguir";
+     window.dispatchEvent(new CustomEvent("cancel_party_follow"));
+    } else {
+     this._followingPartyMemberId = m.id;
+     container.querySelectorAll(".btn-party-follow").forEach(b => {
+      b.classList.remove("active-following");
+      b.textContent = "🐾 Seguir";
+     });
+     btn.classList.add("active-following");
+     btn.textContent = "⏹️ Parar";
+     window.dispatchEvent(new CustomEvent("start_party_follow", { detail: { targetId: m.id, targetName: m.name } }));
+    }
+   });
+   container.appendChild(card);
+   if (alliesListInModal) {
+    const row = document.createElement("div");
+    row.className = "party-member-row";
+    row.innerHTML = renderPartyMemberRowHtml(m);
+    alliesListInModal.appendChild(row);
+   }
+  });
+ }
+ toggleQuestTracker() {
+  const content = document.getElementById("quest-content");
+  const btnToggle = document.getElementById("btn-toggle-quest");
+  if (content) {
+   content.classList.toggle("hidden");
+   if (btnToggle) btnToggle.innerText = content.classList.contains("hidden") ? "+" : "−";
+  }
+ }
+ initModals() {
+  this.initPartySystem();
+  document.getElementById("btn-switch-hero")?.addEventListener("click", () => {
+   this.openSwitchHeroModal();
+  });
+  document.getElementById("btn-close-switch-hero")?.addEventListener("click", () => {
+   this.closeModal("modal-switch-hero");
+  });
+  document.getElementById("btn-menu-char")?.addEventListener("click", () => this.toggleModal("modal-character"));
+  document.getElementById("btn-menu-inv")?.addEventListener("click", () => {
+   this.toggleModal("modal-inventory");
+   this.socket.emit("get_inventory");
+  });
+  document.getElementById("btn-menu-skills")?.addEventListener("click", () => this.toggleModal("modal-skills"));
+  document.getElementById("btn-menu-quests")?.addEventListener("click", () => this.toggleModal("modal-quests"));
+  document.getElementById("btn-menu-map")?.addEventListener("click", () => {
+   this.toggleModal("modal-map");
+   if (!document.getElementById("modal-map")?.classList.contains("hidden")) {
+    this.loadAndRenderWorldMapFastTravel?.();
+   }
+  });
+  document.getElementById("btn-menu-guild")?.addEventListener("click", () => {
+   this.showGameToast("🛡️ Sistema de Guildas em breve!", "info");
+   this.toggleModal("modal-guild");
+  });
+  document.getElementById("btn-menu-market")?.addEventListener("click", () => {
+   this.toggleModal("modal-market");
+   this.socket.emit("market_browse");
+  });
+  document.getElementById("btn-menu-config")?.addEventListener("click", () => this.toggleModal("modal-config"));
+  document.getElementById("btn-menu-changelog")?.addEventListener("click", () => {
+   this.toggleModal("modal-changelog");
+   this.loadChangelogList();
+  });
+  document.getElementById("btn-menu-mail")?.addEventListener("click", () => {
+   this.toggleModal("modal-mailbox");
+   this.socket.emit("mail_list");
+  });
+  document.getElementById("btn-quick-achieve")?.addEventListener("click", () => this.toggleModal("modal-achievements"));
+  document.getElementById("btn-quick-party")?.addEventListener("click", () => this.toggleModal("modal-party"));
+  document.getElementById("btn-quick-mail")?.addEventListener("click", () => {
+   this.toggleModal("modal-mailbox");
+   this.socket.emit("mail_list");
+  });
+  document.getElementById("btn-quick-menu")?.addEventListener("click", () => this.toggleModal("modal-grimoire"));
+  document.getElementById("btn-quick-inv")?.addEventListener("click", () => {
+   this.toggleModal("modal-inventory");
+   this.socket.emit("get_inventory");
+  });
+  document.getElementById("btn-quick-char")?.addEventListener("click", () => this.toggleModal("modal-character"));
+  document.getElementById("btn-quick-skills")?.addEventListener("click", () => this.toggleModal("modal-skills"));
+  document.getElementById("btn-quick-market")?.addEventListener("click", () => {
+   this.toggleModal("modal-market");
+   this.socket.emit("market_browse");
+  });
+  document.getElementById("btn-close-inv")?.addEventListener("click", () => this.closeModal("modal-inventory"));
+  document.getElementById("btn-close-char")?.addEventListener("click", () => this.closeModal("modal-character"));
+  document.getElementById("btn-close-skills")?.addEventListener("click", () => this.closeModal("modal-skills"));
+  document.getElementById("btn-close-mailbox")?.addEventListener("click", () => this.closeModal("modal-mailbox"));
+  document.getElementById("btn-close-market")?.addEventListener("click", () => this.closeModal("modal-market"));
+  document.getElementById("btn-close-quests")?.addEventListener("click", () => this.closeModal("modal-quests"));
+  document.getElementById("btn-close-map")?.addEventListener("click", () => this.closeModal("modal-map"));
+  document.getElementById("btn-close-guild")?.addEventListener("click", () => this.closeModal("modal-guild"));
+  document.getElementById("btn-close-config")?.addEventListener("click", () => this.closeModal("modal-config"));
+  document.getElementById("btn-close-changelog")?.addEventListener("click", () => this.closeModal("modal-changelog"));
+  document.getElementById("btn-close-achieve")?.addEventListener("click", () => this.closeModal("modal-achievements"));
+  document.getElementById("btn-close-party")?.addEventListener("click", () => this.closeModal("modal-party"));
+  document.getElementById("btn-close-grimoire")?.addEventListener("click", () => this.closeModal("modal-grimoire"));
+  document.getElementById("btn-close-npc-dialog")?.addEventListener("click", () => {
+   this.closeNpcDialog();
+  });
+  document.getElementById("btn-close-npc-shop")?.addEventListener("click", () => this.closeModal("modal-npc-shop"));
+  document.getElementById("btn-npc-shop-tab-buy")?.addEventListener("click", () => this._switchNpcShopTab("buy"));
+  document.getElementById("btn-npc-shop-tab-sell")?.addEventListener("click", () => this._switchNpcShopTab("sell"));
+  document.getElementById("btn-npc-dialog-ok")?.addEventListener("click", () => this.closeNpcDialog());
+  document.getElementById("btn-cfg-switch-hero")?.addEventListener("click", () => {
+   this.closeModal("modal-config");
+   this.openSwitchHeroModal();
+  });
+  document.getElementById("btn-cfg-reset-ui")?.addEventListener("click", () => {
+   localStorage.removeItem("witcher_ui_prefs");
+   this.showGameToast("Interface redefinida para os padrões de The Witcher!", "success");
+   setTimeout(() => window.location.reload(), 600);
+  });
+  document.getElementById("btn-cfg-discord")?.addEventListener("click", () => {
+   const msg = window.WitcherI18n ? window.WitcherI18n.t("discord_coming_soon") : "🎮 Comunidade Oficial do Discord em breve! Nosso servidor está sendo preparado.";
+   this.showGameToast(msg, "info");
+  });
+  const zoomSelect = document.getElementById("cfg-cam-zoom");
+  if (zoomSelect) {
+   zoomSelect.addEventListener("change", (e) => {
+    const val = parseFloat(e.target.value) || 2.0;
+    localStorage.setItem("witcher_cam_zoom", val);
+    window.dispatchEvent(new CustomEvent("camera_zoom_changed", { detail: { zoom: val } }));
+   });
+   const savedZoom = localStorage.getItem("witcher_cam_zoom");
+   if (savedZoom) {
+    zoomSelect.value = savedZoom;
+    window.dispatchEvent(new CustomEvent("camera_zoom_changed", { detail: { zoom: parseFloat(savedZoom) } }));
+   }
+  }
+  const vfxToggle = document.getElementById("chk-cfg-vfx");
+  if (vfxToggle) {
+   vfxToggle.addEventListener("change", (e) => {
+    localStorage.setItem("witcher_vfx_enabled", e.target.checked ? "1" : "0");
+   });
+  }
+  const namesToggle = document.getElementById("chk-cfg-names");
+  if (namesToggle) {
+   namesToggle.addEventListener("change", (e) => {
+    const visible = e.target.checked;
+    localStorage.setItem("witcher_show_names", visible ? "1" : "0");
+    document.querySelectorAll(".player-name-tag, .monster-name-tag").forEach(el => {
+     el.style.display = visible ? "block" : "none";
+    });
+   });
+  }
+  document.getElementById("btn-cfg-logout")?.addEventListener("click", async () => {
+   const ok = await window.customConfirm("Deseja realmente sair do mundo e voltar à tela inicial?", "Desconectar do Continente");
+   if (ok) {
+    localStorage.removeItem("witcher_token");
+    window.location.reload();
+   }
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+   backdrop.addEventListener("click", () => {
+    document.querySelectorAll(".witcher-modal").forEach((m) => m.classList.add("hidden"));
+   });
+  });
+  document.querySelectorAll(".market-tab-btn").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    document.querySelectorAll(".market-tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    const tab = btn.dataset.marketTab;
+    if (tab === "browse") {
+     document.getElementById("market-browse-content")?.classList.remove("hidden");
+     document.getElementById("market-sell-content")?.classList.add("hidden");
+     this.socket.emit("market_browse");
+    } else {
+     document.getElementById("market-browse-content")?.classList.add("hidden");
+     document.getElementById("market-sell-content")?.classList.remove("hidden");
+     this.socket.emit("get_inventory");
+    }
+   });
+  });
+  document.getElementById("btn-market-publish")?.addEventListener("click", () => {
+   const select = document.getElementById("market-sell-item-select");
+   const invId = select?.value;
+   const qty = parseInt(document.getElementById("market-sell-qty")?.value || "1", 10);
+   const price = parseInt(document.getElementById("market-sell-price")?.value || "50", 10);
+   const duration = parseInt(document.getElementById("market-sell-duration")?.value || "24", 10);
+   if (!invId) {
+    this.showGameToast("Selecione um item do alforje para vender.", "warning");
+    return;
+   }
+   this.socket.emit("market_list_item", {
+    inventoryId: invId,
+    qty,
+    minPrice: price,
+    buyoutPrice: price,
+    durationHours: duration
+   });
+   document.querySelector('[data-market-tab="browse"]')?.click();
+  });
+  document.getElementById("ctx-btn-close")?.addEventListener("click", () => {
+   document.getElementById("player-context-menu")?.classList.add("hidden");
+  });
+  document.getElementById("ctx-btn-whisper")?.addEventListener("click", () => {
+   if (this.contextPlayer) {
+    const chatInput = document.getElementById("chat-input");
+    if (chatInput) {
+     chatInput.value = `/w ${this.contextPlayer.name} `;
+     chatInput.focus();
+    }
+   }
+   document.getElementById("player-context-menu")?.classList.add("hidden");
+  });
+  document.getElementById("ctx-btn-party")?.addEventListener("click", () => {
+   if (this.contextPlayer) {
+    this.socket.emit("party_invite", { targetName: this.contextPlayer.name });
+    this.showGameToast?.(`👥 Convite de grupo enviado para ${this.contextPlayer.name}!`, "info");
+   }
+   document.getElementById("player-context-menu")?.classList.add("hidden");
+  });
+  document.getElementById("ctx-btn-inspect")?.addEventListener("click", () => {
+   if (this.contextPlayer) {
+    this.showGameToast(`[Inspecionar] ${this.contextPlayer.name} - Nível ${this.contextPlayer.level || 1} (${this.contextPlayer.heroId || "Bruxo"})`, "info");
+   }
+   document.getElementById("player-context-menu")?.classList.add("hidden");
+  });
+ }
+ initQuestSocketEvents() {
+  if (this._questSocketBound || !this.socket) return;
+  this._questSocketBound = true;
+  this.characterQuestProgress = this.characterQuestProgress || {};
+  this.socket.off("quest_sync_data");
+  this.socket.on("quest_sync_data", ({ quests, npcIndicators } = {}) => {
+   this.characterQuestProgress = {};
+   for (const row of (quests || [])) {
+    this.characterQuestProgress[row.quest_id] = {
+     status: row.status || "active",
+     progress: Number(row.progress || 0),
+     target_count: Number(row.target_count || 1),
+     title: row.title || row.quest_id,
+     description: row.description || "",
+     npc_id: row.npc_id || ""
+    };
+   }
+   const gs = window.__witcherGame?.scene?.getScene?.("GameScene");
+   if (gs && npcIndicators) {
+    gs.npcQuestIndicators = npcIndicators;
+    gs.updateNpcQuestIndicators?.(npcIndicators);
+   }
+   this.renderMiniQuestTracker();
+   if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+    this.renderQuestsList();
+   }
+  });
+  this.socket.off("quest_accepted");
+  this.socket.on("quest_accepted", (payload = {}) => {
+   const { questId, targetCount, status, progress, title, description, levelReq, lore, rewardGold, rewardExp } = payload;
+   if (!questId) return;
+   this.characterQuestProgress = this.characterQuestProgress || {};
+   if (!Array.isArray(this.noticeQuestsCache)) this.noticeQuestsCache = [];
+   let existing = this.noticeQuestsCache.find((q) => q.id === questId);
+   if (!existing && title) {
+    existing = {
+     id: questId,
+     title,
+     desc: description || title,
+     level: levelReq || "1+",
+     lore: lore || description || "",
+     rewards: `${Number(rewardGold || 0)} Coroas • ${Number(rewardExp || 0)} EXP`,
+     target_count: Number(targetCount || 1),
+     objectives: [{ text: description || title }],
+     tracked: true
+    };
+    this.noticeQuestsCache.unshift(existing);
+   }
+   const resolvedTitle = title || existing?.title || questId;
+   const resolvedDesc = description || existing?.desc || "";
+   this.characterQuestProgress[questId] = {
+    status: status || "active",
+    progress: Number(progress || 0),
+    target_count: Number(targetCount || 1),
+    title: resolvedTitle,
+    description: resolvedDesc
+   };
+   if (existing) {
+    existing.tracked = true;
+   }
+   this.renderMiniQuestTracker();
+   this.showGameToast(`📜 Missão aceita: ${resolvedTitle}!`, "success");
+   this.socket?.emit("quest_sync");
+   if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+    this.renderQuestsList();
+   }
+  });
+  this.socket.off("quest_progress");
+  this.socket.on("quest_progress", ({ questId, progress, targetCount } = {}) => {
+   if (!questId) return;
+   this.characterQuestProgress = this.characterQuestProgress || {};
+   const prev = this.characterQuestProgress[questId] || { status: "active" };
+   this.characterQuestProgress[questId] = {
+    ...prev,
+    progress: Number(progress || 0),
+    target_count: Number(targetCount || prev.target_count || 1)
+   };
+   this.renderMiniQuestTracker();
+   if (Number(progress || 0) >= Number(targetCount || 1)) {
+    this.socket?.emit("quest_sync");
+   }
+   if (this.selectedNotice?.id === questId && !document.getElementById("modal-quests")?.classList.contains("hidden")) {
+    this.selectNoticeContract(this.selectedNotice);
+   }
+  });
+  this.socket.off("quest_completed");
+  this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
+   this.socket?.emit("quest_sync");
+   if (!questId) return;
+   this.characterQuestProgress = this.characterQuestProgress || {};
+   const prev = this.characterQuestProgress[questId] || {};
+   this.characterQuestProgress[questId] = {
+    ...prev,
+    status: "completed",
+    progress: Number(prev.target_count || 1),
+    target_count: Number(prev.target_count || 1)
+   };
+   this.renderMiniQuestTracker();
+   this.showGameToast(`🎉 Missão entregue! +${Number(rewardGold || 0)} Coroas, +${Number(rewardExp || 0)} EXP`, "success");
+   if (!document.getElementById("modal-quests")?.classList.contains("hidden")) {
+    this.renderQuestsList();
+   }
+  });
+ }
+ renderMiniQuestTracker() {
+  const tracker = document.getElementById("quest-tracker");
+  if (!tracker) return;
+  const progressMap = this.characterQuestProgress || {};
+  const allQ = [...(this.noticeQuestsCache || []), ...(this.cachedQuestsList || [])];
+  const activeEntries = Object.entries(progressMap).filter(([, p]) => p && p.status === "active");
+  let listEl = document.getElementById("mini-quest-scroll-list");
+  if (!listEl) {
+   listEl = document.createElement("div");
+   listEl.id = "mini-quest-scroll-list";
+   tracker.innerHTML = ``;
+   tracker.appendChild(listEl);
+  } else {
+   const hdr = tracker.firstElementChild;
+   if (hdr) hdr.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+  }
+  listEl.style.cssText = "";
+  if (activeEntries.length === 0) {
+   listEl.innerHTML = ``;
+   return;
+  }
+  listEl.innerHTML = activeEntries.map(([qid, prog]) => {
+   const meta = allQ.find((q) => q.id === qid);
+   const title = prog.title || meta?.title || qid;
+   const done = prog.progress >= prog.target_count;
+   const rawDesc = prog.description || meta?.desc || meta?.description || "";
+   const objectiveText = done
+    ? "✓ Concluído! Volte ao NPC para entregar."
+    : (rawDesc || "Elimine o alvo indicado na missão.");
+   return ``;
+  }).join("");
+ }
+ showPlayerContextMenu(player, screenX, screenY) {
+  this.contextPlayer = player;
+  const menu = document.getElementById("player-context-menu");
+  const nameEl = document.getElementById("ctx-player-name");
+  if (!menu || !nameEl) return;
+  if (!this._ctxExtraBound) {
+   this._ctxExtraBound = true;
+   document.getElementById("ctx-btn-friend")?.addEventListener("click", () => {
+    if (!this.contextPlayer) return;
+    this.socket?.emit("friend_add", { friendName: this.contextPlayer.name });
+    this.showGameToast?.(`⭐ Pedido de amizade enviado para ${this.contextPlayer.name}!`, "info");
+    menu.classList.add("hidden");
+   });
+   document.getElementById("ctx-btn-follow")?.addEventListener("click", () => {
+    if (!this.contextPlayer) return;
+    window.dispatchEvent(new CustomEvent("start_party_follow", {
+     detail: { targetId: this.contextPlayer.id, targetName: this.contextPlayer.name }
+    }));
+    this.showGameToast?.(`👣 Seguindo ${this.contextPlayer.name}...`, "info");
+    menu.classList.add("hidden");
+   });
+  }
+  nameEl.innerText = `${player.name} (Nv. ${player.level || 1})`;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 190, screenX))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 230, screenY))}px`;
+  menu.classList.remove("hidden");
+ }
+ closeNpcDialog() {
+  const modal = document.getElementById("modal-npc-dialog");
+  if (modal) modal.classList.add("hidden");
+  if (this._npcDialogKeyHandler) {
+   window.removeEventListener("keydown", this._npcDialogKeyHandler, true);
+   this._npcDialogKeyHandler = null;
+  }
+  const hotbar = document.getElementById("tw3-hotbar");
+  if (hotbar) hotbar.classList.remove("dialog-hidden-ui");
+  const chat = document.getElementById("chat-widget");
+  if (chat) chat.classList.remove("dialog-hidden-ui");
+ }
+ showNpcDialog(speaker, text, options = null, avatar = null, onSelectOption = null, title = null) {
+  const modal = document.getElementById("modal-npc-dialog");
+  const spkEl = document.getElementById("npc-dialog-speaker");
+  const titleEl = document.getElementById("npc-dialog-title");
+  const txtEl = document.getElementById("npc-dialog-text");
+  const actionsEl = document.getElementById("npc-dialog-actions");
+  const portraitEl = document.getElementById("npc-dialog-avatar") || document.querySelector(".npc-portrait-icon");
+  if (!modal || !spkEl || !txtEl) return;
+  const hotbar = document.getElementById("tw3-hotbar");
+  if (hotbar) hotbar.classList.add("dialog-hidden-ui");
+  const chat = document.getElementById("chat-widget");
+  if (chat) chat.classList.add("dialog-hidden-ui");
+  spkEl.innerText = speaker || "Avisos de Pomar Branco";
+  if (titleEl) {
+   if (title) {
+    titleEl.innerText = title;
+    titleEl.style.display = "inline-block";
+   } else {
+    titleEl.style.display = "none";
+   }
+  }
+  txtEl.innerText = text;
+  if (portraitEl) {
+   if (avatar && (avatar.startsWith("/") || avatar.startsWith("http") || avatar.startsWith("data:"))) {
+    const isSheet = avatar.includes("/sprites_padronizados/") || avatar.includes("/assets/sprites/");
+    if (isSheet) {
+     portraitEl.innerHTML = ``;
+    } else {
+     portraitEl.innerHTML = ``;
+    }
+   } else {
+    portraitEl.innerHTML = ``;
+   }
+  }
+  if (this._npcDialogKeyHandler) {
+   window.removeEventListener("keydown", this._npcDialogKeyHandler, true);
+   this._npcDialogKeyHandler = null;
+  }
+  const choiceButtons = [];
+  if (actionsEl) {
+   actionsEl.innerHTML = "";
+   if (Array.isArray(options) && options.length > 0) {
+    options.forEach((opt, idx) => {
+     const btn = document.createElement("button");
+     btn.className = "npc-choice-btn";
+     btn.innerHTML = ``;
+     btn.addEventListener("click", () => {
+      this.closeNpcDialog();
+      if (onSelectOption) {
+      onSelectOption(opt, idx);
+      } else if (opt.action === "open_shop") {
+      this.toggleModal("modal-market");
+      } else if (opt.onClick) {
+      opt.onClick();
+      }
+     });
+     actionsEl.appendChild(btn);
+     choiceButtons.push(btn);
+    });
+   } else {
+    const btnOk = document.createElement("button");
+    btnOk.className = "npc-choice-btn";
+    btnOk.id = "btn-npc-dialog-ok";
+    btnOk.innerHTML = ``;
+    btnOk.addEventListener("click", () => {
+     this.closeNpcDialog();
+    });
+    actionsEl.appendChild(btnOk);
+    choiceButtons.push(btnOk);
+   }
+  }
+  this._npcDialogKeyHandler = (e) => {
+   if (modal.classList.contains("hidden")) return;
+   if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+   if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    this.closeNpcDialog();
+    return;
+   }
+   const num = parseInt(e.key, 10);
+   if (!isNaN(num) && num >= 1 && num <= choiceButtons.length) {
+    e.preventDefault();
+    e.stopPropagation();
+    const btnToTrigger = choiceButtons[num - 1];
+    if (btnToTrigger) {
+     btnToTrigger.click();
+    }
+   }
+  };
+  window.addEventListener("keydown", this._npcDialogKeyHandler, true);
+  modal.classList.remove("hidden");
+ }
+ renderMailbox(mails) {
+  const listEl = document.getElementById("mailbox-items-list");
+  const viewPane = document.getElementById("mailbox-view-pane");
+  const badge = document.getElementById("mail-badge");
+  const letterList = (Array.isArray(mails) && mails.length > 0) ? mails : [
+   {
+    id: "mail_temeria_welcome",
+    subject: "Boas-vindas a Vizima & Pomar Branco",
+    from_name: "Chancelaria Real de Teméria",
+    body: "Saudações, forasteiro. Em nome de Sua Ma...",
+    gold: 150,
+    items: [{ itemId: "Pão Rústico de Pomar", qty: 3 }, { itemId: "Poção Andorinha", qty: 1 }],
+    claimed: 0,
+    is_read: 0
+   },
+   {
+    id: "mail_dandelion_rumors",
+    subject: "Contos e Boatos dos Menestréis",
+    from_name: "Mestre Dandelion",
+    body: "Meu caro amigo! As tavernas de Vizima su...",
+    gold: 50,
+    items: [{ itemId: "Cerveja de Teméria", qty: 2 }],
+    claimed: 1,
+    is_read: 1
+   }
+  ];
+  if (badge) {
+   badge.textContent = "0";
+   badge.classList.add("hidden");
+   badge.style.display = "none";
+  }
+  if (!listEl || !viewPane) return;
+  listEl.innerHTML = "";
+  letterList.forEach((m, idx) => {
+   const itemEl = document.createElement("div");
+   itemEl.className = `mail-letter-card ${idx === 0 ? "selected" : ""}`;
+   itemEl.innerHTML = ``;
+   itemEl.addEventListener("click", () => {
+    document.querySelectorAll(".mail-letter-card").forEach(e => e.classList.remove("selected"));
+    itemEl.classList.add("selected");
+    this.renderMailDetail(m);
+   });
+   listEl.appendChild(itemEl);
+  });
+  this.renderMailDetail(letterList[0]);
+ }
+ renderMailDetail(mail) {
+  const viewPane = document.getElementById("mailbox-view-pane");
+  if (!viewPane || !mail) return;
+  const items = mail.items || [];
+  let itemsText = items.map(i => `<b>${Number(i.qty) || 1}x ${escapeHtml(i.itemId)}</b>`).join(", ");
+  if (!itemsText) itemsText = "Nenhum item em anexo.";
+  viewPane.innerHTML = ``<span style="color: #68d391; font-size: 0.8rem; font-weight: bold;">✓ Anexos Resgatados</span>`
+     : `<button class="witcher-btn primary-btn" id="btn-claim-mail" style="font-size: 0.75rem;">🎁 COLETAR ANEXOS</button>`}
+   </div>
+  `;
+  document.getElementById("btn-claim-mail")?.addEventListener("click", () => {
+   mail.claimed = 1;
+   if (this.socket) this.socket.emit("mail_claim", { mailId: mail.id });
+   this.renderMailDetail(mail);
+  });
+  document.getElementById("btn-delete-mail")?.addEventListener("click", () => {
+   this.showGameToast("Carta excluída da Caixa de Correio.", "info");
+   const card = document.querySelector(".mail-letter-card.selected");
+   if (card) card.remove();
+   viewPane.innerHTML = ``;
+  });
+ }
+ renderMarketBrowse(listings) {
+  const modal = document.getElementById("modal-market");
+  const winEl = modal?.querySelector(".modal-window, .witcher-window");
+  if (!modal || !winEl) return;
+  winEl.style.maxWidth = "980px";
+  winEl.style.width = "96vw";
+  this._marketListings = Array.isArray(listings) ? listings : (this._marketListings || []);
+  this._marketTab = this._marketTab || "explore";
+  this._marketSearch = this._marketSearch || "";
+  this._marketCategory = this._marketCategory || "all";
+  this._marketPage = Math.max(1, Number(this._marketPage || 1));
+  const myId = this.localPlayerState?.id || this.localPlayerState?.characterId || "";
+  const liveGold = Number(this.localPlayerState?.gold ?? this.currentGold ?? 0);
+  const inv = (Array.isArray(this.inventory) && this.inventory.length > 0)
+   ? this.inventory
+   : (Array.isArray(this.cachedInventory) ? this.cachedInventory : []);
+  const sellableInv = inv.filter((i) => !Number(i.equipped || i.is_equipped || 0) && Number(i.quantity || 0) > 0);
+  const rarColors = {
+   common: "#9ca3af",
+   uncommon: "#22c55e",
+   rare: "#3b82f6",
+   epic: "#a855f7",
+   legendary: "#f59e0b"
+  };
+  const rarLabels = {
+   common: "Comum",
+   uncommon: "Incomum",
+   rare: "Raro",
+   epic: "Épico",
+   legendary: "Lendário"
+  };
+  const getCat = (l) => {
+   const id = String(l.item_id || "").toLowerCase();
+   const t = String(l.type || "").toLowerCase();
+   const s = String(l.equip_slot || "").toLowerCase();
+   if (id.startsWith("gwent_") || t === "quest") return "gwent";
+   if (t === "weapon" || s.includes("weapon") || s.includes("arma")) return "weapons";
+   if (t === "boots" || s === "botas" || s === "boots") return "boots";
+   if (t === "accessory" || s.includes("acessorio") || s === "accessory") return "amulets";
+   if (t === "armor" || s === "armor" || s === "vestimenta") return "armors";
+   if (["potion", "elixir", "consumable", "food", "oil", "bomb", "ammo"].includes(t)) return "consumables";
+   if (t === "material") return "materials";
+   return "other";
+  };
+  const formatRemaining = (endsAtMs) => {
+   const diffMs = Math.max(0, Number(endsAtMs || 0) - Date.now());
+   const minsTotal = Math.floor(diffMs / 60000);
+   const h = Math.floor(minsTotal / 60);
+   const m = minsTotal % 60;
+   return `Termina em ${h}h ${m}m`;
+  };
+  let filtered = this._marketListings.slice();
+  if (this._marketTab === "watching") {
+   filtered = filtered.filter((l) => Boolean(l.is_watching));
+  } else if (this._marketTab === "my_bids") {
+   filtered = filtered.filter((l) => Number(l.my_bid || 0) > 0 || l.highest_bidder_id === myId || l.bidder_character_id === myId);
+  } else if (this._marketTab === "my_listings") {
+   filtered = filtered.filter((l) => l.seller_character_id === myId);
+  }
+  if (this._marketTab === "explore") {
+   const q = this._marketSearch.trim().toLowerCase();
+   if (q) {
+    filtered = filtered.filter((l) => String(l.name || "").toLowerCase().includes(q));
+   }
+   if (this._marketCategory && this._marketCategory !== "all") {
+    filtered = filtered.filter((l) => getCat(l) === this._marketCategory);
+   }
+  }
+  const pageSize = 8;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (this._marketPage > totalPages) this._marketPage = totalPages;
+  const pageRows = filtered.slice((this._marketPage - 1) * pageSize, this._marketPage * pageSize);
+  const tabs = [
+   { id: "explore", label: "Explorar" },
+   { id: "watching", label: "Acompanhando" },
+   { id: "my_bids", label: "Meus lances" },
+   { id: "sell", label: "Vender" },
+   { id: "my_listings", label: "Meus anúncios" }
+  ];
+  const renderCard = (l) => {
+   const rKey = String(l.rarity || "common").toLowerCase();
+   const rCol = rarColors[rKey] || "#9ca3af";
+   const rLbl = rarLabels[rKey] || rKey;
+   const bidCount = Number(l.bid_count || 0);
+   const curBid = Number(l.current_bid || 0);
+   const displayPrice = curBid > 0 ? curBid : Number(l.min_price || 1);
+   const minNextBid = curBid > 0 ? curBid + 1 : Number(l.min_price || 1);
+   const isMine = l.seller_character_id === myId;
+   const isHighest = (l.highest_bidder_id || l.bidder_character_id) === myId && curBid > 0;
+   const priceLabel = curBid > 0 ? "Lance atual" : "Lance inicial";
+   return ``<span style="color:#68d391;font-weight:700;margin-left:8px;">✓ Seu lance está vencendo</span>` : ""}
+      </div>
+      </div>
+     </div>
+     <div class="ah-card-right">
+      <button type="button" class="ah-info-btn" data-ah-info="${escapeHtml(l.id)}" title="Detalhes do item">i</button>
+      <button type="button" class="witcher-btn btn-sm" data-ah-watch="${escapeHtml(l.id)}" style="padding:5px 8px;font-size:0.72rem;" title="Acompanhar leilão">${l.is_watching ? "★" : "☆"}</button>
+      ${isMine ? `
+      ${bidCount === 0
+      ? `<button type="button" class="witcher-btn danger-btn" data-ah-cancel="${escapeHtml(l.id)}" style="padding:6px 10px;font-size:0.74rem;">Cancelar</button>`
+      : `<span style="font-size:0.72rem;color:#a89b82;padding:4px 8px;">Em disputa (${bidCount} lances)</span>`}
+      ` : `
+      <input type="number" class="ah-bid-input" data-ah-bid-input="${escapeHtml(l.id)}" min="${minNextBid}" value="${minNextBid}" placeholder="Seu lance (Coroas)">
+      <button type="button" class="witcher-btn primary-btn" data-ah-bid="${escapeHtml(l.id)}" style="padding:6px 12px;font-size:0.76rem;font-weight:800;">Dar lance</button>
+      `}
+     </div>
+    </div>
+   `;
+  };
+  const sellSectionHtml = `
+   <div class="ah-sell-box">
+    <div class="ah-sell-field" style="grid-column:1/-1;">
+     <label for="ah-sell-item">Item da Mochila:</label>
+     <select id="ah-sell-item">
+      <option value="">Selecione um item não equipado...</option>
+      ${sellableInv.map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name)} (x${Number(it.quantity || 1)} disponíveis)</option>`).join("")}
+     </select>
+    </div>
+    <div class="ah-sell-field">
+     <label for="ah-sell-qty">Quantidade:</label>
+     <input type="number" id="ah-sell-qty" min="1" max="999" value="1">
+    </div>
+    <div class="ah-sell-field">
+     <label for="ah-sell-min">Lance Inicial (Coroas):</label>
+     <input type="number" id="ah-sell-min" min="1" max="10000000" value="100">
+    </div>
+    <div class="ah-sell-field">
+     <label for="ah-sell-dur">Duração:</label>
+     <select id="ah-sell-dur">
+      <option value="6">6 horas</option>
+      <option value="12">12 horas</option>
+      <option value="24" selected>24 horas</option>
+      <option value="48">48 horas</option>
+      <option value="72">72 horas</option>
+     </select>
+    </div>
+    <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
+     <span style="font-size:0.74rem;color:#a89b82;">Taxa de listagem: 5% · Máximo de 5 anúncios ativos simultâneos.</span>
+     <button type="button" id="ah-btn-publish" class="witcher-btn primary-btn" style="padding:8px 16px;font-size:0.8rem;">Criar Anúncio</button>
+    </div>
+   </div>
+  `;
+  winEl.innerHTML = ``<button type="button" class="ah-tab-btn ${this._marketTab === t.id ? "active" : ""}" data-ah-tab="${t.id}">${t.label}</button>`).join("")}
+    </div>
+    ${this._marketTab === "explore" ? `
+     <div class="ah-search-bar">
+      <input type="text" id="ah-search-input" value="${escapeHtml(this._marketSearch)}" placeholder="Buscar item">
+      <select id="ah-cat-select">
+      <option value="all" ${this._marketCategory === "all" ? "selected" : ""}>Todos os itens</option>
+      <option value="weapons" ${this._marketCategory === "weapons" ? "selected" : ""}>Armas</option>
+      <option value="armors" ${this._marketCategory === "armors" ? "selected" : ""}>Armaduras</option>
+      <option value="boots" ${this._marketCategory === "boots" ? "selected" : ""}>Botas</option>
+      <option value="amulets" ${this._marketCategory === "amulets" ? "selected" : ""}>Amuletos</option>
+      <option value="consumables" ${this._marketCategory === "consumables" ? "selected" : ""}>Consumíveis</option>
+      <option value="materials" ${this._marketCategory === "materials" ? "selected" : ""}>Materiais</option>
+      <option value="gwent" ${this._marketCategory === "gwent" ? "selected" : ""}>Cartas de Gwent</option>
+      </select>
+      <button type="button" id="ah-btn-search" class="witcher-btn primary-btn" style="padding:6px 14px;font-size:0.78rem;">Buscar</button>
+     </div>
+    ` : ""}
+    ${this._marketTab === "sell" ? sellSectionHtml : `
+     <div class="ah-list">
+      ${pageRows.length === 0
+      ? `<div style="text-align:center;padding:34px 12px;color:#8c827a;font-size:0.82rem;">Nenhum anúncio encontrado nesta aba.</div>`
+      : pageRows.map(renderCard).join("")}
+     </div>
+    `}
+    <div class="ah-footer">
+     <div style="display:flex;align-items:center;gap:6px;">
+      <button type="button" id="ah-page-prev" class="witcher-btn" ${this._marketPage <= 1 ? "disabled" : ""} style="padding:4px 10px;font-size:0.74rem;">Voltar</button>
+      <span style="color:#f0e6d2;font-weight:700;padding:0 6px;">${this._marketPage} / ${totalPages}</span>
+      <button type="button" id="ah-page-next" class="witcher-btn" ${this._marketPage >= totalPages ? "disabled" : ""} style="padding:4px 10px;font-size:0.74rem;">Mais anúncios</button>
+     </div>
+     <div style="color:#a89b82;">Até 5 anúncios ao mesmo tempo</div>
+     <div style="font-weight:800;color:#f6e05e;"><span class="tw-coin-dot"></span> ${liveGold.toLocaleString("pt-BR")} Coroas</div>
+    </div>
+   </div>
+  `;
+  winEl.querySelector("#ah-btn-close")?.addEventListener("click", () => this.closeModal("modal-market"));
+  winEl.querySelectorAll("[data-ah-tab]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    this._marketTab = btn.dataset.ahTab;
+    this._marketPage = 1;
+    if (this._marketTab === "sell") this.socket?.emit("get_inventory");
+    else this.socket?.emit("market_browse");
+    this.renderMarketBrowse(this._marketListings);
+   });
+  });
+  const applySearch = () => {
+   this._marketSearch = winEl.querySelector("#ah-search-input")?.value || "";
+   this._marketCategory = winEl.querySelector("#ah-cat-select")?.value || "all";
+   this._marketPage = 1;
+   this.renderMarketBrowse(this._marketListings);
+  };
+  winEl.querySelector("#ah-btn-search")?.addEventListener("click", applySearch);
+  winEl.querySelector("#ah-search-input")?.addEventListener("keydown", (e) => {
+   if (e.key === "Enter") applySearch();
+  });
+  winEl.querySelector("#ah-cat-select")?.addEventListener("change", applySearch);
+  winEl.querySelector("#ah-page-prev")?.addEventListener("click", () => {
+   if (this._marketPage > 1) {
+    this._marketPage--;
+    this.renderMarketBrowse(this._marketListings);
+   }
+  });
+  winEl.querySelector("#ah-page-next")?.addEventListener("click", () => {
+   if (this._marketPage < totalPages) {
+    this._marketPage++;
+    this.renderMarketBrowse(this._marketListings);
+   }
+  });
+  winEl.querySelector("#ah-btn-publish")?.addEventListener("click", () => {
+   const invId = winEl.querySelector("#ah-sell-item")?.value;
+   const qty = parseInt(winEl.querySelector("#ah-sell-qty")?.value || "1", 10);
+   const minPrice = parseInt(winEl.querySelector("#ah-sell-min")?.value || "1", 10);
+   const durationHours = parseInt(winEl.querySelector("#ah-sell-dur")?.value || "24", 10);
+   if (!invId) return this.showGameToast("Selecione um item da mochila para anunciar.", "warning");
+   this.socket?.emit("market_list_item", { inventoryId: invId, qty, minPrice, durationHours });
+   this._marketTab = "my_listings";
+  });
+  winEl.querySelectorAll("[data-ah-watch]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    this.socket?.emit("market_watch", { listingId: btn.dataset.ahWatch });
+   });
+  });
+  winEl.querySelectorAll("[data-ah-cancel]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    this.socket?.emit("market_cancel", { listingId: btn.dataset.ahCancel });
+   });
+  });
+  winEl.querySelectorAll("[data-ah-bid]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    const lid = btn.dataset.ahBid;
+    const input = winEl.querySelector(`[data-ah-bid-input="${CSS.escape(lid)}"]`);
+    const bidAmount = parseInt(input?.value || "0", 10);
+    if (!bidAmount || bidAmount <= 0) return this.showGameToast("Informe um lance válido em Coroas.", "warning");
+    this.socket?.emit("market_bid", { listingId: lid, bidAmount });
+   });
+  });
+  winEl.querySelectorAll("[data-ah-info]").forEach((btn) => {
+   btn.addEventListener("click", async () => {
+    const l = this._marketListings.find((x) => x.id === btn.dataset.ahInfo);
+    if (!l) return;
+    let sb = {};
+    try { sb = typeof l.stat_bonus === "string" ? JSON.parse(l.stat_bonus || "{}") : (l.stat_bonus || {}); } catch {}
+    const statsTxt = Object.entries(sb).filter(([, v]) => Number(v) !== 0).map(([k, v]) => `${k}: ${v > 0 ? "+" : ""}${v}`).join(" · ");
+    await window.customAlert?.(
+     `${l.name} (x${l.qty || 1})\nRaridade: ${String(l.rarity || "common").toUpperCase()}\n\n${l.description || "Sem descrição."}${statsTxt ? `\n\nAtributos: ${statsTxt}` : ""}`,
+     "Detalhes do Item"
+    );
+   });
+  });
+ }
+ populateMarketSellDropdown() {
+  const modal = document.getElementById("modal-market");
+  if (modal && !modal.classList.contains("hidden") && this._marketTab === "sell") {
+   this.renderMarketBrowse(this._marketListings || []);
+  }
+ }
+ openModal(modalId) {
+  const el = document.getElementById(modalId);
+  if (!el) return;
+  document.querySelectorAll(".witcher-modal").forEach((m) => m.classList.add("hidden"));
+  el.classList.remove("hidden");
+ }
+ toggleModal(modalId) {
+  const el = document.getElementById(modalId);
+  if (!el) return;
+  const isHidden = el.classList.contains("hidden");
+  document.querySelectorAll(".witcher-modal").forEach((m) => m.classList.add("hidden"));
+  if (isHidden) {
+   el.classList.remove("hidden");
+   if (modalId === "modal-inventory") {
+    this.renderInventory(this.inventory || []);
+   }
+   if (modalId === "modal-character") {
+    this.updateCharacterSheet(this.localPlayerState);
+   }
+   if (modalId === "modal-market") {
+    el.querySelector("#ah-btn-close")?.addEventListener("click", () => this.closeModal("modal-market"));
+    this.renderMarketBrowse(this._marketListings || []);
+    this.socket.emit("market_browse");
+    this.socket.emit("get_inventory");
+   }
+   if (modalId === "modal-map" && typeof this.loadAndRenderWorldMapFastTravel === "function") {
+    this.loadAndRenderWorldMapFastTravel();
+   }
+   if (modalId === "modal-quests" && typeof this.renderQuestsList === "function") {
+    this.renderQuestsList();
+   }
+  }
+  this.updateTopNavActiveState();
+ }
+ closeModal(modalId) {
+  document.getElementById(modalId)?.classList.add("hidden");
+  this.updateTopNavActiveState();
+ }
+ updateTopNavActiveState() {
+  const modalMap = {
+   "modal-character": "btn-menu-char",
+   "modal-inventory": "btn-menu-inv",
+   "modal-skills": "btn-menu-skills",
+   "modal-quests": "btn-menu-quests",
+   "modal-map": "btn-menu-map",
+   "modal-market": "btn-menu-market",
+   "modal-changelog": "btn-menu-changelog",
+   "modal-config": "btn-menu-config"
+  };
+  document.querySelectorAll(".top-nav-btn").forEach(b => b.classList.remove("active"));
+  for (const [mId, btnId] of Object.entries(modalMap)) {
+   const modal = document.getElementById(mId);
+   if (modal && !modal.classList.contains("hidden")) {
+    document.getElementById(btnId)?.classList.add("active");
+    break;
+   }
+  }
+ }
+ async openItemInteractionModal(item, slot) {
+  const isEquippable = item.type === "weapon" || item.type === "armor";
+  const choice = await window.customConfirm(
+   `Item: ${item.name} (${item.type.toUpperCase()})\n` +
+   `Qtd: ${item.quantity || 1}\n` +
+   `Descrição: ${item.description || "Item medieval."}\n\n` +
+   `Deseja ${isEquippable ? "equipar este item no personagem" : "usar este consumível agora"}?`,
+   "Mochila de The Witcher"
+  );
+  if (choice) {
+   this.socket.emit("use_item", { inventoryId: item.id, slotIndex: slot });
+  }
+ }
+ renderInventory(items) {
+  this.inventory = items;
+  const grid = document.getElementById("backpack-grid");
+  const btnEquip = document.getElementById("btn-equip-selected-item");
+  const btnSendParty = document.getElementById("btn-send-party-item");
+  const btnDrop = document.getElementById("btn-drop-selected-item");
+  const popoverSend = document.getElementById("popover-send-party-item");
+  const selectTarget = document.getElementById("select-party-member-target");
+  const btnConfirmSend = document.getElementById("btn-confirm-send-party");
+  const btnCloseSend = document.getElementById("btn-close-send-party");
+  if (!grid) return;
+  grid.innerHTML = "";
+  if (btnSendParty) {
+   btnSendParty.classList.add("hidden");
+   btnSendParty.disabled = true;
+  }
+  if (popoverSend) popoverSend.classList.add("hidden");
+  this.invCurrentFilter = this.invCurrentFilter || "all";
+  const filterTabs = document.querySelectorAll(".inv-filter-btn");
+  filterTabs.forEach(tab => {
+   tab.classList.toggle("active", tab.dataset.filter === this.invCurrentFilter);
+   tab.onclick = () => {
+    this.invCurrentFilter = tab.dataset.filter || "all";
+    this.renderInventory(this.inventory);
+   };
+  });
+  const maxSlots = 60;
+  const count = Array.isArray(items) ? items.length : 0;
+  document.querySelectorAll(".val-slots").forEach(el => {
+   el.innerText = `${count}/${maxSlots}`;
+  });
+  this.updateConsumableQuantities();
+  this.selectedInventoryItem = null;
+  if (btnEquip) { btnEquip.disabled = true; btnEquip.textContent = "Equipar / Usar"; }
+  if (btnDrop) { btnDrop.disabled = true; }
+  const typeToDefaultIcon = {
+   potion: "/assets/icons/it_potion_red.png",
+   oil: "/assets/icons/it_oil.png",
+   weapon: "/assets/icons/it_silver_sword.png",
+   armor: "/assets/icons/it_armor.png",
+   material: "/assets/icons/it_pelt.png",
+   currency: "/assets/icons/it_gold.png"
+  };
+  const isEquipSlot = (slot, type) => {
+   const s = String(slot || "").toLowerCase();
+   const t = String(type || "").toLowerCase();
+   if (s && !["none", "consumable", "material", "currency", "quest"].includes(s)) return true;
+   return ["weapon", "armor", "boots", "gloves", "accessory"].includes(t);
+  };
+  const isAcc = (slot) => ["acessorio", "acessorio_1", "acessorio_2", "acessorio_3", "accessory", "helm", "medallion", "amulet", "trophy", "ring"].includes(String(slot || "").toLowerCase());
+  const equippedAccessories = items.filter(i => Number(i.equipped) === 1 && isAcc(i.equip_slot));
+  const slotDefinitions = [
+   { id: "slot-accessory-1", slotKey: "acessorio_1", match: (i) => i.id === equippedAccessories[0]?.id || i.equip_slot === "acessorio_1" || (isAcc(i.equip_slot) && !equippedAccessories.some(ea => ea.id === i.id)), defaultIcon: "/assets/icons/slot_acessorio_1.png", label: "Acessório I" },
+   { id: "slot-armor", slotKey: "vestimenta", match: (i) => ["vestimenta", "armor"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_vestimenta.png", label: "Vestimenta" },
+   { id: "slot-gloves", slotKey: "luvas", match: (i) => ["luvas", "gloves"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_luvas.png", label: "Luvas" },
+   { id: "slot-boots", slotKey: "botas", match: (i) => ["botas", "boots"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_botas.png", label: "Botas" },
+   { id: "slot-steel-sword", slotKey: "arma_primaria", match: (i) => {
+    const s = String(i.equip_slot || "").toLowerCase();
+    return ["arma_primaria", "mainhand", "steel_sword", "weapon"].includes(s);
+   }, defaultIcon: "/assets/icons/slot_arma_primaria.png", label: "Arma Principal" },
+   { id: "slot-silver-sword", slotKey: "arma_secundaria", match: (i) => ["arma_secundaria", "offhand", "silver_sword"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_arma_secundaria.png", label: "Arma Secundária" },
+   { id: "slot-crossbow", slotKey: "arma_alcance", match: (i) => ["arma_alcance", "ranged", "crossbow"].includes(String(i.equip_slot || "").toLowerCase()), defaultIcon: "/assets/icons/slot_arma_alcance.png", label: "Longo Alcance" },
+   { id: "slot-medallion", slotKey: "acessorio_2", match: (i) => i.id === equippedAccessories[1]?.id || i.equip_slot === "acessorio_2", defaultIcon: "/assets/icons/slot_acessorio_2.png", label: "Acessório II" },
+   { id: "slot-trophy", slotKey: "acessorio_3", match: (i) => i.id === equippedAccessories[2]?.id || i.equip_slot === "acessorio_3", defaultIcon: "/assets/icons/slot_acessorio_3.png", label: "Acessório III" }
+  ];
+  slotDefinitions.forEach(slotDef => {
+   const slotEl = document.getElementById(slotDef.id);
+   if (!slotEl) return;
+   const equippedItem = items.find(i => Number(i.equipped) === 1 && slotDef.match(i));
+   if (equippedItem) {
+    slotEl.classList.add("active");
+    const iconVal = equippedItem.icon_url || equippedItem.icon || typeToDefaultIcon[equippedItem.type] || slotDef.defaultIcon;
+    this.applyItemIconToSlot(slotEl, iconVal, slotDef.defaultIcon, 34, ".gear-slot-img");
+    slotEl.title = `${equippedItem.name} (Equipado)\nClique para inspecionar • Duplo clique para desequipar`;
+    slotEl.onclick = () => {
+     document.querySelectorAll(".gear-slot, .inv-slot").forEach(s => s.classList.remove("selected"));
+     slotEl.classList.add("selected");
+     this.selectedInventoryItem = equippedItem;
+     this.renderItemDetailsAndComparison(equippedItem, null);
+     if (btnEquip) { btnEquip.disabled = false; btnEquip.textContent = "Desequipar"; }
+     if (btnDrop) { btnDrop.disabled = false; }
+    };
+    slotEl.ondblclick = () => {
+     this.socket.emit("unequip_item", { inventoryId: equippedItem.id });
+    };
+   } else {
+    slotEl.classList.remove("active");
+    this.applyItemIconToSlot(slotEl, slotDef.defaultIcon, slotDef.defaultIcon, 34, ".gear-slot-img");
+    slotEl.title = `Slot Vazio: ${slotDef.label}`;
+    slotEl.onclick = null;
+    slotEl.ondblclick = null;
+   }
+  });
+  const p = this.localPlayerState || this.player || {};
+  const heroNameEl = document.getElementById("paperdoll-hero-name");
+  const heroLevelEl = document.getElementById("paperdoll-hero-level");
+  const heroAtkEl = document.getElementById("paperdoll-val-atk");
+  const heroDefEl = document.getElementById("paperdoll-val-def");
+  if (heroNameEl) {
+   heroNameEl.textContent = p.heroName || p.name || "Geralt de Rívia";
+  }
+  if (heroLevelEl) {
+   const clsName = p.archetype || p.title || (p.sprite === "geralt" ? "Bruxo" : "Combatente");
+   heroLevelEl.textContent = `${clsName} • Nv. ${p.level || 1}`;
+  }
+  if (heroAtkEl) {
+   heroAtkEl.textContent = p.attack || p.physAtk || 48;
+  }
+  if (heroDefEl) {
+   heroDefEl.textContent = p.defense || p.physDef || 28;
+  }
+  this.renderPaperdollHeroSprite(p);
+  const isMatchFilter = (item) => {
+   if (!this.invCurrentFilter || this.invCurrentFilter === "all") return true;
+   const type = (item.type || "").toLowerCase();
+   const slot = (item.equip_slot || "").toLowerCase();
+   if (this.invCurrentFilter === "weapon") return type === "weapon" || slot.includes("arma");
+   if (this.invCurrentFilter === "armor") return ["armor", "vestimenta", "luvas", "botas"].includes(type) || ["vestimenta", "luvas", "botas"].includes(slot);
+   if (this.invCurrentFilter === "alchemy") return ["potion", "oil", "material"].includes(type);
+   if (this.invCurrentFilter === "quest") return type === "quest" || item.is_quest;
+   return true;
+  };
+  const bagItems = items.filter(i => !i.equipped && isMatchFilter(i));
+  for (let slot = 0; slot < 20; slot++) {
+   const itemRow = bagItems[slot];
+   const slotDiv = document.createElement("div");
+   slotDiv.className = "inv-slot";
+   slotDiv.dataset.slot = slot;
+   if (itemRow) {
+    const rarityColors = {
+     common: "#9ca3af",
+     uncommon: "#22c55e",
+     rare: "#3b82f6",
+     epic: "#a855f7",
+     legendary: "#f59e0b"
+    };
+    const rKey = String(itemRow.rarity || "common").toLowerCase();
+    const rBorder = rarityColors[rKey] || "#9ca3af";
+    slotDiv.style.border = `2px solid ${rBorder}`;
+    slotDiv.style.boxShadow = `inset 0 0 8px ${rBorder}33`;
+    slotDiv.draggable = true;
+    slotDiv.title = `${itemRow.name} [${rKey.toUpperCase()}] (Qtd: ${itemRow.quantity || 1})\nClique para inspecionar • Duplo clique para ${isEquipSlot(itemRow.equip_slot, itemRow.type) ? "equipar" : "usar"}`;
+    slotDiv.addEventListener("dragstart", (e) => {
+     e.dataTransfer.setData("application/json", JSON.stringify(itemRow));
+    });
+    const iconSrc = itemRow.icon_url || itemRow.icon || typeToDefaultIcon[itemRow.type] || "🧪";
+    slotDiv.innerHTML = ``<span class="inv-slot-qty">${Number(itemRow.quantity)}</span>` : ""}
+    `;
+    slotDiv.addEventListener("click", () => {
+     document.querySelectorAll(".gear-slot, .inv-slot").forEach(s => s.classList.remove("selected"));
+     slotDiv.classList.add("selected");
+     this.selectedInventoryItem = itemRow;
+     let currentEquipped = null;
+     if (itemRow.equip_slot) {
+      const slotDef = slotDefinitions.find(sd => sd.match(itemRow));
+      if (slotDef) {
+      currentEquipped = items.find(i => i.equipped === 1 && slotDef.match(i));
+      }
+     }
+     this.renderItemDetailsAndComparison(itemRow, currentEquipped);
+     const canEquipThis = isEquipSlot(itemRow.equip_slot, itemRow.type);
+     if (btnEquip) {
+      btnEquip.disabled = false;
+      btnEquip.textContent = canEquipThis ? "Equipar" : "Consumir / Usar";
+     }
+     if (btnDrop) { btnDrop.disabled = false; }
+     const allies = (this.partyMembers || []).filter(m => m.id !== this.localPlayerState?.id);
+     if (btnSendParty) {
+      if (allies.length > 0 && itemRow.equipped !== 1) {
+      btnSendParty.classList.remove("hidden");
+      btnSendParty.disabled = false;
+      } else {
+      btnSendParty.classList.add("hidden");
+      btnSendParty.disabled = true;
+      }
+     }
+    });
+    slotDiv.addEventListener("dblclick", () => {
+     if (isEquipSlot(itemRow.equip_slot, itemRow.type)) {
+      this.socket.emit("equip_item", { inventoryId: itemRow.id });
+     } else {
+      this.triggerItemUseOrBombAim(itemRow, false);
+     }
+    });
+   }
+   grid.appendChild(slotDiv);
+  }
+  if (btnEquip) {
+   btnEquip.onclick = () => {
+    if (!this.selectedInventoryItem) return;
+    if (Number(this.selectedInventoryItem.equipped) === 1) {
+     this.socket.emit("unequip_item", { inventoryId: this.selectedInventoryItem.id });
+    } else if (isEquipSlot(this.selectedInventoryItem.equip_slot, this.selectedInventoryItem.type)) {
+     this.socket.emit("equip_item", { inventoryId: this.selectedInventoryItem.id });
+    } else {
+     this.triggerItemUseOrBombAim(this.selectedInventoryItem, false);
+    }
+   };
+  }
+  if (btnDrop) {
+   btnDrop.onclick = async () => {
+    if (!this.selectedInventoryItem) return;
+    const ok = await window.customConfirm(`Deseja realmente largar "${this.selectedInventoryItem.name}" no chão do Continente?`, "Descartar Item");
+    if (ok) {
+     this.socket.emit("drop_item", { inventoryId: this.selectedInventoryItem.id });
+    }
+   };
+  }
+  if (btnSendParty) {
+   btnSendParty.onclick = () => {
+    if (!this.selectedInventoryItem) return;
+    const allies = (this.partyMembers || []).filter(m => m.id !== this.localPlayerState?.id);
+    if (allies.length === 0) {
+     this.showGameToast("Você precisa de aliados no grupo para transferir itens.", "warning");
+     return;
+    }
+    if (selectTarget) {
+     selectTarget.innerHTML = allies.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(a.hero || 'Aliado')}, Nv.${Number(a.level) || 1})</option>`).join("");
+    }
+    const descEl = document.getElementById("send-party-item-desc");
+    if (descEl) descEl.textContent = `Enviar [${this.selectedInventoryItem.name}] para:`;
+    if (popoverSend) popoverSend.classList.remove("hidden");
+   };
+  }
+  if (btnConfirmSend) {
+   btnConfirmSend.onclick = () => {
+    if (!this.selectedInventoryItem || !selectTarget) return;
+    const targetId = selectTarget.value;
+    if (targetId) {
+     this.socket.emit("party_transfer_item", {
+      inventoryId: this.selectedInventoryItem.id,
+      targetPlayerId: targetId
+     });
+     if (popoverSend) popoverSend.classList.add("hidden");
+    }
+   };
+  }
+  if (btnCloseSend) {
+   btnCloseSend.onclick = () => {
+    if (popoverSend) popoverSend.classList.add("hidden");
+   };
+  }
+ }
+ renderItemDetailsAndComparison(selectedItem, currentEquipped) {
+  const detailsBox = document.getElementById("item-details-box");
+  if (!detailsBox || !selectedItem) return;
+  const parseBonus = (raw) => {
+   if (!raw) return {};
+   if (typeof raw === "object") return raw;
+   try { return JSON.parse(raw); } catch { return {}; }
+  };
+  const selBonus = parseBonus(selectedItem.stat_bonus);
+  const curBonus = currentEquipped ? parseBonus(currentEquipped.stat_bonus) : {};
+  const rawAllowed = String(selectedItem.allowed_heroes || "all").trim();
+  const allowedDisplay = (!rawAllowed || rawAllowed.toLowerCase() === "all" || rawAllowed === "*")
+   ? "Todos os Heróis"
+   : rawAllowed.split(",").map((h) => h.trim()).filter(Boolean).map((h) => h.charAt(0).toUpperCase() + h.slice(1)).join(", ");
+  let statsHtml = `<div style="font-size:11px;color:#90cdf4;margin-bottom:5px;"><b>Restrição:</b> ${escapeHtml(allowedDisplay)}</div>`;
+  const statKeys = ["attack", "defense", "hp", "energy"];
+  const statLabels = { attack: "Ataque", defense: "Defesa", hp: "Vida", energy: "Energia" };
+  const hasStats = statKeys.some(k => selBonus[k] !== undefined || curBonus[k] !== undefined);
+  if (hasStats) {
+   statsHtml += `<div class="compare-stats-grid" style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(200,155,60,0.3); font-size: 0.74rem;">`;
+   if (currentEquipped) {
+    statsHtml += `<div style="color: #c89b3c; font-weight: bold; margin-bottom: 4px;">Comparação com Equipado (${escapeHtml(currentEquipped.name)}):</div>`;
+   }
+   for (const k of statKeys) {
+    const selVal = selBonus[k] || 0;
+    const curVal = curBonus[k] || 0;
+    const diff = selVal - curVal;
+    if (selVal > 0 || curVal > 0) {
+     let diffBadge = "";
+     if (currentEquipped) {
+      if (diff > 0) diffBadge = `<span style="color: #48bb78; font-weight: bold; margin-left: 6px;">(+${diff} ⬆)</span>`;
+      else if (diff < 0) diffBadge = `<span style="color: #f56565; font-weight: bold; margin-left: 6px;">(${diff} ⬇)</span>`;
+      else diffBadge = `<span style="color: #a0aec0; margin-left: 6px;">(=)</span>`;
+     }
+     statsHtml += `<div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+      <span style="color: #d6cfc7;">${statLabels[k]}:</span>
+      <span><b style="color: #ecc94b;">+${selVal}</b>${diffBadge}</span>
+     </div>`;
+    }
+   }
+   statsHtml += `</div>`;
+  }
+  detailsBox.innerHTML = ``;
+ }
+ showFloatingTooltip(e, title, subtitle, desc) {
+  if (window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth <= 920 || ("ontouchstart" in window)) {
+   return;
+  }
+  let tip = document.getElementById("tw3-floating-tooltip");
+  if (!tip) {
+   tip = document.createElement("div");
+   tip.id = "tw3-floating-tooltip";
+   tip.className = "tw3-floating-tooltip";
+   document.body.appendChild(tip);
+  }
+  tip.innerHTML = ``<div class="tw3-tip-subtitle">${escapeHtml(subtitle)}</div>` : ""}
+   ${desc ? `<div class="tw3-tip-desc">${escapeHtml(desc)}</div>` : ""}
+  `;
+  tip.style.display = "block";
+  this.positionFloatingTooltip(e);
+ }
+ positionFloatingTooltip(e) {
+  const tip = document.getElementById("tw3-floating-tooltip");
+  if (!tip || tip.style.display === "none") return;
+  const pad = 14;
+  let x = (e.clientX || 0) + pad;
+  let y = (e.clientY || 0) + pad;
+  const rect = tip.getBoundingClientRect();
+  if (x + rect.width > window.innerWidth - 12) {
+   x = (e.clientX || 0) - rect.width - pad;
+  }
+  if (y + rect.height > window.innerHeight - 12) {
+   y = (e.clientY || 0) - rect.height - pad;
+  }
+  tip.style.left = `${Math.max(10, x)}px`;
+  tip.style.top = `${Math.max(10, y)}px`;
+ }
+ hideFloatingTooltip() {
+  const tip = document.getElementById("tw3-floating-tooltip");
+  if (tip) {
+   tip.style.display = "none";
+  }
+ }
+ renderPaperdollHeroSprite(p) {
+  const canvas = document.getElementById("paperdoll-sprite-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const state = p || this.localPlayerState || this.player || {};
+  const rawKey = String(state.sprite || state.heroId || this.selectedHeroId || "geralt").toLowerCase();
+  const cleanKey = rawKey.replace(/^hero_/, "");
+  const meta = window.SPRITES_MANIFEST?.[cleanKey] || window.SPRITES_MANIFEST?.[rawKey] || null;
+  const spriteUrl = meta?.url || `/sprites_padronizados/${cleanKey}.png`;
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+   ctx.clearRect(0, 0, canvas.width, canvas.height);
+   ctx.imageSmoothingEnabled = false;
+   const cols = Number(meta?.cols) || (img.width === 96 ? 3 : 4);
+   const rows = Number(meta?.rows) || 4;
+   const fw = Number(meta?.frameWidth) || Math.floor(img.width / cols);
+   const fh = Number(meta?.frameHeight) || Math.floor(img.height / rows);
+   const idleCol = cols === 3 ? 1 : 0;
+   const idleRow = 0;
+   const scale = Math.min(canvas.width / fw, canvas.height / fh);
+   const drawW = Math.round(fw * scale);
+   const drawH = Math.round(fh * scale);
+   const drawX = Math.round((canvas.width - drawW) / 2);
+   const drawY = Math.round(canvas.height - drawH);
+   ctx.drawImage(img, idleCol * fw, idleRow * fh, fw, fh, drawX, drawY, drawW, drawH);
+  };
+  img.onerror = () => {
+   if (spriteUrl !== "/sprites_padronizados/geralt.png") {
+    img.src = "/sprites_padronizados/geralt.png";
+   }
+  };
+  img.src = spriteUrl;
+ }
+ initRegionalMaps() {
+  let selectedMapId = "pomarbranco";
+  let readyMapsList = [];
+  const ATLAS_META = {
+   pomarbranco: { group: "hub", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true },
+   encruzilhadadopomar: { group: "velen", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true },
+   ilhatarrafa: { group: "velen", order: 11, lvl: "Nv. 6–10", boss: "Dama Bubônica (Pesta)" },
+   midcopse: { group: "velen", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques" },
+   ruinascarbonizadas: { group: "velen", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz (O Gritador)" },
+   lindenvale: { group: "velen", order: 14, lvl: "Nv. 26–33", boss: "Mourntart (Bruxa Sepulcral)" },
+   byways: { group: "velen", order: 15, lvl: "Nv. 34–40", boss: "Sarasti (Ekimmu)" },
+   minadoirmao: { group: "velen", order: 16, lvl: "Nv. 41–45", boss: "Harrisi" },
+   carvalhoancestral: { group: "velen", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral" },
+   pantanoretorcido: { group: "velen", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)" },
+   poleirodocorvo: { group: "velen", order: 19, lvl: "Nv. 56–60", boss: "Fetulho" },
+   undvik: { group: "endgame", order: 30, lvl: "Nv. 50–60 (End-Game)", boss: "Nithral (Caçada Selvagem)" },
+   kaermorhen: { group: "endgame", order: 31, lvl: "World Boss", boss: "World Boss Ativo" },
+   drakkar: { group: "endgame", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige" }
+  };
+  const doFastTravel = (mapId) => {
+   this.closeModal("modal-map");
+   if (window.WitcherLoading) {
+    window.WitcherLoading.show({
+     title: "Viajando...",
+     subtitle: "Conectando ao novo mapa..."
+    });
+   }
+   this.socket.emit("fast_travel_to_map", { targetMapId: mapId });
+  };
+  const formatRespawnTime = (sec) => {
+   const s = Math.max(0, Math.floor(Number(sec || 0)));
+   if (s < 60) return `${s}s`;
+   const m = Math.floor(s / 60);
+   const rem = s % 60;
+   return rem > 0 ? `${m}m ${String(rem).padStart(2, "0")}s` : `${m}m`;
+  };
+  const updateIntelCard = (mapId) => {
+   const map = readyMapsList.find((m) => m.id === mapId) || readyMapsList[0];
+   if (!map) return;
+   const meta = ATLAS_META[map.id] || {};
+   const titleEl = document.getElementById("region-intel-title");
+   const lvlEl = document.getElementById("region-intel-level");
+   const statusEl = document.getElementById("region-intel-status");
+   const imgEl = document.getElementById("region-intel-preview-img");
+   const bossEl = document.getElementById("region-intel-boss");
+   const bossWrap = document.getElementById("region-intel-boss-wrap");
+   const monstersEl = document.getElementById("region-intel-monsters");
+   const monstersWrap = document.getElementById("region-intel-monsters-wrap");
+   const travelBtn = document.getElementById("btn-travel-selected-region");
+   const isAdmin = Boolean(this.localPlayerState?.isAdmin);
+   if (travelBtn) {
+    travelBtn.style.display = isAdmin ? "inline-flex" : "none";
+   }
+   if (titleEl) titleEl.innerText = map.name;
+   if (lvlEl) lvlEl.innerText = meta.lvl || "Região";
+   if (imgEl) imgEl.src = map.bgImage || `/assets/maps/${map.id}.png`;
+   const unlocked = Boolean(meta.unlockedByDefault || map.is_default_spawn);
+   if (statusEl) {
+    statusEl.textContent = unlocked ? "🔓 Desbloqueado" : "🧭 Via Portal / Missão";
+    statusEl.style.color = unlocked ? "#9ae6b4" : "#f6e05e";
+    statusEl.style.borderColor = unlocked ? "#48bb78" : "#d69e2e";
+   }
+   const bossText = map.boss
+    ? `${map.boss.name}${map.boss.respawn_time ? ` • Respawn: ${map.boss.respawn_time}` : ""}`
+    : (meta.boss || "");
+   if (bossWrap) bossWrap.style.display = bossText ? "block" : "none";
+   if (bossEl) bossEl.innerText = bossText;
+   const details = Array.isArray(map.monsterDetails) ? map.monsterDetails : [];
+   if (monstersWrap) monstersWrap.style.display = (details.length > 0 || (map.monsters && map.monsters.length > 0)) ? "block" : "none";
+   if (monstersEl) {
+    if (details.length > 0) {
+     monstersEl.innerHTML = details.map((md) => {
+      const statusHtml = md.nextRespawnInSec > 0
+      ? `<span class="atlas-respawn-cd" data-respawn-sec="${md.nextRespawnInSec}" style="color:#f6ad55; font-weight:bold;">⏱️ Respawn em ${formatRespawnTime(md.nextRespawnInSec)}</span>`
+      : `<span style="color:#68d391; font-weight:bold;">🟢 Vivo (${md.aliveCount}/${md.totalCount})</span>`;
+      const dropsHtml = (md.drops && md.drops.length > 0)
+      ? md.drops.map((d) => `<span style="display:inline-block; background:rgba(20...">${escapeHtml(d.name)} <strong style="color:#ecc94b;">(${d.chance}%)</strong></span>`).join("")
+      : `<span style="font-size:0.68rem; color:#a0aec0; font-style:italic;">Sem drops cadastrados</span>`;
+      return ``;
+     }).join("");
+    } else {
+     monstersEl.innerText = Array.isArray(map.monsters) ? map.monsters.map((m) => m.name || m).join(", ") : "";
+    }
+   }
+   if (this._atlasRespawnTimer) clearInterval(this._atlasRespawnTimer);
+   this._atlasRespawnTimer = setInterval(() => {
+    const modal = document.getElementById("modal-map");
+    if (!modal || modal.classList.contains("hidden")) return;
+    modal.querySelectorAll(".atlas-respawn-cd").forEach((el) => {
+     let sec = Number(el.dataset.respawnSec || 0);
+     if (sec > 1) {
+      sec -= 1;
+      el.dataset.respawnSec = String(sec);
+      el.textContent = `⏱️ Respawn em ${formatRespawnTime(sec)}`;
+     } else {
+      el.textContent = "🟢 Renascendo...";
+      el.style.color = "#68d391";
+     }
+    });
+   }, 1000);
+  };
+  const loadAndRenderMaps = async () => {
+   try {
+    const res = await fetch("/api/maps/ready");
+    readyMapsList = await res.json();
+   } catch (err) {
+    console.warn("[FastTravel] Erro ao carregar mapas:", err);
+   }
+   if (!Array.isArray(readyMapsList) || readyMapsList.length === 0) {
+    readyMapsList = [{ id: "pomarbranco", name: "Pomar Branco", is_default_spawn: 1 }];
+   }
+   const seenIds = new Set();
+   readyMapsList = readyMapsList.filter((m) => {
+    if (!m || !m.id || seenIds.has(m.id)) return false;
+    seenIds.add(m.id);
+    return true;
+   }).sort((a, b) => (ATLAS_META[a.id]?.order ?? 99) - (ATLAS_META[b.id]?.order ?? 99));
+   if (!readyMapsList.some((m) => m.id === selectedMapId)) {
+    selectedMapId = readyMapsList[0].id;
+   }
+   const listEl = document.getElementById("map-atlas-list");
+   if (listEl) {
+    const groups = [
+     { key: "hub", label: "🏰 Cidade Hub" },
+     { key: "velen", label: "⚔️ Arco 1 — Velen (Por Nível)" },
+     { key: "endgame", label: "❄️ Especial / End-Game" }
+    ];
+    listEl.innerHTML = "";
+    for (const g of groups) {
+     const items = readyMapsList.filter((m) => (ATLAS_META[m.id]?.group || "velen") === g.key);
+     if (items.length === 0) continue;
+     const hdr = document.createElement("div");
+     hdr.style.cssText = "";
+     hdr.textContent = g.label;
+     listEl.appendChild(hdr);
+     for (const m of items) {
+      const meta = ATLAS_META[m.id] || {};
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isActive = m.id === selectedMapId;
+      let questBadgeHtml = "";
+      const qProgMap = this.characterQuestProgress || {};
+      const mapMonCodes = new Set((m.monsterDetails || []).map((md) => String(md.code || "").toLowerCase()));
+      for (const q of (this.cachedQuestsList || [])) {
+      const cq = qProgMap[q.id];
+      if (!cq || cq.status !== "active") continue;
+      const isReady = Number(cq.progress || 0) >= Number(cq.target_count || q.target_count || 1);
+      const matchesMap = String(q.map_id || "") === m.id || mapMonCodes.has(String(q.target_type || "").toLowerCase()) || (isReady && m.id === "pomarbranco");
+      if (matchesMap) {
+      questBadgeHtml = isReady
+      ? `<span style="background:#b7791f; color:#fff; border-r...">⭐ Entregar</span>`
+      : `<span style="background:rgba(236,201,75,0.22); color:...">📜 Missão</span>`;
+      if (isReady) break;
+      }
+      }
+      btn.style.cssText = ``;
+      btn.innerHTML = ``;
+      btn.onclick = () => {
+      selectedMapId = m.id;
+      loadAndRenderMaps();
+      };
+      listEl.appendChild(btn);
+     }
+    }
+   }
+   updateIntelCard(selectedMapId);
+  };
+  document.getElementById("btn-travel-selected-region")?.addEventListener("click", () => {
+   doFastTravel(selectedMapId);
+  });
+  this.loadAndRenderWorldMapFastTravel = loadAndRenderMaps;
+  loadAndRenderMaps();
+ }
+ initMobileControls() {
+  const joystickZone = document.getElementById("joystick-zone");
+  const thumb = document.getElementById("joystick-thumb");
+  if (!joystickZone || !thumb) return;
+  let activeTouchId = null;
+  let startX = 0;
+  let startY = 0;
+  let lastEmitTime = 0;
+  const THROTTLE_MS = 50;
+  const DEADZONE = 8;
+  const resetJoystick = () => {
+   if (activeTouchId === null) return;
+   activeTouchId = null;
+   thumb.style.transform = "translate(0px, 0px)";
+   window.dispatchEvent(new CustomEvent("mobile_joystick_move", {
+    detail: { normX: 0, normY: 0 }
+   }));
+  };
+  const findTouchById = (touchList, id) => {
+   if (!touchList || id === null) return null;
+   for (let i = 0; i < touchList.length; i++) {
+    if (touchList[i].identifier === id) return touchList[i];
+   }
+   return null;
+  };
+  const handleStart = (e) => {
+   e.preventDefault();
+   if (activeTouchId !== null) return;
+   const touch = e.changedTouches ? e.changedTouches[0] : e;
+   if (!touch) return;
+   activeTouchId = touch.identifier !== undefined ? touch.identifier : "mouse";
+   const rect = joystickZone.getBoundingClientRect();
+   startX = rect.left + rect.width / 2;
+   startY = rect.top + rect.height / 2;
+  };
+  const handleMove = (e) => {
+   if (activeTouchId === null) return;
+   const touch = e.touches ? (findTouchById(e.changedTouches, activeTouchId) || findTouchById(e.touches, activeTouchId)) : e;
+   if (!touch) return;
+   if (e.cancelable) e.preventDefault();
+   const dx = touch.clientX - startX;
+   const dy = touch.clientY - startY;
+   const dist = Math.hypot(dx, dy);
+   if (dist < DEADZONE) {
+    thumb.style.transform = "translate(0px, 0px)";
+    const now = Date.now();
+    if (now - lastEmitTime >= THROTTLE_MS) {
+     lastEmitTime = now;
+     window.dispatchEvent(new CustomEvent("mobile_joystick_move", {
+      detail: { normX: 0, normY: 0 }
+     }));
+    }
+    return;
+   }
+   const clampedDist = Math.min(45, dist);
+   const angle = Math.atan2(dy, dx);
+   const moveX = Math.cos(angle) * clampedDist;
+   const moveY = Math.sin(angle) * clampedDist;
+   thumb.style.transform = `translate(${moveX}px, ${moveY}px)`;
+   const now = Date.now();
+   if (now - lastEmitTime >= THROTTLE_MS) {
+    lastEmitTime = now;
+    window.dispatchEvent(new CustomEvent("mobile_joystick_move", {
+     detail: {
+      normX: moveX / 45,
+      normY: moveY / 45
+     }
+    }));
+   }
+  };
+  const handleEnd = (e) => {
+   if (activeTouchId === null) return;
+   if (e.changedTouches) {
+    const ended = findTouchById(e.changedTouches, activeTouchId);
+    if (!ended && e.touches && e.touches.length > 0) return;
+   }
+   resetJoystick();
+  };
+  joystickZone.addEventListener("touchstart", handleStart, { passive: false });
+  window.addEventListener("touchmove", handleMove, { passive: false });
+  window.addEventListener("touchend", handleEnd);
+  window.addEventListener("touchcancel", handleEnd);
+  window.addEventListener("blur", resetJoystick);
+  document.addEventListener("visibilitychange", () => {
+   if (document.hidden) resetJoystick();
+  });
+  const btnToggleMenus = document.getElementById("btn-mobile-toggle-menus");
+  const btnFullscreen = document.getElementById("btn-mobile-fullscreen");
+  const menusDrawer = document.getElementById("mobile-menus-drawer");
+  if (btnFullscreen) {
+   btnFullscreen.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const docEl = document.documentElement;
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+     const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+     if (req) req.call(docEl).catch?.(() => {});
+     btnFullscreen.classList.add("active");
+    } else {
+     const exit = document.exitFullscreen || document.webkitExitFullscreen;
+     if (exit) exit.call(document).catch?.(() => {});
+     btnFullscreen.classList.remove("active");
+    }
+   });
+  }
+  const btnMobileInv = document.getElementById("btn-mobile-open-inv");
+  const btnToggleChat = document.getElementById("btn-mobile-toggle-chat");
+  const btnToggleQuest = document.getElementById("btn-mobile-toggle-quest");
+  const chatContainer = document.getElementById("chat-container") || document.querySelector(".chat-box, .hud-chat");
+  const questTracker = document.getElementById("quest-tracker") || document.querySelector(".quest-tracker, #hud-quest-tracker");
+  if (btnToggleMenus && menusDrawer) {
+   btnToggleMenus.addEventListener("click", (e) => {
+    e.stopPropagation();
+    menusDrawer.classList.toggle("hidden");
+    const isOpen = !menusDrawer.classList.contains("hidden");
+    btnToggleMenus.classList.toggle("active", isOpen);
+    btnToggleMenus.textContent = isOpen ? "✕ Ocultar" : "☰ Menus";
+   });
+   menusDrawer.querySelectorAll(".mobile-drawer-item").forEach((itemBtn) => {
+    itemBtn.addEventListener("click", (e) => {
+     e.stopPropagation();
+     const targetId = itemBtn.dataset.target;
+     menusDrawer.classList.add("hidden");
+     btnToggleMenus.classList.remove("active");
+     btnToggleMenus.textContent = "☰ Menus";
+     if (targetId === "btn-menu-inv") {
+      window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+     } else if (targetId) {
+      document.getElementById(targetId)?.click();
+     }
+    });
+   });
+  }
+  if (btnMobileInv) {
+   btnMobileInv.addEventListener("click", (e) => {
+    e.stopPropagation();
+    window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
+   });
+  }
+  if (window.innerWidth <= 900) {
+   if (chatContainer) chatContainer.classList.add("mobile-hud-collapsed");
+   if (questTracker) questTracker.classList.add("mobile-hud-collapsed");
+  }
+  if (btnToggleChat && chatContainer) {
+   btnToggleChat.addEventListener("click", (e) => {
+    e.stopPropagation();
+    chatContainer.classList.toggle("mobile-hud-collapsed");
+    btnToggleChat.classList.toggle("active", !chatContainer.classList.contains("mobile-hud-collapsed"));
+   });
+  }
+  if (btnToggleQuest && questTracker) {
+   btnToggleQuest.addEventListener("click", (e) => {
+    e.stopPropagation();
+    questTracker.classList.toggle("mobile-hud-collapsed");
+    btnToggleQuest.classList.toggle("active", !questTracker.classList.contains("mobile-hud-collapsed"));
+   });
+  }
+  document.querySelectorAll(".touch-action-btn").forEach((btn) => {
+   const trigger = (e) => {
+    e.preventDefault();
+    const action = btn.dataset.action;
+    if (action === "potion") {
+     window.dispatchEvent(new CustomEvent("quick_potion_intent"));
+     return;
+    }
+    if (action === "interact") {
+     window.dispatchEvent(new CustomEvent("space_action_intent"));
+     return;
+    }
+    const slot = parseInt(btn.dataset.slot || "1", 10);
+    window.dispatchEvent(new CustomEvent("cast_skill_intent", { detail: { slot } }));
+   };
+   btn.addEventListener("touchstart", trigger, { passive: false });
+   btn.addEventListener("click", trigger);
+  });
+  const orientationTip = document.getElementById("orientation-landscape-tip");
+  if (orientationTip) orientationTip.classList.add("hidden");
+  const touchSetting = localStorage.getItem("witcher_touch_controls");
+  const mobileControlsElem = document.getElementById("mobile-controls");
+  if (mobileControlsElem && touchSetting === "disabled") {
+   mobileControlsElem.style.display = "none";
+  }
+ }
+ setupZoomAndHeaderControls() {
+  const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  const isMobile = window.innerWidth <= 920 || window.innerHeight <= 500 || isTouch;
+  const defaultInitialZoom = isMobile ? 1.25 : 1.35;
+  const zoomLevels = [0.75, 1.0, 1.25, 1.35, 1.5];
+  let currentZoomIndex = zoomLevels.indexOf(defaultInitialZoom) !== -1 ? zoomLevels.indexOf(defaultInitialZoom) : 3;
+  let activeZoom = defaultInitialZoom;
+  const zoomLabel = document.getElementById("zoom-value-label");
+  if (zoomLabel) {
+   zoomLabel.innerText = `${activeZoom.toFixed(2).replace(/\.?0+$/, "")}x`;
+  }
+  const applyZoom = (newZoom) => {
+   activeZoom = Math.max(0.6, Math.min(2.0, Math.round(newZoom * 100) / 100));
+   if (zoomLabel) {
+    zoomLabel.innerText = `${activeZoom.toFixed(2).replace(/\.?0+$/, "")}x`;
+   }
+   window.dispatchEvent(new CustomEvent("set_game_zoom", { detail: { zoom: activeZoom } }));
+  };
+  document.getElementById("btn-zoom-in")?.addEventListener("click", () => {
+   applyZoom(activeZoom + 0.15);
+  });
+  document.getElementById("btn-zoom-out")?.addEventListener("click", () => {
+   applyZoom(activeZoom - 0.15);
+  });
+  document.getElementById("btn-zoom-cycle")?.addEventListener("click", () => {
+   currentZoomIndex = (currentZoomIndex + 1) % zoomLevels.length;
+   applyZoom(zoomLevels[currentZoomIndex]);
+  });
+  window.addEventListener("game_zoom_updated", (e) => {
+   if (e.detail?.zoom !== undefined) {
+    activeZoom = Math.round(e.detail.zoom * 100) / 100;
+    if (zoomLabel) {
+     zoomLabel.innerText = `${activeZoom.toFixed(2).replace(/\.?0+$/, "")}x`;
+    }
+   }
+  });
+  const btnToggleTopMenu = document.getElementById("btn-toggle-top-menu");
+  const topBar = document.querySelector(".top-menu-bar.tw1-top-bar");
+  const toggleIcon = document.getElementById("top-menu-toggle-icon");
+  const toggleText = document.getElementById("top-menu-toggle-text");
+  let isTopMenuHidden = window.innerWidth <= 768;
+  if (isTopMenuHidden) {
+   if (topBar) topBar.classList.add("top-menu-collapsed");
+   if (btnToggleTopMenu) btnToggleTopMenu.classList.add("collapsed-state");
+   if (toggleIcon) toggleIcon.innerText = "▼";
+   if (toggleText) toggleText.innerText = "Mostrar Menus";
+  }
+  btnToggleTopMenu?.addEventListener("click", (e) => {
+   e.stopPropagation();
+   isTopMenuHidden = !isTopMenuHidden;
+   if (topBar) {
+    topBar.classList.toggle("top-menu-collapsed", isTopMenuHidden);
+   }
+   if (btnToggleTopMenu) {
+    btnToggleTopMenu.classList.toggle("collapsed-state", isTopMenuHidden);
+   }
+   if (toggleIcon) {
+    toggleIcon.innerText = isTopMenuHidden ? "▼" : "▲";
+   }
+   if (toggleText) {
+    toggleText.innerText = isTopMenuHidden ? "Mostrar Menus" : "Ocultar Menus";
+   }
+  });
+ }
+ async loadChangelogList() {
+  const container = document.getElementById("changelog-list-container");
+  if (!container) return;
+  try {
+   const res = await fetch("/api/patch-notes");
+   const notes = await res.json();
+   if (!Array.isArray(notes) || notes.length === 0) {
+    container.innerHTML = ``;
+    return;
+   }
+   container.innerHTML = notes.map(n => `
+    <article style="background: rgba(22, 17, 13, 0.85); border: 1px solid #5a452e; border-radius: 4px; padding: 12px; margin-bottom: 8px;">
+     <div style="display: flex; justify-content: space-be...">
+      <span style="font-weight: bold; color: #ecc94b; font-size: 0.95rem;">${n.title || 'Atualização do Continente'}</span>
+      <span style="font-size: 0.72rem; color: #68d391; background: #1c3324; padding: 2px 6px; border-radius: 3px;">${(n.version || '2.0.0').startsWith('v') ? n.version : 'v' + (n.version || '2.0.0')}</span>
+     </div>
+     <div style="font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; white-space: pre-line;">${n.body || n.content || ''}</div>
+     <div style="font-size: 0.68rem; color: #718096; margin-top: 6px; text-align: right;">${n.created_at ? new Date(n.created_at).toLocaleDateString() : ''}</div>
+    </article>
+   `).join("");
+  } catch (err) {
+   container.innerHTML = ``;
+  }
+ }
+ openNpcShopWindow({ npcId, npcName, shopItems = [] } = {}) {
+  this.closeNpcDialog?.();
+  this._activeShopNpcId = npcId;
+  this._activeShopNpcName = npcName || "Mercador";
+  this._activeShopItems = Array.isArray(shopItems) ? shopItems : [];
+  this._selectedShopSlot = null;
+  this._selectedSellInvId = null;
+  this._shopActiveMode = "buy";
+  this._shopBuyQty = 1;
+  this._shopSellQty = 1;
+  if (!this._boundNpcShopData && this.socket) {
+   this._boundNpcShopData = true;
+   this.socket.on("npc_shop_data", (payload = {}) => {
+    if (payload.npcId && payload.npcId === this._activeShopNpcId && Array.isArray(payload.shopItems)) {
+     this._activeShopItems = payload.shopItems;
+     if (payload.npcName) this._activeShopNpcName = payload.npcName;
+     const m = document.getElementById("modal-npc-shop");
+     if (m && !m.classList.contains("hidden")) {
+      this._renderTw3ShopLayout();
+     }
+    }
+   });
+  }
+  const modal = document.getElementById("modal-npc-shop");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  this._renderTw3ShopLayout();
+  this.socket?.emit("npc_shop_open", { npcId });
+  this.socket?.emit("get_inventory");
+ }
+ _renderTw3ShopLayout() {
+  const modal = document.getElementById("modal-npc-shop");
+  const winEl = modal?.querySelector(".witcher-window");
+  if (!modal || !winEl) return;
+  winEl.style.maxWidth = "1160px";
+  winEl.style.width = "96vw";
+  const liveGold = Number(this.localPlayerState?.gold ?? this.currentGold ?? 0);
+  this.currentGold = liveGold;
+  const inv = (Array.isArray(this.inventory) && this.inventory.length > 0)
+   ? this.inventory
+   : (Array.isArray(this.cachedInventory) ? this.cachedInventory : []);
+  const bagCount = inv.filter((i) => !Number(i.equipped)).length;
+  const maxSlots = Number(this.localPlayerState?.maxInventorySlots || 60);
+  const plyLvl = Number(this.localPlayerState?.level || 1);
+  const plyExp = Number(this.localPlayerState?.exp || 0);
+  const plyExpNext = Number(this.localPlayerState?.expToNext || 150);
+  const rarColors = {
+   common: "#9ca3af",
+   uncommon: "#22c55e",
+   rare: "#3b82f6",
+   epic: "#a855f7",
+   legendary: "#f59e0b"
+  };
+  const sellable = inv.filter((it) => !it.equipped && !it.is_equipped && Number(it.quantity || 0) > 0);
+  const merchantItems = (this._activeShopItems || []).filter(Boolean);
+  const fakeRich = Boolean(this.localPlayerState?.gaunterFakeRichUntil && Date.now() < this.localPlayerState.gaunterFakeRichUntil);
+  const selSell = sellable.find((i) => i.id === this._selectedSellInvId) || null;
+  const selBuy = (this._selectedShopSlot !== null && merchantItems[this._selectedShopSlot]) ? merchantItems[this._selectedShopSlot] : null;
+  const activeEntry = this._shopActiveMode === "sell" ? (selSell || selBuy) : (selBuy || selSell);
+  const activeMode = this._shopActiveMode === "sell" && selSell ? "sell" : (selBuy ? "buy" : (selSell ? "sell" : "buy"));
+  const buildDetailsCard = (entry, mode) => {
+   if (!entry) {
+    return ``;
+   }
+   const itemId = entry.item_id || entry.itemId || entry.id;
+   const iconUrl = entry.icon_url || entry.icon || "/assets/icons/witcher3/icon_tw3_misc_010.png";
+   const rarKey = String(entry.rarity || "common").toLowerCase();
+   const rarCol = rarColors[rarKey] || "#9ca3af";
+   const unitPrice = mode === "sell"
+    ? Math.max(1, Math.floor(Number(entry.value || 0) * 0.10))
+    : (fakeRich ? 999999999 : Number(entry.price || 0));
+   let sb = {};
+   try { sb = typeof entry.stat_bonus === "string" ? JSON.parse(entry.stat_bonus || "{}") : (entry.stat_bonus || {}); } catch {}
+   const slotGrp = (sl) => {
+    const s = String(sl || "").toLowerCase();
+    if (["arma_primaria", "mainhand", "weapon", "weapon_any", "weapon_main", "steel_sword"].includes(s)) return "w_main";
+    if (["arma_secundaria", "offhand", "weapon_off", "silver_sword"].includes(s)) return "w_off";
+    if (["vestimenta", "armor"].includes(s)) return "armor";
+    if (["botas", "boots"].includes(s)) return "boots";
+    if (s.includes("acessorio") || s === "accessory") return "acc";
+    return "";
+   };
+   const grp = slotGrp(entry.equip_slot);
+   const eqItem = (mode === "buy" && grp) ? inv.find((it) => Number(it.equipped) === 1 && slotGrp(it.equip_slot) === grp) : null;
+   let eqSb = {};
+   if (eqItem) { try { eqSb = typeof eqItem.stat_bonus === "string" ? JSON.parse(eqItem.stat_bonus || "{}") : (eqItem.stat_bonus || {}); } catch {} }
+   const metricDefs = [
+    ["ATK", (o) => Number(o.attack || o.atk || 0)],
+    ["MAT", (o) => Number(o.magic_atk || o.magicAtk || 0)],
+    ["DEF", (o) => Number(o.defense || o.def || 0)],
+    ["MDEF", (o) => Number(o.magic_def || o.magicDef || 0)],
+    ["HP", (o) => Number(o.hp || 0)],
+    ["VEL", (o) => Number(o.speed || 0)],
+    ["CRIT%", (o) => Number(o.crit_chance || 0)],
+    ["CDMG%", (o) => Number(o.crit_damage || 0)],
+    ["ESQ%", (o) => Number(o.evasion || 0)]
+   ];
+   const diffs = [];
+   for (const [lbl, fn] of metricDefs) {
+    const vNew = fn(sb);
+    const vOld = eqItem ? fn(eqSb) : 0;
+    if (vNew !== 0 || vOld !== 0) {
+     const d = vNew - vOld;
+     const col = eqItem ? (d > 0 ? "#68d391" : (d < 0 ? "#fc8181" : "#cbd5e0")) : (vNew > 0 ? "#68d391" : "#fc8181");
+     const diffTxt = eqItem ? ` (${d >= 0 ? "+" : ""}${d})` : "";
+     diffs.push(`<span style="color:${col};font-weight:700;margin-right:10px;display:inline-block;">${lbl} ${vNew > 0 ? "+" : ""}${vNew}${diffTxt}</span>`);
+    }
+   }
+   const maxQty = mode === "buy" ? 20 : Math.max(1, Number(entry.quantity || 1));
+   const rawQty = mode === "buy" ? Number(this._shopBuyQty || 1) : Number(this._shopSellQty || 1);
+   const qty = Math.max(1, Math.min(maxQty, rawQty));
+   const totalVal = unitPrice * qty;
+   return ``<div style="margin-top:10px;padding:8px 10px;backgro...">${diffs.join("")}${eqItem ? `<div style="color:#9ca3af;font-size:0.68rem;margin-top:4px;">Comparado com equipado: <b>${escapeHtml(eqItem.name)}</b></div>` : ""}</div>` : ""}
+    </div>
+    <div style="display:flex;align-items:center;justify-...">
+     <div style="display:inline-flex;align-items:center;g...">
+      <button type="button" id="tw3-qty-minus" style="width:26px;height:26px;background:#2d2015;color:#f6e05e;border:none;border-radius:3px;cursor:pointer;font-weight:800;">-</button>
+      <span id="tw3-qty-val" style="min-width:26px;text-align:center;font-size:0.8rem;font-weight:700;color:#f0e6d2;">${qty}</span>
+      <button type="button" id="tw3-qty-plus" style="width:26px;height:26px;background:#2d2015;color:#f6e05e;border:none;border-radius:3px;cursor:pointer;font-weight:800;">+</button>
+     </div>
+     ${mode === "buy" ? `
+      <button type="button" id="tw3-btn-buy" class="witcher-btn primary-btn" style="padding:7px 14px;font-size:0.78rem;flex:1;">Comprar ${qty}x (<span class="tw-coin-dot"></span> ${totalVal.toLocaleString("pt-BR")})</button>
+     ` : `
+      <button type="button" id="tw3-btn-sell-qty" class="witcher-btn primary-btn" style="padding:7px 14px;font-size:0.78rem;flex:1;">Vender (10%: <span class="tw-coin-dot"></span> ${totalVal.toLocaleString("pt-BR")})</button>
+     `}
+    </div>
+   `;
+  };
+  winEl.innerHTML = ``<div style="grid-column:1/-1;color:#718096;font-size:0.76rem;padding:16px;text-align:center;">Sem estoque.</div>` : merchantItems.map((entry, idx) => {
+      const itemId = entry.item_id || entry.itemId || entry.id;
+      const rKey = String(entry.rarity || "common").toLowerCase();
+      const rCol = rarColors[rKey] || "#9ca3af";
+      const price = fakeRich ? 999999999 : Number(entry.price || 0);
+      const sel = this._shopActiveMode !== "sell" && this._selectedShopSlot === idx;
+      return ``;
+      }).join("")}
+     </div>
+    </div>
+    <div class="tw3-shop-panel">
+     <div class="tw3-shop-panel-title">🔍 Detalhes &amp; Comparação</div>
+     <div class="tw3-shop-details-box" id="tw3-center-details">${buildDetailsCard(activeEntry, activeMode)}</div>
+    </div>
+    <div class="tw3-shop-panel">
+     <div class="tw3-shop-panel-title">🎒 Mochila do Jogador (Vender 10%)</div>
+     <div class="tw3-shop-icon-grid" id="tw3-sell-grid">
+      ${sellable.length === 0 ? `<div style="grid-column:1/-1;color:#718096;font-size:0.76rem;padding:16px;text-align:center;">Mochila vazia.</div>` : sellable.map((it) => {
+      const rKey = String(it.rarity || "common").toLowerCase();
+      const rCol = rarColors[rKey] || "#9ca3af";
+      const sel = this._shopActiveMode === "sell" && selSell && selSell.id === it.id;
+      const sellVal = Math.max(1, Math.floor(Number(it.value || 0) * 0.10));
+      return ``<span class="tw3-tile-qty">x${Number(it.quantity)}</span>` : ""}
+      <span class="tw3-tile-price"><span class="tw-coin-dot"></span>${sellVal.toLocaleString("pt-BR")}</span>
+      </button>
+      `;
+      }).join("")}
+     </div>
+    </div>
+   </div>
+  `;
+  winEl.querySelector("#btn-close-npc-shop")?.addEventListener("click", () => this.closeModal("modal-npc-shop"));
+  winEl.querySelectorAll("[data-sell-id]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    this._selectedSellInvId = btn.dataset.sellId;
+    this._shopActiveMode = "sell";
+    this._shopSellQty = 1;
+    this._renderTw3ShopLayout();
+   });
+  });
+  winEl.querySelectorAll("[data-buy-idx]").forEach((btn) => {
+   btn.addEventListener("click", () => {
+    this._selectedShopSlot = Number(btn.dataset.buyIdx);
+    this._shopActiveMode = "buy";
+    this._shopBuyQty = 1;
+    this._renderTw3ShopLayout();
+   });
+  });
+  winEl.querySelector("#tw3-qty-minus")?.addEventListener("click", () => {
+   if (activeMode === "sell") {
+    this._shopSellQty = Math.max(1, (this._shopSellQty || 1) - 1);
+   } else {
+    this._shopBuyQty = Math.max(1, (this._shopBuyQty || 1) - 1);
+   }
+   this._renderTw3ShopLayout();
+  });
+  winEl.querySelector("#tw3-qty-plus")?.addEventListener("click", () => {
+   if (activeMode === "sell" && selSell) {
+    const maxQ = Math.max(1, Number(selSell.quantity || 1));
+    this._shopSellQty = Math.min(maxQ, (this._shopSellQty || 1) + 1);
+   } else {
+    this._shopBuyQty = Math.min(20, (this._shopBuyQty || 1) + 1);
+   }
+   this._renderTw3ShopLayout();
+  });
+  winEl.querySelector("#tw3-btn-buy")?.addEventListener("click", () => {
+   if (!selBuy) return;
+   const itemId = selBuy.item_id || selBuy.itemId || selBuy.id;
+   this.socket?.emit("shop_buy", { npcId: this._activeShopNpcId, itemId, qty: this._shopBuyQty || 1 });
+   setTimeout(() => this._renderTw3ShopLayout(), 280);
+  });
+  winEl.querySelector("#tw3-btn-sell-qty")?.addEventListener("click", () => {
+   if (!selSell) return;
+   const maxQ = Math.max(1, Number(selSell.quantity || 1));
+   const qty = Math.max(1, Math.min(maxQ, Number(this._shopSellQty || 1)));
+   this.socket?.emit("shop_sell", { npcId: this._activeShopNpcId, inventoryId: selSell.id, qty });
+   if (qty >= maxQ) this._selectedSellInvId = null;
+   this._shopSellQty = 1;
+   setTimeout(() => this._renderTw3ShopLayout(), 280);
+  });
+ }
+ _switchNpcShopTab() {}
+ _renderNpcShopGrid() { this._renderTw3ShopLayout(); }
+ _renderNpcSellList() { this._renderTw3ShopLayout(); }
+ isImageIconUrl(val) {
+  return typeof val === "string" && (val.startsWith("/") || val.startsWith("http"));
+ }
+ renderItemIconHtml(icon, alt = "", sizePx = 28) {
+  const val = String(icon || "🎒").trim();
+  if (this.isImageIconUrl(val)) {
+   return ``;
+  }
+  const fontSize = Math.max(15, Math.round(sizePx * 0.68));
+  return ``;
+ }
+ applyItemIconToSlot(slotEl, icon, defaultImgSrc, sizePx = 32, imgSelector = "img") {
+  if (!slotEl) return;
+  const val = String(icon || "").trim();
+  const img = slotEl.querySelector(imgSelector);
+  let emojiEl = slotEl.querySelector(".slot-emoji-icon");
+  if (this.isImageIconUrl(val)) {
+   if (img) {
+    img.style.display = "";
+    img.src = val;
+   }
+   if (emojiEl) emojiEl.style.display = "none";
+  } else if (val) {
+   if (img) img.style.display = "none";
+   if (!emojiEl) {
+    emojiEl = document.createElement("span");
+    emojiEl.className = "slot-emoji-icon";
+    const fontSize = Math.max(16, Math.round(sizePx * 0.72));
+    emojiEl.style.cssText = ``;
+    if (img && img.parentElement) {
+     img.insertAdjacentElement("afterend", emojiEl);
+    } else {
+     slotEl.prepend(emojiEl);
+    }
+   }
+   emojiEl.style.display = "inline-flex";
+   emojiEl.textContent = val;
+  } else {
+   if (img && defaultImgSrc) {
+    img.style.display = "";
+    img.src = defaultImgSrc;
+   }
+   if (emojiEl) emojiEl.style.display = "none";
+  }
+ }
+}
+```

@@ -1,0 +1,91 @@
+{
+  "exportTimestamp": "2026-12-04T16-48-17",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [
+        "140 longsword__longsword_.png",
+        "009 longsword__longsword_.png"
+      ],
+      "slash": [],
+      "shoot": [],
+      "hurt": [
+        "140 longsword__longsword_.png",
+        "009 longsword__longsword_.png"
+      ],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {
+      "slash_oversize": [
+        "0-1 longsword__longsword_.png",
+        "150 longsword__longsword_.png"
+      ],
+      "slash_reverse_oversize": [
+        "0-1 longsword__longsword_.png",
+        "150 longsword__longsword_.png"
+      ],
+      "thrust_oversize": [
+        "0-1 longsword__longsword_.png",
+        "150 longsword__longsword_.png"
+      ]
+    },
+    "failed": {}
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 372.1,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 0.1,
+      "render_composite_renderSingleItemAnimation": 0.5,
+      "pngEncode": 302,
+      "zipFile": 2,
+      "render_imageLoadDecode_customItemSprite": 0,
+      "render_composite_customItemSprite": 0,
+      "drawAndSlice": 63.5,
+      "staticFiles": 0.5
+    },
+    "counters": {
+      "pngEncodeCount": 10,
+      "totalPngBytes": 196995,
+      "drawAndSliceCount": 6,
+      "zipFileEntryCount": 10,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 4,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

@@ -1,4 +1,4 @@
-import { escapeHtml, showToast, customAlert, customPrompt, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customPrompt, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createSwitchesVarsModule(ctx) {
   // =========================================================================
@@ -6,8 +6,7 @@ export function createSwitchesVarsModule(ctx) {
   // =========================================================================
   async function loadSwitches() {
     try {
-      const res = await fetch("/api/admin/switches", { headers: getHeaders() });
-      ctx.state.switchesCache = await res.json();
+      ctx.state.switchesCache = asArray(await apiFetch("/api/admin/switches"));
       renderSwitchesTable();
     } catch (err) {
       console.error("[Switches] Erro ao carregar:", err);
@@ -83,8 +82,7 @@ export function createSwitchesVarsModule(ctx) {
   // =========================================================================
   async function loadVariables() {
     try {
-      const res = await fetch("/api/admin/variables", { headers: getHeaders() });
-      ctx.state.variablesCache = await res.json();
+      ctx.state.variablesCache = asArray(await apiFetch("/api/admin/variables"));
       renderVariablesTable();
     } catch (err) {
       console.error("[Variables] Erro ao carregar:", err);
@@ -170,8 +168,7 @@ export function createSwitchesVarsModule(ctx) {
   // =========================================================================
   async function loadAIPresets() {
     try {
-      const res = await fetch("/api/admin/ai-presets", { headers: getHeaders() });
-      ctx.state.aiPresetsCache = await res.json();
+      ctx.state.aiPresetsCache = asArray(await apiFetch("/api/admin/ai-presets"));
       renderAIPresetsCards();
     } catch (err) {
       console.error("[AIPresets] Erro ao carregar:", err);

@@ -1,0 +1,81 @@
+{
+  "exportTimestamp": "2026-12-04T16-49-44",
+  "bodyType": "male",
+  "standardAnimations": {
+    "exported": {
+      "spellcast": [],
+      "thrust": [
+        "140 dagger__dagger_.png",
+        "009 dagger__dagger_.png"
+      ],
+      "walk": [
+        "140 dagger__dagger_.png",
+        "009 dagger__dagger_.png"
+      ],
+      "slash": [
+        "140 dagger__dagger_.png",
+        "009 dagger__dagger_.png"
+      ],
+      "shoot": [],
+      "hurt": [
+        "140 dagger__dagger_.png",
+        "009 dagger__dagger_.png"
+      ],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    },
+    "failed": {
+      "spellcast": [],
+      "thrust": [],
+      "walk": [],
+      "slash": [],
+      "shoot": [],
+      "hurt": [],
+      "climb": [],
+      "idle": [],
+      "jump": [],
+      "sit": [],
+      "emote": [],
+      "run": [],
+      "combat": [],
+      "1h_backslash": [],
+      "1h_halfslash": []
+    }
+  },
+  "customAnimations": {
+    "exported": {},
+    "failed": {}
+  },
+  "frameSize": 64,
+  "frameCounts": {},
+  "performance": {
+    "exportKind": "splitItemAnimations",
+    "totalMs": 409.1,
+    "phasesMs": {
+      "render_imageLoadDecode_renderSingleItemAnimation": 44.4,
+      "render_composite_renderSingleItemAnimation": 0.5,
+      "pngEncode": 361.4,
+      "zipFile": 1.5,
+      "staticFiles": 0.2
+    },
+    "counters": {
+      "pngEncodeCount": 8,
+      "totalPngBytes": 44746,
+      "drawAndSliceCount": 0,
+      "zipFileEntryCount": 8,
+      "renderExtractAnimationFromCanvasCalls": 0,
+      "renderSingleItemCalls": 0,
+      "renderSingleItemAnimationCalls": 8,
+      "extractFramesFromAnimationBatchCount": 0,
+      "renderSliceCanvasForCustomAnimCalls": 0
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  }
+}

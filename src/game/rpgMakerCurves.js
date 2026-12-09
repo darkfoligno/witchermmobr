@@ -7,6 +7,8 @@
  * 2. Curva de Crescimento de Parâmetros/Atributos (val1, val99, curvatura/gamma)
  */
 
+const expCurveCache = new Map();
+
 /**
  * Calcula a EXP acumulada necessária para atingir determinado nível no padrão RPG Maker MV/MZ.
  * 
@@ -23,14 +25,30 @@ export function rpgMakerExpForLevel(level, expParams = {}) {
   const accA = Number(expParams.accA ?? expParams.accelA ?? 30);
   const accB = Number(expParams.accB ?? expParams.accelB ?? 30);
 
+  const cacheKey = `${base}:${extra}:${accA}:${accB}:${lvl}`;
+  const cached = expCurveCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   let total = 0;
   for (let i = 1; i < lvl; i++) {
-    let value = Math.round(
-      (base * Math.pow(i - 1, 0.9 + accA / 250) * i * (i + 1)) / (6 + extra * 0.1)
-    );
-    value += Math.round((value * (i - 1) * accB) / 2000);
+    let value;
+    if (i === 1) {
+      // Lv 1->2 saudável (~150 EXP)
+      value = Math.max(150, Math.round(base * 4.5 + extra * 0.8));
+    } else {
+      value = Math.round(
+        (base * Math.pow(i - 1, 0.9 + accA / 250) * i * (i + 1)) / (6 + extra * 0.1)
+      );
+      value += Math.round((value * (i - 1) * accB) / 2000);
+      // Evita queda irreal no Lv 2->5 (antes Lv 2->3 pedia apenas 23 EXP = 1 lobo!)
+      if (i <= 8) {
+        const earlyFloor = Math.round(145 * Math.pow(i, 1.55));
+        value = Math.max(value, earlyFloor);
+      }
+    }
     total += value;
   }
+  expCurveCache.set(cacheKey, total);
   return total;
 }
 
@@ -103,6 +121,15 @@ export function calculateHeroBaseStats(level, heroClass) {
   const physDef = rpgMakerStatForLevel(level, statCurves.physDef, heroClass.base_defense || 22, heroClass.defense_per_level || 2);
   const magicDef = rpgMakerStatForLevel(level, statCurves.magicDef, heroClass.magic_defense || 18, 2);
   const speed = rpgMakerStatForLevel(level, statCurves.speed, heroClass.move_speed || 125, 0.6);
+  const debuffResistance = rpgMakerStatForLevel(level, statCurves.debuffResistance, heroClass.debuff_resistance ?? 18, 0.25);
+  const critDamageResistance = rpgMakerStatForLevel(level, statCurves.critDamageResistance, heroClass.crit_resistance ?? 16, 0.25);
+  const critChance = rpgMakerStatForLevel(level, statCurves.critChance, heroClass.crit_chance ?? 15, 0.15);
+  const critDamage = rpgMakerStatForLevel(level, statCurves.critDamage, heroClass.crit_damage ?? 165, 0.35);
+  const evasion = rpgMakerStatForLevel(level, statCurves.evasion, heroClass.evasion ?? 10, 0.15);
+  const hpRegen = rpgMakerStatForLevel(level, statCurves.hpRegen, heroClass.hp_regen ?? 6, 0.3);
+  const energyRegen = rpgMakerStatForLevel(level, statCurves.energyRegen, heroClass.energy_regen ?? 8, 0.25);
+  const physResistance = rpgMakerStatForLevel(level, statCurves.physResistance, heroClass.phys_resistance ?? 12, 0.2);
+  const elemResistance = rpgMakerStatForLevel(level, statCurves.elemResistance, heroClass.elem_resistance ?? 12, 0.2);
 
   return {
     hp,
@@ -112,6 +139,15 @@ export function calculateHeroBaseStats(level, heroClass) {
     physDef,
     magicDef,
     speed,
-    moveSpeed: speed
+    moveSpeed: speed,
+    debuffResistance,
+    critDamageResistance,
+    critChance,
+    critDamage,
+    evasion,
+    hpRegen,
+    energyRegen,
+    physResistance,
+    elemResistance
   };
 }

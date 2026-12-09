@@ -260,7 +260,9 @@ export async function saveUploadedMedia({ subdir, filename, buffer, contentType 
   const targetDir = path.join(rootDir, "public", "assets", safeSubdir);
   if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
   const targetPath = path.join(targetDir, safeName);
-  fs.writeFileSync(targetPath, buffer);
+  const tmpPath = `${targetPath}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmpPath, buffer);
+  fs.renameSync(tmpPath, targetPath);
 
   return {
     storage: "local",

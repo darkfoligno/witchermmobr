@@ -1,4 +1,4 @@
-import { escapeHtml, showToast, customAlert, customConfirm, getHeaders } from "./ui.js";
+import { escapeHtml, showToast, customAlert, customConfirm, getHeaders, apiFetch, asArray } from "./ui.js";
 
 export function createNpcsModule(ctx) {
   // =========================================================================
@@ -11,9 +11,7 @@ export function createNpcsModule(ctx) {
 
   async function loadNpcs() {
     try {
-      const res = await fetch("/api/admin/npcs", { headers: getHeaders() });
-      if (!res.ok) throw new Error("Falha ao buscar NPCs");
-      npcsCache = await res.json();
+      npcsCache = asArray(await apiFetch("/api/admin/npcs"));
       ctx.state.npcsCache = npcsCache;
       populateNpcSpriteDropdown();
       populateNpcMapDropdown();

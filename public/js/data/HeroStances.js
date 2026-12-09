@@ -744,16 +744,119 @@ export const HERO_STANCES = {
   }
 };
 
+const STANCE_SHORT_SUMMARIES = {
+  ciri: {
+    mode_a: ["Muita esquiva e teleporte", "pouca defesa"],
+    mode_b: ["Explosões mágicas", "gasta própria vida"]
+  },
+  dandelion: {
+    mode_a: ["Cega e contra-ataca", "cura fraca"],
+    mode_b: ["Cura e limpa o grupo", "bate pouco e atrai foco"]
+  },
+  eskel: {
+    mode_a: ["Espada elemental com Sinais", "pouca defesa"],
+    mode_b: ["Escudo e provocação", "lento e sem crítico básico"]
+  },
+  geralt: {
+    mode_a: ["Ataque em área e cura no abate", "fraco em chefe"],
+    mode_b: ["Foco letal e apara golpes", "sem área"]
+  },
+  keira: {
+    mode_a: ["Curas saltam e protegem", "dano baixo"],
+    mode_b: ["Raios automáticos e stun", "sem cura"]
+  },
+  lambert: {
+    mode_a: ["Crítico, sangramento e invisível", "frágil de frente"],
+    mode_b: ["Longo alcance e armadilhas", "fraco de perto"]
+  },
+  triss: {
+    mode_a: ["Fogo explode em área", "superaquece defesa"],
+    mode_b: ["Chamas curam e limpam", "pouco dano"]
+  },
+  yennefer: {
+    mode_a: ["Rouba mana e prolonga controle", "sem crítico"],
+    mode_b: ["Magia dupla grátis", "vidro frágil"]
+  },
+  zoltan: {
+    mode_a: ["Quebra defesa e sangra", "pouca armadura"],
+    mode_b: ["Reflete dano e imune a controle leve", "lento"]
+  },
+  cerys: {
+    mode_a: ["Escudos em grupo e stun", "bate fraco"],
+    mode_b: ["Marca alvo pro grupo", "frágil sozinha"]
+  },
+  dettlaff: {
+    mode_a: ["Névoa intocável ao esquivar", "pouco alcance"],
+    mode_b: ["Hemorragia brutal e lifesteal", "sem cura externa"]
+  },
+  filippa: {
+    mode_a: ["Fuga rápida em coruja", "dano baixo"],
+    mode_b: ["Coruja ataca e cega", "lenta e cara"]
+  },
+  fringilla: {
+    mode_a: ["Clones, cegueira e invisível", "dano baixo"],
+    mode_b: ["Rajadas que perfuram", "sem fuga e frágil"]
+  },
+  hjalmar: {
+    mode_a: ["Destrói chefes e gigantes", "ataque lento"],
+    mode_b: ["Mais forte ferido", "defesa muito baixa"]
+  },
+  letho: {
+    mode_a: ["Espada + Sinal explode veneno", "crítico menor"],
+    mode_b: ["Executa alvo único", "apanha cercado"]
+  },
+  morkvarg: {
+    mode_a: ["Golpes curam o grupo", "bate fraco"],
+    mode_b: ["Sangra e cura no abate", "perde vida parado"]
+  },
+  olgierd: {
+    mode_a: ["Cortes à distância", "menos armadura"],
+    mode_b: ["Sobrevive golpe fatal", "lento e fraco"]
+  },
+  priscilla: {
+    mode_a: ["Regenera vida e mana do grupo", "sem crítico"],
+    mode_b: ["Dano em área e silêncio", "sem cura"]
+  },
+  regis: {
+    mode_a: ["Cura, purifica e enfraquece", "sem lifesteal"],
+    mode_b: ["Dreno e dano híbrido", "sem cura aliada"]
+  },
+  shani: {
+    mode_a: ["Cura dobrada em feridos", "pouco dano"],
+    mode_b: ["Veneno e hemorragia juntos", "sem cura"]
+  },
+  dijkstra: {
+    mode_a: ["Marca alvo e gera ouro", "lento e fraco"],
+    mode_b: ["Bloqueia magia e silencia", "menos defesa física"]
+  },
+  syanna: {
+    mode_a: ["Veneno + sangramento contínuo", "sem fuga"],
+    mode_b: ["Invisível ao mover ou ferida", "dano menor"]
+  },
+  vlodimir: {
+    mode_a: ["Esquiva alta e imune a lentidão", "pouco dano"],
+    mode_b: ["Dano em área e medo", "recebe mais dano"]
+  }
+};
+
 export function getHeroStanceConfig(heroId, stanceKey = "mode_a") {
   const cleanHero = String(heroId || "geralt").toLowerCase();
   const entry = HERO_STANCES[cleanHero] || HERO_STANCES.geralt;
   const normalized = (stanceKey === "mode_b" || stanceKey === "silver" || stanceKey === "strong")
     ? "mode_b"
     : "mode_a";
-  return entry[normalized] || entry.mode_a;
+  const cfg = entry[normalized] || entry.mode_a;
+  const pair = STANCE_SHORT_SUMMARIES[cleanHero]?.[normalized];
+  if (pair) {
+    return { ...cfg, summaryPro: pair[0], summaryContra: pair[1] };
+  }
+  return cfg;
 }
 
 export function getHeroBothStances(heroId) {
   const cleanHero = String(heroId || "geralt").toLowerCase();
-  return HERO_STANCES[cleanHero] || HERO_STANCES.geralt;
+  return {
+    mode_a: getHeroStanceConfig(cleanHero, "mode_a"),
+    mode_b: getHeroStanceConfig(cleanHero, "mode_b")
+  };
 }

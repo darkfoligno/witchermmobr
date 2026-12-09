@@ -374,12 +374,12 @@ export class UIManager {
       this._startStanceCooldownTimer?.(20000);
       if (stData.stanceName) {
         const cfg = getHeroStanceConfig(heroKey, mode);
-        const proTxt = stData.pro || cfg?.pro || "";
-        const contraTxt = stData.contra || cfg?.contra || "";
-        const noticeHtml = proTxt || contraTxt
-          ? `PRÓ: ${proTxt} | CONTRA: ${contraTxt}`
-          : (stData.desc || "");
-        this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, noticeHtml, stData.color || "#ecc94b");
+        const sPro = cfg?.summaryPro || stData.pro || cfg?.pro || "";
+        const sContra = cfg?.summaryContra || stData.contra || cfg?.contra || "";
+        const noticeHtml = (sPro || sContra)
+          ? `<span style="color:#68d391;font-weight:800;"><b>${escapeHtml(sPro)}</b></span>${sContra ? ` <span style="color:#9ca3af;">/</span> <span style="color:#fc8181;font-weight:800;"><b>${escapeHtml(sContra)}</b></span>` : ""}`
+          : `<b>${escapeHtml(stData.desc || "")}</b>`;
+        this.showCombatNotice(`${stData.icon || "⚔️"} ${stData.stanceName}`, noticeHtml, stData.color || "#ecc94b", true);
       }
     });
 
@@ -1794,7 +1794,7 @@ export class UIManager {
     }
   }
 
-  showCombatNotice(title, desc, color = "#ecc94b") {
+  showCombatNotice(title, desc, color = "#ecc94b", allowHtml = false) {
     let notice = document.getElementById("hud-combat-notice");
     if (!notice) {
       notice = document.createElement("div");
@@ -1817,7 +1817,7 @@ export class UIManager {
     }
     notice.innerHTML = `
       <div style="font-family: 'Cinzel', serif; font-size: 13px; font-weight: bold; color: ${escapeHtml(color)}; letter-spacing: 1px; text-transform: uppercase;">${escapeHtml(title)}</div>
-      <div style="font-family: 'MedievalSharp', serif; font-size: 11px; color: #d0c8b8; margin-top: 3px;">${escapeHtml(desc)}</div>
+      <div style="font-family: 'Inter', 'MedievalSharp', sans-serif; font-size: 12px; color: #f0e6d2; margin-top: 4px; font-weight: 700;">${allowHtml ? desc : escapeHtml(desc)}</div>
     `;
     notice.style.opacity = "1";
     notice.style.transform = "translateX(-50%) translateY(0)";
@@ -1884,17 +1884,16 @@ export class UIManager {
       const nameEl = btn.querySelector(".sword-name");
       if (iconEl) iconEl.textContent = cfg.icon;
       if (nameEl) nameEl.textContent = cfg.shortLabel;
-      const proLine = cfg.pro ? `PRÓ: ${cfg.pro}` : (cfg.desc || "");
-      const contraLine = cfg.contra ? `CONTRA: ${cfg.contra}` : "";
-      btn.title = `${cfg.name} [Tecla Z]\n${proLine}${contraLine ? `\n${contraLine}` : ""}`;
+      const sPro = cfg.summaryPro || cfg.pro || cfg.desc || "";
+      const sContra = cfg.summaryContra || cfg.contra || "";
+      btn.title = `${cfg.name} [Tecla Z]\n${sPro}${sContra ? ` / ${sContra}` : ""}`;
       btn.onmouseenter = (e) => {
         const bodyHtml = `
-          <div style="margin-top:4px;line-height:1.35;">
-            <div style="color:#68d391;"><b>✅ PRÓ:</b> ${escapeHtml(cfg.pro || cfg.desc || "")}</div>
-            ${cfg.contra ? `<div style="color:#fc8181;margin-top:4px;"><b>⚠️ CONTRA:</b> ${escapeHtml(cfg.contra)}</div>` : ""}
+          <div style="margin-top:4px;line-height:1.35;font-weight:700;">
+            <span style="color:#68d391;"><b>${escapeHtml(sPro)}</b></span>${sContra ? ` <span style="color:#9ca3af;">/</span> <span style="color:#fc8181;"><b>${escapeHtml(sContra)}</b></span>` : ""}
           </div>
         `;
-        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Modo Ativo (Cooldown de troca: 20s)" : "Clique ou pressione [Z] para alternar (20s CD)", bodyHtml);
+        this.showFloatingTooltip(e, `${cfg.icon} ${cfg.name} [Z]`, isActive ? "Modo Ativo (20s)" : "Clique ou [Z] para alternar (20s)", bodyHtml);
       };
       btn.onmousemove = (e) => this.positionFloatingTooltip(e);
       btn.onmouseleave = () => this.hideFloatingTooltip();

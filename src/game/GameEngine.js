@@ -1521,6 +1521,36 @@ export class GameEngine {
                 targetCount: Number(qr.target_count || 1)
               });
             }
+            const isBossKill = Boolean(monster.isBoss || monster.template?.is_boss || monster.template?.isBoss);
+            if (isBossKill) {
+              const magnusCheck = await db.execute({
+                sql: "SELECT progress, target_count FROM character_quests WHERE character_id = ? AND quest_id = 'q_magnus_bosses' AND status = 'active' AND progress < target_count LIMIT 1",
+                args: [p.id]
+              });
+              if (magnusCheck.rows?.length) {
+                if (!p.flags || typeof p.flags !== "object") p.flags = {};
+                const list = Array.isArray(p.flags.magnus_boss_kills) ? [...p.flags.magnus_boss_kills] : [];
+                const bossKey = String(monIdForQuest || monCodeForQuest || monster.name || "").trim().toLowerCase();
+                if (bossKey && !list.includes(bossKey)) {
+                  list.push(bossKey);
+                  p.flags.magnus_boss_kills = list;
+                  const newProg = Math.min(3, list.length);
+                  await db.execute({
+                    sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_magnus_bosses' AND status = 'active'",
+                    args: [newProg, p.id]
+                  });
+                  await db.execute({
+                    sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                    args: [JSON.stringify(p.flags), p.id]
+                  });
+                  this.io.to(p.socketId).emit("quest_progress", {
+                    questId: "q_magnus_bosses",
+                    progress: newProg,
+                    targetCount: 3
+                  });
+                }
+              }
+            }
           } catch (qErr) {
             console.warn("[Quest] Erro ao atualizar progresso de abate:", qErr.message);
           }

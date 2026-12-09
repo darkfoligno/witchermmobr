@@ -142,6 +142,14 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine, targetPos 
     player.buffs.set("random_dmg_boost", { expiresAt: now + 20000, minPct: 10, maxPct: 100 });
     return { used: true, message: "Poção Trovoada ativa! +10% a +100% de dano aleatório por golpe (20s)." };
   }
+  if (key === "POT_THUNDERBOLT_SUPERIOR" || idLow === "pot_trovoada_superiora") {
+    player.buffs.set("random_dmg_boost", { expiresAt: now + 40000, minPct: 20, maxPct: 200 });
+    return { used: true, message: "Trovoada Superiora ativa! +20% a +200% de dano aleatório por golpe (40s)." };
+  }
+  if (key === "ELIXIR_BUNIPP" || idLow === "elixir_bunipp") {
+    player.buffs.set("bunipp_evasion", { expiresAt: now + 10000, missChance: 0.5 });
+    return { used: true, message: "Elixir de Bunipp ativo! Inimigos têm 50% de chance de errar golpes por 10s." };
+  }
   if (key === "POT_CAT" || idLow === "pot_gato") {
     player.buffs.set("night_vision", { expiresAt: now + 20000 });
     player.buffs.set("drop_rate_boost", { expiresAt: now + 20000, bonusPct: 25 });
@@ -554,6 +562,12 @@ export function onTakeDamage(player, monster, incomingDamage) {
   const now = Date.now();
   let dmg = Number(incomingDamage || 0);
   if (dmg <= 0) return 0;
+
+  // Elixir de Bunipp (50% de chance de o inimigo errar o golpe)
+  const bunipp = player.buffs.get("bunipp_evasion");
+  if (bunipp && bunipp.expiresAt > now && Math.random() < (bunipp.missChance || 0.5)) {
+    return 0;
+  }
 
   // Blizzard reflex dodge
   const blizz = player.buffs.get("reflex_boost");

@@ -497,7 +497,8 @@ export class Player {
       const dur = Number(item.durability ?? 100);
       const brokenWeapon = isWeapon && dur <= 0;
       const upgLvl = Math.max(0, Math.min(10, Number(item.upgrade_level || 0)));
-      const upgMult = 1 + upgLvl * 0.12;
+      const isDirgon = (item.item_id || item.id) === "arm_dirgon_en_gowdie";
+      const upgMult = 1 + upgLvl * (isDirgon ? 0.05 : 0.12);
 
       if (!brokenWeapon) {
         const rawAtk = Number(stats.attack || stats.atk || stats.physAtk || stats.phys_atk || 0);
@@ -1093,6 +1094,11 @@ export class Player {
 
     if (this.buffs.has("invulnerable")) {
       return { damageTaken: 0, absorbed: true, invulnerable: true, isDead: false };
+    }
+
+    const bunippBuff = this.buffs.get("bunipp_evasion");
+    if (bunippBuff && bunippBuff.expiresAt > now && Math.random() < (bunippBuff.missChance || 0.5)) {
+      return { damageTaken: 0, absorbed: true, dodged: true, isDead: false };
     }
 
     const stanceMods = this.getStanceMods();

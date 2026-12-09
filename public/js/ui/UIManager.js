@@ -6304,6 +6304,30 @@ export class UIManager {
       statsHtml += `</div>`;
     }
 
+    let dirgonHtml = "";
+    if (selectedItem.item_id === "arm_dirgon_en_gowdie") {
+      const upgLvl = Math.max(0, Math.min(10, Number(selectedItem.upgrade_level || 0)));
+      const invArr = this.inventoryItems || [];
+      const qtyOf = (id) => invArr.filter((i) => i.item_id === id).reduce((s, i) => s + Number(i.quantity || 0), 0);
+      const qAz = qtyOf("alch_mutagenico_azul");
+      const qVm = qtyOf("alch_mutagenico_vermelho");
+      const qVd = qtyOf("alch_mutagenico_verde");
+      dirgonHtml = `
+        <div style="margin-top:8px;padding-top:8px;border-top:1px dashed rgba(236,201,75,0.4);">
+          <div style="font-size:0.74rem;color:#ecc94b;font-weight:bold;margin-bottom:4px;">
+            ⚗️ Fortalecimento Mutagênico: +${upgLvl}/10 (+${upgLvl * 5}% bônus)
+          </div>
+          ${upgLvl < 10 ? `
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button type="button" class="btn-dirgon-mut" data-mut="alch_mutagenico_azul" ${qAz < 1 ? "disabled" : ""} style="flex:1;min-width:84px;padding:4px 6px;font-size:0.68rem;background:#1e3a5f;color:#90cdf4;border:1px solid #4299e1;border-radius:4px;cursor:pointer;">🔵 Azul (${qAz})</button>
+              <button type="button" class="btn-dirgon-mut" data-mut="alch_mutagenico_vermelho" ${qVm < 1 ? "disabled" : ""} style="flex:1;min-width:84px;padding:4px 6px;font-size:0.68rem;background:#5b1f1f;color:#feb2b2;border:1px solid #f56565;border-radius:4px;cursor:pointer;">🔴 Vermelho (${qVm})</button>
+              <button type="button" class="btn-dirgon-mut" data-mut="alch_mutagenico_verde" ${qVd < 1 ? "disabled" : ""} style="flex:1;min-width:84px;padding:4px 6px;font-size:0.68rem;background:#1c4532;color:#9ae6b4;border:1px solid #48bb78;border-radius:4px;cursor:pointer;">🟢 Verde (${qVd})</button>
+            </div>
+          ` : `<div style="font-size:0.7rem;color:#48bb78;">Fortalecimento máximo alcançado!</div>`}
+        </div>
+      `;
+    }
+
     detailsBox.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: space-between;">
         <b style="color: #ffd700; font-size: 0.88rem;">${escapeHtml(selectedItem.name)}</b>
@@ -6317,7 +6341,17 @@ export class UIManager {
         <span>${selectedItem.equipped ? "<b style='color: #48bb78;'>[EM USO]</b>" : "<span style='color: #a0aec0;'>[Na Mochila]</span>"}</span>
       </div>
       ${statsHtml}
+      ${dirgonHtml}
     `;
+
+    detailsBox.querySelectorAll(".btn-dirgon-mut").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mutId = btn.getAttribute("data-mut");
+        if (mutId) {
+          this.socket?.emit("strengthen_dirgon", { armorInventoryId: selectedItem.id, mutagenItemId: mutId });
+        }
+      });
+    });
   }
 
   showFloatingTooltip(e, title, subtitle, desc) {

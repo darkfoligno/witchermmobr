@@ -3698,8 +3698,26 @@ export function registerSocketHandlers(io, gameEngine) {
 
           const needed = Math.max(1, Number(cq.target_count || 1));
           let invStacksToConsume = [];
+          let multiConsumeItems = [];
 
-          if (q.target_item_id) {
+          if (questId === "q_lucius_trovoada") {
+            const reqMutagens = [
+              { id: "alch_mutagenico_azul", label: "Mutagênico Azul", qty: 2 },
+              { id: "alch_mutagenico_vermelho", label: "Mutagênico Vermelho", qty: 2 },
+              { id: "alch_mutagenico_verde", label: "Mutagênico Verde", qty: 2 },
+            ];
+            for (const rm of reqMutagens) {
+              const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === rm.id && Number(i.quantity || 0) > 0);
+              const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+              if (totalOwned < rm.qty) {
+                return socket.emit("system_event", {
+                  category: "system",
+                  text: `Itens necessários insuficientes: ${rm.label} (${totalOwned}/${rm.qty}).`
+                });
+              }
+              multiConsumeItems.push({ stacks: matchingStacks, qty: rm.qty });
+            }
+          } else if (q.target_item_id) {
             const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0);
             const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
             if (totalOwned < needed) {
@@ -3747,7 +3765,7 @@ export function registerSocketHandlers(io, gameEngine) {
 
           const tx = await db.transaction("write");
           try {
-            const updRes = q.target_item_id
+            const updRes = (q.target_item_id || multiConsumeItems.length > 0)
               ? await tx.execute({
                   sql: "UPDATE character_quests SET status = 'completed', progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
                   args: [needed, currentPlayer.id, questId]
@@ -3761,9 +3779,13 @@ export function registerSocketHandlers(io, gameEngine) {
               return socket.emit("system_event", { category: "system", text: "Esta missão já foi concluída ou o progresso ainda é insuficiente." });
             }
 
-            if (invStacksToConsume.length > 0) {
-              let rem = needed;
-              for (const stackRow of invStacksToConsume) {
+            const consumeBatch = multiConsumeItems.length > 0
+              ? multiConsumeItems
+              : (invStacksToConsume.length > 0 ? [{ stacks: invStacksToConsume, qty: needed }] : []);
+
+            for (const entry of consumeBatch) {
+              let rem = entry.qty;
+              for (const stackRow of entry.stacks) {
                 if (rem <= 0) break;
                 const rowQty = Number(stackRow.quantity || 0);
                 const take = Math.min(rem, rowQty);
@@ -3776,6 +3798,8 @@ export function registerSocketHandlers(io, gameEngine) {
                 }
                 rem -= take;
               }
+            }
+            if (consumeBatch.length > 0) {
               await tx.execute({ sql: "DELETE FROM inventory WHERE character_id = ? AND quantity <= 0", args: [currentPlayer.id] });
             }
 
@@ -3848,6 +3872,97 @@ export function registerSocketHandlers(io, gameEngine) {
       if (shouldPostSave && currentPlayer) {
         await PersistenceManager.savePlayer(currentPlayer).catch(() => {});
       }
+    });
+
+    // Morvim -> Gaunter O'Dimm: registra conversa sobre Zurbarán e avança q_morvim_zurbaran
+    socket.on("morvim_gaunter_talk", async () => {
+      if (!currentPlayer) return;
+      await withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const cqRes = await db.execute({
+            sql: "SELECT id, progress, target_count FROM character_quests WHERE character_id = ? AND quest_id = 'q_morvim_zurbaran' AND status = 'active' LIMIT 1",
+            args: [currentPlayer.id]
+          });
+          if (!cqRes.rows?.length) return;
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.morvim_gaunter_told = true;
+          await db.execute({
+            sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_morvim_zurbaran' AND status = 'active'",
+            args: [currentPlayer.id]
+          });
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+          socket.emit("quest_progress", { questId: "q_morvim_zurbaran", progress: 1, targetCount: 1 });
+        } catch (err) {
+          console.error("[Quest] Erro em morvim_gaunter_talk:", err.message);
+        }
+      });
+    });
+
+    // Dirgon En Gowdie: fortalece a armadura consumindo um mutagênico (+5% por nível, máx +10)
+    socket.on("strengthen_dirgon", async ({ armorInventoryId, mutagenItemId } = {}) => {
+      if (!currentPlayer) return;
+      const validMutagens = new Set(["alch_mutagenico_azul", "alch_mutagenico_vermelho", "alch_mutagenico_verde"]);
+      if (!armorInventoryId || !validMutagens.has(mutagenItemId)) {
+        return socket.emit("system_event", { category: "system", text: "Selecione um mutagênico válido (azul, vermelho ou verde)." });
+      }
+      await withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const armorRow = (currentPlayer.inventory || []).find(
+            (i) => i.id === armorInventoryId && i.item_id === "arm_dirgon_en_gowdie"
+          );
+          if (!armorRow) {
+            return socket.emit("system_event", { category: "system", text: "Armadura Dirgon En Gowdie não encontrada na mochila." });
+          }
+          const curLvl = Math.max(0, Number(armorRow.upgrade_level || 0));
+          if (curLvl >= 10) {
+            return socket.emit("system_event", { category: "system", text: "✨ Dirgon En Gowdie já atingiu o fortalecimento máximo (+10 / +50%)." });
+          }
+          const mutRow = (currentPlayer.inventory || []).find(
+            (i) => i.item_id === mutagenItemId && Number(i.quantity || 0) > 0
+          );
+          if (!mutRow) {
+            return socket.emit("system_event", { category: "system", text: "Você não possui esse mutagênico na mochila." });
+          }
+          const nextLvl = curLvl + 1;
+          const tx = await db.transaction("write");
+          try {
+            const mRes = Number(mutRow.quantity || 0) > 1
+              ? await tx.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1", args: [mutRow.id, currentPlayer.id] })
+              : await tx.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity >= 1", args: [mutRow.id, currentPlayer.id] });
+            if (Number(mRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Falha ao consumir o mutagênico." });
+            }
+            const aRes = await tx.execute({
+              sql: "UPDATE inventory SET upgrade_level = ? WHERE id = ? AND character_id = ? AND COALESCE(upgrade_level, 0) < 10",
+              args: [nextLvl, armorRow.id, currentPlayer.id]
+            });
+            if (Number(aRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("system_event", { category: "system", text: "Não foi possível fortalecer a Dirgon En Gowdie." });
+            }
+            await tx.commit();
+          } catch (txErr) {
+            await tx.rollback().catch(() => {});
+            throw txErr;
+          }
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          currentPlayer.recalculateStats();
+          await PersistenceManager.savePlayer(currentPlayer, { force: true }).catch(() => {});
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", {
+            category: "system",
+            text: `✨ Dirgon En Gowdie fortalecida para +${nextLvl} (+${nextLvl * 5}% de bônus)!`
+          });
+        } catch (err) {
+          console.error("[Dirgon] Erro em strengthen_dirgon:", err.message);
+          socket.emit("system_event", { category: "system", text: `❌ Erro ao fortalecer armadura: ${err.message}` });
+        }
+      });
     });
 
     // Avallac'h: Efetiva desbloqueios pendentes (unlock_ready_<map>) no Atlas [M] e lista portais desbloqueados

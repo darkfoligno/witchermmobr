@@ -3971,6 +3971,174 @@ export class GameScene extends Phaser.Scene {
                 }
               });
               this.socket?.emit("crach_drakkar_enter");
+            } else if (act === "lucius_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_lucius_trovoada;
+              const inv = uiMgr?.inventoryItems || [];
+              const countItem = (id) => inv.filter((i) => i.item_id === id).reduce((s, i) => s + Number(i.quantity || 0), 0);
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_lucius") {
+                        this.socket?.emit("quest_accept", { questId: "q_lucius_trovoada" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_lucius") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_lucius_trovoada", npcId: "lucius" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Já lhe entreguei a Trovoada Superiora. Não desperdice meu trabalho.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                const az = countItem("alch_mutagenico_azul");
+                const vm = countItem("alch_mutagenico_vermelho");
+                const vd = countItem("alch_mutagenico_verde");
+                if (az >= 2 && vm >= 2 && vd >= 2) {
+                  showSimple("Vejo que trouxe todos os mutagênicos. Pronto para trocar pela Trovoada Superiora?", [
+                    { text: "🎁 Entregar 2x Azul, 2x Vermelho, 2x Verde (Trovoada Superiora)", action: "turnin_lucius" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Ainda faltam mutagênicos (Azul: ${az}/2, Vermelho: ${vm}/2, Verde: ${vd}/2). Volte quando tiver todos.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                const distinctElixirs = new Set(
+                  inv
+                    .filter((i) => (i.type === "elixir" || String(i.item_id || "").startsWith("elixir_")) && Number(i.quantity || 0) > 0)
+                    .map((i) => i.item_id)
+                );
+                if (distinctElixirs.size >= 2) {
+                  showSimple(
+                    "Tá..tudo bem,vejo que você investiu em elixires,me traga 2 mutagenicos azul,2 mutagenico vermelho,e 2 verdes que eu lhe entrego o melhor item alquimico que voce poderia ter",
+                    [
+                      { text: "Aceitar missão", action: "accept_lucius" },
+                      { text: "Agora não.", action: "back" }
+                    ]
+                  );
+                } else {
+                  showSimple("Não..não a nenhum motivo ainda para eu te achar útil.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+                }
+              }
+            } else if (act === "morvim_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_morvim_zurbaran;
+              const heroKey = String(this.localPlayer?.heroId || uiMgr?.localPlayerState?.heroId || "").toLowerCase();
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_morvim") {
+                        this.socket?.emit("quest_accept", { questId: "q_morvim_zurbaran" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_morvim") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_morvim_zurbaran", npcId: "morvim" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Use o Elixir de Bunipp com sabedoria. Ainda há muito sobre Zurbarán que preciso descobrir.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                if (Number(cq.progress || 0) >= 1) {
+                  showSimple(
+                    "Então foi isso que aquele mercador de espelhos revelou sobre Zurbarán... Terrível, mas eu precisava saber. Tome isto como prometido.",
+                    [
+                      { text: "🎁 Relatar o que Gaunter disse (Receber Elixir de Bunipp)", action: "turnin_morvim" },
+                      { text: "Voltar", action: "back" }
+                    ]
+                  );
+                } else {
+                  showSimple("Ainda não falou com aquele careca segurando uma caveira? Pergunte a ele o que vai acontecer com Zurbarán daqui algumas décadas.", [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else if (heroKey === "ciri" || heroKey === "geralt") {
+                showSimple(
+                  "Hm..ok..já que insisti,vai até aquele careca ali segurando uma caveira,e pergunta pra ele o que vai acontecer com Zurbarán daqui algumas décadas..depois retorne a mim",
+                  [
+                    { text: "Aceitar missão", action: "accept_morvim" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              } else {
+                showSimple("não...não tenho interesse na sua ajuda em nada.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              }
+            } else if (act === "magnus_mission") {
+              const cq = (uiMgr?.characterQuestProgress || {}).q_magnus_bosses;
+              const showSimple = (text, opts) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (o) => {
+                      if (o.action === "accept_magnus") {
+                        this.socket?.emit("quest_accept", { questId: "q_magnus_bosses" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "turnin_magnus") {
+                        this.socket?.emit("quest_turn_in", { questId: "q_magnus_bosses", npcId: "magnus" });
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      } else if (o.action === "back") {
+                        showPage("page_intro");
+                      } else {
+                        document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                      }
+                    }
+                  }
+                }));
+              };
+              if (cq?.status === "completed") {
+                showSimple("Você já concluiu minha prova e recebeu a Dirgon En Gowdie. Honre essa armadura.", [{ text: "Voltar", action: "back" }, { text: "Até logo.", action: "close" }]);
+              } else if (cq?.status === "active") {
+                const prog = Number(cq.progress || 0);
+                if (prog >= 3) {
+                  showSimple("Impressionante. Você derrotou três chefes diferentes do bestiário. Receba sua recompensa.", [
+                    { text: "🎁 Receber Dirgon En Gowdie", action: "turnin_magnus" },
+                    { text: "Voltar", action: "back" }
+                  ]);
+                } else {
+                  showSimple(`Você já derrotou ${prog}/3 chefes diferentes do bestiário. Derrote 3 bosses de mapas diferentes e retorne até mim.`, [
+                    { text: "Voltar", action: "back" },
+                    { text: "Até logo.", action: "close" }
+                  ]);
+                }
+              } else {
+                showSimple(
+                  "Claro!me mostre o que você sabe,derrote 3 monstros diferentes do bestiário e depois retorne até mim.",
+                  [
+                    { text: "Aceitar missão", action: "accept_magnus" },
+                    { text: "Agora não.", action: "back" }
+                  ]
+                );
+              }
             } else {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             }
@@ -3978,6 +4146,46 @@ export class GameScene extends Phaser.Scene {
         }
       }));
     };
+
+    const morvimQuest = (uiMgr?.characterQuestProgress || {}).q_morvim_zurbaran;
+    if (npcId === "gaunter" && morvimQuest?.status === "active" && Number(morvimQuest.progress || 0) < 1) {
+      window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+        detail: {
+          speaker: npcData.name || "Gaunter O'Dimm",
+          title: npcData.title || "Mestre dos Espelhos",
+          text: "Você veio saber de Zurbarán não é?",
+          avatar: defaultAvatar,
+          options: [
+            { text: "Sim, o que vai acontecer com Zurbarán?", action: "zurbaran_ask" },
+            { text: "Não, quero falar sobre outro assunto.", action: "normal" }
+          ],
+          onSelectOption: (gOpt) => {
+            if (gOpt.action === "zurbaran_ask") {
+              this.socket?.emit("morvim_gaunter_talk");
+              window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                detail: {
+                  speaker: npcData.name || "Gaunter O'Dimm",
+                  title: npcData.title || "Mestre dos Espelhos",
+                  text: "Certo!vou lhe contar o que vai acontecer...uma traição envolvendo frutos e amores proibidos despertará a ira de alguém que tem conhecimentos demais,conhecimentos até que não deveria ter,e fará uma péssima escolha,tomará a pior decisão da vida dessa pessoa,e muitas vidas serão perdidas",
+                  avatar: defaultAvatar,
+                  options: [
+                    { text: "Voltar para Morvim.", action: "close" },
+                    { text: "Falar sobre outros assuntos", action: "normal" }
+                  ],
+                  onSelectOption: (subOpt) => {
+                    if (subOpt.action === "normal") showPage("page_intro");
+                    else document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                  }
+                }
+              }));
+            } else {
+              showPage("page_intro");
+            }
+          }
+        }
+      }));
+      return;
+    }
 
     showPage("page_intro");
   }

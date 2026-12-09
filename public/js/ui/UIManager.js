@@ -1712,6 +1712,40 @@ export class UIManager {
     const slotR = document.getElementById("slot-r");
     const slotF = document.getElementById("slot-f");
     const slotT = document.getElementById("slot-t");
+    const bindHudCollapse = (btnId, targetId, hideMode = "display") => {
+      const btn = document.getElementById(btnId);
+      const tgt = document.getElementById(targetId);
+      if (!btn || !tgt || btn._boundCollapse) return;
+      btn._boundCollapse = true;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const collapsed = tgt.classList.toggle("hud-collapsed-hidden");
+        if (hideMode === "display") {
+          tgt.style.display = collapsed ? "none" : "";
+        } else {
+          tgt.style.opacity = collapsed ? "0.15" : "";
+          tgt.style.pointerEvents = collapsed ? "none" : "";
+        }
+        btn.textContent = collapsed ? "+" : "−";
+      });
+    };
+    bindHudCollapse("btn-toggle-minimap", "minimap-collapse-body");
+    bindHudCollapse("btn-toggle-quest-tracker", "mini-quest-scroll-list");
+    bindHudCollapse("btn-toggle-quick-shortcuts", "quick-shortcuts-body");
+    const btnTopHud = document.getElementById("btn-toggle-player-hud");
+    if (btnTopHud && !btnTopHud._boundCollapse) {
+      btnTopHud._boundCollapse = true;
+      btnTopHud.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const svg = btnTopHud.parentElement?.querySelector(".fantasy-hud-bars-layer");
+        const frame = btnTopHud.parentElement?.querySelector(".fantasy-hud-frame-img");
+        const effects = document.getElementById("hud-status-effects");
+        const collapsed = btnTopHud.classList.toggle("is-collapsed");
+        [svg, frame, effects].forEach((el) => { if (el) el.style.display = collapsed ? "none" : ""; });
+        btnTopHud.textContent = collapsed ? "+" : "−";
+      });
+    }
+
     const slotBag = document.getElementById("slot-bag");
     const slotUrsulla = document.getElementById("slot-ursulla-charm");
     if (slotUrsulla) {
@@ -5417,12 +5451,16 @@ export class UIManager {
 
     // Atualiza portrait grande recortando exatamente o frame frontal (0,0) quando for spritesheet 4x4
     if (portraitEl) {
-      if (avatar && (avatar.startsWith("/") || avatar.startsWith("http") || avatar.startsWith("data:"))) {
-        const isSheet = avatar.includes("/sprites_padronizados/") || avatar.includes("/assets/sprites/");
+      let normAvatar = String(avatar || "").trim();
+      if (normAvatar && !normAvatar.startsWith("/") && !normAvatar.startsWith("http") && !normAvatar.startsWith("data:") && /\.(png|jpg|jpeg|webp)$/i.test(normAvatar)) {
+        normAvatar = "/" + normAvatar;
+      }
+      if (normAvatar && (normAvatar.startsWith("/") || normAvatar.startsWith("http") || normAvatar.startsWith("data:"))) {
+        const isSheet = normAvatar.includes("/sprites_padronizados/") || normAvatar.includes("/assets/sprites/");
         if (isSheet) {
-          portraitEl.innerHTML = `<div role="img" aria-label="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; background-image: url('${escapeHtml(avatar)}'); background-size: 400% 400%; background-position: 0% 0%; background-repeat: no-repeat; background-color: #140f0b;"></div>`;
+          portraitEl.innerHTML = `<div role="img" aria-label="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; background-image: url('${escapeHtml(normAvatar)}'); background-size: 400% 400%; background-position: 0% 0%; background-repeat: no-repeat; background-color: #140f0b;"></div>`;
         } else {
-          portraitEl.innerHTML = `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
+          portraitEl.innerHTML = `<img src="${escapeHtml(normAvatar)}" alt="${escapeHtml(speaker || 'NPC')}" style="width: 100%; height: 100%; object-fit: contain; background: #140f0b;">`;
         }
       } else {
         portraitEl.innerHTML = `📜`;

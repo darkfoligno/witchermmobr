@@ -203,6 +203,10 @@ export class Monster {
    * para contornar árvores, cercas e bordas sem nunca travar.
    */
   moveWithSliding(dx, dy, step) {
+    if (this.isUnstuckDisabled()) {
+      this.isMoving = false;
+      return 0;
+    }
     const dist = Math.hypot(dx, dy);
     if (dist < 0.001 || step <= 0) return 0;
 
@@ -742,7 +746,7 @@ export class Monster {
 
     // Executa Teletransporte tático para perto do alvo
     const tpCd = this.specialBehaviors.teleportCooldownMs || 0;
-    if (tpCd > 0 && target && this.state === "CHASE") {
+    if (tpCd > 0 && target && this.state === "CHASE" && !this.isUnstuckDisabled()) {
       if (!this.lastTeleportTime) this.lastTeleportTime = now;
       if (now - this.lastTeleportTime >= tpCd) {
         this.lastTeleportTime = now;
@@ -843,7 +847,7 @@ export class Monster {
             }
           }
         }
-      } else if (!this.ccEffects.has("root")) {
+      } else if (!this.ccEffects.has("root") && !this.isUnstuckDisabled()) {
         // Persegue em direção ao jogador com colisão deslizante (X e Y independentes)
         let currentSpeed = this.speed * 0.82;
         if (this.buffs.has("buff_speed")) currentSpeed *= 1.35;
@@ -874,6 +878,14 @@ export class Monster {
         this._stuckTimerMs = 0;
       }
     } else if (this.state === "RETURNING") {
+      if (this.isUnstuckDisabled()) {
+        this.x = this.spawnX;
+        this.y = this.spawnY;
+        this.state = "IDLE";
+        this.isMoving = false;
+        this.targetPlayerId = null;
+        return;
+      }
       // Retorna ao ninho com regeneração gradual (apenas se não estiver em combate ativo nos últimos 3.5 segundos)
       const dx = this.spawnX - this.x;
       const dy = this.spawnY - this.y;

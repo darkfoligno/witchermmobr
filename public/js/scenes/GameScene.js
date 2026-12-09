@@ -2081,6 +2081,9 @@ export class GameScene extends Phaser.Scene {
     const baseDepth = 100 + Math.floor(ny);
 
     if (key === "lysandro" || key === "lisandro" || key === "darko" || key === "nargor") {
+      if (key === "nargor" && Math.abs(spr.scaleX || 0) < 0.7) {
+        spr.setScale(0.72);
+      }
       if (portal.x < nx) spr.setFlipX(true);
       const baseScaleX = spr.scaleX;
       const baseScaleY = spr.scaleY;

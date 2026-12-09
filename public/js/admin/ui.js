@@ -139,10 +139,17 @@ window.prompt = (msg, def) => {
 
 export function getHeaders() {
   const input = document.getElementById("admin-key-input");
-  return {
-    "Content-Type": "application/json",
-    "x-admin-key": input ? input.value.trim() : ""
-  };
+  const keyVal = input ? input.value.trim() : "";
+  const headers = { "Content-Type": "application/json" };
+  if (keyVal) {
+    headers["x-admin-key"] = keyVal;
+  } else {
+    try {
+      const jwt = localStorage.getItem("witcher_token");
+      if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
+    } catch {}
+  }
+  return headers;
 }
 
   // Menu de Contexto Customizado Flutuante do Painel Admin (Botão Direito)

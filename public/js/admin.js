@@ -179,8 +179,8 @@ function initAdminApp() {
     }
   }
 
-  document.getElementById("btn-load-db")?.addEventListener("click", () => {
-    loadInitialData();
+  document.getElementById("btn-load-db")?.addEventListener("click", async () => {
+    await loadInitialData();
     customAlert("Dados recarregados com sucesso do banco de dados!");
   });
 

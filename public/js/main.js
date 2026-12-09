@@ -15,11 +15,26 @@ import { UIManager } from "./ui/UIManager.js";
 import { initSessionResume } from "./ui/SessionResume.js";
 import "./ui/LoadingScreen.js";
 
-// Verificação inicial de Modo Manutenção antes de exibir login/personagens
-async function checkInitialMaintenance() {
+// Conexão com o servidor Socket.io (origem dinâmica + fallback polling para Render / Cloudflare Tunnel / 4G)
+const socket = io(window.location.origin, {
+  transports: ["websocket", "polling"],
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
+  timeout: 20000
+});
+
+// Inicialização imediata da interface DOM (sem corrida com fetch de server-status)
+const uiManager = new UIManager(socket);
+window.uiManager = uiManager;
+initSessionResume({ socket, uiManager });
+
+// Verificação assíncrona de Modo Manutenção
+(async function checkInitialMaintenance() {
   try {
     const res = await fetch("/api/server-status", { cache: "no-store" });
-    if (!res.ok) return false;
+    if (!res.ok) return;
     const st = await res.json();
     if (st?.offline) {
       window.WitcherLoading?.showMaintenance(st.message, async () => {
@@ -31,27 +46,15 @@ async function checkInitialMaintenance() {
           window.WitcherLoading?.showMaintenance(again.message);
         }
       });
-      return true;
+    } else {
+      const loadingEl = document.getElementById("witcher-loading-screen");
+      if (loadingEl && loadingEl.classList.contains("hidden")) {
+        loadingEl.style.display = "none";
+        loadingEl.style.pointerEvents = "none";
+      }
     }
   } catch {}
-  return false;
-}
-await checkInitialMaintenance();
-
-// Conexão com o servidor Socket.io (origem dinâmica + fallback polling para Cloudflare Tunnel / 4G)
-const socket = io(window.location.origin, {
-  transports: ["websocket", "polling"],
-  reconnection: true,
-  reconnectionAttempts: Infinity,
-  reconnectionDelay: 1000,
-  reconnectionDelayMax: 5000,
-  timeout: 20000
-});
-
-// Inicialização da interface DOM e auto-relogin após restart atômico
-const uiManager = new UIManager(socket);
-window.uiManager = uiManager;
-initSessionResume({ socket, uiManager });
+})();
 
 // Carregamento prévio do Manifesto Universal de Sprites (Suporte 3x4, 4x4, Escala e Metadados)
 try {

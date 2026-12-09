@@ -233,7 +233,11 @@ export class LoadingScreen {
     if (this.titleEl) this.titleEl.innerText = title;
     if (this.subtitleEl) this.subtitleEl.innerText = subtitle;
     this.progress(0);
-    this.container.classList.remove("hidden");
+    if (this.container) {
+      this.container.style.display = "flex";
+      this.container.style.pointerEvents = "auto";
+      this.container.classList.remove("hidden");
+    }
 
     if (this.tipTimer) clearInterval(this.tipTimer);
     this.tipTimer = setInterval(() => {
@@ -278,7 +282,11 @@ export class LoadingScreen {
     }
     document.getElementById("auth-screen")?.classList.add("hidden");
     document.getElementById("character-screen")?.classList.add("hidden");
-    this.container?.classList.remove("hidden");
+    if (this.container) {
+      this.container.style.display = "flex";
+      this.container.style.pointerEvents = "auto";
+      this.container.classList.remove("hidden");
+    }
   }
 
   hideMaintenance() {
@@ -287,6 +295,11 @@ export class LoadingScreen {
     if (this.progressPercent) this.progressPercent.style.display = "";
     if (this.tipsBoxEl) this.tipsBoxEl.style.display = "";
     if (this.retryBtnEl) this.retryBtnEl.classList.add("hidden");
+    if (this.container) {
+      this.container.classList.add("hidden");
+      this.container.style.display = "none";
+      this.container.style.pointerEvents = "none";
+    }
   }
 
   hide(force = false, token = undefined) {
@@ -309,7 +322,11 @@ export class LoadingScreen {
     const finishHide = () => {
       this._hideTimer = null;
       if (!force && hideToken !== this._showToken) return;
-      this.container.classList.add("hidden");
+      if (this.container) {
+        this.container.classList.add("hidden");
+        this.container.style.display = "none";
+        this.container.style.pointerEvents = "none";
+      }
       if (this.tipTimer) {
         clearInterval(this.tipTimer);
         this.tipTimer = null;

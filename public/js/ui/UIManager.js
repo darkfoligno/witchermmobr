@@ -662,6 +662,11 @@ export class UIManager {
     authForm?.addEventListener("submit", (e) => {
       e.preventDefault();
       clearError();
+      if (!this.socket || !this.socket.connected) {
+        showError("Conectando ao servidor, aguarde...");
+        try { this.socket?.connect?.(); } catch {}
+        return;
+      }
       const username = document.getElementById("auth-username")?.value.trim() || "";
       const password = document.getElementById("auth-password")?.value.trim() || "";
 

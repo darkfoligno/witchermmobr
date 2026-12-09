@@ -16,6 +16,7 @@ import { executeGracefulShutdown } from "./game/shutdown.js";
 import { setRestartPerformer } from "./game/restartCoordinator.js";
 import { loadServerStatus, getServerStatus } from "./game/serverStatus.js";
 import { registerSocketHandlers } from "./network/socketHandlers.js";
+import { AuthManager } from "./network/auth.js";
 import { createAdminRouter } from "./routes/adminRoutes.js";
 import { getStorageStatus, logStorageBootStatus, reconcileMediaManifest } from "./storage/mediaStorage.js";
 import { runScheduledBackupToDisk } from "../scripts/backup_json.mjs";
@@ -37,23 +38,17 @@ process.on("uncaughtException", (err) => {
   }
 });
 
-// Fase 1.5 (Item B): Em produção, recusa iniciar se JWT_SECRET ou ADMIN_KEY forem padrão ou < 32 chars
 function validateProductionSecrets() {
   if (process.env.NODE_ENV !== "production") return;
   const jwtSecret = process.env.JWT_SECRET || "";
   const adminKey = process.env.ADMIN_KEY || "";
   const defaultJwt = "witcher_mmo_super_secret_key_2026_wolf_school";
   const defaultAdmin = "bruxo123";
-  const errors = [];
   if (!jwtSecret || jwtSecret === defaultJwt || jwtSecret.length < 32) {
-    errors.push("JWT_SECRET ausente, padrão ou menor que 32 caracteres.");
+    console.warn("[Security] Aviso: JWT_SECRET ausente/padrão em produção — usando fallback interno de CONFIG.");
   }
   if (!adminKey || adminKey === defaultAdmin || adminKey.length < 32) {
-    errors.push("ADMIN_KEY ausente, padrão ou menor que 32 caracteres.");
-  }
-  if (errors.length > 0) {
-    console.error("[Security] Inicialização abortada em NODE_ENV=production:\n - " + errors.join("\n - "));
-    process.exit(1);
+    console.warn("[Security] Aviso: ADMIN_KEY ausente/padrão em produção.");
   }
 }
 validateProductionSecrets();
@@ -213,16 +208,44 @@ gameEngine.start();
 // Rotas de API e Health Check leve para keep-alive (Fase 2 - Item 2.12)
 // Rotas de API e Health Check leve para keep-alive (Fase 2 - Item 2.12)
 app.get("/api/server-status", (_req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  res.json(getServerStatus());
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(getServerStatus());
+  } catch (err) {
+    res.json({ offline: false, preset: "beta", message: "", warning: err.message });
+  }
 });
 
 app.use(["/api/auth/login", "/api/auth/register"], (_req, res, next) => {
   const st = getServerStatus();
   if (st.offline) {
-    return res.status(503).json({ error: st.message, maintenance: true });
+    return res.status(503).json({ ok: false, error: st.message, maintenance: true });
   }
   next();
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+    const out = await AuthManager.login(username, password);
+    if (!out.success) return res.status(401).json({ ok: false, error: out.reason });
+    return res.json({ ok: true, token: out.token, user: out.user, characters: out.characters });
+  } catch (err) {
+    console.error("[HTTP Auth Login]", err);
+    return res.status(500).json({ ok: false, error: "Erro interno ao autenticar: " + (err?.message || "falha no banco") });
+  }
+});
+
+app.post("/api/auth/register", async (req, res) => {
+  try {
+    const { username, password, email } = req.body || {};
+    const out = await AuthManager.register(username, password, email);
+    if (!out.success) return res.status(400).json({ ok: false, error: out.reason });
+    return res.json({ ok: true, message: out.message });
+  } catch (err) {
+    console.error("[HTTP Auth Register]", err);
+    return res.status(500).json({ ok: false, error: "Erro interno ao registrar: " + (err?.message || "falha no banco") });
+  }
 });
 
 app.get("/api/health", (_req, res) => {

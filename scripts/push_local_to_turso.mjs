@@ -92,6 +92,8 @@ async function main() {
     const colList = cols.map((c) => `"${c}"`).join(", ");
     const insertSql = `INSERT OR REPLACE INTO "${tbl.name}" (${colList}) VALUES (${placeholders})`;
 
+    const isConstraintErr = (e) => /SQLITE_CONSTRAINT|FOREIGN KEY|UNIQUE constraint|constraint failed/i.test(`${e?.code || ""} ${e?.message || ""}`);
+
     let synced = 0;
     let skipped = 0;
     const BATCH_SIZE = 100;
@@ -105,7 +107,7 @@ async function main() {
         await remoteDb.batch(stmts, "write");
         synced += slice.length;
       } catch (batchErr) {
-        if (!String(batchErr?.message || "").includes("SQLITE_CONSTRAINT")) {
+        if (!isConstraintErr(batchErr)) {
           throw batchErr;
         }
         for (const r of slice) {
@@ -113,7 +115,7 @@ async function main() {
             await remoteDb.execute({ sql: insertSql, args: cols.map((c) => (r[c] === undefined ? null : r[c])) });
             synced++;
           } catch (rowErr) {
-            if (String(rowErr?.message || "").includes("SQLITE_CONSTRAINT")) {
+            if (isConstraintErr(rowErr)) {
               skipped++;
               console.warn(`⚠️ [${tbl.name}] Linha órfã ignorada (${rowErr.message})`);
             } else {

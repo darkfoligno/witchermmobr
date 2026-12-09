@@ -292,28 +292,33 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("auth_error", `Muitas tentativas incorretas. Conta bloqueada temporariamente. Aguarde ${remainingSec}s.`);
       }
 
-      const res = await AuthManager.login(username, password);
-      if (!res.success) {
-        const prev = record || { attempts: 0, lockUntil: 0 };
-        prev.attempts += 1;
-        if (prev.attempts >= 5) {
-          prev.lockUntil = Date.now() + 5 * 60 * 1000;
+      try {
+        const res = await AuthManager.login(username, password);
+        if (!res.success) {
+          const prev = record || { attempts: 0, lockUntil: 0 };
+          prev.attempts += 1;
+          if (prev.attempts >= 5) {
+            prev.lockUntil = Date.now() + 5 * 60 * 1000;
+          }
+          loginAttempts.set(rateKey, prev);
+          PersistenceManager.logSecurityViolation(null, null, "LOGIN_FAILED", `Falha de login para '${String(username || "").slice(0, 40)}'`, clientIp);
+          return socket.emit("auth_error", res.reason);
         }
-        loginAttempts.set(rateKey, prev);
-        PersistenceManager.logSecurityViolation(null, null, "LOGIN_FAILED", `Falha de login para '${String(username || "").slice(0, 40)}'`, clientIp);
-        return socket.emit("auth_error", res.reason);
-      }
 
-      loginAttempts.delete(rateKey);
-      authenticatedUser = { userId: res.user.id, username: res.user.username, isAdmin: res.user.isAdmin, tokenVersion: res.user.tokenVersion };
-      socket.data.userId = res.user.id;
-      socket.emit("auth_success", {
-        token: res.token,
-        userId: res.user.id,
-        username: res.user.username,
-        isAdmin: res.user.isAdmin,
-        characters: res.characters
-      });
+        loginAttempts.delete(rateKey);
+        authenticatedUser = { userId: res.user.id, username: res.user.username, isAdmin: res.user.isAdmin, tokenVersion: res.user.tokenVersion };
+        socket.data.userId = res.user.id;
+        socket.emit("auth_success", {
+          token: res.token,
+          userId: res.user.id,
+          username: res.user.username,
+          isAdmin: res.user.isAdmin,
+          characters: res.characters
+        });
+      } catch (err) {
+        console.error("[Socket auth_login]", err);
+        return socket.emit("auth_error", "Erro ao autenticar: " + (err?.message || "falha no servidor"));
+      }
     });
 
     // 3. Registro com E-mail (rate-limited)
@@ -324,12 +329,17 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("auth_error", maint.message);
       }
       if (!enforceLimit("auth_register", 5, 10, 60000, "auth_error")) return;
-      const { username, password, email } = payload;
-      const res = await AuthManager.register(username, password, email);
-      if (!res.success) {
-        return socket.emit("auth_error", res.reason);
+      try {
+        const { username, password, email } = payload;
+        const res = await AuthManager.register(username, password, email);
+        if (!res.success) {
+          return socket.emit("auth_error", res.reason);
+        }
+        socket.emit("register_success", res.message);
+      } catch (err) {
+        console.error("[Socket auth_register]", err);
+        return socket.emit("auth_error", "Erro ao criar conta: " + (err?.message || "falha no servidor"));
       }
-      socket.emit("register_success", res.message);
     });
 
     // 3.1. Recuperar Senha (Esqueceu a Senha — token hash + expiração + resposta neutra)

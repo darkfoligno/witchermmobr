@@ -734,9 +734,16 @@ const MIGRATIONS = [
         )
       `).catch(() => {});
 
-      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_name_nocase ON characters(name COLLATE NOCASE)");
+      await client.execute("DROP INDEX IF EXISTS idx_characters_name_nocase");
       await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_friends_pair ON friends(character_id, friend_id)");
       await client.execute("CREATE INDEX IF NOT EXISTS idx_friends_friend_id ON friends(friend_id)");
+    }
+  },
+  {
+    version: "022_drop_char_name_unique",
+    description: "Remove obrigatoriedade de nome único em characters (identificação apenas por user_id + hero_id + username).",
+    up: async (client) => {
+      await client.execute("DROP INDEX IF EXISTS idx_characters_name_nocase").catch(() => {});
     }
   }
 ];

@@ -585,20 +585,8 @@ export function registerSocketHandlers(io, gameEngine) {
           if (charName !== undefined && charName !== null && String(charName).trim() !== "" && !isValidDisplayName(charName)) {
             return socket.emit("join_error", "Nome de personagem inválido! Use de 3 a 30 caracteres (apenas letras, números, acentos e espaços).");
           }
-          const initialCharName = (charName && isValidDisplayName(charName)) ? String(charName).trim() : (authPayload.username || hero.name);
-          const normName = initialCharName.toLowerCase();
-          const RESERVED_NAMES = new Set(["admin", "administrator", "gm", "gamemaster", "moderador", "moderator", "sistema", "system", "suporte", "support"]);
-          const isNpcName = Array.from(gameEngine.mapManager?.npcs?.values() || []).some((n) => String(n?.name || "").trim().toLowerCase() === normName);
-          if (RESERVED_NAMES.has(normName) || isNpcName) {
-            return socket.emit("join_error", "Este nome é reservado e não pode ser utilizado.");
-          }
-          const dupNameRes = await db.execute({
-            sql: "SELECT id FROM characters WHERE name = ? COLLATE NOCASE LIMIT 1",
-            args: [initialCharName]
-          });
-          if (dupNameRes.rows?.length > 0) {
-            return socket.emit("join_error", "Já existe um personagem com este nome no Continente.");
-          }
+          // Identidade sempre pelo username da conta (todos os jogadores compartilham os 23 heróis canônicos)
+          const initialCharName = String(authPayload.username || authenticatedUser?.username || hero.name || "Bruxo").trim();
 
           const createTx = await db.transaction("write");
           try {
@@ -1110,14 +1098,8 @@ export function registerSocketHandlers(io, gameEngine) {
                 safeHeroCharName = "Bruxo";
               }
             }
-            const nameTaken = await db.execute({
-              sql: "SELECT 1 FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1",
-              args: [safeHeroCharName]
-            });
-            if (nameTaken.rows.length > 0) {
-              const suffix = ` ${String(userId).slice(-4)}${Math.floor(10 + Math.random() * 89)}`;
-              safeHeroCharName = `${safeHeroCharName.slice(0, Math.max(1, 20 - suffix.length)).trim()}${suffix}`.trim();
-            }
+            // Usa sempre o username da conta sem bloquear nome duplicado entre jogadores
+            safeHeroCharName = String(authenticatedUser?.username || currentPlayer.username || currentPlayer.name || "Bruxo").trim();
             const swTx = await db.transaction("write");
             try {
               await swTx.execute({

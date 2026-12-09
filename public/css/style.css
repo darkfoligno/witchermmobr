@@ -8070,7 +8070,7 @@ body {
   display: none;
 }
 
-@media (max-width: 920px), (max-height: 500px), (pointer: coarse) {
+@media (pointer: coarse), (max-width: 960px), (max-height: 520px) {
   html, body, #game-container, #hud-overlay {
     width: 100vw !important;
     height: 100dvh !important;
@@ -8080,9 +8080,9 @@ body {
   .player-hud-frame,
   .player-hud-frame.fantasy-pixel-hud {
     top: max(4px, env(safe-area-inset-top)) !important;
-    left: max(4px, env(safe-area-inset-left)) !important;
-    max-width: 52vw !important;
-    transform: scale(0.64) !important;
+    left: max(6px, env(safe-area-inset-left)) !important;
+    max-width: 48vw !important;
+    transform: scale(0.66) !important;
     transform-origin: top left !important;
     z-index: 55 !important;
   }
@@ -8109,13 +8109,13 @@ body {
     white-space: nowrap !important;
   }
 
-  /* 2. Minimapa Circular Compacto (74x74px) + Ping + Zoom no Canto Superior Direito */
+  /* 2. Minimapa Circular Maior (112x112px) + Ping + Zoom no Canto Superior Direito */
   .minimap-container,
   .minimap-container.tw1-minimap-container {
-    top: max(4px, env(safe-area-inset-top)) !important;
-    right: max(8px, env(safe-area-inset-right)) !important;
+    top: max(6px, env(safe-area-inset-top)) !important;
+    right: calc(12px + env(safe-area-inset-right)) !important;
     width: auto !important;
-    max-width: 146px !important;
+    max-width: 158px !important;
     height: auto !important;
     display: flex !important;
     flex-direction: column !important;
@@ -8125,12 +8125,12 @@ body {
   }
   .minimap-circular-radar,
   .minimap-circular-radar.tw1-minimap-radar {
-    width: 74px !important;
-    height: 74px !important;
-    min-width: 74px !important;
-    min-height: 74px !important;
-    max-width: 74px !important;
-    max-height: 74px !important;
+    width: 112px !important;
+    height: 112px !important;
+    min-width: 112px !important;
+    min-height: 112px !important;
+    max-width: 112px !important;
+    max-height: 112px !important;
     flex-shrink: 0 !important;
     aspect-ratio: 1 / 1 !important;
     border-radius: 50% !important;
@@ -8138,24 +8138,24 @@ body {
     position: relative !important;
   }
   .minimap-astrolabe-disc {
-    width: 76px !important;
-    height: 76px !important;
+    width: 112px !important;
+    height: 112px !important;
   }
   .minimap-astrolabe-svg {
-    width: 76px !important;
-    height: 76px !important;
+    width: 112px !important;
+    height: 112px !important;
     top: 0 !important;
     left: 0 !important;
   }
   .minimap-radar-ring {
-    width: 64px !important;
-    height: 64px !important;
-    top: 6px !important;
-    left: 6px !important;
+    width: 96px !important;
+    height: 96px !important;
+    top: 8px !important;
+    left: 8px !important;
   }
   #minimap-canvas {
-    width: 64px !important;
-    height: 64px !important;
+    width: 96px !important;
+    height: 96px !important;
   }
   .minimap-compass-rose {
     top: 2px !important;
@@ -8179,24 +8179,25 @@ body {
   #hud-zoom-controls {
     display: flex !important;
     align-items: center !important;
-    gap: 3px !important;
+    gap: 4px !important;
     margin-top: 3px !important;
     pointer-events: auto !important;
   }
   #hud-zoom-controls .zoom-btn,
   #hud-zoom-controls .zoom-indicator-btn {
-    padding: 2px 6px !important;
-    font-size: 0.66rem !important;
-    min-height: 22px !important;
+    padding: 3px 8px !important;
+    font-size: 0.72rem !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
   }
 
-  /* Rastreador de Missão Compacto e Fluido (sem cortar palavras feias) */
+  /* Rastreador de Missão Compacto & Recolhível */
   .tw3-floating-quest-tracker {
-    max-width: 140px !important;
-    padding: 2px !important;
-    margin-top: 3px !important;
+    max-width: 152px !important;
+    padding: 4px 6px !important;
+    margin-top: 4px !important;
     text-align: right !important;
-    pointer-events: none !important;
+    pointer-events: auto !important;
   }
   .tw3-quest-title {
     font-size: 7.8px !important;
@@ -8219,12 +8220,12 @@ body {
     display: none !important;
   }
 
-  /* 3. Chat Recolhível com Botão Flutuante (separado do analógico) */
+  /* 3. Chat Recolhível com Botão Flutuante (acima do analógico sem encostar) */
   .mobile-chat-fab-btn {
     display: flex !important;
     position: fixed !important;
     left: max(14px, env(safe-area-inset-left)) !important;
-    bottom: 134px !important;
+    bottom: 152px !important;
     width: 36px !important;
     height: 36px !important;
     border-radius: 50% !important;
@@ -8274,23 +8275,30 @@ body {
   }
   .tw3-utility-strip {
     display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
     position: fixed !important;
-    bottom: 12px !important;
+    bottom: max(10px, env(safe-area-inset-bottom)) !important;
     left: 50% !important;
     transform: translateX(-50%) !important;
     z-index: 4200 !important;
-    gap: 6px !important;
-    padding: 4px 7px !important;
+    gap: 8px !important;
+    padding: 6px 10px !important;
+    background: rgba(14, 11, 8, 0.88) !important;
+    border: 1px solid rgba(200, 155, 60, 0.55) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.8) !important;
     pointer-events: auto !important;
   }
   .tw3-utility-strip .tw3-consumable-slot {
-    width: 34px !important;
-    height: 34px !important;
+    width: 44px !important;
+    height: 44px !important;
     pointer-events: auto !important;
   }
   .tw3-skills-wheel-center {
-    width: 204px !important;
-    height: 158px !important;
+    width: 252px !important;
+    height: 214px !important;
     position: relative !important;
     background: none !important;
     border: none !important;
@@ -8356,73 +8364,73 @@ body {
     border: 1px solid rgba(200, 155, 60, 0.6) !important;
   }
 
-  /* Botão Principal (Slot 1 / Ataque): 54x54 no canto inferior direito */
+  /* Botão Principal (Slot 1 / Ataque): 66x66 no canto inferior direito */
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-1 {
-    width: 54px !important;
-    height: 54px !important;
-    min-width: 54px !important;
-    min-height: 54px !important;
+    width: 66px !important;
+    height: 66px !important;
+    min-width: 66px !important;
+    min-height: 66px !important;
     right: 0 !important;
     bottom: 0 !important;
     border: 2.5px solid #f6e05e !important;
-    box-shadow: 0 0 10px rgba(246, 224, 94, 0.35), 0 4px 10px rgba(0, 0, 0, 0.75) !important;
+    box-shadow: 0 0 12px rgba(246, 224, 94, 0.4), 0 4px 12px rgba(0, 0, 0, 0.8) !important;
   }
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-1 .skill-icon-img img {
-    width: 32px !important;
-    height: 32px !important;
+    width: 38px !important;
+    height: 38px !important;
   }
 
-  /* Arco Interno (Slots 2, 3, 4): 42x42 ao redor do Slot 1 */
+  /* Arco Interno (Slots 2, 3, 4): 48x48 ergonômico ao redor do Slot 1 */
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-2,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-3,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-4 {
-    width: 42px !important;
-    height: 42px !important;
-    min-width: 42px !important;
-    min-height: 42px !important;
+    width: 48px !important;
+    height: 48px !important;
+    min-width: 48px !important;
+    min-height: 48px !important;
   }
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-2 .skill-icon-img img,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-3 .skill-icon-img img,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-4 .skill-icon-img img {
-    width: 24px !important;
-    height: 24px !important;
+    width: 28px !important;
+    height: 28px !important;
   }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-2 { right: 62px !important; bottom: 2px !important; }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-3 { right: 48px !important; bottom: 52px !important; }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-4 { right: 2px !important; bottom: 62px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-2 { right: 78px !important; bottom: 2px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-3 { right: 60px !important; bottom: 62px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-4 { right: 2px !important; bottom: 78px !important; }
 
-  /* Arco Externo (Slots 5, 6, 7, 8): 36x36 totalmente dentro da tela */
+  /* Arco Externo (Slots 5, 6, 7, 8): 46x46 em segundo arco limpo 100% dentro da tela */
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-5,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-6,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-7,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-8 {
-    width: 36px !important;
-    height: 36px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
+    width: 46px !important;
+    height: 46px !important;
+    min-width: 46px !important;
+    min-height: 46px !important;
   }
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-5 .skill-icon-img img,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-6 .skill-icon-img img,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-7 .skill-icon-img img,
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-8 .skill-icon-img img {
-    width: 20px !important;
-    height: 20px !important;
+    width: 25px !important;
+    height: 25px !important;
   }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-5 { right: 112px !important; bottom: 2px !important; }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-6 { right: 100px !important; bottom: 44px !important; }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-7 { right: 84px !important; bottom: 88px !important; }
-  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-8 { right: 42px !important; bottom: 106px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-5 { right: 136px !important; bottom: 4px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-6 { right: 118px !important; bottom: 68px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-7 { right: 76px !important; bottom: 118px !important; }
+  #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-8 { right: 14px !important; bottom: 136px !important; }
 
-  /* Botão de Postura / Espada [Z]: 36x36 acima do Slot 4 */
+  /* Botão de Postura / Alternar Modo: 42x42 ao lado do arco externo */
   .tw3-wheel-center-hub {
     position: absolute !important;
     left: auto !important;
     top: auto !important;
-    right: 2px !important;
-    bottom: 110px !important;
+    right: 168px !important;
+    bottom: 122px !important;
     transform: none !important;
-    width: 36px !important;
-    height: 36px !important;
+    width: 42px !important;
+    height: 42px !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;

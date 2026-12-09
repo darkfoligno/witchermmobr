@@ -328,6 +328,12 @@ export class GameScene extends Phaser.Scene {
       console.error("[GameScene] Falha ao carregar mapa inicial, usando fallback:", err);
       this.buildFallbackMap();
     }
+    const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
+    const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+    this.scale?.resize?.(vw, vh);
+    if (this.cameras?.main) {
+      this.cameras.main.setViewport(0, 0, vw, vh);
+    }
     if (Array.isArray(initialChests) && initialChests.length > 0) {
       this.syncMapChests?.(initialChests);
     }

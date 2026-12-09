@@ -6,13 +6,7 @@ export class BootScene extends Phaser.Scene {
   preload() {
     // Limita downloads paralelos para não congelar navegadores nem estourar conexões em túnel externo (trycloudflare)
     this.load.maxParallelDownloads = 6;
-
-    if (window.WitcherLoading) {
-      this._bootLoadingToken = window.WitcherLoading.show({
-        title: "Carregando o Universo The Witcher...",
-        subtitle: "Baixando mapas HD, spritesheets animados e magias arcanas..."
-      });
-    }
+    // Pré-carrega em segundo plano sem bloquear a tela inicial de Login/Registro
 
     // 1. Carrega Mapas Iniciais e Sprites de Sistema (cacheável pelo navegador/Cloudflare)
     const ASSET_VER = "20261206";
@@ -441,14 +435,6 @@ export class BootScene extends Phaser.Scene {
         frameRate: 15,
         repeat: 0
       });
-    }
-
-    if (window.WitcherLoading) {
-      window.WitcherLoading.progress(100);
-      const bootToken = this._bootLoadingToken;
-      setTimeout(() => {
-        window.WitcherLoading.hide(false, bootToken);
-      }, 500);
     }
 
     console.log("[BootScene] Spritesheets universais (3x4 e 4x4) e animações carregadas com sucesso.");

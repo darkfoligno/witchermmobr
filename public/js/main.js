@@ -162,6 +162,11 @@ socket.on("join_success", (data) => {
     chests: data.chests || []
   };
 
+  // Garante viewport/escala do canvas sincronizados com a tela atual (especialmente mobile)
+  const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
+  const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+  game?.scale?.resize?.(vw, vh);
+
   // Conecta o GameScene do Phaser ao Socket (GameScene só libera o LoadingScreen quando o mapa terminar de renderizar!)
   const gameScene = game.scene.getScene("GameScene");
   if (gameScene && gameScene._sceneCreated) {

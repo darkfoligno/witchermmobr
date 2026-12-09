@@ -1732,6 +1732,16 @@ export class UIManager {
     bindHudCollapse("btn-toggle-minimap", "minimap-collapse-body");
     bindHudCollapse("btn-toggle-quest-tracker", "mini-quest-scroll-list");
     bindHudCollapse("btn-toggle-quick-shortcuts", "quick-shortcuts-body");
+    // No mobile, inicia Missões Ativas recolhida por padrão (expande ao tocar)
+    if (window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 960) {
+      const qList = document.getElementById("mini-quest-scroll-list");
+      const qBtn = document.getElementById("btn-toggle-quest-tracker");
+      if (qList && !qList.classList.contains("hud-collapsed-hidden")) {
+        qList.classList.add("hud-collapsed-hidden");
+        qList.style.display = "none";
+        if (qBtn) qBtn.textContent = "+";
+      }
+    }
     const btnTopHud = document.getElementById("btn-toggle-player-hud");
     if (btnTopHud && !btnTopHud._boundCollapse) {
       btnTopHud._boundCollapse = true;

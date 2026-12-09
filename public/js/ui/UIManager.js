@@ -2032,15 +2032,26 @@ export class UIManager {
   updateConsumableQuantities() {
     if (!this.inventory) return;
     const inv = this.inventory || [];
-    const slotDefaultIcons = {
-      7: { defIcon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", title: "Poção / Consumível [Tecla R / 7]", qtyId: "consumable-qty-r", slotId: "slot-r" },
-      8: { defIcon: "/assets/icons/witcher3/icon_tw3_aceite_001.png", title: "Óleo / Consumível [Tecla F / 8]", qtyId: "consumable-qty-f", slotId: "slot-f" },
-      9: { defIcon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", title: "Comida / Consumível [Tecla T / 9]", qtyId: "consumable-qty-t", slotId: "slot-t" }
+    const formatQuickSlotEmpty = (slotEl, qtyEl, title) => {
+      if (qtyEl) {
+        qtyEl.innerText = "";
+        qtyEl.style.display = "none";
+      }
+      if (slotEl) {
+        slotEl.title = title;
+        const circle = slotEl.querySelector(".consumable-icon-circle");
+        if (circle) circle.innerHTML = "";
+      }
+    };
+    const slotMeta = {
+      7: { title: "Atalho Rápido 1 [Tecla R] — Arraste ou atribua um consumível", qtyId: "consumable-qty-r", slotId: "slot-r" },
+      8: { title: "Atalho Rápido 2 [Tecla F] — Arraste ou atribua um consumível", qtyId: "consumable-qty-f", slotId: "slot-f" },
+      9: { title: "Atalho Rápido 3 [Tecla T] — Arraste ou atribua um consumível", qtyId: "consumable-qty-t", slotId: "slot-t" }
     };
     this.hotbarItemBindings = this.hotbarItemBindings || {};
     for (const sl of [7, 8, 9]) {
       const bound = this.hotbarItemBindings[sl];
-      const meta = slotDefaultIcons[sl];
+      const meta = slotMeta[sl];
       const qtyEl = document.getElementById(meta.qtyId);
       const slotEl = document.getElementById(meta.slotId);
       if (bound) {
@@ -2049,26 +2060,16 @@ export class UIManager {
           .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
         if (totalBoundQty <= 0) {
           delete this.hotbarItemBindings[sl];
-          if (qtyEl) qtyEl.innerText = "0";
-          if (slotEl) {
-            slotEl.title = meta.title;
-            this.applyItemIconToSlot(slotEl, meta.defIcon, meta.defIcon, 28);
-          }
+          formatQuickSlotEmpty(slotEl, qtyEl, meta.title);
         } else {
           bound.quantity = totalBoundQty;
-          if (qtyEl) qtyEl.innerText = totalBoundQty;
+          if (qtyEl) {
+            qtyEl.innerText = String(totalBoundQty);
+            qtyEl.style.display = "";
+          }
         }
-      } else if (qtyEl) {
-        if (sl === 7) {
-          const q = inv.filter((i) => (i.item_id || "").includes("swallow") || (i.item_id || "").includes("potion_red")).reduce((a, i) => a + Number(i.quantity || 0), 0);
-          qtyEl.innerText = q;
-        } else if (sl === 8) {
-          const q = inv.filter((i) => (i.item_id || "").includes("energy") || (i.item_id || "").includes("potion_blue")).reduce((a, i) => a + Number(i.quantity || 0), 0);
-          qtyEl.innerText = q;
-        } else {
-          const q = inv.filter((i) => (i.item_id || "").includes("bread") || (i.item_id || "").includes("meat") || (i.item_id || "").includes("comida")).reduce((a, i) => a + Number(i.quantity || 0), 0);
-          qtyEl.innerText = q;
-        }
+      } else {
+        formatQuickSlotEmpty(slotEl, qtyEl, meta.title);
       }
     }
   }
@@ -5676,23 +5677,60 @@ export class UIManager {
       return;
     }
 
+    const MAP_NAMES_SHORT = {
+      pomarbranco: "Pomar Branco",
+      encruzilhadadopomar: "Encruzilhada do Pomar",
+      ilhatarrafa: "Ilha Tarrafa",
+      pantanoretorcido: "Pântano Retorcido",
+      poleirodocorvo: "Poleiro do Corvo",
+      ruinascarbonizadas: "Ruínas Carbonizadas",
+      undvik: "Undvik",
+      byways: "Byways",
+      carvalhoancestral: "Carvalho Ancestral",
+      kaermorhen: "Kaer Morhen",
+      lindenvale: "Lindenvale",
+      minadoirmao: "Mina do Irmão",
+      midcopse: "Midcopse"
+    };
+    const prettyId = (raw) => String(raw || "")
+      .replace(/^(mat_|alch_|item_|mon_)/i, "")
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim();
+
     listEl.innerHTML = activeEntries.map(([qid, prog]) => {
       const meta = allQ.find((q) => q.id === qid);
       const title = prog.title || meta?.title || qid;
       const count = Number(prog.progress || 0);
-      const target = Math.max(1, Number(prog.target_count || 1));
+      const target = Math.max(1, Number(prog.target_count || meta?.target_count || 1));
       const done = count >= target;
       const tType = String(prog.target_type || meta?.target_type || "").toLowerCase();
-      const tName = String(prog.target_name || meta?.target_name || "").trim();
+      const mapId = String(prog.map_id || meta?.map_id || "").toLowerCase();
+      const mapLabel = prog.map_name || meta?.map_name || MAP_NAMES_SHORT[mapId] || (mapId ? prettyId(mapId) : "");
+      const monLabel = prog.monster_name || meta?.monster_name || prog.target_name || meta?.target_name || prettyId(prog.target_monster_code || meta?.target_monster_code || prog.target_id || meta?.target_id);
+      const itemLabel = prog.item_name || meta?.item_name || prettyId(prog.target_item_id || meta?.target_item_id);
+      const npcLabel = prog.npc_name || meta?.npc_name || prettyId(prog.npc_id || meta?.npc_id);
+
       let shortObj;
       if (done) {
-        shortObj = "✓ Pronta para entregar";
-      } else if (tType === "kill" || tType === "monster" || tType === "boss") {
-        shortObj = `Derrotar${tName ? ` ${tName}` : " monstros"}: ${count}/${target}`;
-      } else if (tType === "collect" || tType === "item") {
-        shortObj = `Coletar${tName ? ` ${tName}` : ""}: ${count}/${target}`;
+        shortObj = npcLabel ? `Entregue para ${npcLabel}` : "✓ Pronta para entregar";
+      } else if (tType === "kill_any_in_map" || tType === "kill_any") {
+        shortObj = `Mate ${target} monstros${mapLabel ? ` em ${mapLabel}` : ""}: ${count}/${target}`;
+      } else if (tType === "kill_monster" || tType === "kill" || tType === "monster" || tType === "boss") {
+        const isBossQ = tType === "boss" || /grifo|besta|boss|rei|leshen|fiend|kayran/i.test(`${monLabel} ${title}`);
+        shortObj = isBossQ
+          ? `Mate o Boss ${monLabel || "Alvo"}: ${count}/${target}`
+          : `Mate ${monLabel || "Monstros"}: ${count}/${target}`;
+      } else if (tType === "collect_item" || tType === "collect" || tType === "item") {
+        shortObj = `Colete ${target} ${itemLabel || "itens"}: ${count}/${target}`;
+      } else if (tType === "talk_npc" || tType === "talk" || tType === "interact") {
+        shortObj = `Fale com ${npcLabel || "NPC"}`;
+      } else if (monLabel) {
+        shortObj = `Mate ${monLabel}: ${count}/${target}`;
+      } else if (itemLabel) {
+        shortObj = `Colete ${target} ${itemLabel}: ${count}/${target}`;
       } else {
-        shortObj = `Objetivo: ${count}/${target}`;
+        shortObj = `${title}: ${count}/${target}`;
       }
       return `
         <div style="width:100%; box-sizing:border-box; padding:5px 7px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#ffca28"}; display:flex; flex-direction:column; gap:2px;">

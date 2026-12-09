@@ -6582,12 +6582,20 @@ export class GameScene extends Phaser.Scene {
               mSprite.setTint(0x00d2ff);
               this.time.delayedCall(160, () => mSprite.clearTint());
             }
+          } else if (ev.missed) {
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "Errou!", "#9ca3af", false);
+          } else if (ev.dodged || ev.evaded) {
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "Esquivou!", "#63b3ed", false);
+          } else if (ev.blocked) {
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "Bloqueado!", "#ecc94b", false);
           } else if (ev.isReflected) {
-            if (shouldShowDamage) this.showFloatingText(monX, monY - 35, `REFLETIDO! -${ev.damage}`, "#ff79c6", true);
+            if (shouldShowDamage && Number(ev.damage || 0) > 0) this.showFloatingText(monX, monY - 35, `REFLETIDO! -${ev.damage}`, "#ff79c6", true);
             if (this.localPlayerSprite && ev.targetId === this.localPlayer?.id) {
               this.localPlayerSprite.setTint(0xff79c6);
               this.time.delayedCall(150, () => this.localPlayerSprite.clearTint());
             }
+          } else if (Number(ev.damage || 0) <= 0) {
+            if (shouldShowDamage) this.showFloatingText(monX, monY - 25, "Esquivou!", "#63b3ed", false);
           } else {
             if (shouldShowDamage) {
               const hitText = ev.isCrit ? `CRÍTICO! -${ev.damage}` : `-${ev.damage}`;
@@ -6756,10 +6764,16 @@ export class GameScene extends Phaser.Scene {
         if (this.localPlayerSprite) {
           if (evt.missed) {
             window.WitcherAudio?.playSfx("evade", 120);
-            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ESQUIVA!", "#63b3ed", false);
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "Errou!", "#9ca3af", false);
+          } else if (evt.dodged || evt.evaded) {
+            window.WitcherAudio?.playSfx("evade", 120);
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "Esquivou!", "#63b3ed", false);
           } else if (evt.absorbed && (!evt.damage || evt.damage <= 0)) {
             window.WitcherAudio?.playSfx("shield", 120);
             this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "ABSORVIDO!", "#ecc94b", false);
+          } else if (Number(evt.damage || 0) <= 0) {
+            window.WitcherAudio?.playSfx("evade", 120);
+            this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 30, "Esquivou!", "#63b3ed", false);
           } else {
             window.WitcherAudio?.playSfx("damage_taken", 110);
             // Dano tomado pelo jogador: texto flutuante em vermelho vivo com pop
@@ -6777,7 +6791,8 @@ export class GameScene extends Phaser.Scene {
         }
       } else if (targetSprite) {
         if (window.showAllDamageNumbers) {
-          this.showFloatingText(targetSprite.x, targetSprite.y - 30, `-${evt.damage}`, "#fc8181", false);
+          const otherDmgTxt = evt.missed ? "Errou!" : ((evt.dodged || evt.evaded || Number(evt.damage || 0) <= 0) ? "Esquivou!" : `-${evt.damage}`);
+          this.showFloatingText(targetSprite.x, targetSprite.y - 30, otherDmgTxt, Number(evt.damage || 0) > 0 ? "#fc8181" : "#63b3ed", false);
         }
         targetSprite.setTint(0xff3333);
         this.time.delayedCall(120, () => targetSprite.clearTint());

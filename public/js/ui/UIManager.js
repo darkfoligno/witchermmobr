@@ -607,6 +607,124 @@ export class UIManager {
       this.toggleModal("modal-mailbox");
       this.socket.emit("mail_list");
     });
+
+    window.addEventListener("open_rei_pescador_trade_modal", () => {
+      this.openReiPescadorTradeModal();
+    });
+  }
+
+  openReiPescadorTradeModal() {
+    let modal = document.getElementById("modal-rei-pescador-trade");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modal-rei-pescador-trade";
+      modal.style.cssText = "position:fixed;inset:0;z-index:9500;background:rgba(6,5,4,0.82);display:flex;align-items:center;justify-content:center;padding:16px;";
+      document.body.appendChild(modal);
+    }
+
+    const inv = Array.isArray(this.lastInventory) ? this.lastInventory : [];
+    const totalPearls = inv
+      .filter((i) => String(i.item_id || "").toLowerCase() === "perola_negra")
+      .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+
+    modal.classList.remove("hidden");
+    modal.style.display = "flex";
+    modal.innerHTML = `
+      <div style="width:100%;max-width:440px;background:linear-gradient(180deg,#1e1812 0%,#120e0a 100%);border:2px solid #c89b3c;border-radius:10px;padding:18px;color:#f0e6d2;box-shadow:0 16px 40px rgba(0,0,0,0.9);font-family:'Cinzel',serif;" onclick="event.stopPropagation()">
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(200,155,60,0.35);padding-bottom:10px;margin-bottom:12px;">
+          <div style="font-size:1.05rem;font-weight:800;color:#ffd54f;">🃏 Troca do Rei Pescador</div>
+          <button type="button" id="btn-close-rei-trade" style="background:transparent;border:1px solid #5c462b;color:#f0e6d2;border-radius:4px;padding:2px 8px;cursor:pointer;">✕</button>
+        </div>
+        <p style="font-family:sans-serif;font-size:0.86rem;line-height:1.45;color:#cbd5e0;margin:0 0 12px;">
+          Entregue <strong style="color:#d6bcfa;">Pérolas Negras</strong> e receba <strong style="color:#ffd54f;">1 carta aleatória de Gwent</strong> para cada pérola entregue.
+        </p>
+        <div style="background:rgba(0,0,0,0.35);border:1px solid #4a3828;border-radius:6px;padding:10px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;font-family:sans-serif;font-size:0.86rem;">
+          <span>Pérolas Negras na mochila:</span>
+          <strong id="rei-pearls-owned" style="color:#d6bcfa;font-size:1rem;">${totalPearls}</strong>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+          <input type="number" id="rei-pearls-qty" min="1" max="${Math.max(1, totalPearls)}" value="${totalPearls > 0 ? 1 : 0}" style="flex:1;padding:8px 10px;background:#0d0a08;border:1px solid #8c6d3f;border-radius:5px;color:#fff;font-size:0.95rem;">
+          <button type="button" data-q="1" class="rei-q-btn" style="padding:8px 10px;background:#2a2016;border:1px solid #8c6d3f;color:#f0e6d2;border-radius:5px;cursor:pointer;">1</button>
+          <button type="button" data-q="5" class="rei-q-btn" style="padding:8px 10px;background:#2a2016;border:1px solid #8c6d3f;color:#f0e6d2;border-radius:5px;cursor:pointer;">5</button>
+          <button type="button" data-q="${totalPearls}" class="rei-q-btn" style="padding:8px 10px;background:#2a2016;border:1px solid #8c6d3f;color:#ffd54f;border-radius:5px;cursor:pointer;">Máx</button>
+        </div>
+        <div id="rei-trade-result-box" style="display:none;max-height:190px;overflow-y:auto;background:rgba(12,18,14,0.85);border:1px solid #38a169;border-radius:6px;padding:10px;margin-bottom:12px;font-family:sans-serif;font-size:0.84rem;"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="btn-cancel-rei-trade" style="padding:8px 14px;background:#2d251e;border:1px solid #5c462b;color:#e2e8f0;border-radius:5px;cursor:pointer;">Fechar</button>
+          <button type="button" id="btn-confirm-rei-trade" ${totalPearls <= 0 ? "disabled" : ""} style="padding:8px 16px;background:linear-gradient(180deg,#d8b76e,#906e28);border:1px solid #ffd54f;color:#140f0b;font-weight:800;border-radius:5px;cursor:pointer;opacity:${totalPearls <= 0 ? "0.5" : "1"};">Confirmar Troca</button>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      modal.style.display = "none";
+      modal.classList.add("hidden");
+    };
+    modal.onclick = (e) => { if (e.target === modal) close(); };
+    modal.querySelector("#btn-close-rei-trade")?.addEventListener("click", close);
+    modal.querySelector("#btn-cancel-rei-trade")?.addEventListener("click", close);
+
+    const qtyInput = modal.querySelector("#rei-pearls-qty");
+    modal.querySelectorAll(".rei-q-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const q = Math.max(0, Math.min(totalPearls, Number(btn.dataset.q || 1)));
+        if (qtyInput) qtyInput.value = String(q);
+      });
+    });
+
+    const resultBox = modal.querySelector("#rei-trade-result-box");
+    const confirmBtn = modal.querySelector("#btn-confirm-rei-trade");
+    confirmBtn?.addEventListener("click", () => {
+      const q = Math.max(1, Math.floor(Number(qtyInput?.value || 0)));
+      if (!Number.isFinite(q) || q <= 0 || q > totalPearls) {
+        if (resultBox) {
+          resultBox.style.display = "block";
+          resultBox.style.borderColor = "#e53e3e";
+          resultBox.innerHTML = `<span style="color:#fc8181;">Quantidade inválida ou Pérolas Negras insuficientes.</span>`;
+        }
+        return;
+      }
+      confirmBtn.disabled = true;
+      this.socket?.emit("rei_pescador_trade_pearls", { quantity: q });
+    });
+
+    if (this.socket) {
+      this.socket.off("rei_pescador_trade_result");
+      this.socket.on("rei_pescador_trade_result", (res = {}) => {
+        if (confirmBtn) confirmBtn.disabled = false;
+        if (!resultBox) return;
+        resultBox.style.display = "block";
+        if (!res.ok) {
+          resultBox.style.borderColor = "#e53e3e";
+          resultBox.innerHTML = `<span style="color:#fc8181;">⚠️ ${escapeHtml(res.message || "Falha na troca.")}</span>`;
+          return;
+        }
+        resultBox.style.borderColor = "#48bb78";
+        const rowsHtml = (res.cardsReceived || []).map((c) => `
+          <div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+            <img src="${escapeHtml(c.icon || "/assets/icons/witcher3/icon_tw3_carta_010.png")}" style="width:24px;height:24px;object-fit:contain;border-radius:3px;">
+            <span style="flex:1;color:#ffd54f;font-weight:600;">${escapeHtml(c.name)}</span>
+            <strong style="color:#9ae6b4;">x${Number(c.quantity || 1)}</strong>
+          </div>
+        `).join("");
+        resultBox.innerHTML = `
+          <div style="color:#9ae6b4;font-weight:700;margin-bottom:6px;">✅ Você entregou ${Number(res.pearlsSpent || 0)} Pérola(s) Negra(s) e recebeu:</div>
+          ${rowsHtml}
+        `;
+        const nextInv = Array.isArray(this.lastInventory) ? this.lastInventory : [];
+        const rem = nextInv.filter((i) => String(i.item_id || "").toLowerCase() === "perola_negra").reduce((a, i) => a + Number(i.quantity || 0), 0);
+        const ownedEl = modal.querySelector("#rei-pearls-owned");
+        if (ownedEl) ownedEl.textContent = String(rem);
+        if (qtyInput) {
+          qtyInput.max = String(Math.max(1, rem));
+          if (Number(qtyInput.value) > rem) qtyInput.value = String(rem);
+        }
+        if (confirmBtn && rem <= 0) {
+          confirmBtn.disabled = true;
+          confirmBtn.style.opacity = "0.5";
+        }
+      });
+    }
   }
 
   initAuthScreen() {

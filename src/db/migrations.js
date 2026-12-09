@@ -823,6 +823,52 @@ export async function runMigrations() {
     console.warn("[Migrations] Aviso ao criar server_settings:", err.message);
   }
 
+  // Garante colunas e catálogo de Pesca, Mineração, Pérolas (full_sell_value = 1) e Rei Pescador
+  try {
+    const itInfo = await db.execute("PRAGMA table_info(items)");
+    const itCols = new Set(itInfo.rows.map((r) => String(r.name)));
+    if (!itCols.has("max_durability")) {
+      await db.execute("ALTER TABLE items ADD COLUMN max_durability INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!itCols.has("full_sell_value")) {
+      await db.execute("ALTER TABLE items ADD COLUMN full_sell_value INTEGER NOT NULL DEFAULT 0");
+    }
+
+    const coreGatherItems = [
+      { id: "vara_pesca", name: "Vara de Pesca", type: "tool", desc: "Vara rústica para pescar nos pontos com bolhas na beira da água.", value: 50, rarity: "common", icon: "/assets/items/vara_pesca.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
+      { id: "picareta", name: "Picareta", type: "tool", desc: "Picareta resistente usada para extrair minérios e cristais em rochas de cavernas.", value: 60, rarity: "common", icon: "/assets/items/picareta.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
+      { id: "peixe", name: "Peixe", type: "consumable", desc: "Peixe fresco assado na brasa. Recupera 15% de HP e 15% de Energia.", value: 6, rarity: "common", icon: "/assets/icons/witcher3/icon_tw3_consumivel_001.png", use_effect: JSON.stringify([{ action: "healHpPct", pct: 15 }, { action: "healEnergyPct", pct: 15 }]), max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "perola", name: "Pérola", type: "material", desc: "Pérola luminosa encontrada ao pescar. Comerciantes pagam 100% do valor.", value: 80, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_gema_010.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
+      { id: "perola_negra", name: "Pérola Negra", type: "material", desc: "Raríssima pérola negra abissal. Vale 100% na venda ou pode ser trocada por Gwent com o Rei Pescador.", value: 150, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_gema_012.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
+      { id: "mat_prata_meteorica", name: "Prata Meteórica", type: "material", desc: "Metal estelar usado por armeiros mestres.", value: 950, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_rubedo", name: "Rubedo", type: "material", desc: "Substância alquímica e mineral carmesim.", value: 580, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_alquimia_004.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_vitriol", name: "Vitriol", type: "material", desc: "Mineral ácido usado em forja e alquimia.", value: 540, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_alquimia_003.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_lingote_meteorito", name: "Lingote de Meteorito", type: "material", desc: "Lingote forjado a partir de minério meteórico.", value: 1250, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_pocion_001.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_eter", name: "Éter", type: "material", desc: "Essência cristalizada de caverna.", value: 650, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_alquimia_001.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_vermilion", name: "Vermilion", type: "material", desc: "Minério avermelhado raro extraído de veios profundos.", value: 560, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_alquimia_002.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "mat_lingote_dimeritio", name: "Lingote de Dimerítio", type: "material", desc: "Liga metálica rara capaz de conter energia mágica.", value: 1100, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_pocion_002.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 },
+      { id: "item_fragmento_elfico", name: "Fragmento Élfico", type: "material", desc: "Relíquia antiga encontrada em escavações e ruínas.", value: 30, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_gema_021.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 }
+    ];
+
+    for (const it of coreGatherItems) {
+      await db.execute({
+        sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes, status, max_durability, full_sell_value)
+              VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, NULL, ?, ?, 1, ?, '[]', 'active', ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name = COALESCE(NULLIF(items.name, ''), excluded.name),
+                icon = CASE WHEN excluded.id IN ('vara_pesca', 'picareta') THEN excluded.icon ELSE COALESCE(NULLIF(items.icon, ''), excluded.icon) END,
+                icon_url = CASE WHEN excluded.id IN ('vara_pesca', 'picareta') THEN excluded.icon_url ELSE COALESCE(NULLIF(items.icon_url, ''), excluded.icon_url) END,
+                value = CASE WHEN excluded.id IN ('peixe', 'perola', 'perola_negra') THEN excluded.value ELSE items.value END,
+                use_effect = CASE WHEN excluded.id = 'peixe' THEN excluded.use_effect ELSE items.use_effect END,
+                max_durability = CASE WHEN excluded.max_durability > 0 THEN excluded.max_durability ELSE COALESCE(items.max_durability, 0) END,
+                full_sell_value = CASE WHEN excluded.full_sell_value = 1 THEN 1 ELSE COALESCE(items.full_sell_value, 0) END`,
+        args: [it.id, it.id, it.name, it.type, it.desc, it.value, it.icon, it.rarity, it.use_effect, it.max_stack, it.icon, it.max_durability, it.full_sell_value]
+      });
+    }
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao garantir itens de pesca/mineração:", err.message);
+  }
+
   await db.execute(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,

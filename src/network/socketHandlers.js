@@ -3454,7 +3454,8 @@ export function registerSocketHandlers(io, gameEngine) {
           }
 
           const dbValue = Number(itemDef?.value ?? invRow.value ?? 0);
-          const unitSellPrice = Math.max(1, Math.floor(dbValue * 0.10));
+          const isFullSell = Number(itemDef?.full_sell_value ?? invRow.full_sell_value ?? 0) === 1;
+          const unitSellPrice = isFullSell ? Math.max(1, Math.floor(dbValue)) : Math.max(1, Math.floor(dbValue * 0.10));
           const totalGold = unitSellPrice * safeQty;
 
           let sellRes;
@@ -5081,6 +5082,86 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    // 3.5. REI PESCADOR: Troca de Pérolas Negras por Cartas Aleatórias de Gwent (1:1)
+    socket.on("rei_pescador_trade_pearls", async (payload = {}) => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      if (!enforceLimit("rei_pescador_trade_pearls", 6, 20, 10000)) return;
+      const qty = Math.max(1, Math.min(999, Math.floor(Number(payload?.quantity) || 0)));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return socket.emit("rei_pescador_trade_result", { ok: false, message: "Quantidade inválida para troca." });
+      }
+
+      await runPlayerLock(currentPlayer.id, async () => {
+        const invRows = await db.execute({
+          sql: "SELECT id, quantity FROM inventory WHERE character_id = ? AND item_id = 'perola_negra' ORDER BY quantity ASC",
+          args: [currentPlayer.id]
+        });
+        const totalPearls = (invRows.rows || []).reduce((acc, r) => acc + Number(r.quantity || 0), 0);
+        if (totalPearls < qty) {
+          return socket.emit("rei_pescador_trade_result", {
+            ok: false,
+            message: `Você possui apenas ${totalPearls} Pérola(s) Negra(s) no inventário.`
+          });
+        }
+
+        const gwentPool = Array.from(gameData.items?.values() || []).filter((it) => {
+          const id = String(it?.id || "").toLowerCase();
+          const t = String(it?.type || "").toLowerCase();
+          const nm = String(it?.name || "");
+          return (id.startsWith("gwent_") || t === "gwent_card" || nm.startsWith("Carta de Gwent"))
+            && String(it?.status || "active") !== "unimplemented";
+        });
+        if (gwentPool.length === 0) {
+          return socket.emit("rei_pescador_trade_result", {
+            ok: false,
+            message: "Nenhuma carta de Gwent disponível no catálogo."
+          });
+        }
+
+        // Consome qty de perola_negra
+        let remaining = qty;
+        for (const row of invRows.rows || []) {
+          if (remaining <= 0) break;
+          const rowQty = Number(row.quantity || 0);
+          if (rowQty <= remaining) {
+            await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [row.id, currentPlayer.id] });
+            remaining -= rowQty;
+          } else {
+            await db.execute({ sql: "UPDATE inventory SET quantity = quantity - ? WHERE id = ? AND character_id = ?", args: [remaining, row.id, currentPlayer.id] });
+            remaining = 0;
+          }
+        }
+
+        // Sorteia 1 carta aleatória de Gwent para cada Pérola Negra entregue
+        const receivedMap = new Map();
+        for (let i = 0; i < qty; i++) {
+          const picked = gwentPool[Math.floor(Math.random() * gwentPool.length)];
+          const cur = receivedMap.get(picked.id) || {
+            id: picked.id,
+            name: picked.name,
+            icon: picked.icon_url || picked.icon || "/assets/icons/witcher3/icon_tw3_carta_010.png",
+            rarity: picked.rarity || "rare",
+            quantity: 0
+          };
+          cur.quantity += 1;
+          receivedMap.set(picked.id, cur);
+        }
+
+        const cardsReceived = Array.from(receivedMap.values());
+        for (const card of cardsReceived) {
+          await PersistenceManager.addItemToInventory(currentPlayer.id, card.id, card.quantity);
+        }
+
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("rei_pescador_trade_result", {
+          ok: true,
+          pearlsSpent: qty,
+          cardsReceived
+        });
+      });
+    });
+
     // 4. BARÃO SANGUINÁRIO: Preview da aposta + Duelo valendo Coroas + World Boss Kaer Morhen
     socket.on("barao_duel_preview", () => {
       if (!currentPlayer || currentPlayer.isDead) return;
@@ -5601,7 +5682,8 @@ export function registerSocketHandlers(io, gameEngine) {
         const upg = Math.max(0, Math.min(10, Number(w.upgrade_level || 0)));
         const nextSpec = upg < 10 ? getHattoriUpgradeSpec(w, upg + 1) : null;
         const baseValue = Number(w.value ?? gameData.items?.get(w.item_id)?.value ?? 0);
-        const sellPrice = Math.max(1, Math.floor(baseValue * 0.10));
+        const isFullSell = Number(w.full_sell_value ?? gameData.items?.get(w.item_id)?.full_sell_value ?? 0) === 1;
+        const sellPrice = isFullSell ? Math.max(1, Math.floor(baseValue)) : Math.max(1, Math.floor(baseValue * 0.10));
         const repairCost = dur < maxDur ? Math.max(10, Math.round((maxDur - dur) * 1.5)) : 0;
         const cat = getEquipForgeCategory(w);
         const isArmorOrBoots = cat === "armor" || cat === "boots";

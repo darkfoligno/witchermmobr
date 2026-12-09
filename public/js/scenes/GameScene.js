@@ -3407,6 +3407,9 @@ export class GameScene extends Phaser.Scene {
             } else if (act === "open_market") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.dispatchEvent(new CustomEvent("open_market_dialog"));
+            } else if (act === "open_rei_pescador_trade") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.dispatchEvent(new CustomEvent("open_rei_pescador_trade_modal"));
             } else if ((act === "accept_quest" || act === "quest") && opt.questId) {
               if (opt._questState === "ready") {
                 if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;

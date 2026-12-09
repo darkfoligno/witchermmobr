@@ -12,8 +12,44 @@ export function resolveSafeSpawn(mapManager, map, preferred = null) {
   const maxW = (map.width && map.width > 200) ? map.width : Math.round(wTiles * 32 * mapScale);
   const maxH = (map.height && map.height > 200) ? map.height : Math.round(hTiles * 32 * mapScale);
 
-  const rawX = Number.isFinite(Number(preferred?.x)) ? Number(preferred.x) : Number(map.spawnX || Math.floor(maxW / 2));
-  const rawY = Number.isFinite(Number(preferred?.y)) ? Number(preferred.y) : Number(map.spawnY || Math.floor(maxH / 2));
+  // 1. Se há posição preferida válida (e, caso existam safeZones/respawnZones, dentro delas ou quando explicitamente passada), aceita se não bloqueada
+  if (preferred && Number.isFinite(Number(preferred.x)) && Number.isFinite(Number(preferred.y))) {
+    const px = Math.max(24, Math.min(maxW - 24, Math.round(Number(preferred.x))));
+    const py = Math.max(24, Math.min(maxH - 24, Math.round(Number(preferred.y))));
+    if (!mapManager?.isBlocked?.(mapId, px, py)) {
+      return { x: px, y: py };
+    }
+  }
+
+  // 2. Prioriza respawnZones desenhadas no mapa
+  if (mapManager && Array.isArray(map.respawnZones) && map.respawnZones.length > 0 && typeof mapManager.pickRandomPointInZones === "function") {
+    const zPos = mapManager.pickRandomPointInZones(
+      mapId,
+      "respawnZones",
+      (rx, ry) => !mapManager.isBlocked?.(mapId, rx, ry)
+    );
+    if (zPos && Number.isFinite(zPos.x) && Number.isFinite(zPos.y)) {
+      return { x: Math.round(zPos.x), y: Math.round(zPos.y) };
+    }
+  }
+
+  // 3. Prioriza Safe Zone do mapa
+  if (mapManager && Array.isArray(map.safeZones) && map.safeZones.length > 0) {
+    for (const sz of map.safeZones) {
+      const cx = Math.max(24, Math.min(maxW - 24, Math.round(Number(sz.x || 0) + Number(sz.width || 0) * 0.5)));
+      const cy = Math.max(24, Math.min(maxH - 24, Math.round(Number(sz.y || 0) + Number(sz.height || 0) * 0.5)));
+      if (!mapManager.isBlocked?.(mapId, cx, cy)) {
+        return { x: cx, y: cy };
+      }
+      const near = mapManager.findNearestWalkableTile?.(mapId, cx, cy, Math.max(96, Math.round(Math.min(sz.width || 96, sz.height || 96) / 2)));
+      if (near && !mapManager.isBlocked?.(mapId, near.x, near.y) && mapManager.isInSafeZone?.(mapId, near.x, near.y)) {
+        return { x: Math.round(near.x), y: Math.round(near.y) };
+      }
+    }
+  }
+
+  const rawX = Number(map.spawnX || Math.floor(maxW / 2));
+  const rawY = Number(map.spawnY || Math.floor(maxH / 2));
   const clampedX = Math.max(24, Math.min(maxW - 24, Math.round(rawX)));
   const clampedY = Math.max(24, Math.min(maxH - 24, Math.round(rawY)));
 

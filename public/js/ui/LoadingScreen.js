@@ -199,6 +199,8 @@ export class LoadingScreen {
       el = document.createElement("div");
       el.id = "witcher-loading-screen";
       el.className = "loading-screen-overlay hidden";
+      el.style.display = "none";
+      el.style.pointerEvents = "none";
       el.innerHTML = `
         <div class="loading-bg-backdrop"></div>
         <div class="loading-content-box">

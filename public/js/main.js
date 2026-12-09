@@ -80,21 +80,11 @@ if (document.readyState === "loading") {
   } catch {}
 })();
 
-// Carregamento prévio do Manifesto Universal de Sprites (Suporte 3x4, 4x4, Escala e Metadados)
-try {
-  const resp = await fetch("/api/sprites/manifest");
-  window.SPRITES_MANIFEST = await resp.json();
-} catch (e) {
-  window.SPRITES_MANIFEST = {};
-}
-
-// Carregamento prévio do Manifesto Inteligente de Animações VFX (Detecção 192x192, 96x96, etc.)
-try {
-  const respAnim = await fetch("/api/animations/manifest");
-  window.ANIMATIONS_MANIFEST = await respAnim.json();
-} catch (e) {
-  window.ANIMATIONS_MANIFEST = {};
-}
+// Carregamento prévio assíncrono dos Manifestos sem travar a abertura da tela de Login/Registro
+window.SPRITES_MANIFEST = window.SPRITES_MANIFEST || {};
+window.ANIMATIONS_MANIFEST = window.ANIMATIONS_MANIFEST || {};
+fetch("/api/sprites/manifest").then((r) => r.json()).then((d) => { window.SPRITES_MANIFEST = d || {}; }).catch(() => {});
+fetch("/api/animations/manifest").then((r) => r.json()).then((d) => { window.ANIMATIONS_MANIFEST = d || {}; }).catch(() => {});
 
 // Configuração e Inicialização do Phaser 3 (isolada para nunca bloquear o login)
 let game = null;
@@ -147,6 +137,14 @@ socket.on("join_success", (data) => {
 
   // Configura a Hotbar de Habilidades da Classe Escolhida
   uiManager.setupHotbar(data.skills, data.player.heroId);
+
+  // Tenta travar orientação paisagem no mobile de forma segura
+  try {
+    const isMobile = window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 920;
+    if (isMobile && screen.orientation?.lock) {
+      screen.orientation.lock("landscape").catch(() => {});
+    }
+  } catch {}
 
   // Mantém a tela de transição ativa até o mapa, eventos e assets do jogador terminarem 100% de carregar
   if (window.WitcherLoading) {

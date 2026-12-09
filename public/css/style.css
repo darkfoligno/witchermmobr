@@ -8071,13 +8071,18 @@ body {
 }
 
 @media (max-width: 920px), (max-height: 500px), (pointer: coarse) {
+  html, body, #game-container, #hud-overlay {
+    width: 100vw !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+  }
   /* 1. HUD Principal no Canto Superior Esquerdo */
   .player-hud-frame,
   .player-hud-frame.fantasy-pixel-hud {
-    top: 4px !important;
-    left: 4px !important;
-    max-width: 56vw !important;
-    transform: scale(0.68) !important;
+    top: max(4px, env(safe-area-inset-top)) !important;
+    left: max(4px, env(safe-area-inset-left)) !important;
+    max-width: 52vw !important;
+    transform: scale(0.64) !important;
     transform-origin: top left !important;
     z-index: 55 !important;
   }
@@ -8104,12 +8109,13 @@ body {
     white-space: nowrap !important;
   }
 
-  /* 2. Minimapa Circular Compacto (76x76px) no Canto Superior Direito */
+  /* 2. Minimapa Circular Compacto (74x74px) + Ping + Zoom no Canto Superior Direito */
   .minimap-container,
   .minimap-container.tw1-minimap-container {
-    top: 4px !important;
-    right: 4px !important;
-    width: 76px !important;
+    top: max(4px, env(safe-area-inset-top)) !important;
+    right: max(8px, env(safe-area-inset-right)) !important;
+    width: auto !important;
+    max-width: 146px !important;
     height: auto !important;
     display: flex !important;
     flex-direction: column !important;
@@ -8119,12 +8125,12 @@ body {
   }
   .minimap-circular-radar,
   .minimap-circular-radar.tw1-minimap-radar {
-    width: 76px !important;
-    height: 76px !important;
-    min-width: 76px !important;
-    min-height: 76px !important;
-    max-width: 76px !important;
-    max-height: 76px !important;
+    width: 74px !important;
+    height: 74px !important;
+    min-width: 74px !important;
+    min-height: 74px !important;
+    max-width: 74px !important;
+    max-height: 74px !important;
     flex-shrink: 0 !important;
     aspect-ratio: 1 / 1 !important;
     border-radius: 50% !important;
@@ -8161,9 +8167,27 @@ body {
   .minimap-banner-ribbon {
     display: none !important;
   }
-  #minimap-coords,
-  #hud-zoom-controls {
+  #minimap-coords {
     display: none !important;
+  }
+  #hud-ping-ms {
+    display: block !important;
+    font-size: 0.62rem !important;
+    margin-top: 2px !important;
+    text-align: right !important;
+  }
+  #hud-zoom-controls {
+    display: flex !important;
+    align-items: center !important;
+    gap: 3px !important;
+    margin-top: 3px !important;
+    pointer-events: auto !important;
+  }
+  #hud-zoom-controls .zoom-btn,
+  #hud-zoom-controls .zoom-indicator-btn {
+    padding: 2px 6px !important;
+    font-size: 0.66rem !important;
+    min-height: 22px !important;
   }
 
   /* Rastreador de Missão Compacto e Fluido (sem cortar palavras feias) */
@@ -8195,12 +8219,12 @@ body {
     display: none !important;
   }
 
-  /* 3. Chat Recolhível com Botão Flutuante */
+  /* 3. Chat Recolhível com Botão Flutuante (separado do analógico) */
   .mobile-chat-fab-btn {
     display: flex !important;
     position: fixed !important;
-    left: 18px !important;
-    bottom: 118px !important;
+    left: max(14px, env(safe-area-inset-left)) !important;
+    bottom: 134px !important;
     width: 36px !important;
     height: 36px !important;
     border-radius: 50% !important;
@@ -9378,11 +9402,16 @@ body {
   }
   .mobile-hud-toggles {
     position: fixed !important;
-    top: 10px !important;
-    right: 112px !important;
+    top: max(6px, env(safe-area-inset-top)) !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
     display: flex !important;
-    gap: 6px !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
     z-index: 420 !important;
+  }
     pointer-events: auto !important;
   }
   .mobile-hud-toggle-btn {

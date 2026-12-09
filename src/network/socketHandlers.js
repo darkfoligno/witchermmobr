@@ -651,11 +651,14 @@ export function registerSocketHandlers(io, gameEngine) {
 
         let finalPosX = Number(charRow.pos_x);
         let finalPosY = Number(charRow.pos_y);
+        const hasSafeZones = Array.isArray(activeMapInfo?.safeZones) && activeMapInfo.safeZones.length > 0;
+        const inSafeZone = hasSafeZones ? Boolean(gameEngine.mapManager?.isInSafeZone?.(charRow.map_id, finalPosX, finalPosY)) : true;
         const posInvalid = !Number.isFinite(finalPosX) || !Number.isFinite(finalPosY)
           || finalPosX < 16 || finalPosX >= mapMaxW - 16 || finalPosY < 16 || finalPosY >= mapMaxH - 16
-          || Boolean(gameEngine.mapManager?.isBlocked?.(charRow.map_id, finalPosX, finalPosY));
+          || Boolean(gameEngine.mapManager?.isBlocked?.(charRow.map_id, finalPosX, finalPosY))
+          || !inSafeZone;
         if (posInvalid) {
-          const safePos = gameEngine.findFreeSpawnPoint(charRow.map_id, activeMapInfo.spawnX || Math.floor(mapMaxW / 2), activeMapInfo.spawnY || Math.floor(mapMaxH / 2), charRow.id);
+          const safePos = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo);
           finalPosX = safePos.x;
           finalPosY = safePos.y;
           charRow.pos_x = finalPosX;
@@ -696,7 +699,7 @@ export function registerSocketHandlers(io, gameEngine) {
         player.spawnProtectionUntil = Date.now() + 5000;
         // A9: Garante que nenhum jogador entre preso com HP <= 0
         if (!Number.isFinite(player.hp) || player.hp <= 0) {
-          const safeSpawn = gameEngine.findFreeSpawnPoint(player.mapId, activeMapInfo.spawnX || finalPosX, activeMapInfo.spawnY || finalPosY, player.id);
+          const safeSpawn = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo);
           player.x = safeSpawn.x;
           player.y = safeSpawn.y;
           player.hp = Math.max(1, Math.round(player.maxHp * 0.25));

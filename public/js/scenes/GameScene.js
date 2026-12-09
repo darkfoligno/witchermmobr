@@ -3048,13 +3048,18 @@ export class GameScene extends Phaser.Scene {
 
   updateNpcQuestIndicators(indicators = {}) {
     if (!this.npcSprites) return;
+    const SECRET_QUEST_NPCS = new Set([
+      "morvim", "magnus", "lucius", "eliah", "diana", "ursulla",
+      "trevor", "altair", "sigrith", "lucian", "lysandro", "darko", "nargor"
+    ]);
     for (const [id, npc] of this.npcSprites.entries()) {
       const icon = npc.icon;
       const spr = npc.sprite;
       if (!icon || !spr) continue;
-      const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
+      const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase().replace(/^npc_/, "");
       const sprKey = String(npc.data?.sprite || npcKey).toLowerCase();
-      const state = indicators[npcKey] || indicators[sprKey] || "none";
+      const isSecretNpc = SECRET_QUEST_NPCS.has(npcKey) || SECRET_QUEST_NPCS.has(sprKey);
+      const state = isSecretNpc ? "none" : (indicators[npcKey] || indicators[sprKey] || "none");
       const baseOffset = npc.data?.title ? 30 : 28;
       if (state === "turn_in") {
         icon.setText("?").setStyle({

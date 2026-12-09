@@ -1162,6 +1162,12 @@ export class GameEngine {
           (rx, ry) => !this.mapManager.isPositionBlocked?.(player.mapId, rx, ry)
         );
       }
+      if (!freePos && Array.isArray(map?.safeZones) && map.safeZones.length > 0) {
+        const sz = map.safeZones[0];
+        const szX = Math.round(Number(sz.x || 0) + Number(sz.width || 0) * 0.5);
+        const szY = Math.round(Number(sz.y || 0) + Number(sz.height || 0) * 0.5);
+        freePos = this.findFreeSpawnPoint(player.mapId, szX, szY, player.id);
+      }
       if (!freePos) {
         freePos = this.findFreeSpawnPoint(player.mapId, fbX, fbY, player.id);
       }

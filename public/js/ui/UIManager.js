@@ -1746,6 +1746,13 @@ export class UIManager {
       });
     }
 
+    const btnMobileConfig = document.getElementById("btn-mobile-config");
+    if (btnMobileConfig && !btnMobileConfig._boundCfg) {
+      btnMobileConfig._boundCfg = true;
+      btnMobileConfig.addEventListener("click", () => {
+        document.getElementById("btn-menu-config")?.click();
+      });
+    }
     const slotBag = document.getElementById("slot-bag");
     const slotUrsulla = document.getElementById("slot-ursulla-charm");
     if (slotUrsulla) {
@@ -3113,9 +3120,14 @@ export class UIManager {
         const shortKey = npcKey.replace(/^npc_/, "");
         const sprKey = String(npc.data?.sprite || shortKey).toLowerCase();
         const roleType = String(npc.data?.role_type || "").toLowerCase();
-        const qStateRaw = npcIndicators[npcKey] || npcIndicators[shortKey] || npcIndicators[sprKey] || "none";
+        const SECRET_QUEST_NPCS = new Set([
+          "morvim", "magnus", "lucius", "eliah", "diana", "ursulla",
+          "trevor", "altair", "sigrith", "lucian", "lysandro", "darko", "nargor"
+        ]);
+        const isSecretNpc = SECRET_QUEST_NPCS.has(shortKey) || SECRET_QUEST_NPCS.has(sprKey);
+        const qStateRaw = isSecretNpc ? "none" : (npcIndicators[npcKey] || npcIndicators[shortKey] || npcIndicators[sprKey] || "none");
         let qState = qStateRaw;
-        if (qState !== "turn_in" && this.characterQuestProgress) {
+        if (!isSecretNpc && qState !== "turn_in" && this.characterQuestProgress) {
           const hasTurnIn = Object.values(this.characterQuestProgress).some((cq) => {
             if (!cq || cq.status !== "active") return false;
             const targetNpc = String(cq.turn_in_npc_id || cq.npc_id || "").toLowerCase().replace(/^npc_/, "");

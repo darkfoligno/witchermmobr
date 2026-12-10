@@ -120,6 +120,20 @@ export class GameScene extends Phaser.Scene {
     this.unstuckKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J, false);
     this._lastUnstuckJumpMs = 0;
 
+    if (!this.pvfxCatalogMap) {
+      this.pvfxCatalogMap = new Map();
+      fetch("/assets/vfx/pvfx_catalog.json")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (json && Array.isArray(json.effects)) {
+            for (const eff of json.effects) {
+              this.pvfxCatalogMap.set(eff.id, eff);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
     if (this._windowAbort) this._windowAbort.abort();
     this._windowAbort = new AbortController();
     const winSig = this._windowAbort.signal;
@@ -6435,9 +6449,63 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const rawAnimKey = data.vfx_key || data.animationId || "anim_slash";
-    const resolvedAnimKey = this.anims.exists(rawAnimKey)
-      ? rawAnimKey
-      : (this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null));
+    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? this.pvfxCatalogMap?.get(rawAnimKey) : null;
+    if (pvfxEntry) {
+      let vfxCfg = data.vfx_config || {};
+      if (typeof vfxCfg === "string") {
+        try { vfxCfg = JSON.parse(vfxCfg); } catch { vfxCfg = {}; }
+      }
+      const pvTexKey = `pvfx_tex_${rawAnimKey}`;
+      const pvAnimKey = `pvfx_anim_${rawAnimKey}`;
+      const playPvfx = () => {
+        if (!this.add || !this.textures.exists(pvTexKey)) return;
+        if (!this.anims.exists(pvAnimKey)) {
+          this.anims.create({
+            key: pvAnimKey,
+            frames: this.anims.generateFrameNumbers(pvTexKey, { start: 0, end: Math.max(0, Number(pvfxEntry.frameCount || 1) - 1) }),
+            frameRate: Math.max(6, Number(pvfxEntry.fps || 15)),
+            repeat: 0
+          });
+        }
+        const spr = this.add.sprite(rawImpactX, rawImpactY - 24, pvTexKey, 0)
+          .setOrigin(0.5, 0.5)
+          .setDepth(120 + Math.floor(rawImpactY));
+        const baseScale = pvfxEntry.frameWidth <= 48 ? 1.5 : 1.0;
+        spr.setScale(baseScale * (Number(vfxCfg.scale || 1.0) || 1.0));
+        if (Number.isFinite(Number(vfxCfg.opacity)) && Number(vfxCfg.opacity) > 0) {
+          spr.setAlpha(Math.min(1, Number(vfxCfg.opacity)));
+        }
+        const cHex = String(vfxCfg.color || "").trim();
+        if (cHex && /^#?[0-9a-f]{6}$/i.test(cHex) && cHex.toLowerCase() !== "#ffffff") {
+          spr.setTint(parseInt(cHex.replace("#", ""), 16));
+        }
+        if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
+          spr.setAngle(Number(vfxCfg.rotation));
+        } else if (data.x !== undefined && data.y !== undefined && (Math.abs(rawImpactX - data.x) > 8 || Math.abs(rawImpactY - data.y) > 8)) {
+          spr.setRotation(Phaser.Math.Angle.Between(data.x, data.y, rawImpactX, rawImpactY));
+        }
+        if (Number(vfxCfg.duration || 0) > 0 && spr.anims) {
+          const baseDur = (Number(pvfxEntry.frameCount || 8) / Math.max(1, Number(pvfxEntry.fps || 15))) * 1000;
+          spr.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / Number(vfxCfg.duration)));
+        }
+        spr.play(pvAnimKey);
+        spr.on("animationcomplete", () => spr.destroy());
+      };
+
+      if (this.textures.exists(pvTexKey)) {
+        playPvfx();
+      } else {
+        this.load.spritesheet(pvTexKey, pvfxEntry.url, { frameWidth: pvfxEntry.frameWidth, frameHeight: pvfxEntry.frameHeight });
+        this.load.once(`filecomplete-spritesheet-${pvTexKey}`, playPvfx);
+        this.load.start();
+      }
+    }
+
+    const resolvedAnimKey = pvfxEntry
+      ? null
+      : (this.anims.exists(rawAnimKey)
+          ? rawAnimKey
+          : (this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null)));
     const animKey = resolvedAnimKey || rawAnimKey;
     const animCleanKey = animKey.replace(/^anim_/, "");
     const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};

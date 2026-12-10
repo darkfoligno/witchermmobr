@@ -7207,10 +7207,15 @@ function initAdminApp() {
     return cfg && typeof cfg === "object" ? cfg : {};
   }
 
-  function resolveAnimUrl(animId) {
-    const clean = String(animId || "anim_slash").replace(/^anim_/, "");
+  function resolveAnimEntry(animId) {
     const list = Array.isArray(ctx.state.animationsCache) ? ctx.state.animationsCache : [];
-    const found = list.find((a) => a.id === animId || a.id === clean || a.name === clean || `anim_${a.name}` === animId);
+    const clean = String(animId || "anim_slash").replace(/^anim_/, "");
+    return list.find((a) => a.id === animId || a.id === clean || a.name === clean || `anim_${a.name}` === animId) || null;
+  }
+
+  function resolveAnimUrl(animId) {
+    const found = resolveAnimEntry(animId);
+    const clean = String(animId || "anim_slash").replace(/^anim_/, "");
     const rawUrl = found?.url || `/assets/animations/${clean}.png`;
     return (rawUrl.startsWith("/") || rawUrl.startsWith("http") || rawUrl.startsWith("data:")) ? rawUrl : `/assets/animations/${rawUrl}`;
   }
@@ -7288,16 +7293,20 @@ function initAdminApp() {
       ctx2d.globalAlpha = opacity;
 
       if (img.complete && img.naturalWidth > 0) {
-        const cols = 5;
-        const fw = Math.max(32, Math.floor(img.naturalWidth / cols));
-        const fh = fw;
+        const entry = resolveAnimEntry(animId);
+        const isPvfx = Boolean(entry?.isPvfx);
+        const fw = isPvfx ? Math.max(8, Number(entry.frameWidth || 64)) : Math.max(32, Math.floor(img.naturalWidth / 5));
+        const fh = isPvfx ? Math.max(8, Number(entry.frameHeight || 64)) : fw;
+        const cols = Math.max(1, Math.floor(img.naturalWidth / fw));
         const rows = Math.max(1, Math.floor(img.naturalHeight / fh));
-        const totalFrames = Math.min(cols * rows, 25);
+        const totalFrames = isPvfx ? Math.max(1, Number(entry.frameCount || (cols * rows))) : Math.min(cols * rows, 25);
         const fIdx = Math.min(totalFrames - 1, Math.floor(progress * totalFrames));
         const col = fIdx % cols;
         const row = Math.floor(fIdx / cols);
-        const dw = Math.round(96 * scale);
-        const dh = Math.round(96 * scale);
+        const baseDisplay = isPvfx ? Math.max(48, Math.min(112, Math.round(Math.max(fw, fh) * (fw <= 48 ? 1.8 : 1.1)))) : 96;
+        const dw = Math.round(baseDisplay * scale);
+        const dh = Math.round((fh / Math.max(1, fw)) * dw);
+        ctx2d.imageSmoothingEnabled = false;
         ctx2d.drawImage(img, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
         if (color.toLowerCase() !== "#ffffff") {
           ctx2d.globalCompositeOperation = "source-atop";
@@ -7325,22 +7334,55 @@ function initAdminApp() {
     skVfxRafId = requestAnimationFrame(renderFrame);
   }
 
-  function openSkillVfxEditorModal(sk) {
+  function populateSkillVfxAnimDropdown(catFilter = "all", selectedId = null) {
+    const animSel = document.getElementById("sk-vfx-anim-id");
+    if (!animSel) return;
+    const allList = Array.isArray(ctx.state.animationsCache) ? ctx.state.animationsCache : [];
+    const filtered = allList.filter((a) => {
+      if (catFilter === "all") return true;
+      if (catFilter === "rpgmaker") return !a.isPvfx;
+      return String(a.category || "").toLowerCase() === String(catFilter).toLowerCase();
+    });
+    let opts = catFilter === "all" || catFilter === "rpgmaker" ? `<option value="anim_slash">🎬 Padrão (anim_slash)</option>` : "";
+    filtered.forEach((a) => {
+      const val = a.isPvfx ? a.id : (a.id.startsWith("anim_") ? a.id : `anim_${a.name || a.id}`);
+      opts += `<option value="${escapeHtml(val)}">${a.isPvfx ? "✨" : "🎬"} ${escapeHtml(a.name || a.id)}</option>`;
+    });
+    animSel.innerHTML = opts;
+    if (selectedId) animSel.value = selectedId;
+  }
+
+  async function openSkillVfxEditorModal(sk) {
     activeVfxSkillRef = sk;
     const modal = document.getElementById("modal-skill-vfx-editor");
     if (!modal) return;
+    if (!ctx.state.pvfxCatalog) {
+      try {
+        const pvRes = await fetch("/assets/vfx/pvfx_catalog.json");
+        if (pvRes.ok) {
+          const pvJson = await pvRes.json();
+          ctx.state.pvfxCatalog = pvJson;
+          const existingIds = new Set((ctx.state.animationsCache || []).map((x) => x.id));
+          const additions = (pvJson.effects || []).filter((e) => !existingIds.has(e.id)).map((e) => ({
+            id: e.id, name: `[PVFX ${e.category}] ${e.name}`, category: e.category, isPvfx: true,
+            url: e.url, frameWidth: e.frameWidth, frameHeight: e.frameHeight, frameCount: e.frameCount, fps: e.fps, loop: e.loop
+          }));
+          ctx.state.animationsCache = [...(ctx.state.animationsCache || []), ...additions];
+        }
+      } catch (_) {}
+    }
     document.getElementById("sk-vfx-modal-title").textContent = `${sk.name || "Habilidade"} (Slot ${sk.slot || 1})`;
 
-    const animSel = document.getElementById("sk-vfx-anim-id");
-    if (animSel) {
-      let opts = `<option value="anim_slash">🎬 Padrão (anim_slash)</option>`;
-      (ctx.state.animationsCache || []).forEach((a) => {
-        const val = a.id.startsWith("anim_") ? a.id : `anim_${a.name || a.id}`;
-        opts += `<option value="${escapeHtml(val)}">🎬 ${escapeHtml(a.name || a.id)}</option>`;
-      });
-      animSel.innerHTML = opts;
-      animSel.value = sk.animation_id || "anim_slash";
+    const catSel = document.getElementById("sk-vfx-category-filter");
+    const curAnimEntry = resolveAnimEntry(sk.animation_id);
+    const initialCat = curAnimEntry?.isPvfx ? curAnimEntry.category : "all";
+    if (catSel) {
+      const cats = Array.isArray(ctx.state.pvfxCatalog?.categories) ? ctx.state.pvfxCatalog.categories : [];
+      catSel.innerHTML = `<option value="all">Todas as Categorias (${(ctx.state.animationsCache || []).length})</option><option value="rpgmaker">🎬 RPG Maker Clássico</option>` +
+        cats.map((c) => `<option value="${escapeHtml(c)}">✨ PVFX: ${escapeHtml(c)}</option>`).join("");
+      catSel.value = initialCat;
     }
+    populateSkillVfxAnimDropdown(initialCat, sk.animation_id || "anim_slash");
 
     const cfg = getSkillVfxCfg(sk);
     const scaleVal = Number(cfg.scale || 1.0);
@@ -7360,6 +7402,10 @@ function initAdminApp() {
   document.getElementById("btn-close-skill-vfx-editor")?.addEventListener("click", () => {
     document.getElementById("modal-skill-vfx-editor")?.classList.add("hidden");
     if (skVfxRafId) { cancelAnimationFrame(skVfxRafId); skVfxRafId = null; }
+  });
+  document.getElementById("sk-vfx-category-filter")?.addEventListener("change", (e) => {
+    populateSkillVfxAnimDropdown(e.target.value, null);
+    drawSkillVfxPreviewLoop(false);
   });
   document.getElementById("btn-sk-vfx-play")?.addEventListener("click", () => drawSkillVfxPreviewLoop(true));
   ["sk-vfx-anim-id", "sk-vfx-range", "sk-vfx-scale", "sk-vfx-color", "sk-vfx-color-sec", "sk-vfx-duration", "sk-vfx-opacity", "sk-vfx-rotation", "chk-sk-vfx-loop"].forEach((id) => {

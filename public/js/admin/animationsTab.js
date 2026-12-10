@@ -10,7 +10,29 @@ export function createAnimationsModule(ctx) {
 
   async function loadAnimations() {
     try {
-      animationsCache = asArray(await apiFetch("/api/admin/animations"));
+      const baseAnims = asArray(await apiFetch("/api/admin/animations"));
+      let pvfxList = [];
+      try {
+        const pvRes = await fetch("/assets/vfx/pvfx_catalog.json");
+        if (pvRes.ok) {
+          const pvJson = await pvRes.json();
+          ctx.state.pvfxCatalog = pvJson;
+          pvfxList = (pvJson.effects || []).map((e) => ({
+            id: e.id,
+            name: `[PVFX ${e.category}] ${e.name}`,
+            category: e.category,
+            isPvfx: true,
+            url: e.url,
+            frameWidth: e.frameWidth,
+            frameHeight: e.frameHeight,
+            frameCount: e.frameCount,
+            fps: e.fps,
+            loop: e.loop
+          }));
+        }
+      } catch (_) {}
+
+      animationsCache = [...baseAnims, ...pvfxList];
       ctx.state.animationsCache = animationsCache;
       const list = document.getElementById("animations-list");
       if (!list) return;
@@ -19,7 +41,7 @@ export function createAnimationsModule(ctx) {
       animationsCache.forEach((a) => {
         const div = document.createElement("div");
         div.className = "entity-item";
-        div.innerHTML = `<span>🎬</span> <span>${escapeHtml(a.name)}</span>`;
+        div.innerHTML = `<span>${a.isPvfx ? "✨" : "🎬"}</span> <span>${escapeHtml(a.name)}</span>`;
         div.addEventListener("click", () => selectAnimation(a));
         list.appendChild(div);
       });
@@ -593,19 +615,23 @@ export function createAnimationsModule(ctx) {
       const rotDeg = parseInt(document.getElementById("vfx-rotation")?.value, 10) || 0;
       const autoRotate = document.getElementById("vfx-auto-rotate")?.checked;
 
-      const totalCols = 5;
-      const fw = !imgFailed && animImg.width > 0 ? Math.max(32, Math.floor(animImg.width / totalCols)) : 96;
-      const fh = fw;
+      const isPvfx = Boolean(currentAnim?.isPvfx);
+      const fw = isPvfx
+        ? Math.max(8, Number(currentAnim.frameWidth || 64))
+        : (!imgFailed && animImg.width > 0 ? Math.max(32, Math.floor(animImg.width / 5)) : 96);
+      const fh = isPvfx ? Math.max(8, Number(currentAnim.frameHeight || 64)) : fw;
+      const totalCols = !imgFailed && animImg.width > 0 ? Math.max(1, Math.floor(animImg.width / fw)) : 5;
       const totalRows = !imgFailed && animImg.height > 0 ? Math.max(1, Math.floor(animImg.height / fh)) : 2;
-      const totalFrames = Math.min(totalCols * totalRows, 30);
-      const displayScale = (customPx ? (customPx / fw) : (fw >= 192 ? 0.5 : 1.0)) * scale;
+      const totalFrames = isPvfx ? Math.max(1, Number(currentAnim.frameCount || (totalCols * totalRows))) : Math.min(totalCols * totalRows, 30);
+      const effFps = isPvfx ? Number(currentAnim.fps || fps || 15) : fps;
+      const displayScale = (customPx ? (customPx / Math.max(1, fw)) : (fw >= 192 ? 0.5 : (fw <= 48 ? 1.5 : 1.0))) * scale;
       const dw = fw * displayScale;
       const dh = fh * displayScale;
 
       if (animTimer) { clearInterval(animTimer); animTimer = null; }
       if (animRafId) { cancelAnimationFrame(animRafId); animRafId = null; }
 
-      const frameMs = 1000 / Math.max(1, fps);
+      const frameMs = 1000 / Math.max(1, effFps);
       const startTime = performance.now();
       let lastDrawnFrame = -1;
 

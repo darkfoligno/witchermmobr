@@ -508,8 +508,9 @@ export const SkillPayloadSchema = z.object({
   effect_chance: numNonNeg(100).optional(),
   effect_duration_ms: numNonNeg(600000).optional(),
   duration_ms: numNonNeg(600000).optional(),
-  state_id: z.string().max(80).nullable().optional()
-});
+  state_id: z.string().max(80).nullable().optional(),
+  vfx_config: z.union([z.string().max(4000), z.record(z.string(), z.any())]).nullable().optional()
+}).passthrough();
 
 export const LootTablePayloadSchema = z.object({
   id: z.string().max(100).optional(),

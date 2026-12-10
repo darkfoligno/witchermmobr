@@ -6493,15 +6493,28 @@ export class GameScene extends Phaser.Scene {
       const vfxDepth = (target?.depth || (100 + Math.floor(finalY))) + 5;
       animSprite.setDepth(vfxDepth);
 
-      // 3. Rotação dinâmica (auto ou manual)
-      if (animMeta.autoRotateToTarget || animMeta.auto_rotate_to_target) {
+      let vfxCfg = data.vfx_config || {};
+      if (typeof vfxCfg === "string") {
+        try { vfxCfg = JSON.parse(vfxCfg); } catch { vfxCfg = {}; }
+      }
+      const cfgScale = Number(vfxCfg.scale || 0);
+      const cfgDurationMs = Number(vfxCfg.duration || 0);
+      const cfgOpacity = Number(vfxCfg.opacity);
+      const cfgRotation = Number(vfxCfg.rotation);
+      const cfgColorHex = String(vfxCfg.color || "").trim();
+      const cfgColorSecHex = String(vfxCfg.colorSecondary || "").trim();
+
+      // 3. Rotação dinâmica (editor VFX > auto > configurador)
+      if (Number.isFinite(cfgRotation) && cfgRotation !== 0) {
+        animSprite.setAngle(cfgRotation);
+      } else if (animMeta.autoRotateToTarget || animMeta.auto_rotate_to_target) {
         const rad = Phaser.Math.Angle.Between(data.x || rawImpactX, data.y || rawImpactY, rawImpactX, rawImpactY);
         animSprite.setRotation(rad);
       } else if (animMeta.rotation) {
         animSprite.setAngle(Number(animMeta.rotation));
       }
 
-      // 4. Escala proporcional inteligente baseada no configurador ou tamanho de frame
+      // 4. Escala proporcional inteligente baseada no configurador, tamanho de frame ou vfx_config
       const metric = window.ANIMATION_METRICS?.[animCleanKey];
       const fw = metric?.frameWidth || 96;
       let targetScale = Number(animMeta.scale) || 0.65;
@@ -6511,6 +6524,9 @@ export class GameScene extends Phaser.Scene {
         else targetScale = 0.65;
       }
 
+      if (cfgScale > 0) {
+        targetScale *= cfgScale;
+      }
       if (isBasicAttack) {
         targetScale *= 0.55;
         if (animSprite.anims) animSprite.anims.timeScale = 1.65;
@@ -6518,8 +6534,26 @@ export class GameScene extends Phaser.Scene {
         targetScale *= 1.35;
       }
       animSprite.setScale(targetScale);
+
+      if (Number.isFinite(cfgOpacity) && cfgOpacity > 0 && cfgOpacity <= 1) {
+        animSprite.setAlpha(cfgOpacity);
+      }
+      if (cfgColorHex && /^#?[0-9a-f]{6}$/i.test(cfgColorHex) && cfgColorHex.toLowerCase() !== "#ffffff") {
+        animSprite.setTint(parseInt(cfgColorHex.replace("#", ""), 16));
+      }
+      if (cfgDurationMs > 0 && animSprite.anims) {
+        const animObj = this.anims.get(resolvedAnimKey);
+        const baseDur = animObj ? (animObj.frames.length / Math.max(1, animObj.frameRate || 15)) * 1000 : 800;
+        animSprite.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / cfgDurationMs));
+      }
       animSprite.play(resolvedAnimKey);
       animSprite.on("animationcomplete", () => animSprite.destroy());
+
+      if (cfgColorSecHex && /^#?[0-9a-f]{6}$/i.test(cfgColorSecHex) && cfgColorSecHex.toLowerCase() !== "#ffffff") {
+        const ringCol = parseInt(cfgColorSecHex.replace("#", ""), 16);
+        const ringRad = Math.max(24, Math.min(180, Number(vfxCfg.range || data.range || 60) * 0.45));
+        this.showAoETelegraph?.(finalX, finalY, ringRad, Math.min(450, cfgDurationMs || 280), ringCol);
+      }
 
       // 5. Suporte a Área de Aliados (origem em grupo)
       if (originMode === "caster_allies_area" && this.otherPlayers) {

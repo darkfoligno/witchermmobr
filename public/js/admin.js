@@ -7125,6 +7125,7 @@ function initAdminApp() {
         <input type="number" class="hero-sk-cost" value="${costPctVal}" step="0.5" min="0" max="100" style="width:44px; font-size:0.72rem; background:#120e0a; color:#81e6d9; border:1px solid #2c7a7b; padding:3px; border-radius:3px; text-align:center;" title="Custo percentual do pool de energia">
         <span style="font-size:0.68rem; color:#a0aec0;">CD:</span>
         <input type="number" class="hero-sk-cd" value="${sk.cooldown_ms || 1000}" step="100" min="200" max="60000" style="width:52px; font-size:0.72rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">ms
+        <button type="button" class="btn-micro btn-edit-skill-vfx" style="background:#2b6cb0; color:#fff; border:1px solid #4299e1; padding:3px 7px; border-radius:3px; cursor:pointer; font-size:0.71rem; font-weight:bold;" title="Abrir Editor Visual de VFX desta habilidade">🎬 VFX</button>
       `;
 
       row.querySelector(".hero-sk-db-preset").onchange = (e) => {
@@ -7164,6 +7165,7 @@ function initAdminApp() {
       row.querySelector(".hero-sk-level").onchange = (e) => sk.required_level = parseInt(e.target.value, 10) || 1;
       row.querySelector(".hero-sk-cost").onchange = (e) => sk.energy_cost = parseFloat(e.target.value) || 0;
       row.querySelector(".hero-sk-cd").onchange = (e) => sk.cooldown_ms = parseInt(e.target.value, 10) || 1000;
+      row.querySelector(".btn-edit-skill-vfx").onclick = () => openSkillVfxEditorModal(sk);
 
       container.appendChild(row);
     });
@@ -7189,6 +7191,207 @@ function initAdminApp() {
   }
 
   document.getElementById("btn-save-hero-skills")?.addEventListener("click", saveHeroSkills);
+
+  // =========================================================================
+  // MODAL: EDITOR VISUAL DE VFX EMBUTIDO NA HABILIDADE
+  // =========================================================================
+  let activeVfxSkillRef = null;
+  let skVfxRafId = null;
+  const skVfxImgCache = new Map();
+
+  function getSkillVfxCfg(sk) {
+    let cfg = sk?.vfx_config || {};
+    if (typeof cfg === "string") {
+      try { cfg = JSON.parse(cfg); } catch { cfg = {}; }
+    }
+    return cfg && typeof cfg === "object" ? cfg : {};
+  }
+
+  function resolveAnimUrl(animId) {
+    const clean = String(animId || "anim_slash").replace(/^anim_/, "");
+    const list = Array.isArray(ctx.state.animationsCache) ? ctx.state.animationsCache : [];
+    const found = list.find((a) => a.id === animId || a.id === clean || a.name === clean || `anim_${a.name}` === animId);
+    const rawUrl = found?.url || `/assets/animations/${clean}.png`;
+    return (rawUrl.startsWith("/") || rawUrl.startsWith("http") || rawUrl.startsWith("data:")) ? rawUrl : `/assets/animations/${rawUrl}`;
+  }
+
+  function drawSkillVfxPreviewLoop(once = false) {
+    if (skVfxRafId) { cancelAnimationFrame(skVfxRafId); skVfxRafId = null; }
+    const canvas = document.getElementById("skill-vfx-live-canvas");
+    if (!canvas) return;
+    const ctx2d = canvas.getContext("2d");
+
+    const animId = document.getElementById("sk-vfx-anim-id")?.value || "anim_slash";
+    const scale = parseFloat(document.getElementById("sk-vfx-scale")?.value || "1.0") || 1.0;
+    const rangePx = Math.max(20, parseInt(document.getElementById("sk-vfx-range")?.value || "120", 10) || 120);
+    const color = document.getElementById("sk-vfx-color")?.value || "#ffffff";
+    const colorSec = document.getElementById("sk-vfx-color-sec")?.value || "#ecc94b";
+    const duration = Math.max(150, parseInt(document.getElementById("sk-vfx-duration")?.value || "750", 10) || 750);
+    const opacity = Math.max(0.2, Math.min(1, parseFloat(document.getElementById("sk-vfx-opacity")?.value || "1.0") || 1.0));
+    const rotDeg = parseInt(document.getElementById("sk-vfx-rotation")?.value || "0", 10) || 0;
+    const loopOn = !once && Boolean(document.getElementById("chk-sk-vfx-loop")?.checked);
+
+    const url = resolveAnimUrl(animId);
+    let img = skVfxImgCache.get(url);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      skVfxImgCache.set(url, img);
+    }
+
+    const startTime = performance.now();
+    const renderFrame = (now) => {
+      const modal = document.getElementById("modal-skill-vfx-editor");
+      if (!modal || modal.classList.contains("hidden")) { skVfxRafId = null; return; }
+
+      const elapsed = now - startTime;
+      const progress = loopOn ? ((elapsed % duration) / duration) : Math.min(1, elapsed / duration);
+
+      ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+      ctx2d.fillStyle = "#0e0c0a";
+      ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Chão neutro com grade
+      ctx2d.strokeStyle = "#1d1813";
+      ctx2d.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 24) {
+        ctx2d.beginPath(); ctx2d.moveTo(x, 0); ctx2d.lineTo(x, canvas.height); ctx2d.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 24) {
+        ctx2d.beginPath(); ctx2d.moveTo(0, y); ctx2d.lineTo(canvas.width, y); ctx2d.stroke();
+      }
+
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2 + 8;
+
+      // Marcador visual de alcance (px)
+      const visualRad = Math.min(110, Math.max(18, rangePx * 0.42));
+      ctx2d.save();
+      ctx2d.strokeStyle = colorSec;
+      ctx2d.globalAlpha = 0.45;
+      ctx2d.lineWidth = 1.5;
+      ctx2d.setLineDash([5, 4]);
+      ctx2d.beginPath();
+      ctx2d.arc(cx, cy, visualRad, 0, Math.PI * 2);
+      ctx2d.stroke();
+      ctx2d.setLineDash([]);
+      ctx2d.fillStyle = colorSec;
+      ctx2d.font = "bold 10px monospace";
+      ctx2d.textAlign = "center";
+      ctx2d.fillText(`Alcance: ${rangePx}px`, cx, cy + visualRad + 13);
+      ctx2d.restore();
+
+      // Desenha VFX real (spritesheet 5 colunas ou fallback geométrico)
+      ctx2d.save();
+      ctx2d.translate(cx, cy);
+      if (rotDeg) ctx2d.rotate((rotDeg * Math.PI) / 180);
+      ctx2d.globalAlpha = opacity;
+
+      if (img.complete && img.naturalWidth > 0) {
+        const cols = 5;
+        const fw = Math.max(32, Math.floor(img.naturalWidth / cols));
+        const fh = fw;
+        const rows = Math.max(1, Math.floor(img.naturalHeight / fh));
+        const totalFrames = Math.min(cols * rows, 25);
+        const fIdx = Math.min(totalFrames - 1, Math.floor(progress * totalFrames));
+        const col = fIdx % cols;
+        const row = Math.floor(fIdx / cols);
+        const dw = Math.round(96 * scale);
+        const dh = Math.round(96 * scale);
+        ctx2d.drawImage(img, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
+        if (color.toLowerCase() !== "#ffffff") {
+          ctx2d.globalCompositeOperation = "source-atop";
+          ctx2d.fillStyle = color;
+          ctx2d.globalAlpha = 0.38 * opacity;
+          ctx2d.fillRect(-dw / 2, -dh / 2, dw, dh);
+        }
+        const badge = document.getElementById("sk-vfx-frame-badge");
+        if (badge) badge.textContent = `Quadro ${fIdx + 1}/${totalFrames} • ${scale.toFixed(1)}x`;
+      } else {
+        ctx2d.strokeStyle = color;
+        ctx2d.lineWidth = 3;
+        ctx2d.beginPath();
+        ctx2d.arc(0, 0, Math.round(42 * scale * (0.3 + 0.7 * progress)), 0, Math.PI * 2);
+        ctx2d.stroke();
+      }
+      ctx2d.restore();
+
+      if (loopOn || progress < 1) {
+        skVfxRafId = requestAnimationFrame(renderFrame);
+      } else {
+        skVfxRafId = null;
+      }
+    };
+    skVfxRafId = requestAnimationFrame(renderFrame);
+  }
+
+  function openSkillVfxEditorModal(sk) {
+    activeVfxSkillRef = sk;
+    const modal = document.getElementById("modal-skill-vfx-editor");
+    if (!modal) return;
+    document.getElementById("sk-vfx-modal-title").textContent = `${sk.name || "Habilidade"} (Slot ${sk.slot || 1})`;
+
+    const animSel = document.getElementById("sk-vfx-anim-id");
+    if (animSel) {
+      let opts = `<option value="anim_slash">🎬 Padrão (anim_slash)</option>`;
+      (ctx.state.animationsCache || []).forEach((a) => {
+        const val = a.id.startsWith("anim_") ? a.id : `anim_${a.name || a.id}`;
+        opts += `<option value="${escapeHtml(val)}">🎬 ${escapeHtml(a.name || a.id)}</option>`;
+      });
+      animSel.innerHTML = opts;
+      animSel.value = sk.animation_id || "anim_slash";
+    }
+
+    const cfg = getSkillVfxCfg(sk);
+    const scaleVal = Number(cfg.scale || 1.0);
+    document.getElementById("sk-vfx-range").value = Number(cfg.range || sk.range || 120);
+    document.getElementById("sk-vfx-scale").value = scaleVal;
+    document.getElementById("sk-vfx-scale-val").textContent = `${scaleVal.toFixed(1)}x`;
+    document.getElementById("sk-vfx-color").value = cfg.color || "#ffffff";
+    document.getElementById("sk-vfx-color-sec").value = cfg.colorSecondary || "#ecc94b";
+    document.getElementById("sk-vfx-duration").value = Number(cfg.duration || 750);
+    document.getElementById("sk-vfx-opacity").value = Number(cfg.opacity ?? 1.0);
+    document.getElementById("sk-vfx-rotation").value = Number(cfg.rotation || 0);
+
+    modal.classList.remove("hidden");
+    drawSkillVfxPreviewLoop(false);
+  }
+
+  document.getElementById("btn-close-skill-vfx-editor")?.addEventListener("click", () => {
+    document.getElementById("modal-skill-vfx-editor")?.classList.add("hidden");
+    if (skVfxRafId) { cancelAnimationFrame(skVfxRafId); skVfxRafId = null; }
+  });
+  document.getElementById("btn-sk-vfx-play")?.addEventListener("click", () => drawSkillVfxPreviewLoop(true));
+  ["sk-vfx-anim-id", "sk-vfx-range", "sk-vfx-scale", "sk-vfx-color", "sk-vfx-color-sec", "sk-vfx-duration", "sk-vfx-opacity", "sk-vfx-rotation", "chk-sk-vfx-loop"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", () => {
+      if (id === "sk-vfx-scale") {
+        const v = parseFloat(document.getElementById("sk-vfx-scale")?.value || "1.0") || 1.0;
+        document.getElementById("sk-vfx-scale-val").textContent = `${v.toFixed(1)}x`;
+      }
+      drawSkillVfxPreviewLoop(false);
+    });
+  });
+  document.getElementById("btn-save-skill-vfx")?.addEventListener("click", async () => {
+    if (!activeVfxSkillRef) return;
+    const animId = document.getElementById("sk-vfx-anim-id")?.value || "anim_slash";
+    const range = Math.max(20, parseInt(document.getElementById("sk-vfx-range")?.value || "120", 10) || 120);
+    const vfxCfg = {
+      scale: parseFloat(document.getElementById("sk-vfx-scale")?.value || "1.0") || 1.0,
+      color: document.getElementById("sk-vfx-color")?.value || "#ffffff",
+      colorSecondary: document.getElementById("sk-vfx-color-sec")?.value || "#ecc94b",
+      duration: Math.max(150, parseInt(document.getElementById("sk-vfx-duration")?.value || "750", 10) || 750),
+      opacity: Math.max(0.2, Math.min(1, parseFloat(document.getElementById("sk-vfx-opacity")?.value || "1.0") || 1.0)),
+      rotation: parseInt(document.getElementById("sk-vfx-rotation")?.value || "0", 10) || 0,
+      range
+    };
+    activeVfxSkillRef.animation_id = animId;
+    activeVfxSkillRef.range = range;
+    activeVfxSkillRef.vfx_config = JSON.stringify(vfxCfg);
+    renderHeroSkillsTable();
+    await saveHeroSkills();
+    document.getElementById("modal-skill-vfx-editor")?.classList.add("hidden");
+    if (skVfxRafId) { cancelAnimationFrame(skVfxRafId); skVfxRafId = null; }
+  });
 
   // =========================================================================
   // MODAL: SIMULADOR REAL DE COMBATE / DPS (POST /api/admin/simulate-combat)

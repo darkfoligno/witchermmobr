@@ -2085,12 +2085,22 @@ export class CombatSystem {
   }
 
   buildSkillResult(skill, cooldownMs, impactX, impactY, aimAngle, player, resolvedTargetId, events, fromX, fromY, movedPlayer) {
+    let vfxConfig = null;
+    if (skill?.vfx_config) {
+      try {
+        vfxConfig = typeof skill.vfx_config === "string" ? JSON.parse(skill.vfx_config) : skill.vfx_config;
+      } catch {
+        vfxConfig = null;
+      }
+    }
     return {
       success: true,
       skillName: skill.name,
       skillId: skill.id,
       vfx_key: skill.animation_id || "anim_slash",
       animationId: skill.animation_id || "anim_slash",
+      vfx_config: vfxConfig,
+      range: Number(skill.range || 0),
       castAnim: skill.cast_anim || "lunge",
       cooldownMs,
       fromX,

@@ -19,6 +19,7 @@ async function ensureCatalogSchema() {
     if (!skCols.has("effect_chance")) await db.execute("ALTER TABLE skills ADD COLUMN effect_chance REAL DEFAULT 100");
     if (!skCols.has("aoe_radius")) await db.execute("ALTER TABLE skills ADD COLUMN aoe_radius INTEGER DEFAULT 0");
     if (!skCols.has("effect_duration_ms")) await db.execute("ALTER TABLE skills ADD COLUMN effect_duration_ms INTEGER DEFAULT 0");
+    if (!skCols.has("vfx_config")) await db.execute("ALTER TABLE skills ADD COLUMN vfx_config TEXT DEFAULT '{}'");
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_skills_hero_slot ON skills(hero_id, slot)").catch(() => {});
 
     const qInfo = await db.execute("PRAGMA table_info(game_quests)");
@@ -482,9 +483,12 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         const stmts = skills.map((s) => {
           const slotNum = Number(s.slot ?? 1) || 1;
           const skillId = `${id}_${slotNum}`;
+          const vfxCfgStr = typeof s.vfx_config === "string"
+            ? s.vfx_config
+            : JSON.stringify(s.vfx_config || {});
           return {
-            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, target_mode, effect_type, duration_ms, animation_id, cast_anim, icon_url, required_level, description, formula, damage_base, scaling_stat, effect_chance, aoe_radius, effect_duration_ms)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            sql: `INSERT INTO skills (id, hero_id, slot, name, energy_cost, cooldown_ms, range, damage_multiplier, target_mode, effect_type, duration_ms, animation_id, cast_anim, icon_url, required_level, description, formula, damage_base, scaling_stat, effect_chance, aoe_radius, effect_duration_ms, vfx_config)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
                     hero_id = excluded.hero_id,
                     slot = excluded.slot,
@@ -506,7 +510,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                     scaling_stat = excluded.scaling_stat,
                     effect_chance = excluded.effect_chance,
                     aoe_radius = excluded.aoe_radius,
-                    effect_duration_ms = excluded.effect_duration_ms`,
+                    effect_duration_ms = excluded.effect_duration_ms,
+                    vfx_config = excluded.vfx_config`,
             args: [
               skillId, id, slotNum, s.name || `Habilidade ${slotNum}`,
               Number(s.energy_cost ?? 0), Number(s.cooldown_ms ?? 1000), Number(s.range ?? 60),
@@ -516,7 +521,8 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
               Number(s.required_level ?? 1), s.description || "", s.formula || "",
               Number(s.damage_base ?? 0), s.scaling_stat || "attack",
               Number(s.effect_chance ?? 100), Number(s.aoe_radius ?? s.radius ?? 0),
-              Number(s.effect_duration_ms ?? s.duration_ms ?? 0)
+              Number(s.effect_duration_ms ?? s.duration_ms ?? 0),
+              vfxCfgStr
             ]
           };
         });

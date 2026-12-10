@@ -567,13 +567,22 @@ export function createAnimationsModule(ctx) {
     }
   });
 
+  let animRafId = null;
   document.getElementById("btn-trigger-vfx-test")?.addEventListener("click", () => {
-    if (!currentAnim) return;
-    const animImg = new Image();
-    animImg.src = currentAnim.url;
-    animImg.onload = () => {
-      const canvas = document.getElementById("anim-test-canvas");
-      const ctx = canvas.getContext("2d");
+    if (!currentAnim && Array.isArray(ctx.state.animationsCache) && ctx.state.animationsCache.length > 0) {
+      selectAnimation(ctx.state.animationsCache[0]);
+    }
+    if (!currentAnim) {
+      showToast("Selecione uma animação na Biblioteca VFX primeiro.", "warning");
+      return;
+    }
+    const canvas = document.getElementById("anim-test-canvas");
+    if (!canvas) return;
+    const ctx2d = canvas.getContext("2d");
+    const rawUrl = String(currentAnim.url || `/assets/animations/${currentAnim.name || currentAnim.id}.png`);
+    const fullUrl = (rawUrl.startsWith("/") || rawUrl.startsWith("http") || rawUrl.startsWith("data:")) ? rawUrl : `/assets/animations/${rawUrl}`;
+
+    const startPlayback = (animImg, imgFailed = false) => {
       const fps = parseInt(document.getElementById("vfx-fps")?.value, 10) || 15;
       const scale = parseFloat(document.getElementById("vfx-scale")?.value) || 1.0;
       const customPx = parseInt(document.getElementById("vfx-size-px")?.value, 10);
@@ -584,99 +593,106 @@ export function createAnimationsModule(ctx) {
       const rotDeg = parseInt(document.getElementById("vfx-rotation")?.value, 10) || 0;
       const autoRotate = document.getElementById("vfx-auto-rotate")?.checked;
 
-      // RPG Maker MV padrão: 5 colunas por folha
-      const fw = animImg.width >= 480 ? Math.floor(animImg.width / 5) : (animImg.width >= 240 ? Math.floor(animImg.width / 5) : 96);
-      const fh = fw;
       const totalCols = 5;
-      const totalRows = Math.max(1, Math.floor(animImg.height / fh));
+      const fw = !imgFailed && animImg.width > 0 ? Math.max(32, Math.floor(animImg.width / totalCols)) : 96;
+      const fh = fw;
+      const totalRows = !imgFailed && animImg.height > 0 ? Math.max(1, Math.floor(animImg.height / fh)) : 2;
       const totalFrames = Math.min(totalCols * totalRows, 30);
-      
       const displayScale = (customPx ? (customPx / fw) : (fw >= 192 ? 0.5 : 1.0)) * scale;
       const dw = fw * displayScale;
       const dh = fh * displayScale;
 
-      let frame = 0;
+      if (animTimer) { clearInterval(animTimer); animTimer = null; }
+      if (animRafId) { cancelAnimationFrame(animRafId); animRafId = null; }
 
-      if (animTimer) clearInterval(animTimer);
-      animTimer = setInterval(() => {
-        renderDummyTestCanvas();
-        const col = frame % totalCols;
-        const row = Math.floor(frame / totalCols);
+      const frameMs = 1000 / Math.max(1, fps);
+      const startTime = performance.now();
+      let lastDrawnFrame = -1;
 
-        // Posição no canvas calculada pela origem configurada e pelos pontos interativos
-        let posX = vfxTarget.x;
-        let posY = vfxTarget.y;
-
-        if (originMode === "caster" || originMode === "caster_allies_area") {
-          posX = vfxOrigin.x;
-          posY = vfxOrigin.y;
-        } else if (originMode === "allies_area") {
-          posX = vfxOrigin.x + 20;
-          posY = vfxOrigin.y - 10;
-        } else if (originMode === "projectile") {
-          // Interpolação suave do Herói até o Alvo
-          const t = Math.min(1.0, frame / Math.max(1, totalFrames - 1));
-          posX = vfxOrigin.x + (vfxTarget.x - vfxOrigin.x) * t;
-          posY = vfxOrigin.y + (vfxTarget.y - vfxOrigin.y) * t;
-        } else if (originMode === "ground") {
-          posX = vfxTarget.x;
-          posY = vfxTarget.y + 12;
-        } else if (originMode === "screen") {
-          posX = canvas.width / 2;
-          posY = canvas.height / 2;
-        }
-
-        const finalDrawX = posX + offsetX;
-        const finalDrawY = posY + offsetY;
-
-        // Ângulo de rotação
-        let angleRad = (rotDeg * Math.PI) / 180;
-        if (autoRotate) {
-          angleRad = Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x);
-        }
-
-        ctx.save();
-        ctx.translate(finalDrawX, finalDrawY);
-        if (angleRad !== 0) ctx.rotate(angleRad);
-        ctx.drawImage(animImg, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
-        ctx.restore();
-
-        // Se for área de aliados, desenha também um clone secundário suave
-        if (originMode === "caster_allies_area") {
-          ctx.save();
-          ctx.translate(vfxOrigin.x + 35, vfxOrigin.y - 15);
-          ctx.globalAlpha = 0.65;
-          ctx.drawImage(animImg, col * fw, row * fh, fw, fh, -dw * 0.4, -dh * 0.4, dw * 0.8, dh * 0.8);
-          ctx.restore();
-        }
-
-        // Visualização do estilo de arma / corte (APENAS se weaponStyle != "none")
-        if (weaponStyle !== "none" && frame > 2 && frame < 18) {
-          ctx.save();
-          ctx.lineWidth = 3;
-          if (weaponStyle === "silver") ctx.strokeStyle = "rgba(220, 240, 255, 0.85)";
-          else if (weaponStyle === "steel") ctx.strokeStyle = "rgba(200, 40, 40, 0.85)";
-          else if (weaponStyle === "igni_blade") ctx.strokeStyle = "rgba(255, 120, 20, 0.9)";
-          else if (weaponStyle === "poison_blade") ctx.strokeStyle = "rgba(40, 220, 60, 0.9)";
-          else if (weaponStyle === "arcane_pulse") ctx.strokeStyle = "rgba(180, 50, 255, 0.9)";
-          else ctx.strokeStyle = "rgba(255, 215, 0, 0.9)";
-
-          ctx.beginPath();
-          ctx.arc(finalDrawX, finalDrawY, 28 * scale, -0.6 * Math.PI, 0.4 * Math.PI);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        const counter = document.getElementById("anim-frame-counter");
-        if (counter) counter.innerText = `Frame: ${frame + 1} / ${totalFrames}`;
-
-        frame++;
+      const tick = (now) => {
+        const frame = Math.floor((now - startTime) / frameMs);
         if (frame >= totalFrames) {
-          clearInterval(animTimer);
-          setTimeout(renderDummyTestCanvas, 400);
+          animRafId = null;
+          setTimeout(renderDummyTestCanvas, 350);
+          return;
         }
-      }, 1000 / fps);
+        if (frame !== lastDrawnFrame) {
+          lastDrawnFrame = frame;
+          renderDummyTestCanvas();
+          const col = frame % totalCols;
+          const row = Math.floor(frame / totalCols);
+
+          let posX = vfxTarget.x;
+          let posY = vfxTarget.y;
+          if (originMode === "caster" || originMode === "caster_allies_area") {
+            posX = vfxOrigin.x; posY = vfxOrigin.y;
+          } else if (originMode === "allies_area") {
+            posX = vfxOrigin.x + 20; posY = vfxOrigin.y - 10;
+          } else if (originMode === "projectile") {
+            const t = Math.min(1.0, frame / Math.max(1, totalFrames - 1));
+            posX = vfxOrigin.x + (vfxTarget.x - vfxOrigin.x) * t;
+            posY = vfxOrigin.y + (vfxTarget.y - vfxOrigin.y) * t;
+          } else if (originMode === "ground") {
+            posX = vfxTarget.x; posY = vfxTarget.y + 12;
+          } else if (originMode === "screen") {
+            posX = canvas.width / 2; posY = canvas.height / 2;
+          }
+
+          const finalDrawX = posX + offsetX;
+          const finalDrawY = posY + offsetY;
+          let angleRad = (rotDeg * Math.PI) / 180;
+          if (autoRotate) angleRad = Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x);
+
+          ctx2d.save();
+          ctx2d.translate(finalDrawX, finalDrawY);
+          if (angleRad !== 0) ctx2d.rotate(angleRad);
+          if (!imgFailed) {
+            ctx2d.drawImage(animImg, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
+          } else {
+            const p = frame / Math.max(1, totalFrames - 1);
+            ctx2d.strokeStyle = `rgba(236, 201, 75, ${1 - p})`;
+            ctx2d.lineWidth = 3;
+            ctx2d.beginPath();
+            ctx2d.arc(0, 0, Math.max(12, dw * 0.4 * (0.4 + p)), 0, Math.PI * 2);
+            ctx2d.stroke();
+          }
+          ctx2d.restore();
+
+          if (originMode === "caster_allies_area" && !imgFailed) {
+            ctx2d.save();
+            ctx2d.translate(vfxOrigin.x + 35, vfxOrigin.y - 15);
+            ctx2d.globalAlpha = 0.65;
+            ctx2d.drawImage(animImg, col * fw, row * fh, fw, fh, -dw * 0.4, -dh * 0.4, dw * 0.8, dh * 0.8);
+            ctx2d.restore();
+          }
+
+          if (weaponStyle !== "none" && frame > 2 && frame < 18) {
+            ctx2d.save();
+            ctx2d.lineWidth = 3;
+            if (weaponStyle === "silver") ctx2d.strokeStyle = "rgba(220, 240, 255, 0.85)";
+            else if (weaponStyle === "steel") ctx2d.strokeStyle = "rgba(200, 40, 40, 0.85)";
+            else if (weaponStyle === "igni_blade") ctx2d.strokeStyle = "rgba(255, 120, 20, 0.9)";
+            else if (weaponStyle === "poison_blade") ctx2d.strokeStyle = "rgba(40, 220, 60, 0.9)";
+            else if (weaponStyle === "arcane_pulse") ctx2d.strokeStyle = "rgba(180, 50, 255, 0.9)";
+            else ctx2d.strokeStyle = "rgba(255, 215, 0, 0.9)";
+            ctx2d.beginPath();
+            ctx2d.arc(finalDrawX, finalDrawY, 28 * scale, -0.6 * Math.PI, 0.4 * Math.PI);
+            ctx2d.stroke();
+            ctx2d.restore();
+          }
+
+          const counter = document.getElementById("anim-frame-counter");
+          if (counter) counter.innerText = `Frame: ${frame + 1} / ${totalFrames}`;
+        }
+        animRafId = requestAnimationFrame(tick);
+      };
+      animRafId = requestAnimationFrame(tick);
     };
+
+    const animImg = new Image();
+    animImg.onload = () => startPlayback(animImg, false);
+    animImg.onerror = () => startPlayback(animImg, true);
+    animImg.src = fullUrl;
   });
 
 

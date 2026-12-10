@@ -2101,6 +2101,8 @@ export class CombatSystem {
       animationId: skill.animation_id || "anim_slash",
       vfx_config: vfxConfig,
       range: Number(skill.range || 0),
+      targetMode: skill.target_mode || "single",
+      aoeRadius: Number(skill.aoe_radius || skill.radius || 0),
       castAnim: skill.cast_anim || "lunge",
       cooldownMs,
       fromX,

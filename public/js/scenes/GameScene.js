@@ -6459,35 +6459,178 @@ export class GameScene extends Phaser.Scene {
       const pvAnimKey = `pvfx_anim_${rawAnimKey}`;
       const playPvfx = () => {
         if (!this.add || !this.textures.exists(pvTexKey)) return;
+        const fc = Math.max(1, Number(pvfxEntry.frameCount || 1));
         if (!this.anims.exists(pvAnimKey)) {
           this.anims.create({
             key: pvAnimKey,
-            frames: this.anims.generateFrameNumbers(pvTexKey, { start: 0, end: Math.max(0, Number(pvfxEntry.frameCount || 1) - 1) }),
+            frames: this.anims.generateFrameNumbers(pvTexKey, { start: 0, end: fc - 1 }),
             frameRate: Math.max(6, Number(pvfxEntry.fps || 15)),
             repeat: 0
           });
         }
-        const spr = this.add.sprite(rawImpactX, rawImpactY - 24, pvTexKey, 0)
-          .setOrigin(0.5, 0.5)
-          .setDepth(120 + Math.floor(rawImpactY));
-        const baseScale = pvfxEntry.frameWidth <= 48 ? 1.5 : 1.0;
-        spr.setScale(baseScale * (Number(vfxCfg.scale || 1.0) || 1.0));
-        if (Number.isFinite(Number(vfxCfg.opacity)) && Number(vfxCfg.opacity) > 0) {
-          spr.setAlpha(Math.min(1, Number(vfxCfg.opacity)));
+
+        const frameW = Math.max(16, Number(pvfxEntry.frameWidth || 64));
+        const pivotX = Number.isFinite(Number(pvfxEntry.pivotX)) ? Number(pvfxEntry.pivotX) : 0.5;
+        const pivotY = Number.isFinite(Number(pvfxEntry.pivotY)) ? Number(pvfxEntry.pivotY) : 0.5;
+        const casterX = Number(data.fromX ?? data.x ?? rawImpactX);
+        const casterY = Number(data.fromY ?? data.y ?? rawImpactY) - 24;
+        const impactX = Number(rawImpactX);
+        const impactY = Number(rawImpactY) - 24;
+        const skillRange = Number(data.range || 0);
+        const targetMode = String(data.targetMode || "").toLowerCase();
+        const aoeRadius = Number(data.aoeRadius || 0) || skillRange || 96;
+        const facingAngleMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+        const aimAngle = Number.isFinite(Number(data.angle))
+          ? Number(data.angle)
+          : (Math.hypot(impactX - casterX, impactY - casterY) > 4
+            ? Phaser.Math.Angle.Between(casterX, casterY, impactX, impactY)
+            : (facingAngleMap[data.facing] ?? 0));
+
+        const rawManualScale = Number(vfxCfg.scale);
+        const hasManualScale = Number.isFinite(rawManualScale) && rawManualScale > 0 && rawManualScale !== 1.0;
+        const baseFallbackScale = frameW <= 48 ? 1.35 : 1.0;
+
+        const applyTintAlphaAndSpeed = (spr) => {
+          if (Number.isFinite(Number(vfxCfg.opacity)) && Number(vfxCfg.opacity) > 0) {
+            spr.setAlpha(Math.min(1, Number(vfxCfg.opacity)));
+          }
+          const cHex = String(vfxCfg.color || "").trim();
+          if (cHex && /^#?[0-9a-f]{6}$/i.test(cHex) && cHex.toLowerCase() !== "#ffffff") {
+            spr.setTint(parseInt(cHex.replace("#", ""), 16));
+          }
+          if (Number(vfxCfg.duration || 0) > 0 && spr.anims) {
+            const baseDur = (fc / Math.max(1, Number(pvfxEntry.fps || 15))) * 1000;
+            spr.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / Number(vfxCfg.duration)));
+          }
+        };
+
+        const isProjectileVfx = /-flight$|arrow|dart|bolt/i.test(rawAnimKey);
+        const travelDist = Math.hypot(impactX - casterX, impactY - casterY);
+
+        // 1. Projéteis (single/nearest à distância >= 140px com VFX *-flight ou arrow/dart/bolt)
+        if ((targetMode === "single" || targetMode === "nearest" || !targetMode) && isProjectileVfx && (travelDist >= 140 || skillRange >= 140)) {
+          const spr = this.add.sprite(casterX, casterY, pvTexKey, 0)
+            .setOrigin(0.5, 0.5)
+            .setDepth(130 + Math.floor(Math.max(casterY, impactY)));
+          const projScale = hasManualScale ? (baseFallbackScale * rawManualScale) : Phaser.Math.Clamp(64 / frameW, 0.75, 1.25);
+          spr.setScale(projScale);
+          spr.setRotation(aimAngle);
+          applyTintAlphaAndSpeed(spr);
+          spr.play({ key: pvAnimKey, repeat: -1 });
+          const flightMs = Phaser.Math.Clamp(travelDist * 0.9, 220, 350);
+          this.tweens.add({
+            targets: spr,
+            x: impactX,
+            y: impactY,
+            duration: flightMs,
+            ease: "Linear",
+            onComplete: () => {
+              if (spr && spr.scene) spr.destroy();
+              const popColor = /fire/i.test(rawAnimKey) ? 0xff7733 : (/shadow/i.test(rawAnimKey) ? 0x9f7aea : (/lightning/i.test(rawAnimKey) ? 0x63b3ed : 0xf6e05e));
+              const pop = this.add.circle(impactX, impactY, 10, popColor, 0.65).setDepth(500);
+              this.tweens.add({ targets: pop, alpha: 0, scale: 1.9, duration: 150, onComplete: () => pop.destroy() });
+            }
+          });
+          return;
         }
-        const cHex = String(vfxCfg.color || "").trim();
-        if (cHex && /^#?[0-9a-f]{6}$/i.test(cHex) && cHex.toLowerCase() !== "#ffffff") {
-          spr.setTint(parseInt(cHex.replace("#", ""), 16));
+
+        // 2. Skills em Linha (line)
+        if (targetMode === "line") {
+          const spr = this.add.sprite(casterX, casterY, pvTexKey, 0)
+            .setOrigin(pivotX, pivotY)
+            .setDepth(125 + Math.floor(casterY));
+          if (hasManualScale) {
+            spr.setScale(baseFallbackScale * rawManualScale);
+          } else {
+            const sx = Phaser.Math.Clamp((skillRange || 130) / frameW, 0.75, 1.55);
+            const sy = Phaser.Math.Clamp(sx * 0.9, 0.75, 1.35);
+            spr.setScale(sx, sy);
+          }
+          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
+            spr.setAngle(Number(vfxCfg.rotation));
+          } else {
+            spr.setRotation(aimAngle);
+          }
+          applyTintAlphaAndSpeed(spr);
+          spr.play(pvAnimKey);
+          spr.on("animationcomplete", () => spr.destroy());
+          return;
+        }
+
+        // 3. AoE em Si Mesmo (aoe_self) e Área no Alvo (area_target)
+        if (targetMode === "aoe_self" || targetMode === "area_target") {
+          const ax = targetMode === "aoe_self" ? casterX : impactX;
+          const ay = targetMode === "aoe_self" ? casterY : impactY;
+          const spr = this.add.sprite(ax, ay, pvTexKey, 0)
+            .setOrigin(0.5, 0.5)
+            .setDepth(120 + Math.floor(ay));
+          if (hasManualScale) {
+            spr.setScale(baseFallbackScale * rawManualScale);
+          } else {
+            spr.setScale(Phaser.Math.Clamp((aoeRadius * 1.6) / frameW, 0.8, 1.8));
+          }
+          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
+            spr.setAngle(Number(vfxCfg.rotation));
+          }
+          applyTintAlphaAndSpeed(spr);
+          spr.play(pvAnimKey);
+          spr.on("animationcomplete", () => spr.destroy());
+          return;
+        }
+
+        // 4. Buffs/Escudos em Si Mesmo (self)
+        if (targetMode === "self") {
+          const casterSpr = (data.playerId && data.playerId === this.localPlayer?.id)
+            ? this.localPlayerSprite
+            : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
+          const bx = casterSpr ? casterSpr.x : casterX;
+          const by = casterSpr ? (casterSpr.y - 20) : casterY;
+          const spr = this.add.sprite(bx, by, pvTexKey, 0)
+            .setOrigin(0.5, 0.5)
+            .setDepth(125 + Math.floor(by));
+          if (hasManualScale) {
+            spr.setScale(baseFallbackScale * rawManualScale);
+          } else {
+            spr.setScale(Phaser.Math.Clamp(64 / frameW, 0.9, 1.15));
+          }
+          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
+            spr.setAngle(Number(vfxCfg.rotation));
+          }
+          applyTintAlphaAndSpeed(spr);
+          let followFn = null;
+          if (casterSpr) {
+            followFn = () => {
+              if (!spr.scene || !casterSpr.scene) return;
+              spr.setPosition(casterSpr.x, casterSpr.y - 20);
+              spr.setDepth(125 + Math.floor(casterSpr.y));
+            };
+            this.events.on("update", followFn);
+          }
+          spr.play(pvAnimKey);
+          spr.on("animationcomplete", () => {
+            if (followFn) this.events.off("update", followFn);
+            spr.destroy();
+          });
+          return;
+        }
+
+        // 5. Corpo a corpo (single/nearest <= 85px ou fallback compacto)
+        const spr = this.add.sprite(impactX, impactY, pvTexKey, 0)
+          .setOrigin(0.5, 0.5)
+          .setDepth(120 + Math.floor(impactY + 24));
+        if (hasManualScale) {
+          spr.setScale(baseFallbackScale * rawManualScale);
+        } else if ((targetMode === "single" || targetMode === "nearest" || !targetMode) && (skillRange <= 85 || travelDist <= 85)) {
+          spr.setScale(Phaser.Math.Clamp(64 / frameW, 0.85, 1.1));
+        } else {
+          spr.setScale(Phaser.Math.Clamp(80 / frameW, 0.85, 1.25));
         }
         if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
           spr.setAngle(Number(vfxCfg.rotation));
-        } else if (data.x !== undefined && data.y !== undefined && (Math.abs(rawImpactX - data.x) > 8 || Math.abs(rawImpactY - data.y) > 8)) {
-          spr.setRotation(Phaser.Math.Angle.Between(data.x, data.y, rawImpactX, rawImpactY));
+        } else if (travelDist > 8) {
+          spr.setRotation(aimAngle);
         }
-        if (Number(vfxCfg.duration || 0) > 0 && spr.anims) {
-          const baseDur = (Number(pvfxEntry.frameCount || 8) / Math.max(1, Number(pvfxEntry.fps || 15))) * 1000;
-          spr.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / Number(vfxCfg.duration)));
-        }
+        applyTintAlphaAndSpeed(spr);
         spr.play(pvAnimKey);
         spr.on("animationcomplete", () => spr.destroy());
       };

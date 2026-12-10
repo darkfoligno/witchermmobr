@@ -7,6 +7,32 @@
  * 2. Curva de Crescimento de Parâmetros/Atributos (val1, val99, curvatura/gamma)
  */
 
+export const HERO_EXP_PROFILES = {
+  olgierd: { base: 28, extra: 21, accA: 29, accB: 29 },
+  eskel: { base: 29, extra: 20, accA: 29, accB: 30 },
+  lambert: { base: 29, extra: 20, accA: 29, accB: 30 },
+  zoltan: { base: 29, extra: 20, accA: 29, accB: 30 },
+  dandelion: { base: 29, extra: 20, accA: 29, accB: 30 },
+  dijkstra: { base: 29, extra: 20, accA: 29, accB: 30 },
+  shani: { base: 29, extra: 20, accA: 29, accB: 30 },
+  priscilla: { base: 29, extra: 20, accA: 29, accB: 30 },
+  geralt: { base: 30, extra: 20, accA: 30, accB: 30 },
+  cerys: { base: 30, extra: 20, accA: 30, accB: 30 },
+  hjalmar: { base: 30, extra: 20, accA: 30, accB: 30 },
+  letho: { base: 30, extra: 20, accA: 30, accB: 30 },
+  morkvarg: { base: 30, extra: 20, accA: 30, accB: 30 },
+  vlodimir: { base: 30, extra: 20, accA: 30, accB: 30 },
+  keira: { base: 30, extra: 20, accA: 30, accB: 30 },
+  triss: { base: 30, extra: 20, accA: 30, accB: 30 },
+  syanna: { base: 30, extra: 20, accA: 30, accB: 30 },
+  ciri: { base: 31, extra: 19, accA: 30, accB: 30 },
+  yennefer: { base: 31, extra: 19, accA: 30, accB: 30 },
+  filippa: { base: 31, extra: 19, accA: 30, accB: 30 },
+  fringilla: { base: 31, extra: 19, accA: 30, accB: 30 },
+  regis: { base: 31, extra: 19, accA: 30, accB: 30 },
+  dettlaff: { base: 32, extra: 19, accA: 31, accB: 30 }
+};
+
 const expCurveCache = new Map();
 
 /**

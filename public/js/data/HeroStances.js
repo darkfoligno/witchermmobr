@@ -147,7 +147,7 @@ export const HERO_STANCES = {
       color: "#68d391",
       tint: 0x68d391,
       mods: {
-        dmgMult: 0.65, costMult: 1.20, healMult: 1.25, shieldMult: 1.20,
+        dmgMult: 0.85, costMult: 1.20, healMult: 1.25, shieldMult: 1.20,
         velenBounceSupport: true
       }
     },
@@ -561,7 +561,7 @@ export const HERO_STANCES = {
       color: "#f687b3",
       tint: 0xf687b3,
       mods: {
-        noCrit: true, dmgMult: 0.65, healMult: 1.25,
+        noCrit: true, dmgMult: 1.00, healMult: 1.25,
         bardAuraRegenAllies: true
       }
     },
@@ -593,7 +593,7 @@ export const HERO_STANCES = {
       color: "#a0aec0",
       tint: 0xa0aec0,
       mods: {
-        disableLifesteal: true, dmgMult: 0.75, healMult: 1.25,
+        disableLifesteal: true, dmgMult: 0.90, healMult: 1.25,
         surgeonWeakenEnemies: true
       }
     },
@@ -626,7 +626,7 @@ export const HERO_STANCES = {
       color: "#68d391",
       tint: 0x68d391,
       mods: {
-        dmgMult: 0.60, noPoisonBleed: true, healMult: 1.25,
+        dmgMult: 1.00, noPoisonBleed: true, healMult: 1.25,
         triageLowHpDoubleHeal: true
       }
     },
@@ -658,7 +658,7 @@ export const HERO_STANCES = {
       color: "#ecc94b",
       tint: 0xecc94b,
       mods: {
-        speedMult: 0.80, dmgMult: 0.70,
+        speedMult: 0.80, dmgMult: 0.90,
         spyMarkAndBounty: true
       }
     },
@@ -722,7 +722,7 @@ export const HERO_STANCES = {
       color: "#90cdf4",
       tint: 0x90cdf4,
       mods: {
-        dmgMult: 0.70, dodgeChance: 0.25, speedMult: 1.15, energyRegenMult: 1.40,
+        dmgMult: 0.90, dodgeChance: 0.25, speedMult: 1.15, energyRegenMult: 1.40,
         ccImmuneLight: true
       }
     },

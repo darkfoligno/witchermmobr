@@ -2,7 +2,7 @@ import { HEROES_DATA } from "./data/heroes.js";
 import { CONFIG } from "../config/config.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { gameData, STATUS_ALIASES } from "./GameData.js";
-import { rpgMakerNextLevelExp, calculateHeroBaseStats } from "./rpgMakerCurves.js";
+import { rpgMakerNextLevelExp, calculateHeroBaseStats, HERO_EXP_PROFILES } from "./rpgMakerCurves.js";
 import { getHeroStanceConfig } from "./data/HeroStances.js";
 
 export const HERO_BASE_DODGE = {
@@ -332,6 +332,19 @@ export class Player {
     if (this.buffs.has("cc_immune") || this.buffs.has("invulnerable") || this.buffs.has("aura_imunidade")) {
       const cat = String(seDef?.category || seDef?.type || "").toLowerCase();
       if (PLAYER_DEBUFF_KEYS.has(canonId) || ["debuff", "cc", "dot"].includes(cat)) return false;
+    }
+    // Retorno Decrescente (DR) em CC forte numa janela de 15s (100% -> 50% -> 25% -> imune)
+    const DR_CC_TYPES = new Set(["stun", "sleep", "paralyze", "fear", "freeze", "petrify"]);
+    let drMult = 1.0;
+    if (DR_CC_TYPES.has(canonId)) {
+      const nowDr = Date.now();
+      if (!this._ccDrHistory) this._ccDrHistory = new Map();
+      const prevDr = this._ccDrHistory.get(canonId);
+      const count = (prevDr && nowDr < prevDr.resetAt) ? prevDr.count + 1 : 1;
+      if (count >= 4) return false;
+      drMult = count === 1 ? 1.0 : (count === 2 ? 0.5 : 0.25);
+      this._ccDrHistory.set(canonId, { count, resetAt: nowDr + 15000 });
+      if (durationMs !== null) durationMs = Math.max(250, Math.round(Number(durationMs) * drMult));
     }
     const mods = this.getStanceMods();
     if ((canonId === "bleed" || canonId === "poison") && mods.bleedPoisonImmune) return false;
@@ -1324,6 +1337,13 @@ export class Player {
       this.hp = 1;
     }
     if (this.hp <= 0) {
+      if (this.heroId === "olgierd" && (this._olgierdPassiveCdUntil || 0) <= now) {
+        this._olgierdPassiveCdUntil = now + 120000;
+        this.hp = 1;
+        this.isDead = false;
+        this.buffs.set("death_prevention", { expiresAt: now + 2000 });
+        return { damageTaken: netDamage, absorbed: false, isDead: false, immortalSaved: true, reflectedDamage, counterDamage };
+      }
       if (stanceMods.immortalSave && (this._immortalCdUntil || 0) <= now) {
         this._immortalCdUntil = now + 45000;
         this.hp = 1;
@@ -1392,7 +1412,8 @@ export class Player {
 
   getExpRequired(level) {
     const heroClass = gameData?.getHeroClass ? gameData.getHeroClass(this.heroId) : null;
-    let expParams = { base: 30, extra: 20, accA: 30, accB: 30 };
+    const defProf = HERO_EXP_PROFILES[String(this.heroId || "").toLowerCase()] || { base: 30, extra: 20, accA: 30, accB: 30 };
+    let expParams = { ...defProf };
     try {
       if (typeof heroClass?.exp_curve === "string") {
         expParams = JSON.parse(heroClass.exp_curve);

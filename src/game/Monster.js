@@ -1067,13 +1067,12 @@ export class Monster {
   }
 
   getGroupDamageTakenMultiplier(attackerPlayer = null) {
-    const count = this.getActiveAttackersCount(attackerPlayer);
+    const count = Math.min(5, this.getActiveAttackersCount(attackerPlayer));
     if (count <= 1) return 1.0;
     const isBoss = Boolean(this.isBoss || this.template?.is_boss);
     if (isBoss) {
-      if (count === 2) return 0.65;
-      if (count === 3) return 0.50;
-      return 0.38;
+      // Escala dinâmica de HP efetivo para Boss em grupo (2..5 jogadores): 1 + 0.65 * (n - 1)
+      return 1 / (1 + 0.65 * (count - 1));
     }
     if (count === 2) return 0.72;
     if (count === 3) return 0.56;
@@ -1081,9 +1080,11 @@ export class Monster {
   }
 
   getGroupDamageDealtMultiplier(targetPlayer = null) {
-    const count = this.getActiveAttackersCount(targetPlayer);
+    const count = Math.min(5, this.getActiveAttackersCount(targetPlayer));
+    const isBoss = Boolean(this.isBoss || this.template?.is_boss);
     if (count >= 2) {
-      return 1 + Math.min(0.40, (count - 1) * 0.12);
+      // Escala de ATK/MATK para Boss em grupo (2..5 jogadores): 1 + 0.06 * (n - 1)
+      return isBoss ? (1 + 0.06 * (count - 1)) : (1 + Math.min(0.40, (count - 1) * 0.12));
     }
     const monLvl = Number(this.level || this.template?.level || 1);
     return monLvl >= 10 ? 1.15 : 1.0;
@@ -1687,7 +1688,19 @@ export class Monster {
       this.isInvisible = false;
       this.invisibleUntil = 0;
     }
-    const dur = Number(durationMs || seDef?.default_duration_ms || seDef?.duration_ms || 4000);
+    let dur = Number(durationMs || seDef?.default_duration_ms || seDef?.duration_ms || 4000);
+    // Retorno Decrescente (DR) em CC forte numa janela de 15s (100% -> 50% -> 25% -> imune)
+    const DR_CC_TYPES = new Set(["stun", "sleep", "paralyze", "fear", "freeze", "petrify"]);
+    if (DR_CC_TYPES.has(canonId)) {
+      const nowDr = Date.now();
+      if (!this._ccDrHistory) this._ccDrHistory = new Map();
+      const prevDr = this._ccDrHistory.get(canonId);
+      const count = (prevDr && nowDr < prevDr.resetAt) ? prevDr.count + 1 : 1;
+      if (count >= 4) return;
+      const drMult = count === 1 ? 1.0 : (count === 2 ? 0.5 : 0.25);
+      this._ccDrHistory.set(canonId, { count, resetAt: nowDr + 15000 });
+      dur = Math.max(250, Math.round(dur * drMult));
+    }
     const exp = Date.now() + dur;
     this.ccEffects.set(canonId, exp);
     if (canonId === "taunt" && extra.tauntedByPlayerId) {

@@ -1171,6 +1171,7 @@ export class CombatSystem {
       // Ponderação de fórmulas híbridas (ATK + MATK ambos >= 1.8x): evita escalonamento dobrado no Lv 99
       const fStr = skill.formula;
       const isHeavyHybrid = /a\.atk\s*\*\s*(?:[2-9]|1\.[89])/.test(fStr) && /a\.mat\s*\*\s*(?:[2-9]|1\.[89])/.test(fStr);
+      const zeroDefMon = { ...mon, defense: 0, def: 0, magicDef: 0, mdef: 0, mdf: 0 };
       if (isHeavyHybrid) {
         const pAtk = Number(player.physAtk || player.attack || 10);
         const mAtk = Number(player.magicAtk || 10);
@@ -1180,9 +1181,9 @@ export class CombatSystem {
           attack: pAtk >= mAtk ? pAtk : Math.round(pAtk * 0.55),
           magicAtk: mAtk > pAtk ? mAtk : Math.round(mAtk * 0.55)
         };
-        rawDmg = this.evaluateFormula(fStr, weightedAttacker, mon);
+        rawDmg = this.evaluateFormula(fStr, weightedAttacker, zeroDefMon);
       } else {
-        rawDmg = this.evaluateFormula(fStr, player, mon);
+        rawDmg = this.evaluateFormula(fStr, player, zeroDefMon);
       }
     } else {
       rawDmg = Math.round(player.attack * (Number(skill.damage_multiplier) || 1.2));
@@ -1210,6 +1211,9 @@ export class CombatSystem {
 
     if (stanceMods.dmgMult) rawDmg *= Number(stanceMods.dmgMult);
     if (isMagic && stanceMods.magicDmgMult) rawDmg *= Number(stanceMods.magicDmgMult);
+    if (isMagic && player.heroId === "filippa" && (mon.ccEffects?.has("root") || mon.ccEffects?.has("burn") || mon.dotEffects?.has("burn"))) {
+      rawDmg *= 1.12;
+    }
     if (["aoe_enemies", "area_target"].includes(skill.target_mode) && stanceMods.aoeDmgMult) {
       rawDmg *= Number(stanceMods.aoeDmgMult);
     }
@@ -1338,7 +1342,10 @@ export class CombatSystem {
       const heroCritDmgMult = Math.max(1.25, Number(player.critDamage || 165) / 100);
       const ekhBonus = (isMagic && player.buffs.has("ekhidna_magic_crit")) ? Number(player.buffs.get("ekhidna_magic_crit").critDmgBonus || 0.35) : 0;
       const syannaBonus = (skill.id === "syanna_7" && (player.buffs.has("stealth") || mon.ccEffects.has("poison") || mon.ccEffects.has("bleed"))) ? 0.30 : 0;
-      const baseCritMult = heroCritDmgMult + (Number(stanceMods.critDmgAdd) || 0) + ekhBonus + syannaBonus;
+      const syannaPassiveCrit = (player.heroId === "syanna" && (mon.ccEffects?.has("poison") || mon.dotEffects?.has("poison"))) ? 0.25 : 0;
+      const fringillaPassiveCrit = (player.heroId === "fringilla" && (player.buffs?.has("stealth") || (player._fringillaStealthCritUntil && Date.now() < player._fringillaStealthCritUntil))) ? 0.30 : 0;
+      if (fringillaPassiveCrit > 0) player._fringillaStealthCritUntil = 0;
+      const baseCritMult = heroCritDmgMult + (Number(stanceMods.critDmgAdd) || 0) + ekhBonus + syannaBonus + syannaPassiveCrit + fringillaPassiveCrit;
       const critMult = Math.max(1.25, baseCritMult * (1 - targetCritRes * 0.5));
       rawDmg *= critMult;
     }
@@ -1451,7 +1458,19 @@ export class CombatSystem {
       }
     }
 
-    // Hooks pós-dano em monstro vivo (onHit / onBasicAttack)
+    // Hooks pós-dano em monstro vivo (onHit / onBasicAttack / passivas desbloqueáveis)
+    if (!res.immune && !res.dodged && res.damageTaken > 0) {
+      if (player.heroId === "dettlaff" && (mon.ccEffects?.has("bleed") || mon.dotEffects?.has("bleed"))) {
+        player.heal?.(Math.max(1, Math.round(res.damageTaken * 0.08)));
+      }
+      if (player.heroId === "regis" && !stanceMods.disableLifesteal) {
+        player.heal?.(Math.max(1, Math.round(res.damageTaken * 0.08)));
+        const allyShare = Math.max(1, Math.round(res.damageTaken * 0.03));
+        if (player.partyId) {
+          this.healAlliesInRadius?.(player, 280, allyShare, false, events);
+        }
+      }
+    }
     if (!diedNow && !res.immune && !res.dodged && res.damageTaken > 0) {
       if (stanceMods.freyaDamageHealAllies) {
         this.healAlliesInRadius(player, 180, Math.max(6, Math.round(res.damageTaken * Number(stanceMods.freyaDamageHealAllies))), true, events);

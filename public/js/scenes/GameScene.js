@@ -1374,7 +1374,7 @@ export class GameScene extends Phaser.Scene {
     const rawKey = String(monsterData.templateId || monsterData.code || monsterData.sprite || sprite.monsterCode || sprite.texture?.key || "").toLowerCase();
     const isBoss = Boolean(monsterData.isBoss || monsterData.is_boss === 1 || sprite._isBoss);
     const isSmall = ["rato", "ovelha", "porco", "vaca", "nekker"].some((k) => rawKey.includes(k));
-    const isLarge = Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss) || ["urso", "golem", "gargula", "aracnaquintinosa", "aracnavenenosa", "arachnavenenosa"].some((k) => rawKey.includes(k));
+    const isLarge = Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss) || ["urso", "golem", "gargula", "aracnaquintinosa", "aracnavenenosa", "arachnavenenosa", "lugubre"].some((k) => rawKey.includes(k));
 
     let targetPx = TARGET_GERALT_PX * 1.10;
     if (isBoss) targetPx = TARGET_GERALT_PX * 1.75;
@@ -2077,10 +2077,10 @@ export class GameScene extends Phaser.Scene {
     this._pomarVisuals = [];
     this._pomarTimers = [];
 
-    // Portal de Pomar Branco posicionado nos tiles (23, 1) até (30, 1)
-    const tileX = 26.5;
-    const tileY = 1;
-    const px = Math.round((tileX * 32 + 16) * mapScale);
+    // Portal de Pomar Branco ocupando/repetindo dos tiles (21, 3) até (31, 3)
+    const centerTileX = 26;
+    const tileY = 3;
+    const px = Math.round((centerTileX * 32 + 16) * mapScale);
     const py = Math.round((tileY * 32 + 16) * mapScale);
     this._pomarPortalPos = { x: px, y: py };
 
@@ -2098,12 +2098,12 @@ export class GameScene extends Phaser.Scene {
         });
       }
       const depth = 100 + Math.floor(py);
-      const glowOuter = this.add.ellipse(px, py - 4, 72, 42, 0x7c3aed, 0.28).setDepth(depth - 2);
-      const glowInner = this.add.ellipse(px, py - 6, 46, 26, 0x38bdf8, 0.25).setDepth(depth - 1);
+      const glowOuter = this.add.ellipse(px, py - 4, 360 * mapScale, 34 * mapScale, 0x7c3aed, 0.28).setDepth(depth - 2);
+      const glowInner = this.add.ellipse(px, py - 6, 310 * mapScale, 20 * mapScale, 0x38bdf8, 0.25).setDepth(depth - 1);
       this.tweens.add({
         targets: [glowOuter, glowInner],
         alpha: { from: 0.20, to: 0.48 },
-        scaleX: { from: 0.92, to: 1.12 },
+        scaleX: { from: 0.96, to: 1.04 },
         scaleY: { from: 0.92, to: 1.12 },
         duration: 1100,
         yoyo: true,
@@ -2113,23 +2113,27 @@ export class GameScene extends Phaser.Scene {
       this._pomarVisuals.push(glowOuter, glowInner);
 
       if (this.textures.exists("pomar_portal_sheet")) {
-        const portalSpr = this.add.sprite(px, py, "pomar_portal_sheet", 0)
-          .setOrigin(0.5, 0.72)
-          .setScale(1.18)
-          .setDepth(depth);
-        if (this.anims.exists("anim_pomar_portal")) {
-          portalSpr.play("anim_pomar_portal");
+        for (let tx = 21; tx <= 31; tx++) {
+          const sx = Math.round((tx * 32 + 16) * mapScale);
+          const sy = py;
+          const portalSpr = this.add.sprite(sx, sy, "pomar_portal_sheet", 0)
+            .setOrigin(0.5, 0.72)
+            .setScale(0.52 * mapScale)
+            .setDepth(depth);
+          if (this.anims.exists("anim_pomar_portal")) {
+            portalSpr.play({ key: "anim_pomar_portal", startFrame: (tx - 21) % 3 });
+          }
+          this.tweens.add({
+            targets: portalSpr,
+            scaleX: { from: 0.50 * mapScale, to: 0.56 * mapScale },
+            scaleY: { from: 0.50 * mapScale, to: 0.56 * mapScale },
+            duration: 1400,
+            yoyo: true,
+            repeat: -1,
+            ease: "Sine.easeInOut"
+          });
+          this._pomarVisuals.push(portalSpr);
         }
-        this.tweens.add({
-          targets: portalSpr,
-          scaleX: { from: 1.14, to: 1.24 },
-          scaleY: { from: 1.14, to: 1.24 },
-          duration: 1400,
-          yoyo: true,
-          repeat: -1,
-          ease: "Sine.easeInOut"
-        });
-        this._pomarVisuals.push(portalSpr);
       }
     };
 
@@ -5429,12 +5433,16 @@ export class GameScene extends Phaser.Scene {
         mSprite._targetY = m.y;
 
         const monsterLevel = m.level || 1;
-        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`;
+        const rawCodeLower = String(m.templateId || m.code || m.name || "").toLowerCase();
+        const isMysteryPomar = this.currentMapId === "pomarbranco" && (rawCodeLower === "verdum" || rawCodeLower === "lugubre");
+        const displayName = isMysteryPomar
+          ? "?"
+          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`);
         mSprite.nameTag = this.add.text(m.x, m.y - mSprite.displayHeight - 14, displayName, {
           fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
-          fontSize: m.isBoss ? "12px" : "10px",
+          fontSize: isMysteryPomar ? "13px" : (m.isBoss ? "12px" : "10px"),
           fontStyle: "bold",
-          color: m.isBoss ? "#f6e05e" : "#fc8181",
+          color: isMysteryPomar ? "#ffd700" : (m.isBoss ? "#f6e05e" : "#fc8181"),
           stroke: "#000000",
           strokeThickness: 3,
           resolution: 3

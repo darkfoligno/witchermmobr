@@ -6916,29 +6916,70 @@ function initAdminApp() {
         });
       }
 
+      const REAL_EFFECT_OPTIONS = [
+        ["damage", "Dano Direto"],
+        ["heal", "Cura"],
+        ["shield", "Escudo"],
+        ["stun", "Atordoamento (stun)"],
+        ["freeze", "Congelamento (freeze)"],
+        ["burn", "Queimadura (burn)"],
+        ["bleed", "Sangramento (bleed)"],
+        ["poison", "Veneno (poison)"],
+        ["slow", "Lentidão (slow)"],
+        ["root", "Enraizamento (root)"],
+        ["fear", "Medo (fear)"],
+        ["silence", "Silêncio (silence)"],
+        ["blind", "Cegueira (blind)"],
+        ["taunt", "Provocar (taunt)"],
+        ["knockback", "Empurrão (knockback)"],
+        ["pull", "Puxão (pull)"],
+        ["dispel", "Dispel (Remover Buffs)"],
+        ["cleanse", "Purificar (cleanse)"],
+        ["atk_up", "Buff Força (atk_up)"],
+        ["def_up", "Buff Defesa (def_up)"],
+        ["speed_up", "Buff Velocidade (speed_up)"],
+        ["cc_immune", "Imunidade CC (cc_immune)"],
+        ["invulnerable", "Invulnerável (invulnerable)"],
+        ["stealth", "Furtividade (stealth)"],
+        ["transformation", "Transformação"],
+        ["summon_minions", "Invocação"]
+      ];
+      const curEff = String(sk.effect_type || "damage");
+      let effOptions = REAL_EFFECT_OPTIONS.map(([val, lbl]) => `<option value="${val}" ${curEff === val ? "selected" : ""}>${lbl}</option>`).join("");
+      if (!REAL_EFFECT_OPTIONS.some(([v]) => v === curEff)) {
+        effOptions = `<option value="${escapeHtml(curEff)}" selected>${escapeHtml(curEff)}</option>` + effOptions;
+      }
+      const SLOT_DEFAULT_PCT = { 1: 0, 2: 9, 3: 12.5, 4: 16, 5: 20, 6: 22.5, 7: 26, 8: 37.5 };
+      const costPctVal = SLOT_DEFAULT_PCT[slotNum] ?? Number(sk.energy_cost || 0);
+
       row.innerHTML = `
         <span style="font-weight:bold; font-size:0.76rem; color:${slotNum <= 9 ? '#ecc94b' : '#a0aec0'}; width:50px;">Slot ${slotNum}:</span>
         <div style="position:relative; width:26px; height:26px; cursor:pointer;" class="btn-change-sk-icon" title="Clique para escolher ícone da habilidade">
           <img src="${escapeHtml(sk.icon_url || '/assets/icons/sk_sword.png')}" class="hero-sk-icon-img" style="width:24px; height:24px; border:1px solid #705335; border-radius:3px; image-rendering:pixelated;" alt="Icon">
           <span style="position:absolute; bottom:-2px; right:-2px; font-size:8px; background:rgba(0,0,0,0.8); border-radius:2px; line-height:1;">✏️</span>
         </div>
-        <select class="hero-sk-db-preset" style="max-width:165px; font-size:0.71rem; background:#141a14; color:#68d391; border:1px solid #2f855a; padding:2px 4px; border-radius:3px;" title="Importar configuração completa de uma habilidade pronta cadastrada no banco de dados">
+        <select class="hero-sk-db-preset" style="max-width:150px; font-size:0.71rem; background:#141a14; color:#68d391; border:1px solid #2f855a; padding:2px 4px; border-radius:3px;" title="Importar configuração pronta do banco">
           ${dbSkillOptions}
         </select>
-        <input type="text" class="hero-sk-name" value="${escapeHtml(sk.name || '')}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:2; min-width:120px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
-        <span style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">VFX:</span>
-        <select class="hero-sk-anim" style="max-width:135px; font-size:0.72rem; background:#120e0a; color:#ecc94b; border:1px solid #705335; padding:2px 4px; border-radius:3px;" title="Animação VFX sincronizada do banco de dados">
+        <input type="text" class="hero-sk-name" value="${escapeHtml(sk.name || '')}" placeholder="${isVacant ? 'Espaço Vago (Clique para nomear)' : 'Nome da Habilidade'}" style="flex:1.4; min-width:120px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px 6px; border-radius:3px;">
+        <span style="font-size:0.68rem; color:#90cdf4;">Fórmula:</span>
+        <input type="text" class="hero-sk-formula" value="${escapeHtml(sk.formula || '')}" placeholder="Ex: a.atk * 1.6" style="width:125px; font-size:0.72rem; font-family:monospace; background:#0d1117; color:#90cdf4; border:1px solid #2b6cb0; padding:3px 5px; border-radius:3px;" title="Fórmula de dano/cura (ex: a.atk * 1.5)">
+        <span style="font-size:0.68rem; color:#a0aec0;">Mult:</span>
+        <input type="number" class="hero-sk-mult" value="${Number(sk.damage_multiplier ?? 1.0)}" step="0.1" min="0" max="20" style="width:46px; font-size:0.72rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;" title="Multiplicador fallback">
+        <span style="font-size:0.68rem; color:#b794f4;">Status:</span>
+        <select class="hero-sk-effect" style="max-width:130px; font-size:0.71rem; background:#14101d; color:#d6bcfa; border:1px solid #6b46c1; padding:2px 4px; border-radius:3px;" title="Efeito/Status do motor">
+          ${effOptions}
+        </select>
+        <span style="font-size:0.68rem; color:#ecc94b; font-weight:bold;">VFX:</span>
+        <select class="hero-sk-anim" style="max-width:130px; font-size:0.71rem; background:#120e0a; color:#ecc94b; border:1px solid #705335; padding:2px 4px; border-radius:3px;" title="Animação VFX do jogo">
           ${animOptions}
         </select>
-        <span style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">Nv Lock:</span>
-        <input type="number" class="hero-sk-level" value="${sk.required_level || 1}" min="1" max="99" style="width:40px; font-size:0.75rem; background:#120e0a; color:#ecc94b; font-weight:bold; border:1px solid #ecc94b; padding:3px; border-radius:3px; text-align:center;" title="Nível mínimo do jogador para desbloquear esta skill">
-        <span style="font-size:0.70rem; color:#a0aec0;">Vigor:</span>
-        <input type="number" class="hero-sk-cost" value="${sk.energy_cost || 0}" min="0" max="200" style="width:38px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">
-        <span style="font-size:0.70rem; color:#a0aec0;">CD:</span>
-        <input type="number" class="hero-sk-cd" value="${sk.cooldown_ms || 1000}" step="1" min="200" max="60000" style="width:48px; font-size:0.75rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">ms
-        <button type="button" class="btn-micro btn-test-skill" style="background:#2b6cb0; color:#fff; border:1px solid #4299e1; padding:3px 8px; border-radius:3px; cursor:pointer; font-size:0.72rem; font-weight:bold; display:flex; align-items:center; gap:4px;" title="Pré-visualizar animação desta habilidade em tempo real">
-          <span>🎬</span> Testar
-        </button>
+        <span style="font-size:0.68rem; color:#ecc94b; font-weight:bold;">Nv:</span>
+        <input type="number" class="hero-sk-level" value="${sk.required_level || 1}" min="1" max="99" style="width:38px; font-size:0.72rem; background:#120e0a; color:#ecc94b; font-weight:bold; border:1px solid #ecc94b; padding:3px; border-radius:3px; text-align:center;" title="Nível mínimo para desbloquear">
+        <span style="font-size:0.68rem; color:#a0aec0;">Custo(%):</span>
+        <input type="number" class="hero-sk-cost" value="${costPctVal}" step="0.5" min="0" max="100" style="width:44px; font-size:0.72rem; background:#120e0a; color:#81e6d9; border:1px solid #2c7a7b; padding:3px; border-radius:3px; text-align:center;" title="Custo percentual do pool de energia">
+        <span style="font-size:0.68rem; color:#a0aec0;">CD:</span>
+        <input type="number" class="hero-sk-cd" value="${sk.cooldown_ms || 1000}" step="100" min="200" max="60000" style="width:52px; font-size:0.72rem; background:#120e0a; color:#fff; border:1px solid #5a4228; padding:3px; border-radius:3px; text-align:center;">ms
       `;
 
       row.querySelector(".hero-sk-db-preset").onchange = (e) => {
@@ -6971,11 +7012,13 @@ function initAdminApp() {
         });
       };
       row.querySelector(".hero-sk-name").onchange = (e) => sk.name = e.target.value;
+      row.querySelector(".hero-sk-formula").onchange = (e) => sk.formula = e.target.value;
+      row.querySelector(".hero-sk-mult").onchange = (e) => sk.damage_multiplier = parseFloat(e.target.value) || 1.0;
+      row.querySelector(".hero-sk-effect").onchange = (e) => sk.effect_type = e.target.value;
       row.querySelector(".hero-sk-anim").onchange = (e) => sk.animation_id = e.target.value;
-      row.querySelector(".hero-sk-level").onchange = (e) => sk.required_level = parseInt(e.target.value, 10);
-      row.querySelector(".hero-sk-cost").onchange = (e) => sk.energy_cost = parseInt(e.target.value, 10);
-      row.querySelector(".hero-sk-cd").onchange = (e) => sk.cooldown_ms = parseInt(e.target.value, 10);
-      row.querySelector(".btn-test-skill").onclick = () => openSkillPreviewModal(sk);
+      row.querySelector(".hero-sk-level").onchange = (e) => sk.required_level = parseInt(e.target.value, 10) || 1;
+      row.querySelector(".hero-sk-cost").onchange = (e) => sk.energy_cost = parseFloat(e.target.value) || 0;
+      row.querySelector(".hero-sk-cd").onchange = (e) => sk.cooldown_ms = parseInt(e.target.value, 10) || 1000;
 
       container.appendChild(row);
     });
@@ -7003,192 +7046,79 @@ function initAdminApp() {
   document.getElementById("btn-save-hero-skills")?.addEventListener("click", saveHeroSkills);
 
   // =========================================================================
-  // MODAL: PRÉ-VISUALIZAÇÃO DE ANIMAÇÃO DA HABILIDADE (MMO CLEAN)
+  // MODAL: SIMULADOR REAL DE COMBATE / DPS (POST /api/admin/simulate-combat)
   // =========================================================================
-  function openSkillPreviewModal(sk) {
-    const modal = document.getElementById("modal-skill-preview");
+  function openCombatSimulatorModal() {
+    const modal = document.getElementById("modal-combat-simulator");
     if (!modal) return;
-    
-    document.getElementById("preview-skill-name").textContent = `${sk.name || 'Habilidade'} (Slot ${sk.slot})`;
-    document.getElementById("preview-skill-details").innerHTML = `
-      <b>Custo:</b> ${sk.energy_cost || 0} Vigor • <b>Recarga:</b> ${((sk.cooldown_ms || 1000) / 1000).toFixed(1)}s • <b>Nível Lock:</b> Nv ${sk.required_level || 1}<br>
-      <span style="color:#a0aec0; font-size:0.72rem;">Animação MMO Clean: compacta, rápida e sem poluição visual.</span>
-    `;
-
+    const hSel = document.getElementById("sim-hero-id");
+    const mSel = document.getElementById("sim-monster-id");
+    if (hSel && Array.isArray(classesCache)) {
+      const curH = document.getElementById("cl-id")?.value || hSel.value || "geralt";
+      hSel.innerHTML = classesCache.map((h) => `<option value="${escapeHtml(h.id)}" ${h.id === curH ? "selected" : ""}>${escapeHtml(h.name || h.id)}</option>`).join("");
+    }
+    if (mSel && Array.isArray(monstersCache)) {
+      const sortedM = [...monstersCache].sort((a, b) => Number(b.is_boss || 0) - Number(a.is_boss || 0) || Number(a.level || 1) - Number(b.level || 1));
+      mSel.innerHTML = sortedM.map((m) => `<option value="${escapeHtml(m.id)}">${m.is_boss ? "👑 " : ""}Nv.${m.level || 1} ${escapeHtml(m.name || m.id)}</option>`).join("");
+    }
     modal.classList.remove("hidden");
-    runSkillPreviewCanvas();
   }
 
-  function closeSkillPreviewModal() {
-    const modal = document.getElementById("modal-skill-preview");
-    if (modal) modal.classList.add("hidden");
-    if (previewAnimId) {
-      cancelAnimationFrame(previewAnimId);
-      previewAnimId = null;
+  document.getElementById("btn-open-combat-sim")?.addEventListener("click", openCombatSimulatorModal);
+  document.getElementById("btn-close-combat-sim")?.addEventListener("click", () => {
+    document.getElementById("modal-combat-simulator")?.classList.add("hidden");
+  });
+  document.getElementById("btn-run-combat-sim")?.addEventListener("click", async () => {
+    const heroId = document.getElementById("sim-hero-id")?.value;
+    const heroLevel = Number(document.getElementById("sim-hero-level")?.value || 10);
+    const monsterId = document.getElementById("sim-monster-id")?.value;
+    const resEl = document.getElementById("sim-combat-result");
+    if (!heroId || !monsterId || !resEl) return;
+    resEl.innerHTML = "⏳ Simulando combate com as fórmulas reais...";
+    try {
+      const resp = await fetch("/api/admin/simulate-combat", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ heroId, heroLevel, monsterId })
+      });
+      const data = await resp.json();
+      if (!data.ok) {
+        resEl.innerHTML = `<span style="color:#fc8181;">Erro: ${escapeHtml(data.error || "Falha na simulação")}</span>`;
+        return;
+      }
+      const { hero: h, monster: m, simulation: s } = data;
+      const vColor = s.verdict === "Vence Solo" ? "#68d391" : (s.verdict === "Arriscado" ? "#f6e05e" : "#fc8181");
+      resEl.innerHTML = `
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+          <div style="background:#16120c; border:1px solid #4a3828; padding:8px; border-radius:4px;">
+            <div style="color:#ecc94b; font-weight:bold; margin-bottom:4px;">🧙 ${escapeHtml(h.name)} (Lv. ${h.level})</div>
+            <div>HP: <b>${h.hp}</b> | Energia: <b>${h.energy}</b></div>
+            <div>ATK: <b>${h.atk}</b> | MATK: <b>${h.matk}</b></div>
+            <div>DEF: <b>${h.def}</b> | MDEF: <b>${h.mdef}</b></div>
+            <div>Crit: <b>${h.critChance}%</b> (${h.critDamage}%) | Regen: <b>${h.roleRegenPct}%/s</b></div>
+          </div>
+          <div style="background:#161010; border:1px solid #5c2b29; padding:8px; border-radius:4px;">
+            <div style="color:#fc8181; font-weight:bold; margin-bottom:4px;">${m.isBoss ? "👑 " : "🐺 "}${escapeHtml(m.name)} (Lv. ${m.level})</div>
+            <div>HP: <b>${m.hp}</b></div>
+            <div>ATK: <b>${m.atk}</b> | MATK: <b>${m.matk}</b></div>
+            <div>DEF: <b>${m.def}</b> | MDEF: <b>${m.mdef}</b></div>
+            <div>Intervalo Ataque: <b>${m.attackCooldownMs}ms</b></div>
+          </div>
+        </div>
+        <div style="background:#121917; border:1px solid #2c7a7b; padding:10px; border-radius:4px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <div>Dano Médio/Golpe: <b>${s.avgHitDamage}</b> | DPS Estimado: <b style="color:#81e6d9;">${s.estimatedDps}</b></div>
+            <div>TTK (Abater): <b style="color:#68d391;">${s.ttkSec}s</b> | TTD (Morrer): <b style="color:#feb2b2;">${s.ttdSec}s</b> (DPS Inimigo: ${s.monsterDps})</div>
+          </div>
+          <div style="font-size:1rem; font-weight:900; color:${vColor}; border:1px solid ${vColor}; padding:4px 10px; border-radius:4px;">
+            ${escapeHtml(s.verdict)}
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      resEl.innerHTML = `<span style="color:#fc8181;">Erro: ${escapeHtml(err.message)}</span>`;
     }
-  }
-
-  document.getElementById("btn-close-skill-preview")?.addEventListener("click", closeSkillPreviewModal);
-  document.getElementById("btn-dismiss-preview")?.addEventListener("click", closeSkillPreviewModal);
-  document.getElementById("btn-replay-preview")?.addEventListener("click", runSkillPreviewCanvas);
-
-  function runSkillPreviewCanvas() {
-    const canvas = document.getElementById("skill-preview-canvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    if (previewAnimId) cancelAnimationFrame(previewAnimId);
-
-    const startTime = performance.now();
-    const duration = 1200; // 1.2 segundos ciclo de animação
-    const spriteKey = (document.getElementById("cl-sprite")?.value || "geralt").toLowerCase();
-
-    const heroImg = new Image();
-    heroImg.src = `/sprites_padronizados/${spriteKey}.png`;
-    const monsterImg = new Image();
-    monsterImg.src = "/sprites_padronizados/m_rat_charset.png";
-
-    function frame(now) {
-      const elapsed = now - startTime;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.imageSmoothingEnabled = false;
-
-      // 1. Piso da Arena estilo Witcher
-      ctx.fillStyle = "#0d0a07";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Grid sutil
-      ctx.strokeStyle = "#1e1710";
-      ctx.lineWidth = 1;
-      for (let x = 0; x < canvas.width; x += 20) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, canvas.height);
-        ctx.stroke();
-      }
-      for (let y = 0; y < canvas.height; y += 20) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(canvas.width, y);
-        ctx.stroke();
-      }
-
-      // Sombras
-      const cx = canvas.width / 2 - 40;
-      const cy = canvas.height / 2 + 15;
-      const tx = canvas.width / 2 + 45;
-      const ty = cy;
-
-      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 18, 16, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.ellipse(tx, ty + 18, 20, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 2. Animação de Golpe do Herói (lunge 12px fluido e retorno)
-      let lungeX = 0;
-      if (elapsed >= 180 && elapsed <= 480) {
-        const p = (elapsed - 180) / 300;
-        lungeX = Math.sin(p * Math.PI) * 12;
-      }
-      const hx = cx + lungeX;
-
-      // Renderiza Sprite Real do Herói (4x4, 32x48 por frame, virado para a direita: Linha 2)
-      if (heroImg.complete && heroImg.naturalWidth > 0) {
-        const heroCols = heroImg.naturalWidth === 96 ? 3 : 4;
-        const heroRows = 4;
-        const heroFw = heroImg.naturalWidth / heroCols;
-        const heroFh = heroImg.naturalHeight / heroRows;
-        const heroCol = Math.floor((elapsed / 160) % heroCols);
-        ctx.drawImage(heroImg, heroCol * heroFw, 2 * heroFh, heroFw, heroFh, hx - heroFw / 2, cy - heroFh + 24, heroFw, heroFh);
-      } else {
-        ctx.fillStyle = "#2b6cb0";
-        ctx.fillRect(hx - 8, cy - 20, 16, 26);
-        ctx.fillStyle = "#ecc94b";
-        ctx.beginPath();
-        ctx.arc(hx, cy - 24, 7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 3. Renderiza Sprite Real do Monstro (Rato: 4x4, 71x58 por frame, virado para a esquerda: Linha 1)
-      const isHit = (elapsed >= 280 && elapsed <= 550);
-      const shakeX = isHit ? Math.sin((elapsed - 280) * 0.14) * 4 : 0;
-      const mx = tx + shakeX;
-
-      if (monsterImg.complete && monsterImg.naturalWidth > 0) {
-        const mCols = 4;
-        const mRows = 4;
-        const mFw = monsterImg.naturalWidth / mCols;
-        const mFh = monsterImg.naturalHeight / mRows;
-        const mCol = Math.floor((elapsed / 180) % mCols);
-        ctx.save();
-        if (isHit) {
-          ctx.filter = "brightness(1.6) sepia(1) hue-rotate(-50deg)";
-        }
-        ctx.drawImage(monsterImg, mCol * mFw, 1 * mFh, mFw, mFh, mx - 26, ty - 22, 52, 44);
-        ctx.restore();
-      } else {
-        ctx.fillStyle = isHit ? "#e53e3e" : "#705335";
-        ctx.fillRect(mx - 10, ty - 16, 20, 24);
-      }
-
-      // Barra de Vida e Nome do Monstro (Rato do Banco de Dados)
-      ctx.fillStyle = "#111";
-      ctx.fillRect(tx - 24, ty - 34, 48, 5);
-      const hpWidth = isHit ? 30 : 46;
-      ctx.fillStyle = "#e53e3e";
-      ctx.fillRect(tx - 23, ty - 33, hpWidth, 3);
-      ctx.fillStyle = "#cbd5e0";
-      ctx.font = "bold 9px 'Cinzel', serif";
-      ctx.fillText("Rato (Lv. 25)", tx - 24, ty - 38);
-
-      // 4. Efeito Visual de Corte Limpo (VFX)
-      if (elapsed >= 280 && elapsed <= 620) {
-        const vfxP = (elapsed - 280) / 340;
-        ctx.save();
-        ctx.strokeStyle = "rgba(255, 255, 255, " + (1 - vfxP) + ")";
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(tx - 6, ty - 4, 18, -Math.PI * 0.4, Math.PI * 0.4);
-        ctx.stroke();
-
-        ctx.strokeStyle = "rgba(99, 179, 237, " + (0.8 * (1 - vfxP)) + ")";
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(tx - 6, ty - 4, 20, -Math.PI * 0.4, Math.PI * 0.4);
-        ctx.stroke();
-
-        // Faíscas compactas
-        for (let i = 0; i < 4; i++) {
-          const spAngle = (i / 4) * Math.PI * 2 + vfxP;
-          const spDist = vfxP * 16;
-          ctx.fillStyle = i % 2 === 0 ? "#ecc94b" : "#63b3ed";
-          ctx.fillRect(tx + Math.cos(spAngle) * spDist, ty - 4 + Math.sin(spAngle) * spDist, 2, 2);
-        }
-        ctx.restore();
-      }
-
-      // 5. Texto Flutuante de Dano ao Atingir
-      if (elapsed >= 300) {
-        const floatP = Math.min(1, (elapsed - 300) / 450);
-        ctx.fillStyle = "#ecc94b";
-        ctx.font = "bold 12px 'Cinzel', serif";
-        ctx.fillText("CRÍTICO! -165", tx - 24, ty - 44 - (floatP * 16));
-      }
-
-      if (elapsed < duration) {
-        previewAnimId = requestAnimationFrame(frame);
-      } else {
-        previewAnimId = null;
-      }
-    }
-
-    previewAnimId = requestAnimationFrame(frame);
-  }
+  });
 
   // =========================================================================
   // MOTOR MATEMÁTICO & GRÁFICO INTERATIVO DE CURVAS RPG MAKER MV / MZ

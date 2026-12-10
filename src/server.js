@@ -754,6 +754,10 @@ app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
   }
   next();
 }, createAdminRouter(gameEngine));
+app.post("/admin/simulate-combat", express.json(), (req, res, next) => {
+  req.url = "/simulate-combat";
+  createAdminRouter(gameEngine)(req, res, next);
+});
 app.get("/favicon.ico", (_req, res) => {
   const favPath = path.join(publicDir, "assets", "favicon.png");
   if (fs.existsSync(favPath)) return res.sendFile(favPath);

@@ -5,6 +5,9 @@ import { AuthManager } from "../../network/auth.js";
 import { exportDatabaseBackupJson } from "../../../scripts/backup_json.mjs";
 import { scheduleRestart, cancelRestart, getRestartState } from "../../game/restartCoordinator.js";
 import { getServerStatus, setServerStatus } from "../../game/serverStatus.js";
+import { Player, getHeroEnergyRole } from "../../game/Player.js";
+import { Monster } from "../../game/Monster.js";
+import { evaluateSafeFormula } from "../../security/formulaParser.js";
 
 export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
   // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
@@ -441,6 +444,131 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       }
       res.json({ ok: true, ...next });
     } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // 18. SIMULADOR REAL DE COMBATE / DPS (POST /api/admin/simulate-combat & /admin/simulate-combat)
+  router.post("/simulate-combat", checkAdminAuth, async (req, res) => {
+    try {
+      const heroId = String(req.body?.heroId || "geralt").trim();
+      const heroLevel = Math.max(1, Math.min(99, Math.floor(Number(req.body?.heroLevel || 1))));
+      const monsterId = String(req.body?.monsterId || "lobo").trim();
+
+      const heroTpl = gameData.heroes.get(heroId);
+      if (!heroTpl) return res.status(404).json({ ok: false, error: `Herói '${heroId}' não encontrado.` });
+
+      let monTpl = gameData.monsters.get(monsterId);
+      if (!monTpl) {
+        const mRes = await db.execute({ sql: "SELECT * FROM monsters WHERE id = ? LIMIT 1", args: [monsterId] });
+        monTpl = mRes.rows[0] || null;
+      }
+      if (!monTpl) return res.status(404).json({ ok: false, error: `Monstro '${monsterId}' não encontrado.` });
+
+      const player = new Player({
+        id: `sim_${heroId}`,
+        socketId: "sim",
+        userId: "sim",
+        username: "Simulador",
+        name: heroTpl.name || heroId,
+        heroId,
+        level: heroLevel
+      });
+      player.recalculateStats();
+
+      const mon = new Monster(`sim_${monsterId}`, monsterId, 0, 0, "sim", monTpl);
+      const skills = gameData.getSkillsForHero(heroId) || [];
+      const roleCfg = getHeroEnergyRole(heroId);
+      const stanceMods = player.getStanceMods();
+      const critMult = 1 + (Math.min(95, Number(player.critChance || 15)) / 100) * ((Math.max(125, Number(player.critDamage || 165)) - 100) / 100);
+
+      let sumHit = 0;
+      let hitCount = 0;
+      let skillDps = 0;
+      const zeroDefMon = { ...mon, defense: 0, def: 0, magicDef: 0, mdef: 0, mdf: 0 };
+
+      for (const sk of skills) {
+        const slotNum = Number(sk.slot || 1);
+        if (slotNum > 8) continue;
+        const fStr = String(sk.formula || "").trim();
+        const eff = String(sk.effect_type || "").toLowerCase();
+        if (["heal", "shield", "buff", "speed_up", "cleanse", "regen"].includes(eff) && !/a\.atk|a\.matk|a\.int/i.test(fStr)) {
+          continue;
+        }
+        const isMagic = String(sk.dmg_type || "").toLowerCase() === "magic" || /a\.matk|a\.int/i.test(fStr);
+        const raw = fStr && fStr !== "0"
+          ? evaluateSafeFormula(fStr, player, zeroDefMon)
+          : Math.round(player.attack * (Number(sk.damage_multiplier) || 1.2));
+        if (!Number.isFinite(raw) || raw <= 0) continue;
+
+        const tDef = isMagic ? (mon.magicDef ?? mon.defense ?? 0) : (mon.defense ?? 0);
+        const red = tDef / (tDef + 70);
+        let net = Math.max(1, Math.round(raw * (1 - red) * (Number(stanceMods.dmgMult) || 1)));
+        if (isMagic && stanceMods.magicDmgMult) net = Math.round(net * Number(stanceMods.magicDmgMult));
+
+        const cdSec = Math.max(0.6, Number(sk.cooldown_ms || 1000) / 1000);
+        const avgSkHit = net * critMult;
+        sumHit += avgSkHit;
+        hitCount++;
+        skillDps += avgSkHit / cdSec;
+      }
+
+      const basicRed = (mon.defense || 0) / ((mon.defense || 0) + 70);
+      const basicDps = (Math.max(player.physAtk, player.magicAtk) * (1 - basicRed) * critMult) / (Math.max(450, player.attackSpeedMs || 800) / 1000);
+      const estimatedDps = Math.max(basicDps, Math.min(skillDps * 0.65 + basicDps * 0.5, basicDps * 4.5));
+      const avgHitDamage = hitCount > 0 ? Math.round(sumHit / hitCount) : Math.round(basicDps);
+
+      const isMagicMon = (mon.magicAtk || 0) > (mon.attack || 0);
+      const monOff = Math.max(mon.attack || 10, mon.magicAtk || 10);
+      const heroDef = isMagicMon ? (player.magicDef || 0) : (player.physDef || 0);
+      const monHitNet = Math.max(1, monOff * (1 - heroDef / (heroDef + 70)));
+      const monDps = monHitNet / (Math.max(950, mon.attackCooldown || 1350) / 1000);
+
+      const ttkSec = Math.round((mon.maxHp / Math.max(1, estimatedDps)) * 10) / 10;
+      const ttdSec = Math.round((player.maxHp / Math.max(1, monDps)) * 10) / 10;
+      let verdict = "Morre";
+      if (ttkSec <= ttdSec * 0.80) verdict = "Vence Solo";
+      else if (ttkSec <= ttdSec * 1.15) verdict = "Arriscado";
+
+      res.json({
+        ok: true,
+        hero: {
+          id: heroId,
+          name: heroTpl.name || heroId,
+          level: heroLevel,
+          hp: player.maxHp,
+          energy: player.maxEnergy,
+          atk: player.physAtk,
+          matk: player.magicAtk,
+          def: player.physDef,
+          mdef: player.magicDef,
+          critChance: player.critChance,
+          critDamage: player.critDamage,
+          roleRegenPct: Math.round(roleCfg.combatRegenPct * 1000) / 10
+        },
+        monster: {
+          id: monsterId,
+          name: monTpl.name || monsterId,
+          level: mon.level,
+          isBoss: Boolean(mon.isBoss),
+          hp: mon.maxHp,
+          atk: mon.attack,
+          matk: mon.magicAtk,
+          def: mon.defense,
+          mdef: mon.magicDef,
+          attackCooldownMs: mon.attackCooldown
+        },
+        simulation: {
+          avgHitDamage,
+          estimatedDps: Math.round(estimatedDps * 10) / 10,
+          monsterDps: Math.round(monDps * 10) / 10,
+          ttkSec,
+          ttdSec,
+          verdict
+        }
+      });
+    } catch (err) {
+      console.error("[Admin/SimulateCombat] Erro:", err);
       res.status(500).json({ ok: false, error: err.message });
     }
   });

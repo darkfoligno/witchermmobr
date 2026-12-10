@@ -2046,13 +2046,6 @@
                 <label>Descrição Detalhada do Efeito:</label>
                 <textarea id="sk-desc" rows="3"></textarea>
               </div>
-              <div class="form-field full-width" style="background:linear-gradient(180deg,#18121f,#110c17); border:1px solid #b794f4; border-radius:6px; padding:10px;">
-                <label style="color:#d6bcfa; font-weight:bold; font-size:0.82rem; margin-bottom:6px; display:block;">✨ Programar Efeito da Habilidade com Gemini IA</label>
-                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                  <input type="text" id="sk-ai-prompt" placeholder="Descreva o efeito (ex: golpe giratório em área que causa dano físico alto com recarga de 6s)..." style="flex:1; min-width:220px; background:#0e0a13; border:1px solid #6b46c1; color:#fff; padding:6px 10px; border-radius:4px; font-size:0.8rem;">
-                  <button type="button" id="btn-sk-ai-generate" class="btn-action" style="background:linear-gradient(135deg,#6b46c1,#4c1d95); border-color:#b794f4;">✨ Gerar Efeito com Gemini IA</button>
-                </div>
-              </div>
             </div>
 
             <div class="form-actions">
@@ -2849,10 +2842,11 @@
                     <span>⚡</span> Árvore de 16 Habilidades do Herói & Nível de Desbloqueio (Lock Level)
                   </h3>
                   <div style="display:flex; gap:6px;">
+                    <button type="button" id="btn-open-combat-sim" class="btn-micro" style="background:#234e52; border:1px solid #38b2ac; color:#e6fffa; font-weight:bold; padding:4px 10px; cursor:pointer;">🧪 Simulador Real de DPS</button>
                     <button type="button" id="btn-save-hero-skills" class="btn-micro" style="background:#2b5c8f; border:1px solid #63b3ed; color:#fff; font-weight:bold; padding:4px 10px; cursor:pointer;">💾 Salvar Habilidades</button>
                   </div>
                 </div>
-                <div style="font-size:0.75rem; color:#a0aec0; margin-bottom:8px;">16 slots de progressão (habilidades ativas nos slots 1 a 8 e 8 espaços vagos para evolução/fragmentos). Clique em <b>🎬 Testar</b> para ver a prévia da animação sem poluição.</div>
+                <div style="font-size:0.75rem; color:#a0aec0; margin-bottom:8px;">Edite diretamente em cada slot: Ícone, Nome, Fórmula/Multiplicador, Efeito/Status, Custo (%), Cooldown (ms), VFX e Nv Lock.</div>
                 <div id="hero-skills-container" style="display:flex; flex-direction:column; gap:6px; max-height:360px; overflow-y:auto; padding-right:4px;">
                   <!-- Injetado dinamicamente via JS (16 slots com botão Testar) -->
                 </div>
@@ -3154,7 +3148,7 @@
         <button type="button" class="dropdown-item" data-tab="tab-variables">🔢 Variáveis de Jogo (0001..0100)</button>
         <button type="button" class="dropdown-item" data-tab="tab-ai-presets">📊 Presets de Atributos</button>
         <button type="button" class="dropdown-item" data-tab="tab-sprite-manager">📦 Editor de Sprites & Tilesets</button>
-        <button type="button" class="dropdown-item" data-tab="tab-animations">🎬 Animações RPG Maker (VFX)</button>
+        <button type="button" class="dropdown-item hidden" data-tab="tab-animations" style="display:none;">🎬 Animações RPG Maker (VFX)</button>
         <div class="dropdown-divider"></div>
         <div class="dropdown-group-title">Banco & Administração</div>
         <button type="button" class="dropdown-item" data-tab="tab-witcher-bestiary">📖 Bestiário & Lore</button>
@@ -4061,30 +4055,37 @@
   </div>
 
   <!-- =========================================================================
-       MODAL: PRÉ-VISUALIZAÇÃO DE ANIMAÇÃO DA HABILIDADE (VFX PREVIEW)
+       MODAL: SIMULADOR REAL DE COMBATE / DPS
        ========================================================================= -->
-  <div id="modal-skill-preview" class="rpg-modal hidden" style="z-index:99999;">
+  <div id="modal-combat-simulator" class="rpg-modal hidden" style="z-index:99999;">
     <div class="rpg-modal-backdrop"></div>
-    <div class="rpg-modal-window" style="max-width:440px; width:90%; background:#16110b; border:2px solid #ecc94b; box-shadow:0 8px 32px rgba(0,0,0,0.9); border-radius:6px;">
-      <div class="rpg-modal-header" style="background:#221810; border-bottom:1px solid #5a4228; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
-        <h4 style="color:#ecc94b; margin:0; font-size:0.92rem; display:flex; align-items:center; gap:6px;">
-          <span>🎬</span> Prévia da Habilidade: <span id="preview-skill-name" style="color:#63b3ed;">Golpe</span>
+    <div class="rpg-modal-window" style="max-width:620px; width:94%; background:#16110b; border:2px solid #38b2ac; box-shadow:0 8px 32px rgba(0,0,0,0.92); border-radius:6px;">
+      <div class="rpg-modal-header" style="background:#182422; border-bottom:1px solid #2c7a7b; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+        <h4 style="color:#81e6d9; margin:0; font-size:0.95rem; display:flex; align-items:center; gap:6px;">
+          <span>🧪</span> Simulador Real de Combate / DPS
         </h4>
-        <button type="button" id="btn-close-skill-preview" class="modal-close-btn" style="background:none; border:none; color:#cbd5e0; font-size:1.3rem; cursor:pointer;">&times;</button>
+        <button type="button" id="btn-close-combat-sim" class="modal-close-btn" style="background:none; border:none; color:#cbd5e0; font-size:1.3rem; cursor:pointer;">&times;</button>
       </div>
-      <div class="rpg-modal-body" style="padding:14px; display:flex; flex-direction:column; gap:10px; align-items:center;">
-        <div style="position:relative; width:280px; height:180px; background:#0b0805; border:1px solid #5a4228; border-radius:4px; overflow:hidden;">
-          <canvas id="skill-preview-canvas" width="280" height="180" style="display:block; width:100%; height:100%;"></canvas>
-          <div id="preview-cast-badge" style="position:absolute; bottom:6px; left:8px; font-size:0.7rem; color:#a0aec0; background:rgba(0,0,0,0.6); padding:2px 6px; border-radius:3px;">
-            MMO Clean VFX
+      <div class="rpg-modal-body" style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+        <div style="display:grid; grid-template-columns:1fr 90px 1fr; gap:8px; align-items:end;">
+          <div>
+            <label style="display:block; font-size:0.74rem; color:#ecc94b; margin-bottom:4px;">Herói:</label>
+            <select id="sim-hero-id" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:6px; border-radius:4px; font-size:0.8rem;"></select>
+          </div>
+          <div>
+            <label style="display:block; font-size:0.74rem; color:#ecc94b; margin-bottom:4px;">Nível:</label>
+            <input type="number" id="sim-hero-level" value="10" min="1" max="99" style="width:100%; background:#0e0a07; color:#ecc94b; font-weight:bold; border:1px solid #5a4228; padding:6px; border-radius:4px; font-size:0.8rem; text-align:center;">
+          </div>
+          <div>
+            <label style="display:block; font-size:0.74rem; color:#fc8181; margin-bottom:4px;">Inimigo / Boss:</label>
+            <select id="sim-monster-id" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:6px; border-radius:4px; font-size:0.8rem;"></select>
           </div>
         </div>
-        <div id="preview-skill-details" style="font-size:0.75rem; color:#cbd5e0; text-align:center; line-height:1.4;">
-          Animação sutil, limpa e balanceada para múltiplos jogadores na tela.
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" id="btn-run-combat-sim" class="btn-action save" style="background:#285e61; border-color:#38b2ac;">⚔️ Simular Combate Real</button>
         </div>
-        <div style="display:flex; gap:8px;">
-          <button type="button" id="btn-replay-preview" class="btn-micro" style="background:#2b6cb0; color:#fff; border:1px solid #4299e1; padding:5px 14px; font-size:0.78rem;">▶️ Repetir Animação</button>
-          <button type="button" id="btn-dismiss-preview" class="btn-micro" style="background:#2b2017; color:#cbd5e0; border:1px solid #4a3828; padding:5px 14px; font-size:0.78rem;">Fechar</button>
+        <div id="sim-combat-result" style="background:#0e0b08; border:1px solid #4a3828; border-radius:5px; padding:12px; font-size:0.8rem; color:#e2e8f0; min-height:110px;">
+          Selecione o herói, o nível e o inimigo/boss e clique em <b>Simular Combate Real</b>.
         </div>
       </div>
     </div>

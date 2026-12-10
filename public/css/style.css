@@ -10028,59 +10028,130 @@ body {
 }
 
 
-/* Garantia de isolamento Desktop: menus superiores limpos, sem scrollbar e sem sobrepor HP ou Minimapa */
+/* Garantia de isolamento Desktop: menu superior ultra-compacto (<=34px) + janelas proporcionais */
 @media (min-width: 961px) {
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar,
   body:not(.is-mobile-ui) .top-menu-bar {
     display: flex !important;
-    top: 8px !important;
-    left: 50% !important;
-    transform: translateX(-50%) !important;
+    top: 6px !important;
+    left: calc(50% + 78px) !important;
+    transform: translateX(-50%) scale(0.80) !important;
+    transform-origin: top center !important;
     width: fit-content !important;
     max-width: none !important;
+    max-height: 34px !important;
     flex-wrap: nowrap !important;
     overflow: visible !important;
-    padding: 4px 10px !important;
-    gap: 6px !important;
+    padding: 3px 8px !important;
+    gap: 3px !important;
+    z-index: 45 !important;
+  }
+  body:not(.is-mobile-ui) #btn-toggle-top-menu,
+  body:not(.is-mobile-ui) .btn-toggle-top-menu {
+    left: calc(50% + 78px) !important;
+    transform: translateX(-50%) !important;
+    top: 38px !important;
+    z-index: 45 !important;
+    padding: 1px 8px !important;
+    font-size: 0.62rem !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-links,
   body:not(.is-mobile-ui) .top-menu-bar .top-nav-links {
-    gap: 3px !important;
+    gap: 2px !important;
     flex-wrap: nowrap !important;
     overflow: visible !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .top-nav-btn,
   body:not(.is-mobile-ui) .top-menu-bar .top-nav-btn {
     min-width: unset !important;
-    min-height: 30px !important;
-    padding: 3px 6px !important;
-    gap: 4px !important;
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 2px 5px !important;
+    gap: 3px !important;
     flex-direction: row !important;
     align-items: center !important;
     flex-shrink: 0 !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle,
   body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle {
-    width: 18px !important;
-    height: 18px !important;
+    width: 15px !important;
+    height: 15px !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle img,
   body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle img {
-    width: 16px !important;
-    height: 16px !important;
+    width: 14px !important;
+    height: 14px !important;
+  }
+  body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-btn-icon-circle span,
+  body:not(.is-mobile-ui) .top-menu-bar .nav-btn-icon-circle span {
+    font-size: 12px !important;
+    line-height: 1 !important;
   }
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar .nav-label,
   body:not(.is-mobile-ui) .top-menu-bar .nav-label {
     display: block !important;
-    font-size: 11px !important;
-    letter-spacing: 0.2px !important;
+    font-size: 10px !important;
+    letter-spacing: 0.15px !important;
+    line-height: 1 !important;
     white-space: nowrap !important;
   }
+
+  /* Modais/Janelas proporcionais no Desktop (acima do menu superior e deixando cenário visível) */
+  body:not(.is-mobile-ui) .witcher-modal,
+  body:not(.is-mobile-ui) #modal-inventory,
+  body:not(.is-mobile-ui) #modal-character,
+  body:not(.is-mobile-ui) #modal-market {
+    z-index: 600 !important;
+    padding: 18px !important;
+  }
+  body:not(.is-mobile-ui) .witcher-modal .modal-window,
+  body:not(.is-mobile-ui) .witcher-modal .modal-window.medieval-panel,
+  body:not(.is-mobile-ui) .witcher-modal .character-modal-window,
+  body:not(.is-mobile-ui) .witcher-modal .inventory-modal-window,
+  body:not(.is-mobile-ui) #modal-inventory .modal-window,
+  body:not(.is-mobile-ui) #modal-character .modal-window,
+  body:not(.is-mobile-ui) #modal-market .modal-window {
+    width: min(780px, 74vw) !important;
+    max-width: min(860px, 76vw) !important;
+    max-height: min(550px, 78vh) !important;
+    padding: 12px 16px !important;
+    overflow-y: auto !important;
+    margin: auto !important;
+  }
+  body:not(.is-mobile-ui) .witcher-modal .witcher-modal-header,
+  body:not(.is-mobile-ui) .witcher-modal .modal-header {
+    padding: 6px 10px 8px !important;
+    margin-bottom: 8px !important;
+  }
+  body:not(.is-mobile-ui) .witcher-modal .witcher-modal-header h3,
+  body:not(.is-mobile-ui) .witcher-modal .modal-header h3 {
+    font-size: 0.96rem !important;
+  }
+  body:not(.is-mobile-ui) .inv-slot {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  body:not(.is-mobile-ui) .gear-slot {
+    width: 46px !important;
+    height: 46px !important;
+  }
+  body:not(.is-mobile-ui) .stat-category-box {
+    padding: 8px 10px !important;
+    font-size: 0.8rem !important;
+  }
+  body:not(.is-mobile-ui) .stat-item-row {
+    padding: 2px 0 !important;
+    font-size: 0.78rem !important;
+  }
 }
-@media (min-width: 961px) and (max-width: 1220px) {
+@media (min-width: 1441px) {
   body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar,
   body:not(.is-mobile-ui) .top-menu-bar {
-    transform: translateX(-50%) scale(0.88) !important;
-    transform-origin: top center !important;
+    left: calc(50% + 50px) !important;
+    transform: translateX(-50%) scale(0.94) !important;
+  }
+  body:not(.is-mobile-ui) #btn-toggle-top-menu,
+  body:not(.is-mobile-ui) .btn-toggle-top-menu {
+    left: calc(50% + 50px) !important;
   }
 }

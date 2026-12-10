@@ -10155,3 +10155,14 @@ body {
     left: calc(50% + 50px) !important;
   }
 }
+
+/* Garantir ocultamento real da barra superior ao clicar em "Ocultar Menus" */
+body:not(.is-mobile-ui) .top-menu-bar.tw1-top-bar.top-menu-collapsed,
+body:not(.is-mobile-ui) .top-menu-bar.top-menu-collapsed,
+.top-menu-bar.tw1-top-bar.top-menu-collapsed,
+.top-menu-bar.top-menu-collapsed,
+.top-menu-bar.hidden,
+.top-menu-bar.collapsed {
+  display: none !important;
+  pointer-events: none !important;
+}

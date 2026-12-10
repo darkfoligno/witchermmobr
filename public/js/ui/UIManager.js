@@ -3477,9 +3477,11 @@ export class UIManager {
         if (!npc || npc.localHidden || !npc.sprite || npc.sprite.visible === false) continue;
         const npcX = Number(npc.sprite.x ?? npc.data?.x ?? 0);
         const npcY = Number(npc.sprite.y ?? npc.data?.y ?? 0);
-        const npcKey = String(npc.data?.id || npc.data?.npcId || id || "").toLowerCase();
+        const rawNpcId = String(npc.data?.npcId || npc.data?.id || id || "").toLowerCase();
+        const npcKey = rawNpcId;
         const shortKey = npcKey.replace(/^npc_/, "");
         const sprKey = String(npc.data?.sprite || shortKey).toLowerCase();
+        const combinedKey = `${shortKey} ${sprKey}`;
         const roleType = String(npc.data?.role_type || "").toLowerCase();
         const SECRET_QUEST_NPCS = new Set([
           "morvim", "magnus", "lucius", "eliah", "diana", "ursulla",
@@ -3496,19 +3498,19 @@ export class UIManager {
           });
           if (hasTurnIn) qState = "turn_in";
         }
-        const isTravel = /johnny|trololo|sarah|damadolago/.test(npcKey) || roleType === "travel";
-        const isVivaldi = /vivaldi/.test(npcKey) || roleType === "auction";
-        const isCrach = /crach/.test(npcKey) || roleType === "expedition";
-        const isForge = /hathori|hattori|ferreiro/.test(npcKey) || roleType === "forge";
-        const isAlchemy = /arminho|alquimista/.test(npcKey) || roleType === "alchemy";
-        const isShop = roleType === "shop" || roleType === "merchant" || /tomira|mercador|lojista/.test(npcKey);
+        const isTravel = /johnny|trololo|sarah|damadolago/.test(combinedKey) || roleType === "travel";
+        const isVivaldi = /vivaldi|vimme/.test(combinedKey) || roleType === "auction";
+        const isCrach = /crach/.test(combinedKey) || roleType === "expedition";
+        const isForge = /hathori|hattori|ferreiro/.test(combinedKey) || roleType === "forge";
+        const isAlchemy = /arminho|alquimista/.test(combinedKey) || roleType === "alchemy";
+        const isShop = roleType === "shop" || roleType === "merchant" || /tomira|mercador|lojista|rei_pescador/.test(combinedKey);
 
         let sym = null;
         let fillCol = "#ffd700";
         if (qState === "turn_in") { sym = "?"; fillCol = "#ffd700"; }
         else if (qState === "available") { sym = "!"; fillCol = "#ffd700"; }
         else if (isTravel) { sym = "🌀"; fillCol = "#63b3ed"; }
-        else if (isVivaldi) { sym = "⚖️"; fillCol = "#ecc94b"; }
+        else if (isVivaldi) { sym = "🛒"; fillCol = "#ecc94b"; }
         else if (isCrach) { sym = "⚔️"; fillCol = "#90cdf4"; }
         else if (isForge) { sym = "⚒️"; fillCol = "#f6ad55"; }
         else if (isAlchemy) { sym = "⚗️"; fillCol = "#68d391"; }
@@ -5756,6 +5758,57 @@ export class UIManager {
       minadoirmao: "Mina do Irmão",
       midcopse: "Midcopse"
     };
+    const MONSTER_NAMES_PT = {
+      grifo: "Grifo Real",
+      damadapeste: "Dama da Peste",
+      jenny_dos_bosques: "Jenny dos Bosques",
+      cocatriz: "Cocatriz",
+      bruxasepulcral: "Bruxa Sepulcral",
+      ekkimu: "Ekkimu",
+      harrisi: "Harrisi",
+      liche: "Liche",
+      fiend: "Fiend",
+      fetulho: "Fetulho",
+      nithral: "Nithral",
+      lobo: "Lobo",
+      lobo_alpha: "Lobo Alfa",
+      urso: "Urso",
+      afogador: "Afogador",
+      aparicao: "Aparição",
+      harpia: "Harpia",
+      carnical: "Carniçal",
+      carnical_atroz: "Carniçal Atroz",
+      arachna: "Arachna",
+      endriuga: "Endriúga",
+      bruxaquatica: "Bruxa Aquática",
+      necroso: "Necroso",
+      kikimora: "Kikimora",
+      golem: "Golem"
+    };
+    const QUEST_MONSTER_FALLBACK = {
+      q_vesemir_01: "Grifo Real",
+      q_vesemir_02: "Dama da Peste",
+      q_vesemir_03: "Jenny dos Bosques",
+      q_vesemir_04: "Cocatriz",
+      q_vesemir_05: "Bruxa Sepulcral",
+      q_vesemir_06: "Ekkimu",
+      q_vesemir_07: "Harrisi",
+      q_vesemir_08: "Liche",
+      q_vesemir_09: "Fiend",
+      q_vesemir_10: "Fetulho",
+      q_avallach_wild_hunt: "Nithral",
+      q_roche_00: "Lobo",
+      q_roche_01: "Lobo",
+      q_roche_02: "Afogador",
+      q_roche_03: "Aparição",
+      q_roche_04: "Harpia",
+      q_roche_05: "Carniçal",
+      q_roche_06: "Carniçal Atroz",
+      q_roche_07: "Arachna",
+      q_roche_08: "Endriúga",
+      q_roche_09: "Bruxa Aquática",
+      q_roche_10: "Necroso"
+    };
     const prettyId = (raw) => String(raw || "")
       .replace(/^(mat_|alch_|item_|mon_)/i, "")
       .replace(/_/g, " ")
@@ -5771,27 +5824,26 @@ export class UIManager {
       const tType = String(prog.target_type || meta?.target_type || "").toLowerCase();
       const mapId = String(prog.map_id || meta?.map_id || "").toLowerCase();
       const mapLabel = prog.map_name || meta?.map_name || MAP_NAMES_SHORT[mapId] || (mapId ? prettyId(mapId) : "");
-      const monLabel = prog.monster_name || meta?.monster_name || prog.target_name || meta?.target_name || prettyId(prog.target_monster_code || meta?.target_monster_code || prog.target_id || meta?.target_id);
-      const itemLabel = prog.item_name || meta?.item_name || prettyId(prog.target_item_id || meta?.target_item_id);
+      const rawTargetCode = String(prog.target_monster_code || meta?.target_monster_code || prog.target_id || meta?.target_id || "").toLowerCase();
+      const monLabel = prog.monster_name || meta?.monster_name || prog.target_name || meta?.target_name || MONSTER_NAMES_PT[rawTargetCode] || QUEST_MONSTER_FALLBACK[qid] || (rawTargetCode ? prettyId(rawTargetCode) : "");
+      const itemLabel = prog.item_name || meta?.item_name || (tType.includes("collect") ? (MONSTER_NAMES_PT[rawTargetCode] ? `Recursos de ${MONSTER_NAMES_PT[rawTargetCode]}` : prettyId(prog.target_item_id || meta?.target_item_id || rawTargetCode)) : prettyId(prog.target_item_id || meta?.target_item_id));
       const npcLabel = prog.npc_name || meta?.npc_name || prettyId(prog.npc_id || meta?.npc_id);
 
       let shortObj;
       if (done) {
         shortObj = npcLabel ? `Entregue para ${npcLabel}` : "Pronta para entregar";
-      } else if (tType === "kill_any_in_map" || tType === "kill_any") {
-        shortObj = `Mate ${target} monstros${mapLabel ? ` em ${mapLabel}` : ""}: ${count}/${target}`;
-      } else if (tType === "kill_monster" || tType === "kill" || tType === "monster" || tType === "boss") {
-        const isBossQ = Boolean(prog.monster_is_boss || meta?.monster_is_boss) || tType === "boss" || /grifo|besta|boss|rei|leshen|fiend|kayran/i.test(`${monLabel} ${title}`);
-        const targetLabel = monLabel || title;
-        shortObj = isBossQ
-          ? `Mate o Boss ${targetLabel}: ${count}/${target}`
-          : `Mate ${target} ${targetLabel}: ${count}/${target}`;
       } else if (tType === "collect_item" || tType === "collect" || tType === "item") {
-        shortObj = `Colete ${target} ${itemLabel || title}: ${count}/${target}`;
+        const cleanItem = itemLabel || title.replace(/^Coleta:\s*/i, "");
+        shortObj = `Colete ${target} ${cleanItem}: ${count}/${target}`;
       } else if (tType === "talk_npc" || tType === "talk" || tType === "interact") {
         shortObj = `Fale com ${npcLabel || title}`;
       } else if (monLabel) {
-        shortObj = `Mate ${target} ${monLabel}: ${count}/${target}`;
+        const isBossQ = Boolean(prog.monster_is_boss || meta?.monster_is_boss) || tType === "boss" || (target === 1 && /grifo|dama|jenny|cocatriz|bruxa sepulcral|ekkimu|harrisi|liche|fiend|fetulho|nithral/i.test(monLabel));
+        shortObj = isBossQ
+          ? `Mate o ${monLabel}: ${count}/${target}`
+          : `Mate ${target} ${monLabel}: ${count}/${target}`;
+      } else if (tType === "kill_any_in_map" || tType === "kill_any") {
+        shortObj = `Mate ${target} inimigos${mapLabel ? ` em ${mapLabel}` : ""}: ${count}/${target}`;
       } else if (itemLabel) {
         shortObj = `Colete ${target} ${itemLabel}: ${count}/${target}`;
       } else {

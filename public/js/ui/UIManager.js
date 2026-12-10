@@ -178,6 +178,12 @@ export class UIManager {
   }
 
   setupListeners() {
+    this.socket?.on("loading_status", (payload) => {
+      const msg = payload?.message ? String(payload.message) : "";
+      if (!msg) return;
+      const el = document.querySelector("#witcher-loading-screen .loading-status-text, #witcher-loading-screen .loading-subtitle, #loading-status-text");
+      if (el) el.textContent = msg;
+    });
     window.addEventListener("local_player_update", (e) => {
       const prevLevel = this.localPlayerState?.level;
       this.localPlayerState = Object.assign(this.localPlayerState || {}, e.detail);

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { CombatSystem } from "./CombatSystem.js";
+import { resolveSafeSpawn } from "./spawnUtils.js";
 import { ArenaManager } from "./ArenaManager.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
@@ -1145,19 +1146,11 @@ export class GameEngine {
     const fbY = map?.spawnY || 620;
     let freePos = null;
     try {
-      if (Array.isArray(map?.respawnZones) && map.respawnZones.length > 0) {
-        freePos = this.mapManager.pickRandomPointInZones(
-          player.mapId,
-          "respawnZones",
-          (rx, ry) => !this.mapManager.isPositionBlocked?.(player.mapId, rx, ry)
-        );
-      }
-      if (!freePos && Array.isArray(map?.safeZones) && map.safeZones.length > 0) {
-        const sz = map.safeZones[0];
-        const szX = Math.round(Number(sz.x || 0) + Number(sz.width || 0) * 0.5);
-        const szY = Math.round(Number(sz.y || 0) + Number(sz.height || 0) * 0.5);
-        freePos = this.findFreeSpawnPoint(player.mapId, szX, szY, player.id);
-      }
+      const activePlayers = Array.from(this.players.values());
+      freePos = resolveSafeSpawn(this.mapManager, map, null, {
+        activePlayers,
+        excludePlayerId: player.id
+      });
       if (!freePos) {
         freePos = this.findFreeSpawnPoint(player.mapId, fbX, fbY, player.id);
       }

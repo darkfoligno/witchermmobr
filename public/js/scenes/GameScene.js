@@ -1812,7 +1812,7 @@ export class GameScene extends Phaser.Scene {
 
   handleResize(gameSize) {
     if (this.mapWidthPx && this.mapHeightPx) {
-      this.cameras.main.setBounds(0, -64, this.mapWidthPx, this.mapHeightPx + 64);
+      this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
       if (this.physics && this.physics.world) {
         this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
       }
@@ -1832,7 +1832,7 @@ export class GameScene extends Phaser.Scene {
     this.mapWidthPx = wPx;
     this.mapHeightPx = hPx;
 
-    this.cameras.main.setBounds(0, -64, this.mapWidthPx, this.mapHeightPx + 64);
+    this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
     if (this.physics && this.physics.world) {
       this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
     }

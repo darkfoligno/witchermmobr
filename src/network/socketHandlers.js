@@ -11,7 +11,7 @@ import { UseEffectSchema, validateWithSchema } from "../security/schemas.js";
 import WitcherItemEffects from "../game/WitcherItemEffects.js";
 import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
-import { resolveSafeSpawn } from "../game/spawnUtils.js";
+import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -564,8 +564,13 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const mapInfo = gameEngine.mapManager.getMapStrict(targetMapId) || defaultMap;
 
-        // Ponto de spawn inicial seguro dentro de Safe Zone / área válida do mapa
-        const freeStart = resolveSafeSpawn(gameEngine.mapManager, mapInfo);
+        // Ponto de spawn inicial seguro dentro de Safe Zone / área válida do mapa (sem sobrepor outro jogador)
+        const freeStart = await waitAndResolveSafeZoneSpawn({
+          mapManager: gameEngine.mapManager,
+          map: mapInfo,
+          playersMap: gameEngine.players,
+          socket
+        });
         let startPosX = freeStart.x;
         let startPosY = freeStart.y;
 
@@ -684,7 +689,13 @@ export function registerSocketHandlers(io, gameEngine) {
           || Boolean(gameEngine.mapManager?.isBlocked?.(charRow.map_id, finalPosX, finalPosY))
           || !inSafeZone;
         if (posInvalid) {
-          const safePos = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo);
+          const safePos = await waitAndResolveSafeZoneSpawn({
+            mapManager: gameEngine.mapManager,
+            map: activeMapInfo,
+            playersMap: gameEngine.players,
+            excludePlayerId: charRow.id,
+            socket
+          });
           finalPosX = safePos.x;
           finalPosY = safePos.y;
           charRow.pos_x = finalPosX;
@@ -725,7 +736,10 @@ export function registerSocketHandlers(io, gameEngine) {
         player.spawnProtectionUntil = Date.now() + 5000;
         // A9: Garante que nenhum jogador entre preso com HP <= 0
         if (!Number.isFinite(player.hp) || player.hp <= 0) {
-          const safeSpawn = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo);
+          const safeSpawn = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo, null, {
+            activePlayers: Array.from(gameEngine.players.values()),
+            excludePlayerId: player.id
+          });
           player.x = safeSpawn.x;
           player.y = safeSpawn.y;
           player.hp = Math.max(1, Math.round(player.maxHp * 0.25));
@@ -991,10 +1005,16 @@ export function registerSocketHandlers(io, gameEngine) {
           break;
         }
       }
-      const resolvedSpawn = resolveSafeSpawn(gameEngine.mapManager, targetMap, preferred);
-      const freeTravelPos = gameEngine.findFreeSpawnPoint(targetMap.id, resolvedSpawn.x, resolvedSpawn.y, currentPlayer.id);
-      const spawnX = freeTravelPos.x;
-      const spawnY = freeTravelPos.y;
+      const resolvedSpawn = await waitAndResolveSafeZoneSpawn({
+        mapManager: gameEngine.mapManager,
+        map: targetMap,
+        playersMap: gameEngine.players,
+        excludePlayerId: currentPlayer.id,
+        socket,
+        preferred
+      });
+      const spawnX = resolvedSpawn.x;
+      const spawnY = resolvedSpawn.y;
 
       const oldMapId = currentPlayer.mapId;
       const duelMonId = `barao_duel_${currentPlayer.id}`;

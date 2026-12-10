@@ -10166,3 +10166,20 @@ body:not(.is-mobile-ui) .top-menu-bar.top-menu-collapsed,
   display: none !important;
   pointer-events: none !important;
 }
+
+body:not(.is-mobile-ui) #btn-toggle-top-menu,
+body:not(.is-mobile-ui) .btn-toggle-top-menu {
+  position: fixed !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  z-index: 9999 !important;
+  pointer-events: auto !important;
+}
+
+body:not(.is-mobile-ui) #btn-toggle-top-menu.collapsed-state,
+body:not(.is-mobile-ui) .btn-toggle-top-menu.collapsed-state {
+  top: 6px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+}

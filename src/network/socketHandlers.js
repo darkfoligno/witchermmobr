@@ -928,6 +928,14 @@ export function registerSocketHandlers(io, gameEngine) {
         return;
       }
 
+      const isPomarOrSafe = currentPlayer.mapId === "pomarbranco"
+        || Boolean(gameEngine?.mapManager?.isInSafeZone?.(currentPlayer.mapId, currentPlayer.x, currentPlayer.y));
+      if (isPomarOrSafe) {
+        currentPlayer.inCombat = false;
+        currentPlayer.lastCombatTime = 0;
+        bypassCombatCheck = true;
+      }
+
       if (!bypassCombatCheck) {
         if (currentPlayer.buffs?.has("necro_antiheal")) {
           const msg = "☠️ Não é possível usar Viagem Rápida sob a maldição do Fetulho!";

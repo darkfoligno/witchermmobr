@@ -2581,8 +2581,14 @@ export class GameEngine {
             this.io.to(triggerPlayer.socketId).emit("system_event", { category: "system", text: "Este mapa é restrito a administradores." });
             continue;
           }
+          const inSafeOrPomar = triggerPlayer.mapId === "pomarbranco"
+            || Boolean(this.mapManager?.isInSafeZone?.(triggerPlayer.mapId, triggerPlayer.x, triggerPlayer.y));
+          if (inSafeOrPomar) {
+            triggerPlayer.inCombat = false;
+            triggerPlayer.lastCombatTime = 0;
+          }
           const combatLogMs = Number(this.combatLogSeconds || 10) * 1000;
-          const inCombat = !act.forced && (Date.now() - (triggerPlayer.lastCombatTime || 0)) < Math.min(8000, combatLogMs);
+          const inCombat = !act.forced && !inSafeOrPomar && (Date.now() - (triggerPlayer.lastCombatTime || 0)) < Math.min(8000, combatLogMs);
           if (inCombat) {
             this.io.to(triggerPlayer.socketId).emit("system_event", { category: "combat", text: "⚔️ Você não pode usar este teleporte durante o combate!" });
             continue;

@@ -1376,8 +1376,18 @@ function initAdminApp() {
   let selectedRespawnZoneIdx = -1;
   let selectedChestZoneIdx = -1;
   let customZoneDragState = null;
+  let entityDragState = null;
   let pendingAutoCollisionRects = [];
   let clonePatchTool = null;
+
+  function findGatheringSpotAt(px, py) {
+    if (!currentMap?.data) return null;
+    const fish = (currentMap.data.fishingSpots || []).find((item) => Math.hypot(px - Number(item.px ?? item.x ?? 0), py - Number(item.py ?? item.y ?? 0)) <= 20);
+    if (fish) return { type: "fishingspot", data: fish };
+    const mine = (currentMap.data.miningNodes || []).find((item) => Math.hypot(px - Number(item.px ?? item.x ?? 0), py - Number(item.py ?? item.y ?? 0)) <= 20);
+    if (mine) return { type: "miningnode", data: mine };
+    return null;
+  }
 
   function getCanvasPointerCoords(canvas, e) {
     const rect = canvas.getBoundingClientRect();
@@ -1628,6 +1638,19 @@ function initAdminApp() {
         }
 
         // Arraste ativo de colisão HD (criar, mover ou redimensionar)
+        if (entityDragState && currentMap) {
+          const dx = px - entityDragState.startPx;
+          const dy = py - entityDragState.startPy;
+          const nx = Math.max(8, Math.min(canvas.width - 8, Math.round(entityDragState.origX + dx)));
+          const ny = Math.max(8, Math.min(canvas.height - 8, Math.round(entityDragState.origY + dy)));
+          entityDragState.entity.data.x = nx;
+          entityDragState.entity.data.y = ny;
+          entityDragState.entity.data.px = nx;
+          entityDragState.entity.data.py = ny;
+          entityDragState.moved = Math.hypot(dx, dy) > 2;
+          renderMapEventsOverlay();
+          return;
+        }
         if (editorMode === "collision" && collisionDragState) {
           const st = collisionDragState;
           if (st.mode === "create") {
@@ -1794,20 +1817,33 @@ function initAdminApp() {
         if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
         const arr = currentMap.data[arrKey];
         const hitIdx = arr.findIndex((item) => Math.hypot(px - Number(item.px ?? item.x ?? 0), py - Number(item.py ?? item.y ?? 0)) <= 20);
-        pushUndoState();
         if (hitIdx >= 0) {
-          arr.splice(hitIdx, 1);
-          showToast(isFish ? "🎣 Ponto de Pesca removido!" : "⛏️ Rocha de Mineração removida!", "info");
+          const item = arr[hitIdx];
+          const spotType = isFish ? "fishingspot" : "miningnode";
+          selectedMapEntity = { type: spotType, data: item };
+          pushUndoState();
+          entityDragState = {
+            entity: selectedMapEntity,
+            startPx: px,
+            startPy: py,
+            origX: Number(item.px ?? item.x ?? 0),
+            origY: Number(item.py ?? item.y ?? 0),
+            moved: false
+          };
+          renderMapEventsOverlay();
+          showToast(isFish ? "🎣 Ponto de Pesca selecionado! Arraste para mover, Ctrl+X para recortar ou Delete para apagar." : "⛏️ Rocha selecionada! Arraste para mover, Ctrl+X para recortar ou Delete para apagar.", "info");
         } else {
+          pushUndoState();
           const idx = arr.length + 1;
           const entry = isFish
             ? { id: `fish_${Date.now()}_${idx}`, x: Math.round(px), y: Math.round(py), px: Math.round(px), py: Math.round(py), direction: "down" }
             : { id: `mine_${Date.now()}_${idx}`, x: Math.round(px), y: Math.round(py), px: Math.round(px), py: Math.round(py) };
           arr.push(entry);
+          selectedMapEntity = { type: isFish ? "fishingspot" : "miningnode", data: entry };
           showToast(isFish ? `🎣 Ponto de Pesca #${idx} adicionado!` : `⛏️ Rocha de Mineração #${idx} adicionada!`, "success");
+          renderMapEventsOverlay();
+          saveMapDraft();
         }
-        renderMapEventsOverlay();
-        saveMapDraft();
         return;
       }
 
@@ -1861,8 +1897,9 @@ function initAdminApp() {
           return tileX >= ev.x && tileX < ev.x + ew && tileY >= ev.y && tileY < ev.y + eh;
         });
 
-        // 2. Procura se clicou em um spawn existente (monstro ou NPC)
+        // 2. Procura se clicou em um spawn existente (monstro ou NPC) ou ponto de pesca/mineração
         const existingSpawn = currentMap.data.spawns?.find((sp) => sp.x === tileX && sp.y === tileY);
+        const existingSpot = findGatheringSpotAt(px, py);
 
         if (existingEvent) {
           selectedMapEntity = { type: "event", data: existingEvent };
@@ -1878,6 +1915,19 @@ function initAdminApp() {
             renderMapEventsOverlay();
             openSpawnNpcModal(tileX, tileY, existingSpawn);
           }
+        } else if (existingSpot) {
+          selectedMapEntity = existingSpot;
+          pushUndoState();
+          entityDragState = {
+            entity: existingSpot,
+            startPx: px,
+            startPy: py,
+            origX: Number(existingSpot.data.px ?? existingSpot.data.x ?? 0),
+            origY: Number(existingSpot.data.py ?? existingSpot.data.y ?? 0),
+            moved: false
+          };
+          renderMapEventsOverlay();
+          showToast(existingSpot.type === "fishingspot" ? "🎣 Ponto de Pesca selecionado! Arraste para mover, Ctrl+X para recortar ou Delete para apagar." : "⛏️ Rocha selecionada! Arraste para mover, Ctrl+X para recortar ou Delete para apagar.", "info");
         } else {
           // Clicou no vazio: desseleciona e abre o seletor com as 3 opções
           selectedMapEntity = null;
@@ -1903,6 +1953,7 @@ function initAdminApp() {
         return tileX >= ev.x && tileX < ev.x + ew && tileY >= ev.y && tileY < ev.y + eh;
       });
       const existingSpawn = currentMap.data.spawns?.find((sp) => sp.x === tileX && sp.y === tileY);
+      const existingSpot = findGatheringSpotAt(px, py);
       const hitColIdx = findCollisionRectAt(px, py);
 
       const menuItems = [];
@@ -1941,6 +1992,16 @@ function initAdminApp() {
           { icon: "📋", label: "Copiar (Ctrl+C)", action: () => copySelectedMapEntity() },
           { icon: "✂️", label: "Recortar (Ctrl+X)", action: () => cutSelectedMapEntity() },
           { icon: "🗑️", label: "Excluir (Delete)", action: () => deleteSelectedMapEntity() },
+          { separator: true }
+        );
+      } else if (existingSpot) {
+        selectedMapEntity = existingSpot;
+        renderMapEventsOverlay();
+        const isFishSpot = existingSpot.type === "fishingspot";
+        menuItems.push(
+          { icon: "📋", label: `Copiar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+C)`, action: () => copySelectedMapEntity() },
+          { icon: "✂️", label: `Recortar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+X)`, action: () => cutSelectedMapEntity() },
+          { icon: "🗑️", label: `Excluir ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Delete)`, action: () => deleteSelectedMapEntity() },
           { separator: true }
         );
       } else {
@@ -2124,6 +2185,15 @@ function initAdminApp() {
           showToast(`${isResp ? "🔄" : "🧰"} ${labelBase} #${idx} criada (${Math.round(width)}×${Math.round(height)}px)!`, "success");
         } else {
           renderMapEventsOverlay();
+        }
+        return;
+      }
+      if (entityDragState && currentMap) {
+        const wasMoved = entityDragState.moved;
+        entityDragState = null;
+        if (wasMoved) {
+          renderMapEventsOverlay();
+          saveMapDraft();
         }
         return;
       }
@@ -2878,10 +2948,15 @@ function initAdminApp() {
 
     // 4. Se houver entidade selecionada, desenha moldura dourada brilhante com cantos destacados
     if (selectedMapEntity && selectedMapEntity.data) {
-      const sx = selectedMapEntity.data.x * 32;
-      const sy = selectedMapEntity.data.y * 32;
-      const sw = (selectedMapEntity.data.width || 1) * 32;
-      const sh = (selectedMapEntity.data.height || 1) * 32;
+      const isGatheringSpot = selectedMapEntity.type === "fishingspot" || selectedMapEntity.type === "miningnode";
+      const sx = isGatheringSpot
+        ? Number(selectedMapEntity.data.px ?? selectedMapEntity.data.x ?? 0) - 16
+        : selectedMapEntity.data.x * 32;
+      const sy = isGatheringSpot
+        ? Number(selectedMapEntity.data.py ?? selectedMapEntity.data.y ?? 0) - 16
+        : selectedMapEntity.data.y * 32;
+      const sw = isGatheringSpot ? 32 : (selectedMapEntity.data.width || 1) * 32;
+      const sh = isGatheringSpot ? 32 : (selectedMapEntity.data.height || 1) * 32;
       ctx.save();
       ctx.strokeStyle = "#ffd700";
       ctx.lineWidth = 2.5;
@@ -2999,6 +3074,16 @@ function initAdminApp() {
         currentMap.data.spawns = currentMap.data.spawns.filter(sp => sp !== data && sp.id !== data.id);
       }
       showToast(`${type === "monster" ? "Monstro/Animal" : "NPC"} '${data.name || data.monsterId || data.npcId}' excluído.`, "info");
+    } else if (type === "fishingspot") {
+      if (currentMap.data?.fishingSpots) {
+        currentMap.data.fishingSpots = currentMap.data.fishingSpots.filter(fs => fs !== data && fs.id !== data.id);
+      }
+      showToast("🎣 Ponto de Pesca excluído.", "info");
+    } else if (type === "miningnode") {
+      if (currentMap.data?.miningNodes) {
+        currentMap.data.miningNodes = currentMap.data.miningNodes.filter(mn => mn !== data && mn.id !== data.id);
+      }
+      showToast("⛏️ Rocha de Mineração excluída.", "info");
     }
     selectedMapEntity = null;
     renderMapEventsOverlay();
@@ -3511,7 +3596,11 @@ function initAdminApp() {
   function copySelectedMapEntity() {
     if (!selectedMapEntity) return;
     clipboardMapEntity = JSON.parse(JSON.stringify(selectedMapEntity));
-    const name = clipboardMapEntity.data?.name || clipboardMapEntity.data?.monsterId || clipboardMapEntity.data?.npcId || "Entidade";
+    const name = clipboardMapEntity.type === "fishingspot"
+      ? "Ponto de Pesca"
+      : (clipboardMapEntity.type === "miningnode"
+          ? "Rocha de Mineração"
+          : (clipboardMapEntity.data?.name || clipboardMapEntity.data?.monsterId || clipboardMapEntity.data?.npcId || "Entidade"));
     showToast(`'${name}' copiado (Ctrl+C). Use Ctrl+V para colar.`, "success");
   }
 
@@ -3528,6 +3617,29 @@ function initAdminApp() {
       : { x: Math.min(currentMap.width - 1, (clipboardMapEntity.data.x || 0) + 1), y: Math.min(currentMap.height - 1, (clipboardMapEntity.data.y || 0) + 1) };
 
     const newObj = JSON.parse(JSON.stringify(clipboardMapEntity.data));
+    if (clipboardMapEntity.type === "fishingspot" || clipboardMapEntity.type === "miningnode") {
+      const px = targetTile.x * 32 + 16;
+      const py = targetTile.y * 32 + 16;
+      newObj.x = px;
+      newObj.y = py;
+      newObj.px = px;
+      newObj.py = py;
+      if (clipboardMapEntity.type === "fishingspot") {
+        newObj.id = `fish_${Date.now()}`;
+        if (!Array.isArray(currentMap.data.fishingSpots)) currentMap.data.fishingSpots = [];
+        currentMap.data.fishingSpots.push(newObj);
+        showToast(`🎣 Ponto de Pesca colado em (${targetTile.x}, ${targetTile.y})!`, "success");
+      } else {
+        newObj.id = `mine_${Date.now()}`;
+        if (!Array.isArray(currentMap.data.miningNodes)) currentMap.data.miningNodes = [];
+        currentMap.data.miningNodes.push(newObj);
+        showToast(`⛏️ Rocha de Mineração colada em (${targetTile.x}, ${targetTile.y})!`, "success");
+      }
+      selectedMapEntity = { type: clipboardMapEntity.type, data: newObj };
+      renderMapEventsOverlay();
+      saveMapDraft();
+      return;
+    }
     newObj.x = targetTile.x;
     newObj.y = targetTile.y;
     newObj.tileX = targetTile.x;

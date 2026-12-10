@@ -568,6 +568,16 @@ export class Monster {
       return;
     }
 
+    // Verdum e Lúgubre são 100% decorativos: nunca entram em aggro, nunca atacam e nunca saem do spawn
+    if (this.isUnstuckDisabled()) {
+      this.targetPlayerId = null;
+      this.isMoving = false;
+      this.state = "IDLE";
+      this.x = this.spawnX;
+      this.y = this.spawnY;
+      return;
+    }
+
     // 3. Validação do Alvo Atual (playersMap é indexado por socketId; targetPlayerId é characterId)
     let target = this.resolveTargetPlayer(playersMap);
 
@@ -1080,6 +1090,9 @@ export class Monster {
   }
 
   takeDamage(amount, attackerPlayer, isMagic = false, damageType = "physical", options = {}) {
+    if (this.isUnstuckDisabled()) {
+      return { damageTaken: 0, immune: true, isDead: false };
+    }
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       return { damageTaken: 0, isDead: false };
     }

@@ -381,9 +381,11 @@ export const MapDataSchema = z.object({
     y: z.number().finite().min(0).max(20000),
     width: z.number().finite().gt(0).max(20000),
     height: z.number().finite().gt(0).max(20000)
-  }).strict()).max(100).optional(),
-  respawnZones: z.array(BoundedRecord).max(200).optional(),
-  chestZones: z.array(BoundedRecord).max(200).optional(),
+  }).passthrough()).max(2000).optional(),
+  respawnZones: z.array(BoundedRecord).max(2000).optional(),
+  chestZones: z.array(BoundedRecord).max(2000).optional(),
+  fishingSpots: z.array(BoundedRecord).max(300).optional(),
+  miningNodes: z.array(BoundedRecord).max(300).optional(),
   layers: z.object({
     ground: MapLayerArraySchema.optional(),
     decor: MapLayerArraySchema.optional(),

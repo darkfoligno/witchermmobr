@@ -365,7 +365,7 @@ export class CombatSystem {
     let lockedTarget = null;
     if (td.targetId) {
       const candidate = this.engine.monsters.get(td.targetId);
-      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && candidate.hp > 0 && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
+      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && candidate.hp > 0 && !candidate.isUnstuckDisabled?.() && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
         const distCand = Math.hypot(candidate.x - player.x, candidate.y - player.y);
         if (distCand <= baseSkillRange + 40) {
           lockedTarget = candidate;
@@ -412,7 +412,7 @@ export class CombatSystem {
       };
 
       for (const mon of this.engine.monsters.values()) {
-        if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.hp <= 0) continue;
+        if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.hp <= 0 || mon.isUnstuckDisabled?.()) continue;
         if (mon.ownerPlayerId && mon.ownerPlayerId !== player.id) continue;
         scoreCandidate(mon);
       }
@@ -2105,7 +2105,7 @@ export class CombatSystem {
     const inLine = [];
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || mon.isUnstuckDisabled?.() || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const mx = mon.x - player.x;
       const my = mon.y - player.y;
       const proj = mx * dirX + my * dirY;
@@ -2143,7 +2143,7 @@ export class CombatSystem {
     const oy = originY !== null ? originY : player.y;
 
     for (const mon of this.engine.monsters.values()) {
-      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
+      if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || mon.isUnstuckDisabled?.() || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const dist = Math.hypot(mon.x - ox, mon.y - oy);
       if (dist <= range) {
         inRange.push(mon);

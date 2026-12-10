@@ -1379,6 +1379,145 @@ function initAdminApp() {
   let entityDragState = null;
   let pendingAutoCollisionRects = [];
   let clonePatchTool = null;
+  let isInGamePreviewMode = false;
+  let inGamePreviewRafId = null;
+  const inGamePreviewImgCache = new Map();
+
+  function getPreviewSpriteImg(url) {
+    if (!url) return null;
+    let img = inGamePreviewImgCache.get(url);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      inGamePreviewImgCache.set(url, img);
+    }
+    return (img.complete && img.naturalWidth > 0) ? img : null;
+  }
+
+  function drawInGamePreviewEntities(ctx, now) {
+    if (!currentMap?.data) return;
+    ctx.imageSmoothingEnabled = false;
+
+    // Portal animado em Pomar Branco: (21, 3) até (31, 3)
+    if (currentMap.id === "pomarbranco") {
+      const portalImg = getPreviewSpriteImg("/sprites_padronizados/portal.png");
+      if (portalImg) {
+        const cols = 3;
+        const fw = Math.floor(portalImg.naturalWidth / cols);
+        const fh = portalImg.naturalHeight;
+        for (let tx = 21; tx <= 31; tx++) {
+          const frameIdx = (Math.floor(now / 140) + (tx - 21)) % cols;
+          const dx = tx * 32 + 16;
+          const dy = 3 * 32 + 16;
+          const dw = 40;
+          const dh = 40;
+          ctx.drawImage(portalImg, frameIdx * fw, 0, fw, fh, dx - dw / 2, dy - dh * 0.72, dw, dh);
+        }
+      }
+    }
+
+    const facingRowMap = { down: 0, left: 1, right: 2, up: 3 };
+    const spawns = currentMap.data.spawns || [];
+    for (const sp of spawns) {
+      const cx = (Number(sp.x || 0) * 32) + 16;
+      const cy = (Number(sp.y || 0) * 32) + 28;
+      if (sp.npcId) {
+        const tpl = (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId);
+        const sprKey = sp.sprite || tpl?.sprite || sp.npcId;
+        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`);
+        const isTriple = String(sprKey || "").toLowerCase() === "nargor";
+        const targetH = isTriple ? 132 : 44;
+        if (img) {
+          const isGrid4x4 = img.naturalWidth >= 96 && img.naturalHeight >= 96 && img.naturalWidth !== img.naturalHeight * 1;
+          const cols = isGrid4x4 ? (img.naturalWidth === 96 ? 3 : 4) : 1;
+          const rows = isGrid4x4 ? 4 : 1;
+          const fw = img.naturalWidth / cols;
+          const fh = img.naturalHeight / rows;
+          const col = cols > 1 ? (Math.floor(now / 260) % cols) : 0;
+          const row = rows > 1 ? (facingRowMap[sp.facing] ?? 0) : 0;
+          const dw = Math.round((fw / Math.max(1, fh)) * targetH);
+          ctx.drawImage(img, col * fw, row * fh, fw, fh, cx - dw / 2, cy - targetH, dw, targetH);
+        }
+        ctx.save();
+        ctx.font = "bold 9px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#000";
+        ctx.fillText(sp.name || tpl?.name || sp.npcId, cx + 1, cy - targetH - 5);
+        ctx.fillStyle = "#f6e05e";
+        ctx.fillText(sp.name || tpl?.name || sp.npcId, cx, cy - targetH - 6);
+        ctx.restore();
+      } else if (sp.monsterId) {
+        const tpl = (monstersCache || []).find((m) => m.id === sp.monsterId || m.code === sp.monsterId);
+        const sprKey = tpl?.sprite_key || tpl?.sprite || sp.sprite || sp.monsterId;
+        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`);
+        const codeLow = String(sp.monsterId || "").toLowerCase();
+        const isLarge = codeLow === "lugubre" || Boolean(tpl?.is_boss);
+        const targetH = tpl?.is_boss ? 74 : (codeLow === "lugubre" ? 64 : 46);
+        if (img) {
+          const cols = img.naturalWidth >= 96 ? 4 : 1;
+          const rows = img.naturalHeight >= 96 ? 4 : 1;
+          const fw = img.naturalWidth / cols;
+          const fh = img.naturalHeight / rows;
+          const col = cols > 1 ? (Math.floor(now / 220) % cols) : 0;
+          const dw = Math.round((fw / Math.max(1, fh)) * targetH);
+          ctx.drawImage(img, col * fw, 0, fw, fh, cx - dw / 2, cy - targetH, dw, targetH);
+        }
+        const label = (currentMap.id === "pomarbranco" && (codeLow === "verdum" || codeLow === "lugubre"))
+          ? "?"
+          : `Nv.${tpl?.level || 1} ${sp.name || tpl?.name || sp.monsterId}`;
+        ctx.save();
+        ctx.font = "bold 9px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#000";
+        ctx.fillText(label, cx + 1, cy - targetH - 5);
+        ctx.fillStyle = label === "?" ? "#ffd700" : "#feb2b2";
+        ctx.fillText(label, cx, cy - targetH - 6);
+        ctx.restore();
+      }
+    }
+  }
+
+  function toggleInGamePreviewMode() {
+    isInGamePreviewMode = !isInGamePreviewMode;
+    const btn = document.getElementById("btn-ingame-preview");
+    if (btn) {
+      btn.classList.toggle("active", isInGamePreviewMode);
+      btn.style.background = isInGamePreviewMode ? "#285e61" : "#1d4044";
+      btn.style.borderColor = isInGamePreviewMode ? "#81e6d9" : "#4fd1c5";
+      btn.textContent = isInGamePreviewMode ? "👁️ Sair da Prévia" : "👁️ Prévia In-Game";
+    }
+    const gridEl = document.getElementById("map-grid-overlay");
+    if (gridEl) {
+      const chkGrid = document.getElementById("chk-grid");
+      gridEl.style.display = isInGamePreviewMode ? "none" : (chkGrid?.checked ? "block" : "none");
+    }
+    const reticle = document.getElementById("editor-mouse-reticle");
+    if (reticle && isInGamePreviewMode) reticle.style.display = "none";
+
+    if (inGamePreviewRafId) {
+      cancelAnimationFrame(inGamePreviewRafId);
+      inGamePreviewRafId = null;
+    }
+    renderFullMapCanvas();
+    renderMapEventsOverlay();
+
+    if (isInGamePreviewMode) {
+      let lastTick = 0;
+      const tickPreview = (ts) => {
+        if (!isInGamePreviewMode) return;
+        if (ts - lastTick >= 60) {
+          lastTick = ts;
+          renderMapEventsOverlay();
+        }
+        inGamePreviewRafId = requestAnimationFrame(tickPreview);
+      };
+      inGamePreviewRafId = requestAnimationFrame(tickPreview);
+      showToast("👁️ Prévia In-Game ativada! Zoom e arraste liberados para inspeção.", "info");
+    } else {
+      showToast("🛠️ Camadas técnicas do editor restauradas.", "info");
+    }
+  }
+  document.getElementById("btn-ingame-preview")?.addEventListener("click", toggleInGamePreviewMode);
 
   function findGatheringSpotAt(px, py) {
     if (!currentMap?.data) return null;
@@ -2595,8 +2734,8 @@ function initAdminApp() {
       }
     }
 
-    // 4. Colisões HD (ocultas temporariamente quando 'Ocultar Colisões/Grade' está ativo no modo Retocar Mapa)
-    if (clonePatchTool?.shouldHideOverlays()) return;
+    // 4. Colisões HD (ocultas temporariamente na Prévia In-Game ou quando 'Ocultar Colisões/Grade' está ativo)
+    if (isInGamePreviewMode || clonePatchTool?.shouldHideOverlays()) return;
     const hdRects = currentMap.data?.collisions || [];
     if (hdRects.length > 0) {
       for (let i = 0; i < hdRects.length; i++) {
@@ -2740,6 +2879,12 @@ function initAdminApp() {
   function renderMapEventsOverlay() {
     const canvas = document.getElementById("map-events-overlay-canvas");
     if (!canvas || !currentMap) return;
+    if (isInGamePreviewMode) {
+      const ctxP = canvas.getContext("2d");
+      ctxP.clearRect(0, 0, canvas.width, canvas.height);
+      drawInGamePreviewEntities(ctxP, performance.now());
+      return;
+    }
     if (clonePatchTool?.shouldHideOverlays()) {
       canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
       return;

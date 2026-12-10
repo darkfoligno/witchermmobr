@@ -526,8 +526,8 @@ export class GameEngine {
       const needed = Math.max(0, MAX_PER_MAP - existing.length);
       if (needed === 0) continue;
 
-      const worldW = Math.max(400, Number(map.worldWidth || map.nativeWidth || 1600));
-      const worldH = Math.max(400, Number(map.worldHeight || map.nativeHeight || 1200));
+      const worldW = Math.max(400, Number(map.width || map.worldWidth || map.nativeWidth || 1600));
+      const worldH = Math.max(400, Number(map.height || map.worldHeight || map.nativeHeight || 1200));
       const margin = 96;
 
       // Coleta âncoras reais caminháveis (spawns de monstros + spawn do mapa) para nunca gerar baú em telhado/água/parede
@@ -550,6 +550,10 @@ export class GameEngine {
         }
         return true;
       };
+      const isClearTight = (cx, cy) => {
+        if (cx < 24 || cy < 24 || cx > worldW - 24 || cy > worldH - 24) return false;
+        return !this.mapManager.isPositionBlocked?.(mapId, cx, cy);
+      };
 
       const hasChestZones = Array.isArray(map.chestZones) && map.chestZones.length > 0;
       const monsterAnchors = anchors.filter((a, idx) => idx < anchors.length - (Number.isFinite(map.spawnX) ? 1 : 0));
@@ -560,7 +564,7 @@ export class GameEngine {
         let chosenY = null;
 
         if (hasChestZones) {
-          const picked = this.mapManager.pickRandomPointInZones(
+          let picked = this.mapManager.pickRandomPointInZones(
             mapId,
             "chestZones",
             (rx, ry) => isClearArea(rx, ry) && !this.mapManager.isInSafeZone?.(mapId, rx, ry) && !existing.some((c) => Math.hypot(c.x - rx, c.y - ry) < 120)
@@ -568,7 +572,17 @@ export class GameEngine {
             mapId,
             "chestZones",
             (rx, ry) => isClearArea(rx, ry)
+          ) || this.mapManager.pickRandomPointInZones(
+            mapId,
+            "chestZones",
+            (rx, ry) => isClearTight(rx, ry)
           );
+          if (!picked) {
+            const z = map.chestZones[Math.floor(Math.random() * map.chestZones.length)];
+            const cx = Math.round(Number(z.x || 0) + Number(z.width || 32) / 2);
+            const cy = Math.round(Number(z.y || 0) + Number(z.height || 32) / 2);
+            picked = this.mapManager.findNearestWalkable?.(mapId, cx, cy, 8) || { x: cx, y: cy };
+          }
           if (!picked) continue;
           chosenX = picked.x;
           chosenY = picked.y;

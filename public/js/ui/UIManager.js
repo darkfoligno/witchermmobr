@@ -377,6 +377,7 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
+      if (window.WitcherLoading) window.WitcherLoading.hide();
     });
 
     this.socket.on("map_changed", () => {
@@ -384,6 +385,7 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
+      if (window.WitcherLoading) window.WitcherLoading.hide();
       if (this._switchHeroTimeout) {
         clearTimeout(this._switchHeroTimeout);
         this._switchHeroTimeout = null;
@@ -422,6 +424,7 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
+      if (window.WitcherLoading) window.WitcherLoading.hide();
       const swBtn = document.getElementById("btn-switch-hero");
       if (swBtn) swBtn.disabled = false;
       this.closeModal("modal-switch-hero");
@@ -1140,6 +1143,7 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
+      if (window.WitcherLoading) window.WitcherLoading.hide();
       if (window.WitcherLoading) {
         window.WitcherLoading.hide();
       }

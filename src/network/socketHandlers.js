@@ -837,16 +837,22 @@ export function registerSocketHandlers(io, gameEngine) {
       const nextLvl = Math.max(1, Math.min(99, Number(target.level || 1) + d));
       target.level = nextLvl;
       target.exp = 0;
+      if (!target.flags || typeof target.flags !== "object") target.flags = {};
+      target.flags.max_unlocked_level = nextLvl;
+      target._flagsDirty = true;
       target.recalculateStats?.();
       target.hp = target.maxHp;
       target.energy = target.maxEnergy;
       target.markDirty?.("level");
+      target.markDirty?.("flags");
       await db.execute({
-        sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ? WHERE id = ?",
-        args: [nextLvl, target.hp, target.maxHp, target.energy, target.maxEnergy, target.id]
+        sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ?, flags = ? WHERE id = ?",
+        args: [nextLvl, target.hp, target.maxHp, target.energy, target.maxEnergy, JSON.stringify(target.flags), target.id]
       });
       if (target.socketId) {
-        gameEngine.io.to(target.socketId).emit("self_stats", target.toSelfStats());
+        const selfPayload = target.toSelfStats();
+        gameEngine.io.to(target.socketId).emit("self_stats", selfPayload);
+        gameEngine.io.to(target.socketId).emit("player_stats_updated", selfPayload);
         gameEngine.io.to(target.socketId).emit("system_event", { category: "system", text: `👑 GM ajustou o nível de ${target.username || target.name} para Lv.${nextLvl}.` });
       }
       if (target !== currentPlayer) {
@@ -1197,9 +1203,16 @@ export function registerSocketHandlers(io, gameEngine) {
             return socket.emit("switch_hero_error", "Você precisa estar vivo e conectado para trocar de herói.");
           }
 
-          const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
-          if (combatRemainingSec > 0) {
-            return socket.emit("switch_hero_error", `⚔️ Você não pode trocar de herói durante o combate! Aguarde ${combatRemainingSec}s.`);
+          const inSafeOrPomarSwitch = currentPlayer.mapId === "pomarbranco"
+            || Boolean(gameEngine?.mapManager?.isInSafeZone?.(currentPlayer.mapId, currentPlayer.x, currentPlayer.y));
+          if (inSafeOrPomarSwitch) {
+            currentPlayer.inCombat = false;
+            currentPlayer.lastCombatTime = 0;
+          } else {
+            const combatRemainingSec = getCombatLockRemainingSec(currentPlayer);
+            if (combatRemainingSec > 0) {
+              return socket.emit("switch_hero_error", `⚔️ Você não pode trocar de herói durante o combate! Aguarde ${combatRemainingSec}s.`);
+            }
           }
 
           if (currentPlayer.heroId === heroId) {
@@ -1242,35 +1255,16 @@ export function registerSocketHandlers(io, gameEngine) {
           let charRow = await AuthManager.loadCharacter(charId, userId);
 
           if (!charRow) {
-            let safeHeroCharName = String(hero.name || heroId).trim();
-            if (!isValidDisplayName(safeHeroCharName)) {
-              safeHeroCharName = safeHeroCharName
-                .replace(/[^\p{L}\p{N} ]+/gu, "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, 20)
-                .trim();
-              if (!isValidDisplayName(safeHeroCharName)) {
-                safeHeroCharName = "Bruxo";
-              }
-            }
-            // Usa sempre o username da conta sem bloquear nome duplicado entre jogadores
-            safeHeroCharName = String(authenticatedUser?.username || currentPlayer.username || currentPlayer.name || "Bruxo").trim();
-            const swTx = await db.transaction("write");
-            try {
-              await swTx.execute({
-                sql: `INSERT INTO characters 
-                      (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
-                      VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)`,
-                args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
-              });
-              await swTx.commit();
-            } catch (swTxErr) {
-              await swTx.rollback().catch(() => {});
-              throw swTxErr;
-            }
-            await PersistenceManager.grantInitialEquipment(charId, hero);
-            charRow = {
+            const safeHeroCharName = String(authenticatedUser?.username || currentPlayer.username || currentPlayer.name || "Bruxo").trim() || "Bruxo";
+            await db.execute({
+              sql: `INSERT INTO characters 
+                    (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                    VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)
+                    ON CONFLICT(id) DO NOTHING`,
+              args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
+            });
+            await PersistenceManager.grantInitialEquipment(charId, hero).catch(() => {});
+            charRow = (await AuthManager.loadCharacter(charId, userId)) || {
               id: charId,
               user_id: userId,
               hero_id: heroId,
@@ -1354,6 +1348,7 @@ export function registerSocketHandlers(io, gameEngine) {
           inventory: currentPlayer.inventory,
           cooldownMs: 10000
         });
+        socket.emit("self_stats", currentPlayer.toSelfStats());
 
         // 7. Notifica todos no mapa para atualizar a renderização do sprite do jogador
         io.to(currentPlayer.mapId).emit("player_hero_switched", {

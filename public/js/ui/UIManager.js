@@ -189,6 +189,10 @@ export class UIManager {
       this.localPlayerState = Object.assign(this.localPlayerState || {}, e.detail);
       this.updatePlayerHUD(this.localPlayerState);
       this.updateMinimap(this.localPlayerState);
+      const charModal = document.getElementById("character-modal");
+      if (charModal && !charModal.classList.contains("hidden")) {
+        this.updateCharacterSheet(this.localPlayerState);
+      }
 
       // Item 3: Reavalia slots da Hotbar ao subir de nível
       if (this.currentSkills && this.currentSkills.length > 0 && prevLevel !== undefined && Number(this.localPlayerState.level) !== Number(prevLevel)) {
@@ -333,12 +337,20 @@ export class UIManager {
       this.showGameToast(d?.text || d?.message || String(d || ""));
     });
 
-    this.socket.on("self_stats", (stats) => {
+    const applyStatsSync = (stats) => {
+      if (!stats || typeof stats !== "object") return;
       if (this.localPlayerState) {
         Object.assign(this.localPlayerState, stats);
         this.updatePlayerHUD(this.localPlayerState);
+        this.updateCharacterSheet(this.localPlayerState);
         this.syncGmHudButton(Boolean(this.localPlayerState.isAdmin));
       }
+    };
+
+    this.socket.on("player_stats_updated", applyStatsSync);
+
+    this.socket.on("self_stats", (stats) => {
+      applyStatsSync(stats);
       const ursullaSlot = document.getElementById("slot-ursulla-charm");
       if (ursullaSlot) {
         if (stats?.hasUrsullaCharm) {
@@ -5733,16 +5745,24 @@ export class UIManager {
     const activeEntries = Object.entries(progressMap).filter(([, p]) => p && p.status === "active");
 
     let listEl = document.getElementById("mini-quest-scroll-list");
+    const headerTitle = tracker.querySelector(".quest-tracker-title") || tracker.firstElementChild?.querySelector("span") || tracker.firstElementChild;
     if (!listEl) {
+      if (headerTitle) {
+        headerTitle.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+      } else {
+        tracker.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:0.64rem; color:#ecc94b; font-weight:800; letter-spacing:0.03em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px; text-align:left;"><span class="quest-tracker-title">📜 MISSÕES ATIVAS (${activeEntries.length})</span><button type="button" id="btn-toggle-quest-tracker" class="hud-collapse-btn" title="Ocultar / Exibir Missões" style="width:18px;height:18px;border-radius:4px;background:rgba(16,13,10,0.88);color:#ecc94b;border:1px solid #c89b3c;font-size:0.68rem;font-weight:900;cursor:pointer;line-height:1;">−</button></div>`;
+      }
       listEl = document.createElement("div");
       listEl.id = "mini-quest-scroll-list";
-      tracker.innerHTML = `<div style="width:100%; font-size:0.64rem; color:#ecc94b; font-weight:800; letter-spacing:0.03em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px; text-align:left;">📜 MISSÕES ATIVAS (${activeEntries.length})</div>`;
       tracker.appendChild(listEl);
-    } else {
-      const hdr = tracker.firstElementChild;
-      if (hdr) hdr.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+    } else if (headerTitle) {
+      headerTitle.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
     }
+    const wasCollapsed = listEl.classList.contains("hud-collapsed-hidden");
     listEl.style.cssText = "width:100%; max-width:100%; box-sizing:border-box; max-height:220px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:6px; margin-top:6px; padding-right:3px; text-align:left;";
+    if (wasCollapsed) {
+      listEl.style.display = "none";
+    }
 
     if (activeEntries.length === 0) {
       listEl.innerHTML = `<div style="font-size:0.68rem; color:#a0998b; font-style:italic; white-space:normal;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>`;

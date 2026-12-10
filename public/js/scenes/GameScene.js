@@ -2272,26 +2272,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this._safeZoneVisuals = [];
-    if (!Array.isArray(this.safeZones) || this.safeZones.length === 0 || !this.add) return;
-
-    const g = this.add.graphics().setDepth(6);
-    for (const z of this.safeZones) {
-      g.fillStyle(0x38b2ac, 0.11);
-      g.fillRect(z.x, z.y, z.width, z.height);
-      g.lineStyle(2, 0x68d391, 0.65);
-      g.strokeRect(z.x, z.y, z.width, z.height);
-
-      const lbl = this.add.text(z.x + 8, z.y + 6, `🛡️ ${z.name || "Zona Segura"}`, {
-        fontFamily: "Inter, sans-serif",
-        fontSize: "11px",
-        fontStyle: "bold",
-        color: "#c6f6d5",
-        backgroundColor: "rgba(10, 28, 22, 0.65)",
-        padding: { x: 5, y: 2 }
-      }).setDepth(7);
-      this._safeZoneVisuals.push(lbl);
-    }
-    this._safeZoneVisuals.push(g);
+    // Overlay verde de Safe Zone desativado no mapa do jogo (fica apenas no /admin; o jogador já vê o selo na HUD).
+    return;
   }
 
   isPointInSafeZone(worldX, worldY) {

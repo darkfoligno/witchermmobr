@@ -8,6 +8,7 @@ import { getServerStatus, setServerStatus } from "../../game/serverStatus.js";
 import { Player, getHeroEnergyRole } from "../../game/Player.js";
 import { Monster } from "../../game/Monster.js";
 import { evaluateSafeFormula } from "../../security/formulaParser.js";
+import { getHeroBothStances } from "../../game/data/HeroStances.js";
 
 export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
   // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
@@ -454,6 +455,12 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       const heroId = String(req.body?.heroId || "geralt").trim();
       const heroLevel = Math.max(1, Math.min(99, Math.floor(Number(req.body?.heroLevel || 1))));
       const monsterId = String(req.body?.monsterId || "lobo").trim();
+      const stanceParam = String(req.body?.stance || "A").toUpperCase();
+      const activeStance = (stanceParam === "B" || stanceParam === "MODE_B") ? "mode_b" : "mode_a";
+      const useSkills = req.body?.useSkills !== false;
+      const enabledSlotsSet = Array.isArray(req.body?.enabledSkills) && req.body.enabledSkills.length > 0
+        ? new Set(req.body.enabledSkills.map((n) => Number(n)))
+        : new Set([1, 2, 3, 4, 5, 6, 7, 8]);
 
       const heroTpl = gameData.heroes.get(heroId);
       if (!heroTpl) return res.status(404).json({ ok: false, error: `Herói '${heroId}' não encontrado.` });
@@ -465,6 +472,29 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       }
       if (!monTpl) return res.status(404).json({ ok: false, error: `Monstro '${monsterId}' não encontrado.` });
 
+      // Constrói inventário equipado com bônus reais + melhoria (+0..+10)
+      const rawEquipList = Array.isArray(req.body?.equipment)
+        ? req.body.equipment
+        : Object.entries(req.body?.equipment || {}).map(([slot, v]) => ({ slot, ...(typeof v === "object" ? v : { itemId: v }) }));
+      const simInventory = [];
+      for (const eq of rawEquipList) {
+        const itemId = String(eq?.itemId || "").trim();
+        if (!itemId) continue;
+        const tpl = gameData.items.get(itemId);
+        if (!tpl) continue;
+        simInventory.push({
+          id: `sim_eq_${simInventory.length + 1}`,
+          item_id: itemId,
+          equipped: 1,
+          equipped_slot: eq.slot || tpl.equip_slot,
+          equip_slot: tpl.equip_slot,
+          type: tpl.type,
+          durability: 100,
+          upgrade_level: Math.max(0, Math.min(10, Math.floor(Number(eq?.upgradeLevel || 0)))),
+          stat_bonus: tpl.stat_bonus
+        });
+      }
+
       const player = new Player({
         id: `sim_${heroId}`,
         socketId: "sim",
@@ -472,51 +502,78 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
         username: "Simulador",
         name: heroTpl.name || heroId,
         heroId,
-        level: heroLevel
+        level: heroLevel,
+        preloadedInventory: simInventory
       });
+      player.inventory = simInventory;
+      player.activeStance = activeStance;
       player.recalculateStats();
 
       const mon = new Monster(`sim_${monsterId}`, monsterId, 0, 0, "sim", monTpl);
       const skills = gameData.getSkillsForHero(heroId) || [];
       const roleCfg = getHeroEnergyRole(heroId);
       const stanceMods = player.getStanceMods();
-      const critMult = 1 + (Math.min(95, Number(player.critChance || 15)) / 100) * ((Math.max(125, Number(player.critDamage || 165)) - 100) / 100);
+      const bothStances = getHeroBothStances(heroId);
+      const activeStanceInfo = activeStance === "mode_b" ? bothStances?.mode_b : bothStances?.mode_a;
+      const critChanceEff = stanceMods.noCrit ? 0 : Math.min(95, Number(player.critChance || 15));
+      const critMult = 1 + (critChanceEff / 100) * ((Math.max(125, Number(player.critDamage || 165)) - 100) / 100);
+
+      const SLOT_ENERGY_PCT = { 1: 0, 2: 0.09, 3: 0.125, 4: 0.16, 5: 0.20, 6: 0.225, 7: 0.26, 8: 0.375 };
+      const HEAL_SHIELD_EFFECTS = new Set(["heal", "heal_buff", "cleanse_and_heal", "cleanse_heal_aoe", "mass_heal_immunity", "shield", "shield_ally", "party_shield", "hot"]);
 
       let sumHit = 0;
       let hitCount = 0;
       let skillDps = 0;
+      let energySpendPerSec = 0;
+      const skillBreakdown = [];
       const zeroDefMon = { ...mon, defense: 0, def: 0, magicDef: 0, mdef: 0, mdf: 0 };
 
-      for (const sk of skills) {
-        const slotNum = Number(sk.slot || 1);
-        if (slotNum > 8) continue;
-        const fStr = String(sk.formula || "").trim();
-        const eff = String(sk.effect_type || "").toLowerCase();
-        if (["heal", "shield", "buff", "speed_up", "cleanse", "regen"].includes(eff) && !/a\.atk|a\.matk|a\.int/i.test(fStr)) {
-          continue;
+      if (useSkills) {
+        for (const sk of skills) {
+          const slotNum = Number(sk.slot || 1);
+          if (slotNum > 8 || !enabledSlotsSet.has(slotNum)) continue;
+          const fStr = String(sk.formula || "").trim();
+          const eff = String(sk.effect_type || "").toLowerCase();
+          if (["heal", "shield", "buff", "speed_up", "cleanse", "regen"].includes(eff) && !/a\.atk|a\.matk|a\.int/i.test(fStr)) {
+            continue;
+          }
+          const isMagic = String(sk.dmg_type || "").toLowerCase() === "magic" || /a\.matk|a\.int/i.test(fStr);
+          const raw = fStr && fStr !== "0"
+            ? evaluateSafeFormula(fStr, player, zeroDefMon)
+            : Math.round(player.attack * (Number(sk.damage_multiplier) || 1.2));
+          if (!Number.isFinite(raw) || raw <= 0) continue;
+
+          const tDef = isMagic ? (mon.magicDef ?? mon.defense ?? 0) : (mon.defense ?? 0);
+          const red = tDef / (tDef + 70);
+          let net = Math.max(1, Math.round(raw * (1 - red) * (Number(stanceMods.dmgMult) || 1)));
+          if (isMagic && stanceMods.magicDmgMult) net = Math.round(net * Number(stanceMods.magicDmgMult));
+
+          const cdSec = Math.max(0.6, (Number(sk.cooldown_ms || 1000) * (Number(stanceMods.cdMult) || 1)) / 1000);
+          const slotPct = SLOT_ENERGY_PCT[slotNum] ?? 0.16;
+          const roleCostMult = HEAL_SHIELD_EFFECTS.has(eff) ? roleCfg.healShieldCostMult : roleCfg.costMult;
+          const costPct = slotNum === 1 ? 0 : slotPct * roleCostMult * (Number(stanceMods.costMult) || 1);
+          energySpendPerSec += costPct / cdSec;
+
+          const avgSkHit = Math.round(net * critMult);
+          const skDps = avgSkHit / cdSec;
+          sumHit += avgSkHit;
+          hitCount++;
+          skillDps += skDps;
+          skillBreakdown.push({ slot: slotNum, name: sk.name, avgHit: avgSkHit, cdSec: Math.round(cdSec * 10) / 10, dps: Math.round(skDps * 10) / 10 });
         }
-        const isMagic = String(sk.dmg_type || "").toLowerCase() === "magic" || /a\.matk|a\.int/i.test(fStr);
-        const raw = fStr && fStr !== "0"
-          ? evaluateSafeFormula(fStr, player, zeroDefMon)
-          : Math.round(player.attack * (Number(sk.damage_multiplier) || 1.2));
-        if (!Number.isFinite(raw) || raw <= 0) continue;
-
-        const tDef = isMagic ? (mon.magicDef ?? mon.defense ?? 0) : (mon.defense ?? 0);
-        const red = tDef / (tDef + 70);
-        let net = Math.max(1, Math.round(raw * (1 - red) * (Number(stanceMods.dmgMult) || 1)));
-        if (isMagic && stanceMods.magicDmgMult) net = Math.round(net * Number(stanceMods.magicDmgMult));
-
-        const cdSec = Math.max(0.6, Number(sk.cooldown_ms || 1000) / 1000);
-        const avgSkHit = net * critMult;
-        sumHit += avgSkHit;
-        hitCount++;
-        skillDps += avgSkHit / cdSec;
       }
 
       const basicRed = (mon.defense || 0) / ((mon.defense || 0) + 70);
-      const basicDps = (Math.max(player.physAtk, player.magicAtk) * (1 - basicRed) * critMult) / (Math.max(450, player.attackSpeedMs || 800) / 1000);
-      const estimatedDps = Math.max(basicDps, Math.min(skillDps * 0.65 + basicDps * 0.5, basicDps * 4.5));
-      const avgHitDamage = hitCount > 0 ? Math.round(sumHit / hitCount) : Math.round(basicDps);
+      const basicHitAvg = Math.max(1, Math.round(Math.max(player.physAtk, player.magicAtk) * (1 - basicRed) * critMult * (Number(stanceMods.dmgMult) || 1)));
+      const basicDps = basicHitAvg / (Math.max(450, player.attackSpeedMs || 800) / 1000);
+
+      // Fator de sustentabilidade de energia (regen em combate + ganho por básico)
+      const energyGainPerSec = roleCfg.combatRegenPct + (roleCfg.onBasicHitPct || 0) * (1000 / Math.max(450, player.attackSpeedMs || 800));
+      const sustainRatio = energySpendPerSec > 0 ? Math.min(1, energyGainPerSec / energySpendPerSec) : 1;
+      const estimatedDps = useSkills
+        ? Math.max(basicDps, Math.min((skillDps * (0.45 + 0.55 * sustainRatio)) + basicDps * 0.45, basicDps * 4.5))
+        : basicDps;
+      const avgHitDamage = hitCount > 0 ? Math.round(sumHit / hitCount) : basicHitAvg;
 
       const isMagicMon = (mon.magicAtk || 0) > (mon.attack || 0);
       const monOff = Math.max(mon.attack || 10, mon.magicAtk || 10);
@@ -536,13 +593,16 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
           id: heroId,
           name: heroTpl.name || heroId,
           level: heroLevel,
+          stance: activeStance,
+          stanceLabel: activeStanceInfo?.name || (activeStance === "mode_b" ? "Modo B" : "Modo A"),
+          equippedCount: simInventory.length,
           hp: player.maxHp,
           energy: player.maxEnergy,
           atk: player.physAtk,
           matk: player.magicAtk,
           def: player.physDef,
           mdef: player.magicDef,
-          critChance: player.critChance,
+          critChance: critChanceEff,
           critDamage: player.critDamage,
           roleRegenPct: Math.round(roleCfg.combatRegenPct * 1000) / 10
         },
@@ -559,12 +619,16 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
           attackCooldownMs: mon.attackCooldown
         },
         simulation: {
+          useSkills,
           avgHitDamage,
+          basicHitAvg,
           estimatedDps: Math.round(estimatedDps * 10) / 10,
           monsterDps: Math.round(monDps * 10) / 10,
+          energySustainPct: Math.round(sustainRatio * 100),
           ttkSec,
           ttdSec,
-          verdict
+          verdict,
+          skillBreakdown
         }
       });
     } catch (err) {

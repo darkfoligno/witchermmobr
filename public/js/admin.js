@@ -7193,6 +7193,29 @@ function initAdminApp() {
   // =========================================================================
   // MODAL: SIMULADOR REAL DE COMBATE / DPS (POST /api/admin/simulate-combat)
   // =========================================================================
+  const SIM_EQUIP_SLOTS = [
+    { key: "arma_primaria", label: "Arma Principal", match: (it) => ["weapon", "arma_primaria", "mainhand", "steel_sword", "weapon_any"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "weapon" },
+    { key: "arma_secundaria", label: "Arma Secundária", match: (it) => ["arma_secundaria", "offhand", "silver_sword", "weapon_any"].includes(String(it.equip_slot || "").toLowerCase()) },
+    { key: "vestimenta", label: "Armadura", match: (it) => ["vestimenta", "armor"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "armor" },
+    { key: "botas", label: "Botas", match: (it) => ["botas", "boots"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "boots" },
+    { key: "luvas", label: "Luvas", match: (it) => ["luvas", "gloves"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "gloves" },
+    { key: "acessorio_1", label: "Acessório 1", match: (it) => ["acessorio", "acessorio_1", "acessorio_2", "accessory", "amulet", "ring", "trophy"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "accessory" },
+    { key: "acessorio_2", label: "Acessório 2", match: (it) => ["acessorio", "acessorio_1", "acessorio_2", "accessory", "amulet", "ring", "trophy"].includes(String(it.equip_slot || "").toLowerCase()) || String(it.type || "").toLowerCase() === "accessory" }
+  ];
+
+  function refreshSimulatorHeroStances() {
+    const hSel = document.getElementById("sim-hero-id");
+    const stSel = document.getElementById("sim-stance");
+    if (!hSel || !stSel) return;
+    const hid = hSel.value || "geralt";
+    const both = window.HERO_STANCES?.[hid] || null;
+    const labelA = both?.mode_a?.name ? `Modo A — ${both.mode_a.name}` : "Modo A";
+    const labelB = both?.mode_b?.name ? `Modo B — ${both.mode_b.name}` : "Modo B";
+    const curVal = stSel.value || "A";
+    stSel.innerHTML = `<option value="A">${escapeHtml(labelA)}</option><option value="B">${escapeHtml(labelB)}</option>`;
+    stSel.value = curVal;
+  }
+
   function openCombatSimulatorModal() {
     const modal = document.getElementById("modal-combat-simulator");
     if (!modal) return;
@@ -7202,13 +7225,49 @@ function initAdminApp() {
       const curH = document.getElementById("cl-id")?.value || hSel.value || "geralt";
       hSel.innerHTML = classesCache.map((h) => `<option value="${escapeHtml(h.id)}" ${h.id === curH ? "selected" : ""}>${escapeHtml(h.name || h.id)}</option>`).join("");
     }
+    refreshSimulatorHeroStances();
     if (mSel && Array.isArray(monstersCache)) {
       const sortedM = [...monstersCache].sort((a, b) => Number(b.is_boss || 0) - Number(a.is_boss || 0) || Number(a.level || 1) - Number(b.level || 1));
       mSel.innerHTML = sortedM.map((m) => `<option value="${escapeHtml(m.id)}">${m.is_boss ? "👑 " : ""}Nv.${m.level || 1} ${escapeHtml(m.name || m.id)}</option>`).join("");
     }
+
+    const eqGrid = document.getElementById("sim-equipment-grid");
+    if (eqGrid && !eqGrid.dataset.built) {
+      eqGrid.dataset.built = "1";
+      const allItems = Array.isArray(itemsCache) ? itemsCache : [];
+      eqGrid.innerHTML = SIM_EQUIP_SLOTS.map((sl) => {
+        const opts = allItems.filter(sl.match).map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name || it.id)}</option>`).join("");
+        return `
+          <div style="display:flex; align-items:center; gap:4px; background:#0b0806; border:1px solid #3a2b1c; padding:4px 6px; border-radius:4px;">
+            <span style="font-size:0.68rem; color:#a0aec0; width:72px; flex-shrink:0;">${sl.label}:</span>
+            <select class="sim-eq-item" data-slot="${sl.key}" style="flex:1; min-width:0; background:#14100c; color:#fff; border:1px solid #5a4228; padding:2px 4px; border-radius:3px; font-size:0.7rem;">
+              <option value="">-- Nenhum --</option>
+              ${opts}
+            </select>
+            <input type="number" class="sim-eq-upg" data-slot="${sl.key}" value="0" min="0" max="10" title="Melhoria (+0 a +10)" style="width:36px; background:#14100c; color:#ecc94b; border:1px solid #5a4228; padding:2px; border-radius:3px; font-size:0.7rem; text-align:center;">
+          </div>
+        `;
+      }).join("");
+    }
+
+    const skChecks = document.getElementById("sim-skills-checks");
+    if (skChecks && !skChecks.dataset.built) {
+      skChecks.dataset.built = "1";
+      skChecks.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((s) => `
+        <label style="display:inline-flex; align-items:center; gap:3px; cursor:pointer;">
+          <input type="checkbox" class="sim-sk-slot-chk" value="${s}" checked> S${s}
+        </label>
+      `).join("");
+    }
+
     modal.classList.remove("hidden");
   }
 
+  document.getElementById("sim-hero-id")?.addEventListener("change", refreshSimulatorHeroStances);
+  document.getElementById("btn-sim-upgrade-all")?.addEventListener("click", () => {
+    const val = Math.max(0, Math.min(10, parseInt(document.getElementById("sim-upgrade-all-val")?.value || "0", 10) || 0));
+    document.querySelectorAll(".sim-eq-upg").forEach((inp) => { inp.value = String(val); });
+  });
   document.getElementById("btn-open-combat-sim")?.addEventListener("click", openCombatSimulatorModal);
   document.getElementById("btn-close-combat-sim")?.addEventListener("click", () => {
     document.getElementById("modal-combat-simulator")?.classList.add("hidden");
@@ -7217,6 +7276,16 @@ function initAdminApp() {
     const heroId = document.getElementById("sim-hero-id")?.value;
     const heroLevel = Number(document.getElementById("sim-hero-level")?.value || 10);
     const monsterId = document.getElementById("sim-monster-id")?.value;
+    const stance = document.getElementById("sim-stance")?.value || "A";
+    const useSkills = document.getElementById("sim-use-skills")?.value !== "0";
+    const enabledSkills = Array.from(document.querySelectorAll(".sim-sk-slot-chk:checked")).map((c) => Number(c.value));
+    const equipment = [];
+    document.querySelectorAll(".sim-eq-item").forEach((sel) => {
+      if (!sel.value) return;
+      const slot = sel.dataset.slot;
+      const upg = Number(document.querySelector(`.sim-eq-upg[data-slot="${slot}"]`)?.value || 0);
+      equipment.push({ slot, itemId: sel.value, upgradeLevel: upg });
+    });
     const resEl = document.getElementById("sim-combat-result");
     if (!heroId || !monsterId || !resEl) return;
     resEl.innerHTML = "⏳ Simulando combate com as fórmulas reais...";
@@ -7224,7 +7293,7 @@ function initAdminApp() {
       const resp = await fetch("/api/admin/simulate-combat", {
         method: "POST",
         headers: getHeaders(),
-        body: JSON.stringify({ heroId, heroLevel, monsterId })
+        body: JSON.stringify({ heroId, heroLevel, monsterId, stance, useSkills, enabledSkills, equipment })
       });
       const data = await resp.json();
       if (!data.ok) {
@@ -7233,11 +7302,14 @@ function initAdminApp() {
       }
       const { hero: h, monster: m, simulation: s } = data;
       const vColor = s.verdict === "Vence Solo" ? "#68d391" : (s.verdict === "Arriscado" ? "#f6e05e" : "#fc8181");
+      const skillsSummary = Array.isArray(s.skillBreakdown) && s.skillBreakdown.length > 0
+        ? `<div style="margin-top:8px; font-size:0.72rem; color:#cbd5e0; border-top:1px solid #2d3748; padding-top:6px;"><b>Rotação:</b> ${s.skillBreakdown.map((b) => `S${b.slot} ${escapeHtml(b.name)} (~${b.avgHit} dmg / ${b.cdSec}s)`).join(" • ")}</div>`
+        : "";
       resEl.innerHTML = `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
           <div style="background:#16120c; border:1px solid #4a3828; padding:8px; border-radius:4px;">
-            <div style="color:#ecc94b; font-weight:bold; margin-bottom:4px;">🧙 ${escapeHtml(h.name)} (Lv. ${h.level})</div>
-            <div>HP: <b>${h.hp}</b> | Energia: <b>${h.energy}</b></div>
+            <div style="color:#ecc94b; font-weight:bold; margin-bottom:4px;">🧙 ${escapeHtml(h.name)} (Lv. ${h.level}) · <span style="color:#90cdf4;">${escapeHtml(h.stanceLabel || "")}</span></div>
+            <div>HP: <b>${h.hp}</b> | Energia: <b>${h.energy}</b> | Equips: <b>${h.equippedCount || 0}</b></div>
             <div>ATK: <b>${h.atk}</b> | MATK: <b>${h.matk}</b></div>
             <div>DEF: <b>${h.def}</b> | MDEF: <b>${h.mdef}</b></div>
             <div>Crit: <b>${h.critChance}%</b> (${h.critDamage}%) | Regen: <b>${h.roleRegenPct}%/s</b></div>
@@ -7250,14 +7322,17 @@ function initAdminApp() {
             <div>Intervalo Ataque: <b>${m.attackCooldownMs}ms</b></div>
           </div>
         </div>
-        <div style="background:#121917; border:1px solid #2c7a7b; padding:10px; border-radius:4px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
-          <div>
-            <div>Dano Médio/Golpe: <b>${s.avgHitDamage}</b> | DPS Estimado: <b style="color:#81e6d9;">${s.estimatedDps}</b></div>
-            <div>TTK (Abater): <b style="color:#68d391;">${s.ttkSec}s</b> | TTD (Morrer): <b style="color:#feb2b2;">${s.ttdSec}s</b> (DPS Inimigo: ${s.monsterDps})</div>
+        <div style="background:#121917; border:1px solid #2c7a7b; padding:10px; border-radius:4px;">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <div>Dano Médio/Skill: <b>${s.avgHitDamage}</b> (Básico: ${s.basicHitAvg}) | DPS Real: <b style="color:#81e6d9;">${s.estimatedDps}</b></div>
+              <div>TTK (Abater): <b style="color:#68d391;">${s.ttkSec}s</b> | TTD (Morrer): <b style="color:#feb2b2;">${s.ttdSec}s</b> (DPS Inimigo: ${s.monsterDps} · Sustain: ${s.energySustainPct}%)</div>
+            </div>
+            <div style="font-size:1rem; font-weight:900; color:${vColor}; border:1px solid ${vColor}; padding:4px 10px; border-radius:4px;">
+              ${escapeHtml(s.verdict)}
+            </div>
           </div>
-          <div style="font-size:1rem; font-weight:900; color:${vColor}; border:1px solid ${vColor}; padding:4px 10px; border-radius:4px;">
-            ${escapeHtml(s.verdict)}
-          </div>
+          ${skillsSummary}
         </div>
       `;
     } catch (err) {

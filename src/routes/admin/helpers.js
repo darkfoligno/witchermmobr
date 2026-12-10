@@ -170,7 +170,11 @@ export function createAdminValidationAndAuditMiddleware() {
   const SimulateCombatPayloadSchema = z.object({
     heroId: z.string().min(1),
     heroLevel: z.coerce.number().int().min(1).max(99),
-    monsterId: z.string().min(1)
+    monsterId: z.string().min(1),
+    stance: z.string().optional(),
+    useSkills: z.boolean().optional(),
+    enabledSkills: z.array(z.coerce.number().int().min(1).max(16)).optional(),
+    equipment: z.union([z.array(z.any()), z.record(z.string(), z.any())]).optional()
   }).passthrough();
 
   const ADMIN_MUTATION_SCHEMAS = [

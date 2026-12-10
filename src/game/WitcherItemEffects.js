@@ -156,12 +156,22 @@ export async function onUseItem(player, itemRow, itemDef, gameEngine, targetPos 
     return { used: true, message: "Poção do Gato ativa! +25% taxa de drop e visão noturna por 20s." };
   }
   if (key === "POT_TAWNY_OWL" || idLow === "pot_coruja_mato") {
-    player.buffs.set("energy_regen_mult", { expiresAt: now + 20000, mult: 2.0 });
-    return { used: true, message: "Coruja-do-Mato ativa! 2x regeneração de Energia por 20s." };
+    if (player._energyPotCdUntil && now < player._energyPotCdUntil) {
+      const rem = Math.ceil((player._energyPotCdUntil - now) / 1000);
+      return { used: false, reason: `⏳ Poção de Energia em recarga (${rem}s).` };
+    }
+    player._energyPotCdUntil = now + 45000;
+    player.buffs.set("energy_pot_hot", { expiresAt: now + 6000 });
+    return { used: true, message: "Coruja-do-Mato ativa! Restaura 35% de Energia ao longo de 6s." };
   }
   if (key === "POT_MARIBOR_FOREST" || idLow === "pot_bosque_maribor" || idLow === "item_energy_pot") {
-    player.buffs.set("crit_chance_buff", { expiresAt: now + 20000, bonusPct: 15 });
-    return { used: true, message: "Bosque de Maribor ativo! +15% chance de crítico por 20s." };
+    if (player._energyPotCdUntil && now < player._energyPotCdUntil) {
+      const rem = Math.ceil((player._energyPotCdUntil - now) / 1000);
+      return { used: false, reason: `⏳ Poção de Energia em recarga (${rem}s).` };
+    }
+    player._energyPotCdUntil = now + 45000;
+    player.buffs.set("energy_pot_hot", { expiresAt: now + 6000 });
+    return { used: true, message: "Poção de Energia ativa! Restaura 35% de Energia ao longo de 6s." };
   }
   if (key === "POT_PETRIS_PHILTER" || idLow === "pot_filtro_petri") {
     for (const deb of ["burn", "poison", "slow", "bleed", "stun", "freeze", "silence", "root", "intoxication"]) {

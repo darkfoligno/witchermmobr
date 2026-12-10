@@ -1,6 +1,13 @@
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { evaluateSafeFormula } from "../security/formulaParser.js";
+import { getHeroEnergyRole } from "./Player.js";
+
+const SLOT_ENERGY_PCT = { 1: 0, 2: 0.09, 3: 0.125, 4: 0.16, 5: 0.20, 6: 0.225, 7: 0.26, 8: 0.375 };
+const HEAL_SHIELD_EFFECTS = new Set([
+  "heal", "heal_buff", "cleanse_and_heal", "cleanse_heal_aoe",
+  "mass_heal_immunity", "shield", "shield_ally", "party_shield", "hot"
+]);
 import WitcherItemEffects from "./WitcherItemEffects.js";
 
 const PURE_SUPPORT_EFFECTS = new Set([
@@ -161,7 +168,11 @@ export class CombatSystem {
     player._lastAttackAt = nowCast;
     const isFreeChaosEcho = Boolean(player._chaosFreeCast);
     if (isFreeChaosEcho) player._chaosFreeCast = false;
-    const baseCost = isBasicAttack ? 0 : (Number(skill.energy_cost) || 0);
+    const roleCfg = getHeroEnergyRole(player.heroId);
+    const slotPct = SLOT_ENERGY_PCT[slotNum] ?? 0.16;
+    const isHealOrShieldSkill = HEAL_SHIELD_EFFECTS.has(String(skill.effect_type || "").toLowerCase());
+    const roleCostMult = isHealOrShieldSkill ? roleCfg.healShieldCostMult : roleCfg.costMult;
+    const baseCost = isBasicAttack ? 0 : Math.round((player.maxEnergy || 100) * slotPct * roleCostMult);
     const cost = isFreeChaosEcho ? 0 : Math.round(baseCost * (Number(stanceMods.costMult) || 1));
     if (!isBasicAttack && cost > 0 && player.energy < cost) {
       return { success: false, reason: "Energia insuficiente." };
@@ -1458,8 +1469,15 @@ export class CombatSystem {
       }
     }
 
-    // Hooks pós-dano em monstro vivo (onHit / onBasicAttack / passivas desbloqueáveis)
+    // Hooks pós-dano em monstro vivo (onHit / onBasicAttack / passivas desbloqueáveis / energia por básico)
     if (!res.immune && !res.dodged && res.damageTaken > 0) {
+      if (Number(skill.slot) === 1) {
+        const hitRoleCfg = getHeroEnergyRole(player.heroId);
+        if (hitRoleCfg.onBasicHitPct > 0) {
+          const enPct = hitRoleCfg.onBasicHitPct * (isCrit ? 1.5 : 1.0);
+          player.energy = Math.min(player.maxEnergy, player.energy + Math.max(1, Math.round(player.maxEnergy * enPct)));
+        }
+      }
       if (player.heroId === "dettlaff" && (mon.ccEffects?.has("bleed") || mon.dotEffects?.has("bleed"))) {
         player.heal?.(Math.max(1, Math.round(res.damageTaken * 0.08)));
       }

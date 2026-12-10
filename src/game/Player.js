@@ -3,6 +3,53 @@ import { CONFIG } from "../config/config.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { gameData, STATUS_ALIASES } from "./GameData.js";
 import { rpgMakerNextLevelExp, calculateHeroBaseStats, HERO_EXP_PROFILES } from "./rpgMakerCurves.js";
+
+const ENERGY_ROLE_MAP = {
+  tank: {
+    heroes: new Set(["eskel", "letho", "zoltan", "cerys"]),
+    combatRegenPct: 0.04,
+    onHitTakenPct: 0.015,
+    onHitTakenCapPctPerSec: 0.04,
+    onBasicHitPct: 0,
+    costMult: 1.0,
+    healShieldCostMult: 1.0
+  },
+  dps_melee: {
+    heroes: new Set(["geralt", "olgierd", "hjalmar", "ciri", "dettlaff", "syanna", "morkvarg", "lambert", "vlodimir", "dijkstra"]),
+    combatRegenPct: 0.03,
+    onHitTakenPct: 0,
+    onHitTakenCapPctPerSec: 0,
+    onBasicHitPct: 0.025,
+    costMult: 1.0,
+    healShieldCostMult: 1.0
+  },
+  mage: {
+    heroes: new Set(["filippa", "fringilla", "yennefer", "keira", "triss"]),
+    combatRegenPct: 0.05,
+    onHitTakenPct: 0,
+    onHitTakenCapPctPerSec: 0,
+    onBasicHitPct: 0.015,
+    costMult: 1.1,
+    healShieldCostMult: 1.1
+  },
+  support: {
+    heroes: new Set(["shani", "priscilla", "dandelion", "regis"]),
+    combatRegenPct: 0.04,
+    onHitTakenPct: 0,
+    onHitTakenCapPctPerSec: 0,
+    onBasicHitPct: 0.02,
+    costMult: 1.0,
+    healShieldCostMult: 0.9
+  }
+};
+
+export function getHeroEnergyRole(heroId) {
+  const hid = String(heroId || "").toLowerCase();
+  for (const cfg of Object.values(ENERGY_ROLE_MAP)) {
+    if (cfg.heroes.has(hid)) return cfg;
+  }
+  return ENERGY_ROLE_MAP.dps_melee;
+}
 import { getHeroStanceConfig } from "./data/HeroStances.js";
 
 export const HERO_BASE_DODGE = {
@@ -852,10 +899,14 @@ export class Player {
       this.heal(hpPerSec * dtSec);
     }
     if (this.energy < this.maxEnergy && !this.isDead) {
+      const roleCfg = getHeroEnergyRole(this.heroId);
+      const inCombatEn = (now - (this.lastCombatTime || 0)) <= 5000;
+      const baseRegenPct = inCombatEn ? roleCfg.combatRegenPct : 0.10; // 10%/s fora de combate
+      const mpRegenPct = this.buffs.has("mp_regen") ? 0.02 : 0; // teto +2%/s sem acúmulo
+      const potHotBuff = this.buffs.get("energy_pot_hot");
+      const potHotPct = (potHotBuff && potHotBuff.expiresAt > now) ? (0.35 / 6) : 0; // 35% ao longo de 6s
       const enMult = Number(this.buffs.get("energy_regen_mult")?.mult || 1);
-      const mpRegenBuff = this.buffs.get("mp_regen");
-      const mpBonusMult = mpRegenBuff ? (1 + Number(gameData.getStatusEffect?.("mp_regen")?.potency_pct || 45) / 100) : 1;
-      const enRate = Math.max(2, Number(this.energyRegen || 8) * enMult * mpBonusMult);
+      const enRate = Math.max(1, (this.maxEnergy || 100) * (baseRegenPct + mpRegenPct + potHotPct) * enMult);
       this.energy = Math.min(this.maxEnergy, this.energy + enRate * dtSec);
     }
 
@@ -1354,6 +1405,22 @@ export class Player {
       this.hp = 0;
       this.isDead = true;
       this.isMoving = false;
+    }
+
+    if (this.hp > 0 && !this.isDead && netDamage > 0) {
+      const roleCfg = getHeroEnergyRole(this.heroId);
+      if (roleCfg.onHitTakenPct > 0) {
+        if (!this._tankHitEnergyWindowEnd || now >= this._tankHitEnergyWindowEnd) {
+          this._tankHitEnergyWindowEnd = now + 1000;
+          this._tankHitEnergyPctGained = 0;
+        }
+        const remainingCap = Math.max(0, roleCfg.onHitTakenCapPctPerSec - (this._tankHitEnergyPctGained || 0));
+        const grantPct = Math.min(remainingCap, roleCfg.onHitTakenPct);
+        if (grantPct > 0) {
+          this._tankHitEnergyPctGained = (this._tankHitEnergyPctGained || 0) + grantPct;
+          this.energy = Math.min(this.maxEnergy, this.energy + Math.max(1, Math.round(this.maxEnergy * grantPct)));
+        }
+      }
     }
 
     return {

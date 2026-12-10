@@ -167,8 +167,14 @@ export function createAdminValidationAndAuditMiddleware() {
     filename: z.string().min(1).max(200),
     base64Data: z.string().min(1).max(20 * 1024 * 1024)
   }).passthrough();
+  const SimulateCombatPayloadSchema = z.object({
+    heroId: z.string().min(1),
+    heroLevel: z.coerce.number().int().min(1).max(99),
+    monsterId: z.string().min(1)
+  }).passthrough();
 
   const ADMIN_MUTATION_SCHEMAS = [
+    { method: "POST", re: /^\/simulate-combat$/, schema: SimulateCombatPayloadSchema },
     { method: "POST", re: /^\/npcs$/, schema: NpcPayloadSchema },
     { method: "POST", re: /^\/monsters$/, schema: MonsterPayloadSchema },
     { method: "POST", re: /^\/items$/, schema: ItemPayloadSchema },

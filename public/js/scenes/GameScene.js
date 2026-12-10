@@ -2077,24 +2077,23 @@ export class GameScene extends Phaser.Scene {
     this._pomarVisuals = [];
     this._pomarTimers = [];
 
-    // Localiza evento "portal" caso exista; fallback obrigatório (37, 11) no início da ponte
-    const ev = (Array.isArray(map.events) ? map.events : []).find((e) => {
-      const n = String(e?.name || e?.id || "").trim().toLowerCase();
-      return n === "portal";
-    });
-    const tileX = Number.isFinite(Number(ev?.x)) ? Number(ev.x) : 37;
-    const tileY = Number.isFinite(Number(ev?.y)) ? Number(ev.y) : 11;
+    // Portal de Pomar Branco posicionado nos tiles (23, 1) até (30, 1)
+    const tileX = 26.5;
+    const tileY = 1;
     const px = Math.round((tileX * 32 + 16) * mapScale);
     const py = Math.round((tileY * 32 + 16) * mapScale);
     this._pomarPortalPos = { x: px, y: py };
 
     const spawnPortalSprite = () => {
       if (!this.add || this.currentMapId !== "pomarbranco") return;
-      if (!this.anims.exists("anim_pomar_portal") && this.textures.exists("pomar_portal_sheet")) {
+      if (this.anims.exists("anim_pomar_portal")) {
+        this.anims.remove("anim_pomar_portal");
+      }
+      if (this.textures.exists("pomar_portal_sheet")) {
         this.anims.create({
           key: "anim_pomar_portal",
-          frames: this.anims.generateFrameNumbers("pomar_portal_sheet", { start: 0, end: 11 }),
-          frameRate: 12,
+          frames: this.anims.generateFrameNumbers("pomar_portal_sheet", { start: 0, end: 2 }),
+          frameRate: 8,
           repeat: -1
         });
       }

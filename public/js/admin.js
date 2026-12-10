@@ -533,15 +533,32 @@ function initAdminApp() {
     });
     document.getElementById("btn-safe-zone-tool")?.addEventListener("click", () => {
       setEditorMode("safezone");
-      showToast("🛡️ Modo Safe Zone ativo: arraste no mapa para delimitar uma Zona Segura (monstros não entram nem atacam).", "info");
+      showToast("🛡️ Safe Zone (Tile a Tile): clique/arraste nos tiles para marcar ou clique em um tile marcado para apagar.", "info");
     });
     document.getElementById("btn-respawn-zone-tool")?.addEventListener("click", () => {
       setEditorMode("respawnzone");
-      showToast("🔄 Modo Zona de Respawn ativo: desenhe por Retângulo ou Traço Livre onde jogadores e monstros podem renascer.", "info");
+      showToast("🔄 Zona de Respawn (Tile a Tile): clique/arraste nos tiles para marcar ou clique de novo para apagar.", "info");
     });
     document.getElementById("btn-chest-zone-tool")?.addEventListener("click", () => {
       setEditorMode("chestzone");
-      showToast("🧰 Modo Zona de Baús ativo: desenhe por Retângulo ou Traço Livre onde baús podem surgir.", "info");
+      showToast("🧰 Zona de Baús (Tile a Tile): clique/arraste nos tiles para marcar ou clique de novo para apagar.", "info");
+    });
+    document.getElementById("btn-clear-safezones")?.addEventListener("click", () => {
+      if (!currentMap?.data) return;
+      pushUndoState();
+      currentMap.data.safeZones = [];
+      selectedSafeZoneIdx = -1;
+      renderFullMapCanvas();
+      renderMapEventsOverlay();
+      renderMapXRaySidebar();
+      markMapDirty();
+      showToast("🧹 Todas as Safe Zones removidas no rascunho local! Clique em 'Salvar e Publicar' para aplicar.", "warning");
+    });
+    document.getElementById("btn-reload-map-draft")?.addEventListener("click", async () => {
+      if (!currentMap?.id) return;
+      await loadMapData(currentMap.id);
+      clearMapDirty();
+      showToast("🔄 Mapa recarregado do banco (alterações locais descartadas).", "info");
     });
     document.getElementById("btn-fishing-spot-tool")?.addEventListener("click", () => {
       setEditorMode("fishingspot");
@@ -610,13 +627,13 @@ function initAdminApp() {
       if (statusMode) statusMode.innerText = "Modo: 🧹 Apagar Colisão (Clique no bloco)";
     } else if (editorMode === "safezone") {
       menuEvents?.classList.remove("active-mode");
-      if (statusMode) statusMode.innerText = "Modo: 🛡️ Safe Zone (Arrastar retângulo)";
+      if (statusMode) statusMode.innerText = "Modo: 🛡️ Safe Zone (Clique/Arraste Tile a Tile)";
     } else if (editorMode === "respawnzone") {
       menuEvents?.classList.remove("active-mode");
-      if (statusMode) statusMode.innerText = "Modo: 🔄 Zona de Respawn (Retângulo / Traço Livre)";
+      if (statusMode) statusMode.innerText = "Modo: 🔄 Zona de Respawn (Clique/Arraste Tile a Tile)";
     } else if (editorMode === "chestzone") {
       menuEvents?.classList.remove("active-mode");
-      if (statusMode) statusMode.innerText = "Modo: 🧰 Zona de Drop de Baús (Retângulo / Traço Livre)";
+      if (statusMode) statusMode.innerText = "Modo: 🧰 Zona de Baús (Clique/Arraste Tile a Tile)";
     } else if (editorMode === "fishingspot") {
       menuEvents?.classList.remove("active-mode");
       if (statusMode) statusMode.innerText = "Modo: 🎣 Ponto de Pesca (Clique para adicionar/remover)";
@@ -1497,6 +1514,20 @@ function initAdminApp() {
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
 
+        // Pintura/remoção contínua tile-a-tile para Safe Zone, Respawn e Baús
+        if (window.__tileZonePaintState && currentMap?.data) {
+          const st = window.__tileZonePaintState;
+          const tk = `${tileX},${tileY}`;
+          if (!st.visited.has(tk)) {
+            st.visited.add(tk);
+            if (typeof window.__applyZoneTileAction === "function") {
+              window.__applyZoneTileAction(st.mode, tileX, tileY, st.action);
+              renderFullMapCanvas();
+              renderMapEventsOverlay();
+            }
+          }
+          return;
+        }
         // Arraste ativo de Safe Zone (Criar, Mover ou Redimensionar)
         if (editorMode === "safezone" && safeZoneDragState) {
           const st = safeZoneDragState;
@@ -1707,82 +1738,53 @@ function initAdminApp() {
         return;
       }
 
-      if (editorMode === "safezone") {
-        if (!Array.isArray(currentMap.data.safeZones)) currentMap.data.safeZones = [];
-        // 1. Verifica canto inferior direito de uma Safe Zone existente para REDIMENSIONAR
-        for (let i = currentMap.data.safeZones.length - 1; i >= 0; i--) {
-          const sz = currentMap.data.safeZones[i];
-          const rx = Number(sz.x || 0) + Number(sz.width || 0);
-          const ry = Number(sz.y || 0) + Number(sz.height || 0);
-          if (Math.hypot(px - rx, py - ry) <= 14) {
-            selectedSafeZoneIdx = i;
-            pushUndoState();
-            safeZoneDragState = { mode: "resize", rectIdx: i, startPx: px, startPy: py, origRect: { x: sz.x, y: sz.y, width: sz.width, height: sz.height } };
-            renderFullMapCanvas();
-            return;
+      if (editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") {
+        const zoneCfg = {
+          safezone: { arrKey: "safeZones", prefix: "sz", label: "Safe" },
+          respawnzone: { arrKey: "respawnZones", prefix: "rz", label: "Respawn" },
+          chestzone: { arrKey: "chestZones", prefix: "cz", label: "Baús" }
+        };
+        const applyTile = (modeKey, tx, ty, forcedAction = null) => {
+          const cfg = zoneCfg[modeKey];
+          if (!cfg || !currentMap?.data) return null;
+          if (!Array.isArray(currentMap.data[cfg.arrKey])) currentMap.data[cfg.arrKey] = [];
+          const arr = currentMap.data[cfg.arrKey];
+          const cx = tx * 32 + 16;
+          const cy = ty * 32 + 16;
+          const hitIdx = arr.findIndex((z) => {
+            if (!z) return false;
+            if (z.shape === "tile" && Number(z.tileX) === tx && Number(z.tileY) === ty) return true;
+            return cx >= Number(z.x || 0) && cx <= Number(z.x || 0) + Number(z.width || 0)
+              && cy >= Number(z.y || 0) && cy <= Number(z.y || 0) + Number(z.height || 0);
+          });
+          const doRemove = forcedAction ? (forcedAction === "remove") : (hitIdx >= 0);
+          if (doRemove) {
+            if (hitIdx >= 0) arr.splice(hitIdx, 1);
+            return "remove";
           }
-        }
-        // 2. Verifica clique dentro de uma Safe Zone existente para SELECIONAR / MOVER
-        for (let i = currentMap.data.safeZones.length - 1; i >= 0; i--) {
-          const sz = currentMap.data.safeZones[i];
-          if (px >= sz.x && px <= sz.x + sz.width && py >= sz.y && py <= sz.y + sz.height) {
-            selectedSafeZoneIdx = i;
-            pushUndoState();
-            safeZoneDragState = { mode: "move", rectIdx: i, startPx: px, startPy: py, origRect: { x: sz.x, y: sz.y, width: sz.width, height: sz.height } };
-            renderFullMapCanvas();
-            renderMapXRaySidebar();
-            return;
+          if (hitIdx < 0) {
+            arr.push({
+              id: `${cfg.prefix}_${tx}_${ty}`,
+              name: `${cfg.label} (${tx},${ty})`,
+              shape: "tile",
+              tileX: tx,
+              tileY: ty,
+              x: tx * 32,
+              y: ty * 32,
+              width: 32,
+              height: 32
+            });
           }
-        }
-        // 3. Clique em área vazia: CRIAR nova Safe Zone
-        selectedSafeZoneIdx = -1;
-        safeZoneDragState = { mode: "create", startPx: px, startPy: py };
+          return "add";
+        };
+        window.__applyZoneTileAction = applyTile;
+        pushUndoState();
+        const act = applyTile(editorMode, tileX, tileY, null);
+        window.__tileZonePaintState = { mode: editorMode, action: act, visited: new Set([`${tileX},${tileY}`]) };
         renderFullMapCanvas();
-        return;
-      }
-      if (editorMode === "respawnzone" || editorMode === "chestzone") {
-        const isResp = editorMode === "respawnzone";
-        const arrKey = isResp ? "respawnZones" : "chestZones";
-        if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
-        const zonesArr = currentMap.data[arrKey];
-        const shapeMode = document.getElementById("zone-draw-shape")?.value || "rect";
-
-        for (let i = zonesArr.length - 1; i >= 0; i--) {
-          const z = zonesArr[i];
-          if (z.shape !== "poly") {
-            const rx = Number(z.x || 0) + Number(z.width || 0);
-            const ry = Number(z.y || 0) + Number(z.height || 0);
-            if (Math.hypot(px - rx, py - ry) <= 14) {
-              if (isResp) selectedRespawnZoneIdx = i; else selectedChestZoneIdx = i;
-              pushUndoState();
-              customZoneDragState = { mode: "resize", rectIdx: i, startPx: px, startPy: py, origRect: { x: z.x, y: z.y, width: z.width, height: z.height } };
-              renderFullMapCanvas();
-              return;
-            }
-          }
-        }
-        for (let i = zonesArr.length - 1; i >= 0; i--) {
-          const z = zonesArr[i];
-          if (px >= z.x && px <= z.x + z.width && py >= z.y && py <= z.y + z.height) {
-            if (isResp) selectedRespawnZoneIdx = i; else selectedChestZoneIdx = i;
-            pushUndoState();
-            customZoneDragState = {
-              mode: "move",
-              rectIdx: i,
-              startPx: px,
-              startPy: py,
-              origRect: { x: z.x, y: z.y, width: z.width, height: z.height },
-              origPoints: Array.isArray(z.points) ? z.points.map((pt) => ({ ...pt })) : null
-            };
-            renderFullMapCanvas();
-            return;
-          }
-        }
-        if (isResp) selectedRespawnZoneIdx = -1; else selectedChestZoneIdx = -1;
-        customZoneDragState = shapeMode === "free"
-          ? { mode: "free", points: [{ x: Math.round(px), y: Math.round(py) }] }
-          : { mode: "create", startPx: px, startPy: py };
-        renderFullMapCanvas();
+        renderMapEventsOverlay();
+        renderMapXRaySidebar();
+        markMapDirty();
         return;
       }
 
@@ -1999,6 +2001,12 @@ function initAdminApp() {
     window.addEventListener("mouseup", (e) => {
       if (clonePatchTool?.isActive() && currentMap) {
         if (clonePatchTool.handleMouseUp(e, canvas)) return;
+      }
+      if (window.__tileZonePaintState) {
+        window.__tileZonePaintState = null;
+        renderMapXRaySidebar();
+        markMapDirty();
+        return;
       }
       if (editorMode === "safezone" && safeZoneDragState && currentMap) {
         const st = safeZoneDragState;
@@ -2886,8 +2894,39 @@ function initAdminApp() {
     renderMapXRaySidebar();
   }
 
-  async function saveMapDraft() {
+  let hasUnsavedMapChanges = false;
+  function markMapDirty() {
+    hasUnsavedMapChanges = true;
+    const tbSave = document.getElementById("tb-save");
+    if (tbSave) {
+      if (!tbSave.dataset.origLabel) tbSave.dataset.origLabel = tbSave.textContent;
+      tbSave.textContent = "💾 Salvar*";
+    }
+    const tbPublish = document.getElementById("tb-publish");
+    if (tbPublish) {
+      if (!tbPublish.dataset.origLabel) tbPublish.dataset.origLabel = tbPublish.textContent;
+      tbPublish.textContent = "● Publicar*";
+    }
+    const pubBtn = document.getElementById("btn-publish-map");
+    if (pubBtn) {
+      if (!pubBtn.dataset.origLabel) pubBtn.dataset.origLabel = pubBtn.textContent;
+      pubBtn.textContent = "● Salvar e Publicar*";
+    }
+  }
+  function clearMapDirty() {
+    hasUnsavedMapChanges = false;
+    ["tb-save", "tb-publish", "btn-publish-map"].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn && btn.dataset.origLabel) btn.textContent = btn.dataset.origLabel;
+    });
+  }
+
+  async function saveMapDraft(explicit = false) {
     if (!currentMap) return;
+    if (!explicit) {
+      markMapDirty();
+      return;
+    }
     try {
       const res = await fetch(`/api/admin/maps/${currentMap.id}/draft`, {
         method: "PUT",
@@ -2896,6 +2935,7 @@ function initAdminApp() {
       });
       const data = await res.json();
       if (data.ok) {
+        clearMapDirty();
         customAlert("💾 " + data.message);
       } else {
         customAlert("Erro ao salvar: " + data.error);
@@ -2922,6 +2962,7 @@ function initAdminApp() {
       });
       const data = await res.json();
       if (data.ok) {
+        clearMapDirty();
         customAlert("🚀 " + data.message);
       } else {
         customAlert("Erro ao publicar: " + data.error);

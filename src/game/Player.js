@@ -1359,12 +1359,14 @@ export class Player {
     }
 
     if (this.buffs.has("reflect")) {
+      this._cerysLastBlockAt = now;
       reflectedDamage += Math.max(5, Math.round(netDamage * 0.60));
       netDamage = Math.max(1, Math.round(netDamage * 0.55));
     }
 
     // Quen Geralt: Reflete 35% do dano de volta (lido de status_effects)
     if (this.buffs.has("quen_reflect")) {
+      this._cerysLastBlockAt = now;
       const quenSt = gameData.getStatusEffect?.("quen_reflect");
       const reflectRatio = Number(quenSt?.shield_reflect ?? 0.35);
       reflectedDamage += Math.max(2, Math.round(netDamage * reflectRatio));
@@ -1373,6 +1375,7 @@ export class Player {
 
     let shieldBroken = null;
     if (this.buffs.has("shield") && !stanceMods.noShieldMitigation) {
+      this._cerysLastBlockAt = now;
       const shield = this.buffs.get("shield");
       if (shield.amount >= netDamage) {
         shield.amount -= netDamage;

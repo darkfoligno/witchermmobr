@@ -515,6 +515,14 @@ export class CombatSystem {
           if (allyRadius > 0) {
             this.shieldAlliesInRadius(player, allyRadius, Math.round(shieldAmt * 0.85), effectiveDur, eff === "cleanse_and_shield", events);
           }
+          if (skill.id === "priscilla_6") {
+            const nowCd = Date.now();
+            for (const [sKey, expAt] of player.cooldowns.entries()) {
+              if (expAt > nowCd && String(sKey) !== "6") {
+                player.cooldowns.set(sKey, nowCd + Math.round((expAt - nowCd) * 0.85));
+              }
+            }
+          }
           break;
         }
 
@@ -617,6 +625,11 @@ export class CombatSystem {
           if (applyRegen) {
             player.buffs.set("regen", { expiresAt: Date.now() + buffDur, hpPerSec: regenHpPerSec });
             events.push({ type: "buff_applied", playerId: player.id, buffName: "regen", durationMs: buffDur });
+          }
+          if (skill.id === "triss_6") {
+            const emberShield = Math.max(35, Math.round(healAmt * 0.45));
+            player.buffs.set("shield", { expiresAt: Date.now() + 4500, amount: emberShield });
+            events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: emberShield, durationMs: 4500 });
           }
           player.heal(healAmt);
           this.engine?.onGaunterPlayerHeal?.(player);
@@ -833,9 +846,9 @@ export class CombatSystem {
         });
       }
     }
-    if (skill.id === "lambert_5" || skill.id === "geralt_5") {
+    if (skill.id === "lambert_5" || skill.id === "geralt_5" || skill.id === "filippa_3") {
       const zRad = Number(skill.radius) || 105;
-      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : 9000);
+      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : (skill.id === "filippa_3" ? 2500 : 9000));
       const zx = Math.round(impactX);
       const zy = Math.round(impactY);
       this.engine?.spawnGroundZone?.({
@@ -882,6 +895,21 @@ export class CombatSystem {
           }
         }
       }
+    }
+    if (skill.id === "zoltan_2" || skill.id === "zoltan_3") {
+      player._zoltanDefenseFuryUntil = Date.now() + 10000;
+    }
+    if (skill.id === "zoltan_6" && player._zoltanDefenseFuryUntil > Date.now()) {
+      player._zoltanFrenzyBonusUntil = Date.now() + 8000;
+    }
+    if (skill.id === "ciri_5") {
+      player.buffs.set("evasion_up", { expiresAt: Date.now() + 2000, bonusPct: 20 });
+      events.push({ type: "buff_applied", playerId: player.id, buffName: "evasion_up", durationMs: 2000 });
+    }
+    if (skill.id === "keira_2") {
+      const kShield = Math.max(40, Math.round((player.magicAtk || 0) * 0.90 + 45));
+      player.buffs.set("shield", { expiresAt: Date.now() + 4000, amount: kShield });
+      events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: kShield, durationMs: 4000 });
     }
     if (skill.id === "eskel_5") {
       const allyDrDur = Number(skill.duration_ms) || 5000;
@@ -1085,7 +1113,9 @@ export class CombatSystem {
       }
       if (eff === "drain") {
         const yenneferFullDrain = skill.id === "yennefer_7" && (player.hp < player.maxHp * 0.45 || targets.some(t => t.ccEffects?.size > 0));
-        const dettlaffRatio = (skill.id === "dettlaff_5" || skill.id === "dettlaff_8") ? 0.40 : (skill.id === "dettlaff_6" ? 0.60 : 0.45);
+        const dettlaffRatio = (skill.id === "dettlaff_5" || skill.id === "dettlaff_8")
+          ? 0.40
+          : ((skill.id === "morkvarg_3" || skill.id === "morkvarg_5") ? 0.30 : (skill.id === "dettlaff_6" ? 0.60 : 0.45));
         lifestealRatio = Math.max(lifestealRatio, yenneferFullDrain ? 1.0 : dettlaffRatio);
       }
       if (eff === "lifesteal_aoe") {
@@ -1128,9 +1158,9 @@ export class CombatSystem {
         });
       }
     }
-    if (skill.id === "lambert_5" || skill.id === "geralt_5") {
+    if (skill.id === "lambert_5" || skill.id === "geralt_5" || skill.id === "filippa_3") {
       const zRad = Number(skill.radius) || 105;
-      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : 9000);
+      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : (skill.id === "filippa_3" ? 2500 : 9000));
       const zx = Math.round(impactX);
       const zy = Math.round(impactY);
       this.engine?.spawnGroundZone?.({
@@ -1374,6 +1404,26 @@ export class CombatSystem {
       rawDmg *= 1.50;
     }
     if (eff === "blood_transfusion" && (mon.ccEffects.has("bleed") || !isBossTarget)) rawDmg *= 1.45;
+    if (skill.id === "cerys_8" && (Date.now() - Number(player._cerysLastBlockAt || 0)) <= 5000) {
+      rawDmg *= 1.25;
+    }
+    if (skill.id === "fringilla_6") {
+      const fDebCnt = Math.min(4, (mon.ccEffects?.size || 0) + (mon.dotEffects?.size || 0));
+      if (fDebCnt > 0) rawDmg *= (1 + fDebCnt * 0.25);
+    }
+    if (skill.id === "hjalmar_4" || skill.id === "hjalmar_5") {
+      const missingHpRatio = Math.max(0, 1 - (player.hp / Math.max(1, player.maxHp)));
+      rawDmg *= (1 + missingHpRatio * 0.65);
+    }
+    if (["dijkstra_2", "dijkstra_4", "dijkstra_7", "dijkstra_8"].includes(skill.id)) {
+      const hasMonBuff = (mon.buffs?.size || 0) > 0;
+      const highHp = (mon.hp / Math.max(1, mon.maxHp)) > 0.75;
+      const twoPlusDebuffs = ((mon.ccEffects?.size || 0) + (mon.dotEffects?.size || 0)) >= 2;
+      rawDmg *= (hasMonBuff || highHp || twoPlusDebuffs) ? 1.70 : 0.75;
+    }
+    if (player.heroId === "zoltan" && player._zoltanFrenzyBonusUntil > Date.now()) {
+      rawDmg *= 1.15;
+    }
     if (skill.id === "cerys_7" && isBossTarget) rawDmg *= 1.35;
     if (skill.id === "ciri_3" && player.moveSpeed > Number(mon.moveSpeed || mon.template?.move_speed || 100)) rawDmg *= 1.25;
     if (skill.id === "ciri_7" && player.hp < player.maxHp * 0.40) rawDmg *= 2.0;
@@ -1479,7 +1529,7 @@ export class CombatSystem {
 
     const formulaUsesDef = /\bb\.(?:def|mdef|mdf|defense)\b/i.test(String(skill.formula || ""));
     const ignoreDef = eff === "pierce_crit" && !formulaUsesDef;
-    let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40, olgierd_5: 25 }[skill.id] ?? 0);
+    let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40, olgierd_5: 25, yennefer_6: 25, vlodimir_6: 50 }[skill.id] ?? 0);
     if (armorPenPct > 1) armorPenPct /= 100;
     const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {
@@ -1743,7 +1793,20 @@ export class CombatSystem {
         }
         break;
       case "silence":
-        applyMonCC("silence");
+        if (skill.id === "filippa_7") {
+          const isBoss = Boolean(mon.isBoss || mon.template?.is_boss);
+          if (!isBoss) {
+            mon.isAllyPet = true;
+            mon.isAlliedSummon = true;
+            mon.ownerPlayerId = player.id;
+            mon.ursullaCharmExpiresAt = Date.now() + 4000;
+            mon.targetPlayerId = null;
+          } else {
+            applyMonCC("silence", 2000);
+          }
+        } else {
+          applyMonCC("silence");
+        }
         break;
       case "fear":
         // Fear de habilidades de heróis ativa isolamento de aggro no jogador (não faz o monstro fugir)
@@ -1807,6 +1870,9 @@ export class CombatSystem {
         if (skill.id === "shani_3") {
           applyMonCC("poison", dur, { dps: Math.round(baseDotDps * 0.85) });
         }
+        if (skill.id === "hjalmar_3") {
+          applyMonCC("armor_shred", 4000);
+        }
         break;
       }
       case "poison": {
@@ -1860,6 +1926,10 @@ export class CombatSystem {
     }
 
     // Procs Passivos de Armas Buffadas e Posturas Exclusivas
+    if (skill.id === "morkvarg_3" || skill.id === "morkvarg_5") {
+      applyMonCC("antiheal", 4000);
+      applyMonCC("armor_shred", 4000);
+    }
     if (player.buffs.has("poison_weapon_buff") || (stanceMods.onHitPoisonChance && Math.random() < Number(stanceMods.onHitPoisonChance))) {
       const dps = Math.round(baseDotDps * 0.85 * (Number(stanceMods.poisonDmgMult) || 1.0));
       applyMonCC("poison", 3500, { dps });

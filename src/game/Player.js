@@ -1342,6 +1342,16 @@ export class Player {
     }
 
     if (this.buffs.has("parry")) {
+      const pBuff = this.buffs.get("parry");
+      if (pBuff?.oneHitNegate) {
+        counterDamage = Math.max(15, Math.round(Math.max(this.attack, this.magicAttack || 0) * 1.45));
+        netDamage = 0;
+        if (pBuff.vampHealRatio > 0) {
+          this.heal(Math.max(1, Math.round(counterDamage * Number(pBuff.vampHealRatio))));
+        }
+        this.buffs.delete("parry");
+        return { damageTaken: 0, absorbed: true, isDead: false, reflectedDamage, counterDamage };
+      }
       counterDamage = Math.max(10, Math.round(this.attack * 1.35));
       netDamage = Math.max(1, Math.round(netDamage * 0.20));
     } else if (stanceMods.counterHitPct) {

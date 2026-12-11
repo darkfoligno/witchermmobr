@@ -541,7 +541,11 @@ export class CombatSystem {
         }
 
         case "parry": {
-          player.buffs.set("parry", { expiresAt: Date.now() + buffDur });
+          player.buffs.set("parry", {
+            expiresAt: Date.now() + buffDur,
+            oneHitNegate: skill.id === "regis_3",
+            vampHealRatio: skill.id === "regis_3" ? 0.50 : 0
+          });
           events.push({ type: "buff_applied", playerId: player.id, buffName: "parry" });
           break;
         }
@@ -553,9 +557,16 @@ export class CombatSystem {
         }
 
         case "undying": {
-          player.buffs.set("undying", { expiresAt: Date.now() + buffDur });
-          player.buffs.set("atk_buff", { expiresAt: Date.now() + buffDur });
-          events.push({ type: "buff_applied", playerId: player.id, buffName: "undying" });
+          const undyingDur = skill.id === "olgierd_7" ? 4500 : buffDur;
+          player.buffs.set("undying", { expiresAt: Date.now() + undyingDur });
+          player.buffs.set("death_prevention", { expiresAt: Date.now() + undyingDur });
+          if (skill.id === "olgierd_7") {
+            player.buffs.set("def_up", { expiresAt: Date.now() + undyingDur });
+            events.push({ type: "buff_applied", playerId: player.id, buffName: "def_up", durationMs: undyingDur });
+          } else {
+            player.buffs.set("atk_buff", { expiresAt: Date.now() + undyingDur });
+          }
+          events.push({ type: "buff_applied", playerId: player.id, buffName: "undying", durationMs: undyingDur });
           break;
         }
 
@@ -576,7 +587,22 @@ export class CombatSystem {
         case "cleanse_and_heal":
         case "cleanse_heal_aoe":
         case "mass_heal_immunity": {
-          const healAmt = supportPower;
+          let healAmt = supportPower;
+          if (skill.id === "shani_6") {
+            let hasLowAlly = player.hp < player.maxHp * 0.40;
+            if (!hasLowAlly) {
+              const r6 = Math.min(220, Math.max(140, Number(skill.radius) || baseSkillRange));
+              for (const ally of this.engine.players.values()) {
+                if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
+                  if (Math.hypot(ally.x - player.x, ally.y - player.y) <= r6 && ally.hp < ally.maxHp * 0.40) {
+                    hasLowAlly = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (hasLowAlly) healAmt = Math.round(healAmt * 2);
+          }
           const shouldCleanse = ["cleanse_and_heal", "cleanse_heal_aoe", "mass_heal_immunity"].includes(eff);
           if (shouldCleanse) player.cleanseDebuffs();
           if (eff === "heal_buff") {
@@ -1059,7 +1085,8 @@ export class CombatSystem {
       }
       if (eff === "drain") {
         const yenneferFullDrain = skill.id === "yennefer_7" && (player.hp < player.maxHp * 0.45 || targets.some(t => t.ccEffects?.size > 0));
-        lifestealRatio = Math.max(lifestealRatio, yenneferFullDrain ? 1.0 : (skill.id === "dettlaff_6" ? 0.60 : 0.45));
+        const dettlaffRatio = (skill.id === "dettlaff_5" || skill.id === "dettlaff_8") ? 0.40 : (skill.id === "dettlaff_6" ? 0.60 : 0.45);
+        lifestealRatio = Math.max(lifestealRatio, yenneferFullDrain ? 1.0 : dettlaffRatio);
       }
       if (eff === "lifesteal_aoe") {
         lifestealRatio = Math.max(lifestealRatio, 0.35);
@@ -1183,7 +1210,7 @@ export class CombatSystem {
     const monCritImmune = monCritResPct >= 100 || (Array.isArray(mon.specialBehaviors?.immunities) && mon.specialBehaviors.immunities.includes("crit"));
     const isBasic = Number(skill?.slot || skill?.slot_index || 0) === 1;
     const blockCritByStance = Boolean(stanceMods.noCrit || (isBasic && stanceMods.noBasicCrit));
-    if (stanceMods.rogueLowBlow && mon.ccEffects?.size > 0) forceCrit = true;
+    if (skill.id === "syanna_7" || (stanceMods.rogueLowBlow && mon.ccEffects?.size > 0)) forceCrit = true;
     const isCrit = !blockCritByStance && !monCritImmune && (forceCrit || this.rollCritical(player, extraCrit + arenaCritAdd, mon));
 
     // Cegueira no jogador (50% de chance de errar ataque por 20s)
@@ -1332,7 +1359,13 @@ export class CombatSystem {
     if (eff === "execute" && (mon.hp / Math.max(1, mon.maxHp)) <= 0.35) rawDmg *= 1.60;
     if (eff === "bleed_amp" && (mon.ccEffects.has("bleed") || player.hp < player.maxHp * 0.50)) rawDmg *= 1.50;
     if (skill.id === "shani_3" && (mon.ccEffects.has("poison") || mon.dotEffects.has("poison"))) rawDmg *= 1.35;
-    if (skill.id === "shani_5" && (mon.ccEffects.has("bleed") || mon.dotEffects.has("bleed"))) rawDmg *= 1.35;
+    if (skill.id === "shani_7" && (mon.ccEffects.has("poison") || mon.dotEffects.has("poison"))) {
+      rawDmg *= 1.50;
+      if (opts._isLastTarget !== false) {
+        mon.ccEffects.delete("poison");
+        mon.dotEffects.delete("poison");
+      }
+    }
     if (eff === "crit_bonus_poisoned") {
       const debCnt = Math.min(3, mon.ccEffects.size);
       if (debCnt > 0) rawDmg *= (1 + debCnt * 0.15);
@@ -1344,6 +1377,9 @@ export class CombatSystem {
     if (skill.id === "cerys_7" && isBossTarget) rawDmg *= 1.35;
     if (skill.id === "ciri_3" && player.moveSpeed > Number(mon.moveSpeed || mon.template?.move_speed || 100)) rawDmg *= 1.25;
     if (skill.id === "ciri_7" && player.hp < player.maxHp * 0.40) rawDmg *= 2.0;
+    if ((skill.id === "dettlaff_5" || skill.id === "dettlaff_8") && (mon.ccEffects.has("bleed") || mon.dotEffects?.has?.("bleed"))) {
+      rawDmg *= 1.35;
+    }
     if (skill.id === "dettlaff_7" && mon.ccEffects.has("bleed")) rawDmg *= 1.40;
     if (skill.id === "dijkstra_7" && (mon.ccEffects.has("vulnerability") || monLvl < plyLvl)) rawDmg *= 1.50;
     if (skill.id === "fringilla_7" && (player.buffs.has("stealth") || mon.hp > mon.maxHp * 0.70)) rawDmg *= 1.35;
@@ -1443,7 +1479,7 @@ export class CombatSystem {
 
     const formulaUsesDef = /\bb\.(?:def|mdef|mdf|defense)\b/i.test(String(skill.formula || ""));
     const ignoreDef = eff === "pierce_crit" && !formulaUsesDef;
-    let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40 }[skill.id] ?? 0);
+    let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40, olgierd_5: 25 }[skill.id] ?? 0);
     if (armorPenPct > 1) armorPenPct /= 100;
     const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {
@@ -1672,11 +1708,17 @@ export class CombatSystem {
           applyMonCC("slow", 4000);
           applyMonCC("atk_down", 4000, { atkReduction: 0.15 });
         }
+        if (skill.id === "syanna_3") {
+          applyMonCC("blind", 2500);
+        }
         break;
       case "slow":
       case "leap_slow":
       case "retreat_slow":
         applyMonCC("slow");
+        if (skill.id === "olgierd_3") {
+          applyMonCC("armor_shred", 4000);
+        }
         if (skill.id === "zoltan_7" && Number(mon.moveSpeed || mon.template?.move_speed || 100) > player.moveSpeed) {
           applyMonCC("root", 1500);
         }
@@ -1742,6 +1784,12 @@ export class CombatSystem {
       case "crit_bonus_poisoned":
         if (skill.id === "syanna_8") {
           applyMonCC("poison", 5000, { dps: baseDotDps });
+          applyMonCC("vulnerability", 5000);
+        }
+        break;
+      case "dash_crit_ready":
+        if (skill.id === "syanna_7") {
+          applyMonCC("silence", 2500);
         }
         break;
       case "burn": {
@@ -1756,11 +1804,17 @@ export class CombatSystem {
       case "bleed_amp": {
         const dps = Math.round(baseDotDps * (Number(stanceMods.bleedDmgMult) || 1.0));
         applyMonCC("bleed", dur, { dps });
+        if (skill.id === "shani_3") {
+          applyMonCC("poison", dur, { dps: Math.round(baseDotDps * 0.85) });
+        }
         break;
       }
       case "poison": {
         const dps = Math.round(baseDotDps * (Number(stanceMods.poisonDmgMult) || 1.0));
         applyMonCC("poison", dur, { dps });
+        if (skill.id === "syanna_2") {
+          applyMonCC("armor_shred", 4000);
+        }
         break;
       }
       case "poison_and_slow": {
@@ -1773,6 +1827,9 @@ export class CombatSystem {
         const dps = Math.round(baseDotDps * (Number(stanceMods.poisonDmgMult) || 1.0));
         applyMonCC("poison", dur, { dps });
         applyMonCC("antiheal", dur);
+        if (skill.id === "syanna_5") {
+          applyMonCC("weaken", 4000);
+        }
         break;
       }
       case "knockback":
@@ -1782,6 +1839,9 @@ export class CombatSystem {
         mon.moveWithSliding(Math.cos(angle), Math.sin(angle), 52);
         if (skill.id === "geralt_3" && Math.random() < 0.35) {
           applyMonCC("freeze", 2000);
+        }
+        if (skill.id === "regis_5") {
+          applyMonCC("stun", 1800);
         }
         break;
       }

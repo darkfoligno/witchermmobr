@@ -122,12 +122,22 @@ export class GameScene extends Phaser.Scene {
 
     if (!this.pvfxCatalogMap) {
       this.pvfxCatalogMap = new Map();
-      fetch("/assets/vfx/pvfx_catalog.json")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((json) => {
+      Promise.all([
+        fetch("/assets/vfx/pvfx_catalog.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch("/api/animations/manifest").then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      ])
+        .then(([json, manifest]) => {
           if (json && Array.isArray(json.effects)) {
             for (const eff of json.effects) {
               this.pvfxCatalogMap.set(eff.id, eff);
+            }
+          }
+          if (manifest && typeof manifest === "object") {
+            for (const dbAnim of Object.values(manifest)) {
+              if (dbAnim && typeof dbAnim.id === "string" && dbAnim.id.startsWith("pvfx:")) {
+                const base = this.pvfxCatalogMap.get(dbAnim.id) || {};
+                this.pvfxCatalogMap.set(dbAnim.id, { ...base, ...dbAnim });
+              }
             }
           }
         })

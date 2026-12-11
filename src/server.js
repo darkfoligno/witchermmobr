@@ -400,6 +400,7 @@ app.get("/api/animations/manifest", async (req, res) => {
       const frames = Number(a.frame_count) || (cols * rows);
       manifest[key] = {
         id: a.id,
+        name: a.name,
         key,
         url,
         frameW,
@@ -409,13 +410,17 @@ app.get("/api/animations/manifest", async (req, res) => {
         cols,
         rows,
         frames,
+        frameCount: frames,
         totalFrames: frames,
         fps: Number(a.fps) || 16,
         frameRate: Number(a.fps) || 16,
         scale: a.scale !== undefined && a.scale !== null ? Number(a.scale) : 0.55,
+        range_px: a.range_px !== undefined && a.range_px !== null ? Number(a.range_px) : 160,
         origin: a.origin || "target",
         offsetX: a.offset_x || 0,
         offsetY: a.offset_y || 0,
+        offset_x: a.offset_x || 0,
+        offset_y: a.offset_y || 0,
         weaponStyle: a.weapon_style || "none",
         rotation: a.rotation || 0,
         autoRotateToTarget: a.auto_rotate_to_target ? 1 : 0

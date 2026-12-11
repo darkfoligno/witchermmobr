@@ -731,13 +731,27 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
     }
   });
 
-  router.post("/animations", checkAdminAuth, async (req, res) => {
+  async function upsertAnimationHandler(req, res) {
     try {
-      const {
-        id, name, sheet_url, cell_w, cell_h, columns, frame_count, fps,
-        scale, range_px, origin, offset_x, offset_y, weapon_style, rotation, auto_rotate_to_target
-      } = req.body;
+      const body = req.body || {};
+      const id = String(req.params?.id || body.id || "").trim();
+      const name = String(body.name || "").trim();
       if (!id || !name) return res.status(400).json({ ok: false, error: "ID e Nome são obrigatórios." });
+
+      const cellW = Number(body.cell_w ?? body.frameWidth ?? body.frame_w ?? 192) || 192;
+      const cellH = Number(body.cell_h ?? body.frameHeight ?? body.frame_h ?? 192) || 192;
+      const frameCount = Number(body.frame_count ?? body.frameCount ?? 15) || 15;
+      const columns = Number(body.columns ?? (id.startsWith("pvfx:") ? frameCount : 5)) || 5;
+      const fps = Number(body.fps ?? 16) || 16;
+      const scale = body.scale !== undefined ? Number(body.scale) : 1.0;
+      const rangePx = Number(body.range_px ?? body.range ?? 160) || 160;
+      const origin = String(body.origin || "target");
+      const offsetX = Number(body.offset_x ?? body.offsetX ?? 0) || 0;
+      const offsetY = Number(body.offset_y ?? body.offsetY ?? 0) || 0;
+      const weaponStyle = String(body.weapon_style || "none");
+      const rotation = Number(body.rotation ?? 0) || 0;
+      const autoRotate = body.auto_rotate_to_target ? 1 : 0;
+      const sheetUrl = String(body.sheet_url || body.url || "");
 
       await db.execute({
         sql: `INSERT INTO animations (
@@ -751,18 +765,39 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
                 offset_x=excluded.offset_x, offset_y=excluded.offset_y, weapon_style=excluded.weapon_style,
                 rotation=excluded.rotation, auto_rotate_to_target=excluded.auto_rotate_to_target`,
         args: [
-          id, name, sheet_url || "", cell_w || 192, cell_h || 192, columns || 5, frame_count || 15, fps || 16,
-          scale ?? 1.0, range_px ?? 160, origin || "target", offset_x ?? 0, offset_y ?? 0,
-          weapon_style || "none", rotation ?? 0, auto_rotate_to_target ? 1 : 0
+          id, name, sheetUrl, cellW, cellH, columns, frameCount, fps,
+          scale, rangePx, origin, offsetX, offsetY, weaponStyle, rotation, autoRotate
         ]
       });
 
       await gameData.loadAll();
-      res.json({ ok: true, message: "Animação VFX salva com sucesso!" });
+      const savedRs = await db.execute({ sql: "SELECT * FROM animations WHERE id = ?", args: [id] });
+      const r = savedRs.rows?.[0] || {};
+      const animation = {
+        ...r,
+        url: r.sheet_url || `/assets/animations/${r.name}.png`,
+        frame_w: r.cell_w || cellW,
+        frame_h: r.cell_h || cellH,
+        frameWidth: r.cell_w || cellW,
+        frameHeight: r.cell_h || cellH,
+        frameCount: r.frame_count || frameCount,
+        scale: r.scale ?? scale,
+        range_px: r.range_px ?? rangePx,
+        origin: r.origin || origin,
+        offset_x: r.offset_x ?? offsetX,
+        offset_y: r.offset_y ?? offsetY,
+        weapon_style: r.weapon_style || weaponStyle,
+        rotation: r.rotation ?? rotation,
+        auto_rotate_to_target: r.auto_rotate_to_target ?? autoRotate
+      };
+      res.json({ ok: true, message: "Animação VFX salva com sucesso!", animation });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }
-  });
+  }
+
+  router.post("/animations", checkAdminAuth, upsertAnimationHandler);
+  router.put("/animations/:id", checkAdminAuth, upsertAnimationHandler);
 
   router.post("/animations/clone", checkAdminAuth, async (req, res) => {
     try {

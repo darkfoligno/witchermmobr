@@ -32,7 +32,15 @@ export function createAnimationsModule(ctx) {
         }
       } catch (_) {}
 
-      animationsCache = [...baseAnims, ...pvfxList];
+      const mergedMap = new Map();
+      for (const pv of pvfxList) {
+        mergedMap.set(pv.id, pv);
+      }
+      for (const dbAnim of baseAnims) {
+        const prev = mergedMap.get(dbAnim.id) || {};
+        mergedMap.set(dbAnim.id, { ...prev, ...dbAnim, isPvfx: prev.isPvfx || String(dbAnim.id || "").startsWith("pvfx:") });
+      }
+      animationsCache = Array.from(mergedMap.values());
       ctx.state.animationsCache = animationsCache;
       const list = document.getElementById("animations-list");
       if (!list) return;
@@ -520,15 +528,23 @@ export function createAnimationsModule(ctx) {
           id, name, fps, scale, range_px, origin, offset_x, offset_y,
           weapon_style, rotation, auto_rotate_to_target,
           sheet_url: currentAnim.url || currentAnim.sheet_url,
-          cell_w: currentAnim.cell_w || currentAnim.frame_w || 192,
-          cell_h: currentAnim.cell_h || currentAnim.frame_h || 192,
-          columns: currentAnim.columns || 5,
-          frame_count: currentAnim.frame_count || 15
+          cell_w: currentAnim.cell_w || currentAnim.frame_w || currentAnim.frameWidth || 192,
+          cell_h: currentAnim.cell_h || currentAnim.frame_h || currentAnim.frameHeight || 192,
+          columns: currentAnim.columns || currentAnim.frameCount || 5,
+          frame_count: currentAnim.frame_count || currentAnim.frameCount || 15
         })
       });
       const data = await res.json();
       if (data.ok) {
         showToast("💾 Configurações da Animação VFX salvas com sucesso!", "success");
+        if (data.animation) {
+          const mergedSaved = { ...currentAnim, ...data.animation, isPvfx: currentAnim.isPvfx || String(id || "").startsWith("pvfx:") };
+          const idx = animationsCache.findIndex((x) => x.id === id);
+          if (idx >= 0) animationsCache[idx] = mergedSaved;
+          else animationsCache.unshift(mergedSaved);
+          ctx.state.animationsCache = animationsCache;
+          currentAnim = mergedSaved;
+        }
         await loadAnimations();
         const updated = animationsCache.find(x => x.id === id);
         if (updated) selectAnimation(updated);

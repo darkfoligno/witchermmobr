@@ -196,6 +196,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/ai-presets\/apply$/, schema: AiPresetApplySchema },
     { method: "POST", re: /^\/heroes$/, schema: HeroPayloadSchema },
     { method: "POST", re: /^\/animations$/, schema: AnimationPayloadSchema },
+    { method: "PUT",  re: /^\/animations\/.+$/, schema: AnimationPayloadSchema },
     { method: "POST", re: /^\/animations\/clone$/, schema: AnimationCloneSchema },
     { method: "POST", re: /^\/bestiary$/, schema: BestiaryPayloadSchema },
     { method: "POST", re: /^\/bestiary\/upload-icon$/, schema: UploadBase64Schema },

@@ -7362,12 +7362,18 @@ function initAdminApp() {
         if (pvRes.ok) {
           const pvJson = await pvRes.json();
           ctx.state.pvfxCatalog = pvJson;
-          const existingIds = new Set((ctx.state.animationsCache || []).map((x) => x.id));
-          const additions = (pvJson.effects || []).filter((e) => !existingIds.has(e.id)).map((e) => ({
-            id: e.id, name: `[PVFX ${e.category}] ${e.name}`, category: e.category, isPvfx: true,
-            url: e.url, frameWidth: e.frameWidth, frameHeight: e.frameHeight, frameCount: e.frameCount, fps: e.fps, loop: e.loop
-          }));
-          ctx.state.animationsCache = [...(ctx.state.animationsCache || []), ...additions];
+          const mergedMap = new Map();
+          for (const e of (pvJson.effects || [])) {
+            mergedMap.set(e.id, {
+              id: e.id, name: `[PVFX ${e.category}] ${e.name}`, category: e.category, isPvfx: true,
+              url: e.url, frameWidth: e.frameWidth, frameHeight: e.frameHeight, frameCount: e.frameCount, fps: e.fps, loop: e.loop
+            });
+          }
+          for (const dbAnim of (ctx.state.animationsCache || [])) {
+            const prev = mergedMap.get(dbAnim.id) || {};
+            mergedMap.set(dbAnim.id, { ...prev, ...dbAnim, isPvfx: prev.isPvfx || String(dbAnim.id || "").startsWith("pvfx:") });
+          }
+          ctx.state.animationsCache = Array.from(mergedMap.values());
         }
       } catch (_) {}
     }

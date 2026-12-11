@@ -1,6 +1,6 @@
 {
   "version": "1.3.0",
-  "total": 353,
+  "total": 358,
   "categories": [
     "ambient",
     "arcane",
@@ -23,7 +23,8 @@
     "telegraphs",
     "ui",
     "water",
-    "wind"
+    "wind",
+    "custom"
   ],
   "effects": [
     {
@@ -7518,6 +7519,106 @@
       "loop": false,
       "pivotX": 14,
       "pivotY": 32
+    },
+    {
+      "id": "pvfx:custom/arcane-owl",
+      "rawId": "custom/arcane-owl",
+      "category": "custom",
+      "name": "Arcane Owl Dive",
+      "tags": [
+        "custom",
+        "owl",
+        "wind",
+        "magic"
+      ],
+      "url": "/assets/vfx/pvfx/custom/arcane-owl.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 15,
+      "loop": false,
+      "pivotX": 48,
+      "pivotY": 48
+    },
+    {
+      "id": "pvfx:custom/throwing-axe",
+      "rawId": "custom/throwing-axe",
+      "category": "custom",
+      "name": "Throwing Axe Spin",
+      "tags": [
+        "custom",
+        "axe",
+        "melee",
+        "projectile"
+      ],
+      "url": "/assets/vfx/pvfx/custom/throwing-axe.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 15,
+      "loop": false,
+      "pivotX": 48,
+      "pivotY": 48
+    },
+    {
+      "id": "pvfx:custom/shattering-mirror",
+      "rawId": "custom/shattering-mirror",
+      "category": "custom",
+      "name": "Shattering Mirror",
+      "tags": [
+        "custom",
+        "mirror",
+        "shadow",
+        "arcane"
+      ],
+      "url": "/assets/vfx/pvfx/custom/shattering-mirror.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 15,
+      "loop": false,
+      "pivotX": 48,
+      "pivotY": 48
+    },
+    {
+      "id": "pvfx:custom/obsidian-raven",
+      "rawId": "custom/obsidian-raven",
+      "category": "custom",
+      "name": "Obsidian Raven",
+      "tags": [
+        "custom",
+        "raven",
+        "shadow",
+        "dark"
+      ],
+      "url": "/assets/vfx/pvfx/custom/obsidian-raven.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 15,
+      "loop": false,
+      "pivotX": 48,
+      "pivotY": 48
+    },
+    {
+      "id": "pvfx:custom/bat-swarm",
+      "rawId": "custom/bat-swarm",
+      "category": "custom",
+      "name": "Bat Swarm",
+      "tags": [
+        "custom",
+        "bats",
+        "shadow",
+        "vampire"
+      ],
+      "url": "/assets/vfx/pvfx/custom/bat-swarm.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 15,
+      "loop": false,
+      "pivotX": 48,
+      "pivotY": 48
     }
   ]
 }

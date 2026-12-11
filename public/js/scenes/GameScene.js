@@ -6470,8 +6470,11 @@ export class GameScene extends Phaser.Scene {
         }
 
         const frameW = Math.max(16, Number(pvfxEntry.frameWidth || 64));
-        const pivotX = Number.isFinite(Number(pvfxEntry.pivotX)) ? Number(pvfxEntry.pivotX) : 0.5;
-        const pivotY = Number.isFinite(Number(pvfxEntry.pivotY)) ? Number(pvfxEntry.pivotY) : 0.5;
+        const frameH = Math.max(16, Number(pvfxEntry.frameHeight || 64));
+        const rawPx = Number(pvfxEntry.pivotX);
+        const rawPy = Number(pvfxEntry.pivotY);
+        const pivotX = Number.isFinite(rawPx) ? (rawPx > 1 ? Phaser.Math.Clamp(rawPx / frameW, 0, 1) : rawPx) : 0.5;
+        const pivotY = Number.isFinite(rawPy) ? (rawPy > 1 ? Phaser.Math.Clamp(rawPy / frameH, 0, 1) : rawPy) : 0.5;
         const casterX = Number(data.fromX ?? data.x ?? rawImpactX);
         const casterY = Number(data.fromY ?? data.y ?? rawImpactY) - 24;
         const impactX = Number(rawImpactX);

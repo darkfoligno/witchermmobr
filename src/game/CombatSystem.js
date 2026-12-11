@@ -492,11 +492,22 @@ export class CombatSystem {
           const allyRadius = isKeiraDome
             ? Math.max(135, Math.min(180, auraR || 150))
             : ((targetMode === "ally" || targetMode === "aoe_self" || Number(skill.radius) > 0) ? Math.min(180, Math.max(130, auraR)) : 0);
-          if (eff === "cleanse_and_shield") player.cleanseDebuffs();
-          if (eff === "shield_cc_immune") {
-            player.buffs.set("cc_immune", { expiresAt: Date.now() + effectiveDur });
+          if (eff === "cleanse_and_shield" || skill.id === "eskel_4") player.cleanseDebuffs();
+          if ((eff === "shield_cc_immune" || skill.id === "eskel_4") && skill.id !== "letho_4") {
+            const ccDur = skill.id === "eskel_4" ? 4500 : effectiveDur;
+            player.buffs.set("cc_immune", { expiresAt: Date.now() + ccDur });
           }
-          player.buffs.set("shield", { expiresAt: Date.now() + effectiveDur, amount: shieldAmt });
+          if (skill.id === "letho_4") {
+            player.buffs.set("quen_reflect", { expiresAt: Date.now() + effectiveDur });
+            events.push({ type: "buff_applied", playerId: player.id, buffName: "quen_reflect", durationMs: effectiveDur });
+          }
+          player.buffs.set("shield", {
+            expiresAt: Date.now() + effectiveDur,
+            amount: shieldAmt,
+            explodeOnBreak: skill.id === "geralt_4",
+            explodeDmg: Math.max(45, Math.round(shieldAmt * 0.90)),
+            explodeRadius: 95
+          });
           events.push({ type: "buff_applied", playerId: player.id, buffName: "shield", amount: shieldAmt, durationMs: effectiveDur });
           if (isKeiraDome) {
             events.push({ type: "keira_dome", playerId: player.id, x: player.x, y: player.y, radius: allyRadius, durationMs: effectiveDur });
@@ -796,9 +807,9 @@ export class CombatSystem {
         });
       }
     }
-    if (skill.id === "lambert_5") {
+    if (skill.id === "lambert_5" || skill.id === "geralt_5") {
       const zRad = Number(skill.radius) || 105;
-      const zDur = Number(skill.duration_ms) || 9000;
+      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : 9000);
       const zx = Math.round(impactX);
       const zy = Math.round(impactY);
       this.engine?.spawnGroundZone?.({
@@ -842,6 +853,20 @@ export class CombatSystem {
           if (Math.hypot(ally.x - player.x, ally.y - player.y) <= 240) {
             ally.buffs.set("party_def_buff", { expiresAt: Date.now() + buffDur });
             events.push({ type: "buff_applied", playerId: ally.id, buffName: "party_def_buff" });
+          }
+        }
+      }
+    }
+    if (skill.id === "eskel_5") {
+      const allyDrDur = Number(skill.duration_ms) || 5000;
+      const allyDrRad = Number(skill.radius) || 120;
+      player.buffs.set("damage_reduction", { expiresAt: Date.now() + allyDrDur, drMult: 0.85 });
+      events.push({ type: "buff_applied", playerId: player.id, buffName: "damage_reduction", durationMs: allyDrDur });
+      for (const ally of this.engine.players.values()) {
+        if (ally.id !== player.id && ally.mapId === player.mapId && ally.hp > 0 && !ally.isDead && this.isFriendlyTarget(player, ally)) {
+          if (Math.hypot(ally.x - player.x, ally.y - player.y) <= allyDrRad) {
+            ally.buffs.set("damage_reduction", { expiresAt: Date.now() + allyDrDur, drMult: 0.85 });
+            events.push({ type: "buff_applied", playerId: ally.id, buffName: "damage_reduction", durationMs: allyDrDur });
           }
         }
       }
@@ -1076,9 +1101,9 @@ export class CombatSystem {
         });
       }
     }
-    if (skill.id === "lambert_5") {
+    if (skill.id === "lambert_5" || skill.id === "geralt_5") {
       const zRad = Number(skill.radius) || 105;
-      const zDur = Number(skill.duration_ms) || 9000;
+      const zDur = Number(skill.duration_ms) || (skill.id === "geralt_5" ? 4000 : 9000);
       const zx = Math.round(impactX);
       const zy = Math.round(impactY);
       this.engine?.spawnGroundZone?.({
@@ -1312,8 +1337,8 @@ export class CombatSystem {
       const debCnt = Math.min(3, mon.ccEffects.size);
       if (debCnt > 0) rawDmg *= (1 + debCnt * 0.15);
     }
-    if (eff === "detonate_traps" && (mon.ccEffects.has("root") || mon.ccEffects.has("slow") || mon.ccEffects.has("burn") || mon.ccEffects.has("poison"))) {
-      rawDmg *= 1.45;
+    if (eff === "detonate_traps" && (mon.ccEffects.has("root") || mon.ccEffects.has("slow") || mon.ccEffects.has("burn") || mon.ccEffects.has("poison") || mon.dotEffects?.has?.("burn") || mon.dotEffects?.has?.("poison"))) {
+      rawDmg *= 1.50;
     }
     if (eff === "blood_transfusion" && (mon.ccEffects.has("bleed") || !isBossTarget)) rawDmg *= 1.45;
     if (skill.id === "cerys_7" && isBossTarget) rawDmg *= 1.35;
@@ -1643,6 +1668,10 @@ export class CombatSystem {
         break;
       case "root":
         applyMonCC("root");
+        if (skill.id === "geralt_5") {
+          applyMonCC("slow", 4000);
+          applyMonCC("atk_down", 4000, { atkReduction: 0.15 });
+        }
         break;
       case "slow":
       case "leap_slow":
@@ -1718,6 +1747,9 @@ export class CombatSystem {
       case "burn": {
         const dps = Math.round(baseDotDps * (Number(stanceMods.burnDmgMult) || 1.0));
         applyMonCC("burn", dur, { dps });
+        if (skill.id === "eskel_2") {
+          applyMonCC("atk_down", 4000, { atkReduction: 0.15 });
+        }
         break;
       }
       case "bleed":
@@ -1748,6 +1780,9 @@ export class CombatSystem {
       case "knockback_and_party_def": {
         const angle = Math.atan2(mon.y - player.y, mon.x - player.x);
         mon.moveWithSliding(Math.cos(angle), Math.sin(angle), 52);
+        if (skill.id === "geralt_3" && Math.random() < 0.35) {
+          applyMonCC("freeze", 2000);
+        }
         break;
       }
       case "pull": {

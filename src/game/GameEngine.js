@@ -874,7 +874,10 @@ export class GameEngine {
     const plyLvl = Number(player.level || 1);
     const lvlDiff = monLvl - plyLvl;
     const lvlMult = Math.max(0.40, Math.min(2.6, 1 + lvlDiff * 0.065));
-    const weakenMult = (monster.ccEffects?.has("weaken") || monster.ccEffects?.has("weakness") || monster.ccEffects?.has("atk_down")) ? 0.70 : 1.0;
+    const atkDownData = monster.ccEffects?.get?.("atk_down");
+    const weakenMult = (monster.ccEffects?.has("weaken") || monster.ccEffects?.has("weakness") || atkDownData)
+      ? (atkDownData?.atkReduction ? Math.max(0.4, 1 - Number(atkDownData.atkReduction)) : 0.70)
+      : 1.0;
 
     // Execução de monsters.skills (skill1 / skill2) quando pronta no alcance
     let baseAtkValue = monster.attack;
@@ -1013,6 +1016,28 @@ export class GameEngine {
       }
     }
     const res = player.takeDamage(finalAmount, isMagic, opts);
+    if (player._lastShieldBroken && !player.isDead) {
+      const sb = player._lastShieldBroken;
+      player._lastShieldBroken = null;
+      for (const mon of this.monsters.values()) {
+        if (mon.mapId === player.mapId && mon.state !== "DEAD" && Math.hypot(mon.x - player.x, mon.y - player.y) <= sb.radius) {
+          const mRes = mon.takeDamage(sb.damage, player, { isMagic: true });
+          if (mRes?.isDead) this.handleMonsterDeath(mon, player);
+        }
+      }
+      this.io?.to(player.mapId).emit("skill_used", {
+        playerId: player.id,
+        skillId: "geralt_4_explode",
+        skillName: "Quen: Explosão",
+        vfx_key: "pvfx:explosions/holy-explosion",
+        x: player.x,
+        y: player.y,
+        targetX: player.x,
+        targetY: player.y,
+        targetMode: "aoe_self",
+        aoeRadius: sb.radius
+      });
+    }
     if (res.isDead && !player.deathHandled) {
       this.handlePlayerDeath(player, source, opts?.killerMonster || null);
     }

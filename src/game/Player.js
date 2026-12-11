@@ -1337,7 +1337,8 @@ export class Player {
       netDamage = Math.max(1, Math.round(netDamage * (1 + mPct / 100)));
     }
     if (this.buffs.has("damage_reduction")) {
-      netDamage = Math.max(1, Math.round(netDamage * 0.60));
+      const drMult = Number(this.buffs.get("damage_reduction")?.drMult || 0.60);
+      netDamage = Math.max(1, Math.round(netDamage * drMult));
     }
 
     if (this.buffs.has("parry")) {
@@ -1360,16 +1361,21 @@ export class Player {
       netDamage = Math.round(netDamage * (1 - reflectRatio));
     }
 
+    let shieldBroken = null;
     if (this.buffs.has("shield") && !stanceMods.noShieldMitigation) {
       const shield = this.buffs.get("shield");
       if (shield.amount >= netDamage) {
         shield.amount -= netDamage;
-        return { damageTaken: 0, absorbed: true, isDead: false, reflectedDamage, counterDamage };
+        return { damageTaken: 0, absorbed: true, isDead: false, reflectedDamage, counterDamage, shieldBroken: null };
       } else {
         netDamage -= shield.amount;
+        if (shield.explodeOnBreak) {
+          shieldBroken = { radius: shield.explodeRadius || 95, damage: shield.explodeDmg || 60 };
+        }
         this.buffs.delete("shield");
       }
     }
+    this._lastShieldBroken = shieldBroken;
 
     // Yennefer / Morkvarg: Impede morte enquanto durar o efeito (mínimo 1 de HP)
     if (this.buffs.has("death_prevention") || this.buffs.has("undying")) {

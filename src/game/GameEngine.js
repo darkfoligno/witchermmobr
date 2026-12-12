@@ -2352,7 +2352,7 @@ export class GameEngine {
         this.monsters.set(instId, wbMon);
       }
 
-      const durationMin = Math.max(5, Number(row.duration_min || 20));
+      const durationMin = Math.max(1, Number(row.duration_min || 5));
       const bossName = template.name || row.monster_id;
       const announceText = row.announce_text && row.announce_text.trim()
         ? row.announce_text.trim()

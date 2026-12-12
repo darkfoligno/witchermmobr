@@ -3986,7 +3986,7 @@ export class UIManager {
       const banner = document.createElement("div");
       banner.id = "world-boss-global-banner";
       banner.style.cssText = "position:fixed; top:54px; left:50%; transform:translateX(-50%); z-index:9400; background:linear-gradient(135deg, rgba(45,14,14,0.96), rgba(18,12,8,0.96)); border:2px solid #ecc94b; border-radius:8px; padding:10px 16px; max-width:92vw; display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:center; box-shadow:0 8px 30px rgba(0,0,0,0.85); color:#fff5d6;";
-      const expiresAt = Number(data.expiresAt || (Date.now() + (Number(data.durationMin || 30) * 60000)));
+      const expiresAt = Number(data.expiresAt || (Date.now() + (Number(data.durationMin || 5) * 60000)));
       banner.innerHTML = `
         <span style="font-weight:bold; font-size:0.88rem;">👑 ${escapeHtml(data.text || `World Boss ${data.bossName || ""} ativo em Kaer Morhen!`)}</span>
         <span id="wb-banner-timer" style="font-size:0.8rem; color:#fbd38d; font-weight:bold;"></span>

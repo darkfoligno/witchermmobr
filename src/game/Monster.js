@@ -137,6 +137,7 @@ export class Monster {
       try {
         const parsedSk = typeof this.template.skills === "string" ? JSON.parse(this.template.skills) : this.template.skills;
         if (parsedSk && typeof parsedSk === "object") {
+          if (parsedSk.skill3 && parsedSk.skill3.name) this.monsterSkills.push({ key: "skill3", ...parsedSk.skill3 });
           if (parsedSk.skill2 && parsedSk.skill2.name) this.monsterSkills.push({ key: "skill2", ...parsedSk.skill2 });
           if (parsedSk.skill1 && parsedSk.skill1.name) this.monsterSkills.push({ key: "skill1", ...parsedSk.skill1 });
         }

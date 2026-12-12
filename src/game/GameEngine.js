@@ -1830,6 +1830,23 @@ export class GameEngine {
           this.activeWorldBoss = null;
         }
         this.io?.to(monster.mapId).emit("monster_despawned", { instanceId: monster.instanceId });
+        const victoryMsg = `🏆 WORLD BOSS DERROTADO! ${monster.name || "O Chefe"} foi abatido em Kaer Morhen! (Estado: DERROTADO)`;
+        this.io?.emit("world_boss_ended", {
+          status: "DERROTADO",
+          bossName: monster.name,
+          mapId: monster.mapId,
+          text: victoryMsg,
+          ts: nowDeath
+        });
+        this.io?.emit("chat_broadcast", {
+          channel: "general",
+          sender: "⚔️ ARAUTO DO CONTINENTE",
+          senderId: "system_world_boss",
+          heroTitle: "World Boss",
+          text: victoryMsg,
+          ts: nowDeath
+        });
+        this.io?.emit("system_event", { category: "boss", text: victoryMsg, ts: nowDeath });
       } else if (!monster.isTemporarySummon && !String(monster.instanceId || "").startsWith("barao_duel_")) {
         if (!monster.respawnAt || monster.respawnAt <= nowDeath) {
           monster.respawnAt = nowDeath + Math.max(5, Number(monster.respawnSec || 20)) * 1000;
@@ -2298,7 +2315,7 @@ export class GameEngine {
 
       const now = Date.now();
       const targetMapId = row.map_id || "kaermorhen";
-      const template = gameData.getMonster(row.monster_id) || gameData.getMonster("grifo") || Array.from(gameData.monsters.values())[0];
+      const template = gameData.monsters.get(row.monster_id) || gameData.monsters.get("grifo") || Array.from(gameData.monsters.values())[0];
       if (!template) return { ok: false, error: `Template de monstro '${row.monster_id}' não encontrado.` };
 
       const instId = `wb_${targetMapId}_${row.id}`;
@@ -2360,9 +2377,11 @@ export class GameEngine {
       // Aviso global na tela (banner/toast com botão de teleporte) + Chat global para TODOS os jogadores online
       this.io.emit("world_boss_announced", {
         bossId: row.id,
+        monsterId: row.monster_id,
         bossName,
         mapId: targetMapId,
         durationMin,
+        expiresAt: wbInfo.expiresAt,
         text: announceText,
         canTeleport: true,
         ts: now
@@ -2388,51 +2407,90 @@ export class GameEngine {
     }
   }
 
+  _expireWorldBoss(wbInfo, now) {
+    if (!wbInfo) return;
+    const expInstId = wbInfo.instanceId || `wb_${wbInfo.mapId}_${wbInfo.id}`;
+    this.monsters.delete(expInstId);
+    this.io?.to(wbInfo.mapId).emit("monster_despawned", { instanceId: expInstId });
+    this.activeWorldBosses?.delete(wbInfo.mapId);
+    if (this.activeWorldBoss?.id === wbInfo.id) this.activeWorldBoss = null;
+    const failMsg = `⏰ O tempo acabou! ${wbInfo.bossName || "O World Boss"} desapareceu de Kaer Morhen! (Estado: FALHARAM / FUGIU)`;
+    this.io?.emit("world_boss_ended", {
+      status: "FALHARAM / FUGIU",
+      bossId: wbInfo.id,
+      bossName: wbInfo.bossName,
+      mapId: wbInfo.mapId,
+      text: failMsg,
+      ts: now
+    });
+    this.io?.emit("chat_broadcast", {
+      channel: "general",
+      sender: "⚔️ ARAUTO DO CONTINENTE",
+      senderId: "system_world_boss",
+      heroTitle: "World Boss",
+      text: failMsg,
+      ts: now
+    });
+    this.io?.emit("system_event", { category: "boss", text: failMsg, ts: now });
+  }
+
   async checkWorldBossSpawns() {
     try {
       const now = Date.now();
       if (this.activeWorldBosses?.size > 0) {
-        for (const [mId, wbInfo] of this.activeWorldBosses.entries()) {
+        for (const [, wbInfo] of Array.from(this.activeWorldBosses.entries())) {
           if (now >= wbInfo.expiresAt) {
-            const expInstId = wbInfo.instanceId || `wb_${wbInfo.mapId}_${wbInfo.id}`;
-            const expBoss = this.monsters.get(expInstId);
-            if (expBoss && !expBoss.targetPlayerId && (!expBoss.damageContributors || expBoss.damageContributors.size === 0)) {
-              this.monsters.delete(expInstId);
-              this.io?.to(wbInfo.mapId).emit("monster_despawned", { instanceId: expInstId });
-            }
-            this.activeWorldBosses.delete(mId);
-            if (this.activeWorldBoss?.id === wbInfo.id) this.activeWorldBoss = null;
+            this._expireWorldBoss(wbInfo, now);
           }
         }
       } else if (this.activeWorldBoss && now >= this.activeWorldBoss.expiresAt) {
-        const expInstId = `wb_${this.activeWorldBoss.mapId}_${this.activeWorldBoss.id}`;
-        const expBoss = this.monsters.get(expInstId);
-        if (expBoss && !expBoss.targetPlayerId && (!expBoss.damageContributors || expBoss.damageContributors.size === 0)) {
-          this.monsters.delete(expInstId);
-          this.io?.to(this.activeWorldBoss.mapId).emit("monster_despawned", { instanceId: expInstId });
-        }
-        this.activeWorldBoss = null;
+        this._expireWorldBoss(this.activeWorldBoss, now);
       }
       const brtNow = new Date(now - 3 * 3600 * 1000);
+      const curDay = brtNow.getUTCDay(); // 0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sab
       const hh = String(brtNow.getUTCHours()).padStart(2, "0");
       const mm = String(brtNow.getUTCMinutes()).padStart(2, "0");
       const curHHMM = `${hh}:${mm}`;
       const todayKey = `${brtNow.getUTCFullYear()}-${String(brtNow.getUTCMonth() + 1).padStart(2, "0")}-${String(brtNow.getUTCDate()).padStart(2, "0")}`;
+      const curSlotKey = `${todayKey} ${curHHMM}`;
 
       const bossRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1");
       for (const row of bossRes.rows) {
         const jobKey = `world_boss:${row.id}`;
         const lastRunIso = this.schedulerLastRuns?.get(jobKey);
         const lastRunMs = lastRunIso ? Date.parse(lastRunIso) : 0;
+        const lastRunBrtSlot = lastRunMs
+          ? (() => {
+              const d = new Date(lastRunMs - 3 * 3600 * 1000);
+              return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+            })()
+          : "";
 
-        // 1. Disparo por horário fixo de Brasília (HH:MM)
-        const fixedTime = String(row.fixed_time_brt || "").trim();
-        if (fixedTime && /^\d{2}:\d{2}$/.test(fixedTime)) {
-          if (curHHMM !== fixedTime) continue;
-          const lastBrtDay = lastRunMs ? new Date(lastRunMs - 3 * 3600 * 1000).toISOString().slice(0, 10) : "";
-          if (lastBrtDay === todayKey) continue;
-          await this.triggerWorldBoss(row, { manual: false });
-          continue;
+        // 1. Disparo por horário fixo de Brasília: "days=3,5;times=10:00,14:00,18:00,22:00" ou "HH:MM"
+        const fixedRaw = String(row.fixed_time_brt || "").trim();
+        if (fixedRaw) {
+          let allowedDays = null;
+          let times = [];
+          if (fixedRaw.includes("times=") || fixedRaw.includes("days=")) {
+            for (const part of fixedRaw.split(";")) {
+              const [k, v] = part.split("=");
+              if (k === "days" && v) {
+                allowedDays = new Set(v.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => !Number.isNaN(n)));
+              } else if (k === "times" && v) {
+                times = v.split(",").map((x) => x.trim()).filter((t) => /^\d{2}:\d{2}$/.test(t));
+              }
+            }
+          } else {
+            times = fixedRaw.split(",").map((x) => x.trim()).filter((t) => /^\d{2}:\d{2}$/.test(t));
+          }
+
+          if (times.length > 0) {
+            if (allowedDays && !allowedDays.has(curDay)) continue;
+            if (!times.includes(curHHMM)) continue;
+            if (lastRunBrtSlot === curSlotKey) continue;
+            await this.triggerWorldBoss(row, { manual: false });
+            continue;
+          }
         }
 
         // 2. Fallback por intervalo em minutos

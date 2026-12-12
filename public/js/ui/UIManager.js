@@ -3979,25 +3979,42 @@ export class UIManager {
       this.showGameToast(`🏆 Arena 3v3: ${res.outcome || "Encerrada"} (${res.scoreA} × ${res.scoreB}) • Histórico: ${res.wins || 0}V / ${res.losses || 0}D`, "success");
     });
 
-    // Banner Global de World Boss com botão de Teleporte para Kaer Morhen
+    // Banner Global de World Boss com botão de Teleporte para Kaer Morhen + Contagem Regressiva
     this.socket.on("world_boss_announced", (data = {}) => {
       const existing = document.getElementById("world-boss-global-banner");
       if (existing) existing.remove();
       const banner = document.createElement("div");
       banner.id = "world-boss-global-banner";
       banner.style.cssText = "position:fixed; top:54px; left:50%; transform:translateX(-50%); z-index:9400; background:linear-gradient(135deg, rgba(45,14,14,0.96), rgba(18,12,8,0.96)); border:2px solid #ecc94b; border-radius:8px; padding:10px 16px; max-width:92vw; display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:center; box-shadow:0 8px 30px rgba(0,0,0,0.85); color:#fff5d6;";
+      const expiresAt = Number(data.expiresAt || (Date.now() + (Number(data.durationMin || 30) * 60000)));
       banner.innerHTML = `
         <span style="font-weight:bold; font-size:0.88rem;">👑 ${escapeHtml(data.text || `World Boss ${data.bossName || ""} ativo em Kaer Morhen!`)}</span>
+        <span id="wb-banner-timer" style="font-size:0.8rem; color:#fbd38d; font-weight:bold;"></span>
         <button type="button" id="btn-wb-global-tp" style="padding:6px 12px; min-height:38px; background:#b7791f; color:#fff; border:1px solid #f6e05e; border-radius:5px; font-weight:bold; cursor:pointer; font-size:0.8rem;">⚔️ Ir para Kaer Morhen (TP)</button>
         <button type="button" id="btn-wb-global-close" style="padding:4px 8px; background:transparent; color:#cbd5e0; border:1px solid #4a5568; border-radius:4px; cursor:pointer;">✕</button>
       `;
       document.body.appendChild(banner);
+      const timerEl = banner.querySelector("#wb-banner-timer");
+      const iv = setInterval(() => {
+        if (!document.body.contains(banner)) { clearInterval(iv); return; }
+        const rem = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+        const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+        const ss = String(rem % 60).padStart(2, "0");
+        if (timerEl) timerEl.textContent = `⏱️ ${mm}:${ss}`;
+        if (rem <= 0) { clearInterval(iv); banner.remove(); }
+      }, 1000);
       banner.querySelector("#btn-wb-global-tp")?.addEventListener("click", () => {
         this.socket.emit("world_boss_teleport");
         banner.remove();
       });
       banner.querySelector("#btn-wb-global-close")?.addEventListener("click", () => banner.remove());
       setTimeout(() => banner.remove(), 45000);
+    });
+    this.socket.on("world_boss_ended", (data = {}) => {
+      document.getElementById("world-boss-global-banner")?.remove();
+      if (data?.text) {
+        this.showGameToast(data.text, data.status === "DERROTADO" ? "success" : "warning");
+      }
     });
 
     // Modal Dedicado do Mestre Ferreiro Hattori — Layout MMO 2 Colunas (Lista à Esquerda + Detalhes/Ações à Direita)

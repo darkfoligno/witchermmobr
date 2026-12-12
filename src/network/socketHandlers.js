@@ -5314,58 +5314,35 @@ export function registerSocketHandlers(io, gameEngine) {
     safeOn("barao_world_boss_check", async () => {
       if (!currentPlayer) return;
       try {
-        const wbRes = await db.execute("SELECT * FROM world_bosses WHERE enabled = 1 LIMIT 1");
-        if (wbRes.rows.length === 0) {
+        const activeWb = gameEngine.activeWorldBoss && Date.now() < gameEngine.activeWorldBoss.expiresAt
+          ? gameEngine.activeWorldBoss
+          : null;
+        const liveMon = activeWb
+          ? (gameEngine.monsters.get(activeWb.instanceId) || Array.from(gameEngine.monsters.values()).find((m) => m && m.state !== "DEAD" && m.isWorldBoss))
+          : null;
+        if (!activeWb || !liveMon || liveMon.state === "DEAD") {
           return socket.emit("barao_world_boss_result", {
             ok: false,
-            text: "Meus batedores não avistaram nenhum World Boss ativo neste horário em Kaer Morhen. Volte quando a corneta soar!"
+            text: "Nenhum World Boss ativo no momento! Horários oficiais (Brasília — 10:00, 14:00, 18:00 e 22:00): Seg/Qui: Volet Meir | Qua/Sex: Caseiro | Ter/Sáb/Dom: Ruehin."
           });
         }
-        const wb = wbRes.rows[0];
-        const hasLiveWb = Array.from(gameEngine.monsters.values()).some(
-          (m) => m && m.state !== "DEAD" && (m.isBoss || m.template?.is_boss) && (m.templateId === wb.monster_id || m.code === wb.monster_id || m.mapId === (wb.map_id || "kaermorhen"))
-        );
-        if (!hasLiveWb) {
-          return socket.emit("barao_world_boss_result", {
-            ok: false,
-            text: "O World Boss ainda não apareceu em Kaer Morhen neste ciclo. Aguarde a corneta de guerra!"
-          });
-        }
+        const remMin = Math.max(1, Math.ceil((activeWb.expiresAt - Date.now()) / 60000));
         const today = getBrtResetKey();
         const qId = "q_barao_world_boss";
         await db.execute({
-          sql: `INSERT OR IGNORE INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
-                VALUES (?, 'cacadas', 'Cerco ao World Boss', 'Nv. 1+', 1, 99, 'Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário.', 'Um terror ancestral surgiu em Kaer Morhen.', 'kill_monster', ?, ?, 1, 5000, 10000, '', 1, 'kaermorhen', 'baraosangrento', 'active')`,
-          args: [qId, wb.monster_id, wb.monster_id]
+          sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                VALUES (?, 'cacadas', 'Cerco ao World Boss', 'Nv. 1+', 1, 99, 'Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário.', 'Um terror ancestral surgiu em Kaer Morhen.', 'kill_monster', ?, ?, 1, 5000, 10000, '', 1, 'kaermorhen', 'baraosangrento', 'active')
+                ON CONFLICT(id) DO UPDATE SET target_id = excluded.target_id, target_monster_code = excluded.target_monster_code`,
+          args: [qId, activeWb.monsterId, activeWb.monsterId]
         });
         await db.execute({
           sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 1, CURRENT_TIMESTAMP)",
           args: [`cq_${currentPlayer.id}_${qId}_${today}`, currentPlayer.id, qId]
         });
-        if (questId === "q_diana_espada") {
-          const addSword = await PersistenceManager.addItemToInventory(
-            currentPlayer.id,
-            "sw_prata_melitele",
-            1,
-            currentPlayer.maxInventorySlots || 60
-          );
-          if (!addSword?.success) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
-            }).catch(() => {});
-            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
-          } else {
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
-          }
-        }
-        socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0, title: "Cerco ao World Boss", description: "Enfrente o World Boss em Kaer Morhen e retorne ao Barão Sanguinário." });
+        socket.emit("quest_accepted", { questId: qId, targetCount: 1, status: "active", progress: 0, title: "Cerco ao World Boss", description: `Enfrente ${activeWb.bossName} em Kaer Morhen (${remMin} min restantes).` });
         socket.emit("barao_world_boss_result", {
           ok: true,
-          text: "O World Boss está ativo em Kaer Morhen! Registrei a missão para você — fale agora com Avallac'h para atravessar o portal!"
+          text: `👑 ${activeWb.bossName} está ativo em Kaer Morhen (${remMin} min restantes)! Registrei sua caçada — use o botão de teleporte ou fale com Avallac'h para entrar na arena!`
         });
       } catch (err) {
         console.error("[Barao WB] Erro:", err.message);

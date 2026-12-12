@@ -370,7 +370,11 @@ export class Monster {
       this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * antiHealMult * dtSec));
     }
 
-    // Campo de Força quebrável + regeneração (ex.: Boss Nithral 70%/35% HP)
+    if (this.specialBehaviors.lowHpRage && !this._lowHpRageActive && this.hp > 0 && this.hp < this.maxHp * 0.45) {
+      this._lowHpRageActive = true;
+      this.attack = Math.round(this.attack * 1.25);
+      this.moveSpeed = Math.round(this.moveSpeed * 1.20);
+    }
     if (this.forceFieldUntil && now < this.forceFieldUntil) {
       const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
       const regenPct = Number(this.forceFieldRegenPctPerSec || 1.8);
@@ -1199,6 +1203,9 @@ export class Monster {
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
     if (isMagic && this.specialBehaviors.magicDmgReductionPct > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(95, this.specialBehaviors.magicDmgReductionPct) / 100)));
+    }
+    if (!isMagic && this.specialBehaviors.physDmgReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(95, this.specialBehaviors.physDmgReductionPct) / 100)));
     }
     if (!options.isCrit && this.specialBehaviors.nonCritDmgMult > 0 && !options.isDot) {
       netDamage = Math.max(1, Math.round(netDamage * this.specialBehaviors.nonCritDmgMult));

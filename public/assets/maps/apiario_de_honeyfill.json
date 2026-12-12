@@ -1,8 +1,8 @@
 {
   "id": "apiario_de_honeyfill",
   "name": "Apiário de Honeyfill (Arredores de Novigrad)",
-  "width": 85,
-  "height": 48,
+  "width": 1376,
+  "height": 768,
   "tileSize": 32,
   "pixelWidth": 2720,
   "pixelHeight": 1530,
@@ -62,5 +62,7 @@
     }
   ],
   "ambient": "temeria_forest",
-  "version": 1
+  "version": 1,
+  "cols": 43,
+  "rows": 24
 }

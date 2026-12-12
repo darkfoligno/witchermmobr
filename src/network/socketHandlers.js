@@ -1293,6 +1293,10 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer.inventory = newInventory;
           currentPlayer.invalidatePassivesCache?.();
           currentPlayer.recalculateStats();
+          db.execute({
+            sql: "UPDATE characters SET pos_x = ?, pos_y = ?, map_id = ? WHERE id = ?",
+            args: [Math.round(currentPlayer.x), Math.round(currentPlayer.y), currentPlayer.mapId, currentPlayer.id]
+          }).catch(() => {});
         const pendingDjinnSwitchExp = Number(currentPlayer.flags?.pending_djinn_exp || 0);
         if (pendingDjinnSwitchExp > 0) {
           delete currentPlayer.flags.pending_djinn_exp;

@@ -989,36 +989,12 @@ export class GameScene extends Phaser.Scene {
     }
     this._boundOnLocalHeroSwitched = async (e) => {
       const p = e.detail?.player;
-      if (!p || !this.localPlayer) {
-        if (window.WitcherLoading) window.WitcherLoading.hide();
-        return;
-      }
+      if (!p || !this.localPlayer) return;
 
-      if (window.WitcherLoading) {
-        window.WitcherLoading.show({
-          title: `Trocando para ${p.heroName || p.name || "Herói"}`,
-          subtitle: "Carregando spritesheet do herói..."
-        });
-      }
-
-      this._isLoadingMapAssets = true;
       this.cleanupBeforeHeroSwitch(p);
-      // Destrói 100% dos jogadores remotos em cache para nunca deixar fantasma do herói anterior
-      if (this.otherPlayers) {
-        this.otherPlayers.forEach((op) => {
-          if (op.shadow) op.shadow.destroy();
-          if (op.nameTag) op.nameTag.destroy();
-          if (op.nameText) op.nameText.destroy();
-          if (op.hpBarBg) op.hpBarBg.destroy();
-          if (op.hpBarFill) op.hpBarFill.destroy();
-          if (typeof op.destroy === "function") op.destroy();
-        });
-        this.otherPlayers.clear();
-      }
-      this._worldPlayersCache?.clear();
 
       try {
-        // Aguarda carregamento real do spritesheet do novo herói antes de recriar/exibir o sprite
+        // Carrega o spritesheet do novo herói silenciosamente (sem tela de loading nem apagar entidades do mapa)
         const heroKey = String(p.sprite || "").trim();
         const heroMeta = heroKey ? (window.SPRITES_MANIFEST || {})[heroKey] : null;
         if (heroKey && heroMeta?.url && !this.isSlicedSpriteReady(heroKey)) {
@@ -1031,7 +1007,7 @@ export class GameScene extends Phaser.Scene {
           const fw = Number(heroMeta.frameWidth || 256);
           const fh = Number(heroMeta.frameHeight || 256);
           this.load.spritesheet(heroKey, `${heroMeta.url}?v=20261206`, { frameWidth: fw, frameHeight: fh });
-          await this._awaitPhaserLoad(1, `Carregando sprite de ${p.heroName || p.name || heroKey}...`);
+          await this._awaitPhaserLoad(1);
           if (this.isSlicedSpriteReady(heroKey)) {
             if (window.enableHeroMipmap) window.enableHeroMipmap(heroKey);
             this.ensureHeroAnimations(heroKey);
@@ -1041,36 +1017,22 @@ export class GameScene extends Phaser.Scene {
         this.localPlayer.id = p.id || this.localPlayer.id;
         this.localPlayer.heroId = p.heroId;
         this.localPlayer.sprite = p.sprite;
-        this.localPlayer.name = p.name;
+        this.localPlayer.username = p.username || this.localPlayer.username || p.name;
+        this.localPlayer.name = this.localPlayer.username;
         this.localPlayer.level = p.level;
 
-        if (e.detail?.map && e.detail.map.id && e.detail.map.id !== this.currentMapId) {
-          this.clearOtherEntities();
-          await this.loadAndRenderMap(e.detail.map, { keepLoadingOpen: true });
-        }
-
         if (this.localPlayerSprite) {
-          if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
-            this.localPlayerSprite.setPosition(p.x, p.y);
-            if (this.localPlayerShadow) this.localPlayerShadow.setPosition(p.x, p.y);
-          }
+          // Mantém exatamente a posição atual do jogador no mapa (troca suave e instantânea)
           this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || p.facing || "down");
           if (this.localPlayerNameText) {
-            this.localPlayerNameText.setText(`${p.heroName || p.name} [Nv.${p.level}]`);
+            this.localPlayerNameText.setText(this.localPlayer.username || `${p.heroName || p.name} [Nv.${p.level}]`);
             this.localPlayerNameText.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6);
           }
-          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
-          this.cameras.main.setFollowOffset(0, -35);
         }
 
         this.socket?.emit("quest_sync");
-        await new Promise((r) => requestAnimationFrame(r));
-      } finally {
-        this._isLoadingMapAssets = false;
-        if (window.WitcherLoading) {
-          window.WitcherLoading.progress(100);
-          window.WitcherLoading.hide();
-        }
+      } catch (err) {
+        console.warn("[GameScene] Erro na troca suave de herói:", err);
       }
     };
     window.addEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);

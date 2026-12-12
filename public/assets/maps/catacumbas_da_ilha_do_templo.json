@@ -1,0 +1,66 @@
+{
+  "id": "catacumbas_da_ilha_do_templo",
+  "name": "Catacumbas da Ilha do Templo (Novigrad)",
+  "width": 85,
+  "height": 48,
+  "tileSize": 32,
+  "pixelWidth": 2720,
+  "pixelHeight": 1530,
+  "filter": "linear",
+  "bgImage": "/assets/maps/catacumbas_da_ilha_do_templo.png",
+  "backgroundImage": "/assets/maps/catacumbas_da_ilha_do_templo.png",
+  "overlayImage": null,
+  "playerSpawn": {
+    "x": 1360,
+    "y": 765
+  },
+  "collisions": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 2720,
+      "h": 24,
+      "type": "border_top"
+    },
+    {
+      "x": 0,
+      "y": 1506,
+      "w": 2720,
+      "h": 24,
+      "type": "border_bottom"
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "w": 24,
+      "h": 1530,
+      "type": "border_left"
+    },
+    {
+      "x": 2696,
+      "y": 0,
+      "w": 24,
+      "h": 1530,
+      "type": "border_right"
+    }
+  ],
+  "spawns": [],
+  "events": [
+    {
+      "id": "notice_board_vila",
+      "name": "Quadro de Avisos da Vila",
+      "x": 15,
+      "y": 16,
+      "trigger": "click",
+      "commands": [
+        {
+          "type": "show_text",
+          "speaker": "Aviso da Aldeia",
+          "text": "ATENÇÃO VIAJANTES: Criaturas espectrais assombram o moinho e as margens do rio. Um mercador enigmático aguarda na encruzilhada."
+        }
+      ]
+    }
+  ],
+  "ambient": "temeria_forest",
+  "version": 1
+}

@@ -107,6 +107,8 @@ export class Monster {
     // Estado estendido de mecânicas de Bosses/Monstros (Fases, Clones, Stacks, Contadores)
     this.combatStartTime = 0;
     this.magicHitStacks = 0;
+    this.atkStacks = 0;
+    this.atkStackPct = 10;
     this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
@@ -1283,6 +1285,21 @@ export class Monster {
         }
       }
     }
+    if (options.isProjectile && !options.isDot) {
+      const deflectUntil = this.buffs?.get("deflect_projectiles");
+      const hasDeflect = (typeof deflectUntil === "number" && deflectUntil > Date.now()) || Boolean(this.specialBehaviors?.deflectProjectiles);
+      if (hasDeflect) {
+        return { damageTaken: 0, isDead: false, reflected: 0, deflected: true };
+      }
+    }
+    const dmgShield = this.buffs?.get("damage_shield");
+    if (dmgShield && dmgShield.expiresAt > Date.now() && !options.isDot) {
+      const redPct = Math.min(95, Math.max(0, Number(dmgShield.pct) || 90));
+      netDamage = Math.max(1, Math.round(netDamage * (1 - redPct / 100)));
+    } else if (this.specialBehaviors?.damageReductionPct > 0 && !options.isDot) {
+      const redPct = Math.min(95, Math.max(0, Number(this.specialBehaviors.damageReductionPct)));
+      netDamage = Math.max(1, Math.round(netDamage * (1 - redPct / 100)));
+    }
     if (this.shield > 0 && !options.isDot) {
       if (this.shield >= netDamage) {
         this.shield -= netDamage;
@@ -1677,6 +1694,56 @@ export class Monster {
           }
           break;
         }
+        case "damage_shield": {
+          this.buffs.set("damage_shield", {
+            expiresAt: now + (Number(act.durationMs) || 6000),
+            pct: Number(act.pct) || 90
+          });
+          break;
+        }
+        case "deflect_projectiles": {
+          this.buffs.set("deflect_projectiles", now + (Number(act.durationMs) || 6000));
+          break;
+        }
+        case "drain_energy":
+        case "mana_drain": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            const pct = Number(act.pct) || 0;
+            const flat = Number(act.amount) || 0;
+            const drainAmt = pct > 0 ? Math.round((tgt.maxEnergy || 100) * (pct / 100)) : Math.max(10, flat || 25);
+            const prevEn = Number(tgt.energy) || 0;
+            tgt.energy = Math.max(0, prevEn - drainAmt);
+            const eng = context?.engine || this.gameEngine;
+            if (tgt.socketId) {
+              eng?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
+            }
+          }
+          break;
+        }
+        case "slippery_floor": {
+          const rad = Number(act.radius) || 160;
+          const dur = Number(act.durationMs) || 5000;
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
+                p.applyCC?.("slippery", dur);
+                if (p.socketId) {
+                  (context?.engine || this.gameEngine)?.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+                }
+              }
+            }
+          }
+          break;
+        }
+        case "stack_atk": {
+          const maxSt = Number(act.maxStacks) || 10;
+          const addSt = Number(act.stacks) || 1;
+          this.atkStackPct = Number(act.pctPerStack) || this.atkStackPct || 10;
+          this.atkStacks = Math.min(maxSt, (this.atkStacks || 0) + addSt);
+          break;
+        }
       }
     }
   }
@@ -1825,6 +1892,7 @@ export class Monster {
     this.respawnAt = 0;
     this.combatStartTime = 0;
     this.magicHitStacks = 0;
+    this.atkStacks = 0;
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
     this.critCheckNextAt = 0;

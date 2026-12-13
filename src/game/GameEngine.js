@@ -910,6 +910,9 @@ export class GameEngine {
     if (sb.magicHitStackAtkPct > 0 && monster.magicHitStacks > 0) {
       effectiveAtk = Math.round(effectiveAtk * (1 + (monster.magicHitStacks * sb.magicHitStackAtkPct) / 100));
     }
+    if (monster.atkStacks > 0) {
+      effectiveAtk = Math.round(effectiveAtk * (1 + (monster.atkStacks * (monster.atkStackPct || 10)) / 100));
+    }
     if (sb.waterTerrainDmgMult && sb.waterTerrainDmgMult !== 1) {
       const mData = this.mapManager?.getMap?.(monster.mapId);
       const waterZones = mData?.waterZones || mData?.data?.waterZones || [];
@@ -2185,6 +2188,7 @@ export class GameEngine {
             i: mid, c: mon.code || mon.template?.code, n: mon.template?.name || mon.name || mon.code || "Monstro", s: mon.spriteKey || mon.template?.sprite_key || mon.code,
             sc: mon.scale || mon.template?.scale || 0.28, x: rx, y: ry, f: mon.facing || "down",
             mv: mov, h: rhp, mh: mon.maxHp, l: mon.level || mon.template?.level || 1, st: mon.state, ib: mon.isBoss ? 1 : 0,
+            ia: (mon.isAlliedSummon || mon.isArenaNpc) ? 1 : 0,
             pb, it, tm: tmObj
           });
           prev.monsters.set(mid, { x: rx, y: ry, f: mon.facing || "down", mv: mov, h: rhp, mh: mon.maxHp, st: mon.state, pb, it, tmSig });

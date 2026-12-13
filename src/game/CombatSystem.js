@@ -1532,11 +1532,13 @@ export class CombatSystem {
     let armorPenPct = Number(isMagic ? stanceMods.magicPenPct : stanceMods.armorPenPct) || ({ olgierd_8: 50, geralt_8: 40, olgierd_5: 25, yennefer_6: 25, vlodimir_6: 50 }[skill.id] ?? 0);
     if (armorPenPct > 1) armorPenPct /= 100;
     const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
+    const isProjectile = Number(skill.range || 0) > 105 || /projectile|bolt|arrow|throw|ranged|spark|missile|dart/i.test(`${skill.effect_type || ""} ${skill.animation_id || ""}`);
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {
       ignoreDef,
       armorPenPct,
       isCrit,
       isFire,
+      isProjectile,
       levelScaled: true
     });
 

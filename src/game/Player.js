@@ -65,6 +65,7 @@ const PLAYER_DEBUFF_KEYS = new Set([
   "armor_shred", "magic_shred", "def_down", "atk_down", "weakness", "curse", "exhaustion",
   "blind", "fear", "silence", "root", "stun", "freeze", "knockdown",
   "antiheal", "necro_antiheal", "sleep", "paralyze", "confusion", "confusion_slow", "disorientation",
+  "hypnosis", "slippery",
   "charm_ally_attack"
 ]);
 

@@ -92,6 +92,11 @@ body {
   background: radial-gradient(ellipse at center, rgba(220, 20, 20, 0) 45%, rgba(220, 30, 30, 0.45) 78%, rgba(180, 10, 10, 0.85) 100%) !important;
 }
 
+.witcher-vignette-overlay.hypnosis-vignette {
+  background: radial-gradient(ellipse at center, rgba(20, 10, 40, 0.32) 18%, rgba(35, 12, 65, 0.72) 56%, rgba(4, 2, 10, 0.96) 100%) !important;
+  transition: background 0.35s ease-in-out;
+}
+
 .hidden {
   display: none !important;
 }

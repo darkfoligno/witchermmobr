@@ -4813,8 +4813,17 @@ export class GameScene extends Phaser.Scene {
     let dy = 0;
 
     const isNpcDialogOpen = !document.getElementById("modal-npc-dialog")?.classList.contains("hidden");
+    const activeFxList = Array.isArray(this.localPlayer?.activeEffects) ? this.localPlayer.activeEffects : [];
+    const hasFx = (...names) => activeFxList.some(ef => names.includes(String(ef.key || ef.k || "").toLowerCase()));
 
-    if (!isNpcDialogOpen) {
+    const vignetteEl = document.getElementById("witcher-vignette-overlay");
+    if (vignetteEl) {
+      vignetteEl.classList.toggle("hypnosis-vignette", hasFx("hypnosis"));
+    }
+
+    const isImmobilized = hasFx("freeze", "stun", "paralyze", "sleep", "root", "fear");
+
+    if (!isNpcDialogOpen && !isImmobilized) {
       if (this.unstuckKey && Phaser.Input.Keyboard.JustDown(this.unstuckKey)) {
         this.performUnstuckJump();
       }
@@ -4828,8 +4837,28 @@ export class GameScene extends Phaser.Scene {
         dy += this.mobileMove.normY;
       }
 
+      if ((dx !== 0 || dy !== 0) && hasFx("confusion")) {
+        dx = -dx;
+        dy = -dy;
+      }
+
       // Se o jogador pressionar qualquer movimento manual, cancela o modo Seguir Aliado e aproximação de auto-ataque
-      if (dx !== 0 || dy !== 0) {
+      if (hasFx("slippery") && !isImmobilized) {
+      const lenS = Math.hypot(dx, dy);
+      const targetVx = lenS > 0 ? (dx / lenS) : 0;
+      const targetVy = lenS > 0 ? (dy / lenS) : 0;
+      this._slipperyVx = (this._slipperyVx || 0) * 0.90 + targetVx * 0.14;
+      this._slipperyVy = (this._slipperyVy || 0) * 0.90 + targetVy * 0.14;
+      if (Math.hypot(this._slipperyVx, this._slipperyVy) > 0.04) {
+        dx = this._slipperyVx;
+        dy = this._slipperyVy;
+      }
+    } else {
+      this._slipperyVx = 0;
+      this._slipperyVy = 0;
+    }
+
+    if (dx !== 0 || dy !== 0) {
         if (this.followTargetId) {
           this.followTargetId = null;
           this.followTargetName = null;
@@ -4873,6 +4902,21 @@ export class GameScene extends Phaser.Scene {
           this.followTargetId = null;
         }
       }
+    }
+
+    if (hasFx("slippery") && !isImmobilized) {
+      const lenS = Math.hypot(dx, dy);
+      const targetVx = lenS > 0 ? (dx / lenS) : 0;
+      const targetVy = lenS > 0 ? (dy / lenS) : 0;
+      this._slipperyVx = (this._slipperyVx || 0) * 0.90 + targetVx * 0.14;
+      this._slipperyVy = (this._slipperyVy || 0) * 0.90 + targetVy * 0.14;
+      if (Math.hypot(this._slipperyVx, this._slipperyVy) > 0.04) {
+        dx = this._slipperyVx;
+        dy = this._slipperyVy;
+      }
+    } else {
+      this._slipperyVx = 0;
+      this._slipperyVy = 0;
     }
 
     if (dx !== 0 || dy !== 0) {
@@ -5119,12 +5163,15 @@ export class GameScene extends Phaser.Scene {
     mSprite.hpBar.fillStyle(0x221111, 0.9);
     mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, barW, barH);
 
+    const isAllyNpcBar = Boolean(mSprite.isArenaNpc || mSprite.isAlliedSummon);
     const hpPercent = Math.max(0, hp / maxHp);
     const fillW = Math.round(barW * hpPercent);
     if (fillW > 0) {
-      mSprite.hpBar.fillStyle(isBoss ? 0xc53030 : 0xe53e3e, 1);
+      const mainColor = isAllyNpcBar ? 0x38a169 : (isBoss ? 0xc53030 : 0xe53e3e);
+      const highlightColor = isAllyNpcBar ? 0x68d391 : (isBoss ? 0xfbd38d : 0xff8888);
+      mSprite.hpBar.fillStyle(mainColor, 1);
       mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, fillW, barH);
-      mSprite.hpBar.fillStyle(isBoss ? 0xfbd38d : 0xff8888, 0.7);
+      mSprite.hpBar.fillStyle(highlightColor, 0.7);
       mSprite.hpBar.fillRect(mSprite.x - barW / 2, barY, fillW, isBoss ? 2 : 1);
     }
 
@@ -5220,6 +5267,7 @@ export class GameScene extends Phaser.Scene {
           if (cm.l !== undefined) prev.level = cm.l;
           if (cm.st !== undefined) prev.state = cm.st;
           if (cm.ib !== undefined) prev.isBoss = Boolean(cm.ib);
+          if (cm.ia !== undefined) prev.isArenaNpc = Boolean(cm.ia);
           if (cm.pb !== undefined) prev.phaseBar = cm.pb;
           if (cm.it !== undefined) prev.isIntangible = Boolean(cm.it);
           if (cm.tm !== undefined) prev.specialTimer = cm.tm;
@@ -5559,11 +5607,14 @@ export class GameScene extends Phaser.Scene {
           : 0;
         const showOverhead = Boolean(
           mSprite._isBoss ||
+          mSprite.isArenaNpc ||
+          mSprite.isAlliedSummon ||
           mSprite._isHovered ||
           m.id === this.selectedTargetId ||
           m.id === this.combatTargetId ||
           distToLocal <= 220
         );
+        mSprite.isArenaNpc = Boolean(m.isArenaNpc || m.isAlliedSummon);
         if (mSprite.nameTag) {
           mSprite.nameTag.setVisible(showOverhead);
           mSprite.nameTag.x = mSprite.x;

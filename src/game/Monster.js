@@ -1438,6 +1438,27 @@ export class Monster {
       this.critCheckHitCrit = true;
     }
 
+    if (attackerPlayer && !options.isDot && this.specialBehaviors?.counterSlowMeleeChance > 0 && Math.hypot(attackerPlayer.x - this.x, attackerPlayer.y - this.y) <= 105) {
+      if (Math.random() * 100 < Number(this.specialBehaviors.counterSlowMeleeChance)) {
+        attackerPlayer.applyCC?.("slow", 2000);
+      }
+    }
+    if (!options.isDot && this.specialBehaviors?.linkedAddShieldCode && this.gameEngine?.monsters) {
+      const targetCode = String(this.specialBehaviors.linkedAddShieldCode).toLowerCase();
+      let hasAliveAdd = false;
+      for (const m of this.gameEngine.monsters.values()) {
+        if (m && m.mapId === this.mapId && m.state !== "DEAD" && m.hp > 0 && String(m.code || "").toLowerCase() === targetCode) {
+          hasAliveAdd = true;
+          break;
+        }
+      }
+      if (hasAliveAdd) {
+        const red = Math.min(95, Number(this.specialBehaviors.linkedAddShieldPct) || 90);
+        netDamage = Math.max(1, Math.round(netDamage * (1 - red / 100)));
+      } else if (this.specialBehaviors.brokenShieldBonusDmgPct > 0) {
+        netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.brokenShieldBonusDmgPct) / 100));
+      }
+    }
     // Contra-veneno ao receber golpe (counterPoisonChance)
     if (attackerPlayer && !options.isDot && this.specialBehaviors.counterPoisonChance > 0 && Math.random() * 100 < this.specialBehaviors.counterPoisonChance) {
       attackerPlayer.applyCC?.("poison", 4000);
@@ -1468,7 +1489,7 @@ export class Monster {
         if (!this._phaseTpTriggered.has(th) && hpPctNow <= th) {
           this._phaseTpTriggered.add(th);
           this.intangibleUntil = Math.max(this.intangibleUntil || 0, Date.now() + 900);
-          if (this.mapManager) {
+          if (this.mapManager && !this.specialBehaviors.noPhaseTeleport) {
             const rx = Math.round(this.spawnX + (Math.random() > 0.5 ? 160 : -160));
             const ry = Math.round(this.spawnY + (Math.random() > 0.5 ? 110 : -110));
             const pos = this.mapManager.findNearestWalkable(this.mapId, rx, ry, 6);
@@ -1914,6 +1935,18 @@ export class Monster {
           this.atkStacks = Math.min(maxSt, (this.atkStacks || 0) + addSt);
           break;
         }
+        case "heal_sisters": {
+          const pct = Number(act.pct) || 4;
+          const allMons = context?.monstersMap || this.gameEngine?.monsters;
+          if (allMons) {
+            for (const m of allMons.values()) {
+              if (m && m.mapId === this.mapId && m.state !== "DEAD" && m.hp > 0 && m.isBoss) {
+                m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * (pct / 100)));
+              }
+            }
+          }
+          break;
+        }
       }
     }
   }
@@ -2002,9 +2035,14 @@ export class Monster {
   applyCC(effectType, durationMs = null, extra = {}) {
     const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
     const canonId = resolved.id || effectType;
+    if (this.specialBehaviors?.ccImmune && !["cleanse", "dispel", "mark", "revealed"].includes(canonId)) return;
     if (canonId === "root" && this.specialBehaviors?.rootImmune) return;
     if (canonId === "fear" && this.specialBehaviors?.fearImmune) return;
     if (canonId === "slow" && this.specialBehaviors?.slowImmune) return;
+    if (canonId === "stun" && this.specialBehaviors?.stunImmune) return;
+    if (canonId === "burn" && this.specialBehaviors?.burnImmune) return;
+    if (canonId === "poison" && this.specialBehaviors?.poisonImmune) return;
+    if (canonId === "bleed" && this.specialBehaviors?.bleedImmune) return;
     const seDef = resolved.def;
     if (canonId === "cleanse") {
       this.ccEffects.clear();

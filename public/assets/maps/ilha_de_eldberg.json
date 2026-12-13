@@ -1,0 +1,68 @@
+{
+  "id": "ilha_de_eldberg",
+  "name": "Ilha de Eldberg",
+  "width": 1376,
+  "height": 768,
+  "tileSize": 32,
+  "pixelWidth": 1376,
+  "pixelHeight": 768,
+  "filter": "linear",
+  "bgImage": "/assets/maps/ilha_de_eldberg.png",
+  "backgroundImage": "/assets/maps/ilha_de_eldberg.png",
+  "overlayImage": null,
+  "playerSpawn": {
+    "x": 688,
+    "y": 384
+  },
+  "collisions": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 1376,
+      "h": 24,
+      "type": "border_top"
+    },
+    {
+      "x": 0,
+      "y": 744,
+      "w": 1376,
+      "h": 24,
+      "type": "border_bottom"
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "w": 24,
+      "h": 768,
+      "type": "border_left"
+    },
+    {
+      "x": 1352,
+      "y": 0,
+      "w": 24,
+      "h": 768,
+      "type": "border_right"
+    }
+  ],
+  "spawns": [],
+  "events": [
+    {
+      "id": "notice_board_vila",
+      "name": "Quadro de Avisos da Vila",
+      "x": 15,
+      "y": 16,
+      "trigger": "click",
+      "commands": [
+        {
+          "type": "show_text",
+          "speaker": "Aviso da Aldeia",
+          "text": "ATENÇÃO VIAJANTES: Criaturas espectrais assombram o moinho e as margens do rio. Um mercador enigmático aguarda na encruzilhada."
+        }
+      ]
+    }
+  ],
+  "ambient": "temeria_forest",
+  "version": 1,
+  "cols": 43,
+  "rows": 24
+}

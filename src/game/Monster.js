@@ -374,6 +374,11 @@ export class Monster {
       const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * (Number(this.specialBehaviors.regenPctPerSecIfNotBurning) / 100) * antiHealMult * dtSec));
     }
+    if (this.specialBehaviors.lowHpFrenzyPct > 0 && !this._frenzyActive && this.hp > 0 && this.hp <= this.maxHp * (Number(this.specialBehaviors.lowHpFrenzyPct) / 100)) {
+      this._frenzyActive = true;
+      this.attackCooldownMs = Math.max(600, Math.round(this.attackCooldownMs * 0.75));
+      this.moveSpeed = Math.round(this.moveSpeed * 1.25);
+    }
     if (this.specialBehaviors.submergeAtHalfHp && !this._submergedOnce && this.hp > 0 && this.hp <= this.maxHp * 0.50) {
       this._submergedOnce = true;
       this.invisibleUntil = now + 1500;
@@ -782,6 +787,9 @@ export class Monster {
         this.x = freeTp.x;
         this.y = freeTp.y;
         this.teleported = true;
+        if (this.specialBehaviors.invulnOnTeleportMs > 0) {
+          this.intangibleUntil = now + Number(this.specialBehaviors.invulnOnTeleportMs);
+        }
       } else {
         this.teleported = false;
       }
@@ -1238,6 +1246,24 @@ export class Monster {
       } else {
         netDamage = Math.max(1, Math.round(netDamage * 0.5));
       }
+    }
+    if (Array.isArray(this.specialBehaviors.graniteShieldThresholds) && this.hp > 0) {
+      const hpPctAfter = ((this.hp - netDamage) / Math.max(1, this.maxHp)) * 100;
+      if (!this._graniteTriggered) this._graniteTriggered = new Set();
+      for (const th of this.specialBehaviors.graniteShieldThresholds) {
+        if (!this._graniteTriggered.has(th) && hpPctAfter <= th) {
+          this._graniteTriggered.add(th);
+          this.shield = (this.shield || 0) + Math.round(this.maxHp * 0.08);
+        }
+      }
+    }
+    if (this.shield > 0 && !options.isDot) {
+      if (this.shield >= netDamage) {
+        this.shield -= netDamage;
+        return { damageTaken: 0, isDead: false, reflected: 0, absorbed: true };
+      }
+      netDamage -= this.shield;
+      this.shield = 0;
     }
     if (!options.isCrit && this.specialBehaviors.nonCritDmgMult > 0 && !options.isDot) {
       netDamage = Math.max(1, Math.round(netDamage * this.specialBehaviors.nonCritDmgMult));

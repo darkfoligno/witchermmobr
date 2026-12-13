@@ -108,6 +108,8 @@ export class Monster {
     this.combatStartTime = 0;
     this.magicHitStacks = 0;
     this.atkStacks = 0;
+    this._hp50EscapeUsed = false;
+    this._phaseTpTriggered = null;
     this.atkStackPct = 10;
     this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
     this.currentPhaseBar = 1;
@@ -1292,6 +1294,23 @@ export class Monster {
         return { damageTaken: 0, isDead: false, reflected: 0, deflected: true };
       }
     }
+    if (options.isBasicAttack && !options.isDot && this.specialBehaviors?.basicAttackDodgePct > 0) {
+      if (Math.random() * 100 < Number(this.specialBehaviors.basicAttackDodgePct)) {
+        return { damageTaken: 0, isDead: false, reflected: 0, dodged: true };
+      }
+    }
+    if (attackerPlayer && !options.isDot && this.specialBehaviors?.rangedDmgReductionPct > 0) {
+      const minDist = Number(this.specialBehaviors.rangedMinDist) || 115;
+      if (Math.hypot(attackerPlayer.x - this.x, attackerPlayer.y - this.y) > minDist) {
+        netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.rangedDmgReductionPct)) / 100)));
+      }
+    }
+    if (!isMagic && !options.isDot && this.specialBehaviors?.physicalDmgReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.physicalDmgReductionPct)) / 100)));
+    }
+    if (options.isFire && this.specialBehaviors?.fireVulnerabilityPct > 0) {
+      netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.fireVulnerabilityPct) / 100));
+    }
     const dmgShield = this.buffs?.get("damage_shield");
     if (dmgShield && dmgShield.expiresAt > Date.now() && !options.isDot) {
       const redPct = Math.min(95, Math.max(0, Number(dmgShield.pct) || 90));
@@ -1343,6 +1362,47 @@ export class Monster {
 
     this.hp -= netDamage;
     this.lastDamageTime = Date.now();
+
+    // Abaya: Fuga na Lama (ao atingir 50% HP, fica invisível 1.5s e reaparece atrás do jogador)
+    if (this.specialBehaviors?.hpBelow50InvisibleTeleport && !this._hp50EscapeUsed && this.hp > 0 && this.hp <= this.maxHp * 0.5) {
+      this._hp50EscapeUsed = true;
+      this.invisibleUntil = Date.now() + 1500;
+      if (attackerPlayer && this.mapManager) {
+        const angle = Math.atan2(this.y - attackerPlayer.y, this.x - attackerPlayer.x);
+        const bx = Math.round(attackerPlayer.x - Math.cos(angle) * 52);
+        const by = Math.round(attackerPlayer.y - Math.sin(angle) * 52);
+        const pos = this.mapManager.findNearestWalkable(this.mapId, bx, by, 4);
+        this.x = pos.x;
+        this.y = pos.y;
+      }
+    }
+
+    // Kernun: Senhor da Mata (a cada 25% HP perdido: 75%, 50%, 25%, teleporta e invoca 2 adds)
+    if (Array.isArray(this.specialBehaviors?.phaseTeleportThresholds) && this.hp > 0) {
+      if (!this._phaseTpTriggered) this._phaseTpTriggered = new Set();
+      const hpPctNow = (this.hp / Math.max(1, this.maxHp)) * 100;
+      for (const th of this.specialBehaviors.phaseTeleportThresholds) {
+        if (!this._phaseTpTriggered.has(th) && hpPctNow <= th) {
+          this._phaseTpTriggered.add(th);
+          this.intangibleUntil = Math.max(this.intangibleUntil || 0, Date.now() + 900);
+          if (this.mapManager) {
+            const rx = Math.round(this.spawnX + (Math.random() > 0.5 ? 160 : -160));
+            const ry = Math.round(this.spawnY + (Math.random() > 0.5 ? 110 : -110));
+            const pos = this.mapManager.findNearestWalkable(this.mapId, rx, ry, 6);
+            this.x = pos.x;
+            this.y = pos.y;
+          }
+          if (this.specialBehaviors.summonTemplate && this.gameEngine?.spawnTemporarySummon) {
+            this.gameEngine.spawnTemporarySummon(this, {
+              templateId: this.specialBehaviors.summonTemplate,
+              count: Number(this.specialBehaviors.summonCount) || 2,
+              hpScale: 0.45,
+              durationSec: 25
+            });
+          }
+        }
+      }
+    }
 
     // Registra contribuição de dano do jogador atacante (Combate Compartilhado)
     if (attackerPlayer) {
@@ -1893,6 +1953,8 @@ export class Monster {
     this.combatStartTime = 0;
     this.magicHitStacks = 0;
     this.atkStacks = 0;
+    this._hp50EscapeUsed = false;
+    this._phaseTpTriggered = null;
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
     this.critCheckNextAt = 0;

@@ -1539,6 +1539,7 @@ export class CombatSystem {
       isCrit,
       isFire,
       isProjectile,
+      isBasicAttack: Boolean(isBasicAttack),
       levelScaled: true
     });
 

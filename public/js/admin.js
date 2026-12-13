@@ -1419,8 +1419,14 @@ function initAdminApp() {
     const facingRowMap = { down: 0, left: 1, right: 2, up: 3 };
     const spawns = currentMap.data.spawns || [];
     for (const sp of spawns) {
-      const cx = (Number(sp.x || 0) * 32) + 16;
-      const cy = (Number(sp.y || 0) * 32) + 28;
+      const tx = Number.isFinite(Number(sp.tileX))
+        ? Number(sp.tileX)
+        : (Number(sp.x) > 100 ? Math.floor(Number(sp.x) / 32) : Number(sp.x || 0));
+      const ty = Number.isFinite(Number(sp.tileY))
+        ? Number(sp.tileY)
+        : (Number(sp.y) > 100 ? Math.floor(Number(sp.y) / 32) : Number(sp.y || 0));
+      const cx = (tx * 32) + 16;
+      const cy = (ty * 32) + 28;
       if (sp.npcId) {
         const tpl = (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId);
         const sprKey = sp.sprite || tpl?.sprite || sp.npcId;
@@ -1461,6 +1467,16 @@ function initAdminApp() {
           const col = cols > 1 ? (Math.floor(now / 220) % cols) : 0;
           const dw = Math.round((fw / Math.max(1, fh)) * targetH);
           ctx.drawImage(img, col * fw, 0, fw, fh, cx - dw / 2, cy - targetH, dw, targetH);
+        } else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy - 16, tpl?.is_boss ? 14 : 10, 0, Math.PI * 2);
+          ctx.fillStyle = tpl?.is_boss ? "rgba(229, 62, 62, 0.85)" : "rgba(237, 137, 54, 0.85)";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#fff5f5";
+          ctx.stroke();
+          ctx.restore();
         }
         const label = (currentMap.id === "pomarbranco" && (codeLow === "verdum" || codeLow === "lugubre"))
           ? "?"

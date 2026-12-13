@@ -370,6 +370,15 @@ export class Monster {
       const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
       this.hp = Math.min(this.maxHp, this.hp + (this.specialBehaviors.regenPerSec * antiHealMult * dtSec));
     }
+    if (this.specialBehaviors.regenPctPerSecIfNotBurning > 0 && this.hp < this.maxHp && !this.ccEffects.has("burn")) {
+      const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
+      this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * (Number(this.specialBehaviors.regenPctPerSecIfNotBurning) / 100) * antiHealMult * dtSec));
+    }
+    if (this.specialBehaviors.submergeAtHalfHp && !this._submergedOnce && this.hp > 0 && this.hp <= this.maxHp * 0.50) {
+      this._submergedOnce = true;
+      this.invisibleUntil = now + 1500;
+      this.intangibleUntil = now + 1500;
+    }
 
     if (this.specialBehaviors.lowHpRage && !this._lowHpRageActive && this.hp > 0 && this.hp < this.maxHp * 0.45) {
       this._lowHpRageActive = true;
@@ -1209,6 +1218,26 @@ export class Monster {
     }
     if (!isMagic && this.specialBehaviors.physDmgReductionPct > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(95, this.specialBehaviors.physDmgReductionPct) / 100)));
+    }
+    if (this.specialBehaviors.backDmgReductionPct > 0 && attackerPlayer) {
+      const toAtkAngle = Math.atan2(attackerPlayer.y - this.y, attackerPlayer.x - this.x);
+      const facingMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+      const monAngle = facingMap[this.facing] ?? Math.PI / 2;
+      const diff = Math.abs(Math.atan2(Math.sin(toAtkAngle - monAngle), Math.cos(toAtkAngle - monAngle)));
+      if (diff > Math.PI * 0.55) {
+        netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.backDmgReductionPct)) / 100)));
+      }
+    }
+    if (this.specialBehaviors.golyatBarrelHelm && options.isCrit && !options.isDot) {
+      netDamage = Math.round(netDamage * 2.0);
+      this.lastAttackTime = Date.now();
+    }
+    if (this.specialBehaviors.shaelmaarShell) {
+      if (this._wallCrashUntil && Date.now() < this._wallCrashUntil) {
+        netDamage = Math.round(netDamage * 1.5);
+      } else {
+        netDamage = Math.max(1, Math.round(netDamage * 0.5));
+      }
     }
     if (!options.isCrit && this.specialBehaviors.nonCritDmgMult > 0 && !options.isDot) {
       netDamage = Math.max(1, Math.round(netDamage * this.specialBehaviors.nonCritDmgMult));

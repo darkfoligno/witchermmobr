@@ -110,6 +110,9 @@ export class Monster {
     this.atkStacks = 0;
     this._hp50EscapeUsed = false;
     this._phaseTpTriggered = null;
+    this._hymNpcId = null;
+    this._hymNpcDeadTriggered = false;
+    this._blockHitCounter = 0;
     this.atkStackPct = 10;
     this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
     this.currentPhaseBar = 1;
@@ -377,6 +380,55 @@ export class Monster {
     if (this.specialBehaviors.regenPctPerSecIfNotBurning > 0 && this.hp < this.maxHp && !this.ccEffects.has("burn")) {
       const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * (Number(this.specialBehaviors.regenPctPerSecIfNotBurning) / 100) * antiHealMult * dtSec));
+    }
+    if (this.specialBehaviors.regenPctPerSec > 0 && this.hp > 0 && this.hp < this.maxHp) {
+      const cutHalf = (this.ccEffects.has("antiheal") || this.ccEffects.has("poison") || this.dotEffects.has("poison")) ? 0.5 : 1.0;
+      this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * (Number(this.specialBehaviors.regenPctPerSec) / 100) * cutHalf * dtSec));
+    }
+    // Rusalka: canaliza cura para Morkvarg (2% HP/s) enquanto viva na arena
+    if (this.specialBehaviors.healLinkedBossCode && this.hp > 0 && this.state !== "DEAD") {
+      const allMons = spatialCtx?.monstersMap || this.gameEngine?.monsters;
+      if (allMons) {
+        const pctSec = Number(this.specialBehaviors.healLinkedBossPctPerSec) || 2;
+        for (const boss of allMons.values()) {
+          if (boss && boss.mapId === this.mapId && boss.state !== "DEAD" && boss.hp > 0 && boss.hp < boss.maxHp &&
+              String(boss.code || "").toLowerCase() === String(this.specialBehaviors.healLinkedBossCode).toLowerCase() &&
+              Math.hypot(boss.x - this.x, boss.y - this.y) <= 520) {
+            const cutHalf = (boss.ccEffects.has("antiheal") || boss.ccEffects.has("poison") || boss.dotEffects.has("poison")) ? 0.5 : 1.0;
+            boss.hp = Math.min(boss.maxHp, boss.hp + (boss.maxHp * (pctSec / 100) * cutHalf * dtSec));
+          }
+        }
+      }
+    }
+    // Hym: Sombra da Culpa — Arena NPC ("Jarl Possesso") com barra de HP verde
+    if (this.specialBehaviors.hymArenaNpc && this.state === "CHASE" && this.hp > 0 && this.gameEngine?.monsters) {
+      if (!this._hymNpcId || !this.gameEngine.monsters.has(this._hymNpcId)) {
+        const npcId = `arena_npc_jarl_${this.instanceId}`;
+        const npcPos = this.mapManager ? this.mapManager.findNearestWalkable(this.mapId, this.spawnX - 90, this.spawnY + 40, 5) : { x: this.spawnX - 90, y: this.spawnY + 40 };
+        const npcTpl = {
+          id: 'jarl_possesso', code: 'jarl_possesso', name: 'Jarl Possesso', type: 'human',
+          level: 95, max_hp: 15000, attack_power: 0, defense: 180, move_speed: 0,
+          aggro_radius: 0, attack_range: 0, attack_cooldown_ms: 99999, exp_reward: 0,
+          sprite_key: 'crach', behavior: 'stationary', frame_w: 256, frame_h: 256, scale: 0.28, is_boss: 0, respawn_sec: 9999
+        };
+        const npcMon = new Monster(npcId, 'jarl_possesso', npcPos.x, npcPos.y, this.mapId, npcTpl, this.mapManager, {
+          isTemporarySummon: true,
+          summonExpiresAt: now + 300000
+        });
+        npcMon.gameEngine = this.gameEngine;
+        npcMon.isArenaNpc = true;
+        npcMon.isAlliedSummon = true;
+        this.gameEngine.monsters.set(npcId, npcMon);
+        this._hymNpcId = npcId;
+      } else {
+        const npcMon = this.gameEngine.monsters.get(this._hymNpcId);
+        if (npcMon && (npcMon.state === "DEAD" || npcMon.hp <= 0) && !this._hymNpcDeadTriggered) {
+          this._hymNpcDeadTriggered = true;
+          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.30));
+          this.atkStackPct = 10;
+          this.atkStacks = Math.min(10, (this.atkStacks || 0) + 5);
+        }
+      }
     }
     if (this.specialBehaviors.oriannaRedMist && !this._redMistTriggered && this.hp > 0 && this.hp <= this.maxHp * 0.20) {
       this._redMistTriggered = true;
@@ -1308,6 +1360,37 @@ export class Monster {
     if (!isMagic && !options.isDot && this.specialBehaviors?.physicalDmgReductionPct > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.physicalDmgReductionPct)) / 100)));
     }
+    if (options.isProjectile && !options.isDot && this.specialBehaviors?.projectileDmgReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.projectileDmgReductionPct)) / 100)));
+    }
+    if (isMagic && !options.isDot && this.specialBehaviors?.magicDmgReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.magicDmgReductionPct)) / 100)));
+    }
+    if (isMagic && !options.isDot && this.specialBehaviors?.magicVulnerabilityPct > 0) {
+      netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.magicVulnerabilityPct) / 100));
+    }
+    if (!isMagic && !options.isDot && this.specialBehaviors?.spectralNeedsDebuffDmgReductionPct > 0) {
+      const hasDebuff = this.ccEffects.has("slow") || this.ccEffects.has("burn") || this.ccEffects.has("stun") || this.dotEffects.has("burn");
+      if (!hasDebuff) {
+        netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.spectralNeedsDebuffDmgReductionPct)) / 100)));
+      }
+    }
+    if (this.specialBehaviors?.blockEveryNHits > 0 && !options.isDot) {
+      this._blockHitCounter = (this._blockHitCounter || 0) + 1;
+      if (this._blockHitCounter >= Number(this.specialBehaviors.blockEveryNHits)) {
+        this._blockHitCounter = 0;
+        return { damageTaken: 0, isDead: false, reflected: 0, blocked: true };
+      }
+    }
+    if (attackerPlayer && !options.isDot && this.specialBehaviors?.backDmgBonusPct > 0) {
+      const toAtkAngle = Math.atan2(attackerPlayer.y - this.y, attackerPlayer.x - this.x);
+      const facingMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+      const monAngle = facingMap[this.facing] ?? Math.PI / 2;
+      const diff = Math.abs(Math.atan2(Math.sin(toAtkAngle - monAngle), Math.cos(toAtkAngle - monAngle)));
+      if (diff > Math.PI * 0.55) {
+        netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.backDmgBonusPct) / 100));
+      }
+    }
     if (options.isFire && this.specialBehaviors?.fireVulnerabilityPct > 0) {
       netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.fireVulnerabilityPct) / 100));
     }
@@ -1391,6 +1474,16 @@ export class Monster {
             const pos = this.mapManager.findNearestWalkable(this.mapId, rx, ry, 6);
             this.x = pos.x;
             this.y = pos.y;
+          }
+          if (this.specialBehaviors.phaseApplyEffect && playersMap) {
+            const pe = this.specialBehaviors.phaseApplyEffect;
+            const prad = Number(pe.radius) || 360;
+            for (const p of playersMap.values()) {
+              if (p.mapId === this.mapId && !p.isDead && p.hp > 0 && Math.hypot(p.x - this.x, p.y - this.y) <= prad) {
+                p.applyCC?.(pe.effect, Number(pe.durationMs) || 6000);
+                if (p.socketId) this.gameEngine?.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+              }
+            }
           }
           if (this.specialBehaviors.summonTemplate && this.gameEngine?.spawnTemporarySummon) {
             this.gameEngine.spawnTemporarySummon(this, {
@@ -1797,6 +1890,23 @@ export class Monster {
           }
           break;
         }
+        case "applyEffectArea": {
+          const rad = Number(act.radius) || 140;
+          const dur = Number(act.durationMs) || 4000;
+          if (playersMap && act.effect) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+              if (Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
+                p.applyCC?.(act.effect, dur);
+                if (p.socketId) {
+                  (context?.engine || this.gameEngine)?.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+                }
+              }
+            }
+          }
+          break;
+        }
         case "stack_atk": {
           const maxSt = Number(act.maxStacks) || 10;
           const addSt = Number(act.stacks) || 1;
@@ -1892,6 +2002,9 @@ export class Monster {
   applyCC(effectType, durationMs = null, extra = {}) {
     const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
     const canonId = resolved.id || effectType;
+    if (canonId === "root" && this.specialBehaviors?.rootImmune) return;
+    if (canonId === "fear" && this.specialBehaviors?.fearImmune) return;
+    if (canonId === "slow" && this.specialBehaviors?.slowImmune) return;
     const seDef = resolved.def;
     if (canonId === "cleanse") {
       this.ccEffects.clear();
@@ -1907,6 +2020,9 @@ export class Monster {
       this.invisibleUntil = 0;
     }
     let dur = Number(durationMs || seDef?.default_duration_ms || seDef?.duration_ms || 4000);
+    if (canonId === "stun" && this.specialBehaviors?.stunDurationMult > 0) {
+      dur = Math.max(250, Math.round(dur * Number(this.specialBehaviors.stunDurationMult)));
+    }
     // Retorno Decrescente (DR) em CC forte numa janela de 15s (100% -> 50% -> 25% -> imune)
     const DR_CC_TYPES = new Set(["stun", "sleep", "paralyze", "fear", "freeze", "petrify"]);
     if (DR_CC_TYPES.has(canonId)) {
@@ -1955,6 +2071,9 @@ export class Monster {
     this.atkStacks = 0;
     this._hp50EscapeUsed = false;
     this._phaseTpTriggered = null;
+    this._hymNpcId = null;
+    this._hymNpcDeadTriggered = false;
+    this._blockHitCounter = 0;
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
     this.critCheckNextAt = 0;

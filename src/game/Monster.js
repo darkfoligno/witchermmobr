@@ -374,6 +374,20 @@ export class Monster {
       const antiHealMult = this.ccEffects.has("antiheal") ? 0.2 : 1.0;
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp * (Number(this.specialBehaviors.regenPctPerSecIfNotBurning) / 100) * antiHealMult * dtSec));
     }
+    if (this.specialBehaviors.oriannaRedMist && !this._redMistTriggered && this.hp > 0 && this.hp <= this.maxHp * 0.20) {
+      this._redMistTriggered = true;
+      this.intangibleUntil = now + 2000;
+      this.attack = Math.round(this.attack * 1.30);
+      this.magicAtk = Math.round(this.magicAtk * 1.30);
+    }
+    if (this.specialBehaviors.broomFlightToggleMs > 0 && this.state === "CHASE") {
+      if (!this._lastFlightToggle) this._lastFlightToggle = now;
+      if (now - this._lastFlightToggle >= Number(this.specialBehaviors.broomFlightToggleMs)) {
+        this._lastFlightToggle = now;
+        this.isFlying = !this.isFlying;
+        if (this.isFlying) this.ccEffects?.delete?.("slow");
+      }
+    }
     if (this.specialBehaviors.lowHpFrenzyPct > 0 && !this._frenzyActive && this.hp > 0 && this.hp <= this.maxHp * (Number(this.specialBehaviors.lowHpFrenzyPct) / 100)) {
       this._frenzyActive = true;
       this.attackCooldownMs = Math.max(600, Math.round(this.attackCooldownMs * 0.75));
@@ -1239,6 +1253,18 @@ export class Monster {
     if (this.specialBehaviors.golyatBarrelHelm && options.isCrit && !options.isDot) {
       netDamage = Math.round(netDamage * 2.0);
       this.lastAttackTime = Date.now();
+    }
+    if (options.isDot && this.specialBehaviors.bleedPoisonDotReductionPct > 0) {
+      netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(90, Number(this.specialBehaviors.bleedPoisonDotReductionPct)) / 100)));
+    }
+    if (this.specialBehaviors.evasiveDashEveryHits > 0 && !options.isDot && attackerPlayer) {
+      this._evasiveHitCount = (this._evasiveHitCount || 0) + 1;
+      if (this._evasiveHitCount >= Number(this.specialBehaviors.evasiveDashEveryHits)) {
+        this._evasiveHitCount = 0;
+        const awayX = this.x - attackerPlayer.x;
+        const awayY = this.y - attackerPlayer.y;
+        this.moveWithSliding(awayX, awayY, 72);
+      }
     }
     if (this.specialBehaviors.shaelmaarShell) {
       if (this._wallCrashUntil && Date.now() < this._wallCrashUntil) {

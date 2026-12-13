@@ -61,10 +61,11 @@ export const HERO_BASE_DODGE = {
 };
 
 const PLAYER_DEBUFF_KEYS = new Set([
-  "slow", "bleed", "poison", "burn", "weaken", "vulnerability",
-  "armor_shred", "magic_shred", "blind", "fear", "silence",
-  "root", "stun", "freeze", "antiheal", "necro_antiheal",
-  "sleep", "paralyze", "confusion_slow", "charm_ally_attack"
+  "slow", "bleed", "deep_bleed", "poison", "acid_poison", "corrosion", "burn", "weaken", "vulnerability",
+  "armor_shred", "magic_shred", "def_down", "atk_down", "weakness", "curse", "exhaustion",
+  "blind", "fear", "silence", "root", "stun", "freeze", "knockdown",
+  "antiheal", "necro_antiheal", "sleep", "paralyze", "confusion", "confusion_slow", "disorientation",
+  "charm_ally_attack"
 ]);
 
 const PERSISTENT_SWITCH_DEBUFFS = new Set([
@@ -748,10 +749,11 @@ export class Player {
         this.evasion = Math.min(75, (this.evasion || 8) + pot);
       } else if (cid === "elem_res") {
         this.elemResistance = Math.min(85, (this.elemResistance || 10) + pot);
-      } else if (cid === "def_down") {
-        this.defense = Math.max(0, Math.round(this.defense * (1 - Math.min(75, pot) / 100)));
+      } else if (cid === "def_down" || cid === "corrosion" || cid === "acid_poison") {
+        const effPot = pot || (cid === "corrosion" ? 25 : 20);
+        this.defense = Math.max(0, Math.round(this.defense * (1 - Math.min(75, effPot) / 100)));
         this.physDef = this.defense;
-        this.magicDef = Math.max(0, Math.round(this.magicDef * (1 - Math.min(75, pot) / 100)));
+        this.magicDef = Math.max(0, Math.round(this.magicDef * (1 - Math.min(75, effPot) / 100)));
       } else if (cid === "atk_down" || cid === "weakness") {
         this.attack = Math.max(1, Math.round(this.attack * (1 - Math.min(70, pot) / 100)));
         this.physAtk = this.attack;
@@ -827,12 +829,12 @@ export class Player {
         this.buffs.delete(key);
         continue;
       }
-      if (!this.isDead && this.hp > 0 && (key === "poison" || key === "bleed" || key === "burn")) {
+      if (!this.isDead && this.hp > 0 && (key === "poison" || key === "acid_poison" || key === "corrosion" || key === "bleed" || key === "deep_bleed" || key === "burn")) {
         if (!buff.nextTickAt) buff.nextTickAt = now + 1000;
         if (now >= buff.nextTickAt) {
           buff.nextTickAt = now + 1000;
           const resPct = Math.min(60, Math.max(0, Number(this.debuffResistance || 0)));
-          const basePct = key === "burn" ? 0.025 : (key === "bleed" ? 0.022 : 0.02);
+          const basePct = key === "deep_bleed" ? 0.032 : (key === "acid_poison" || key === "corrosion") ? 0.026 : (key === "burn" ? 0.025 : (key === "bleed" ? 0.022 : 0.02));
           const rawDmg = Math.max(4, Math.round(this.maxHp * basePct * (1 - resPct / 100)));
           const dotDmg = Math.min(Math.max(5, Math.round(this.maxHp * 0.08)), rawDmg);
           if (this.gameEngine?.damagePlayer) {
@@ -968,7 +970,7 @@ export class Player {
     if (this.buffs.has("stealth")) {
       speedMult += 0.20;
     }
-    if (this.buffs.has("slow") || this.buffs.has("confusion_slow")) {
+    if (this.buffs.has("slow") || this.buffs.has("confusion_slow") || this.buffs.has("disorientation")) {
       const slowSt = gameData.getStatusEffect?.("slow");
       speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
     }

@@ -1177,7 +1177,9 @@ export class Monster {
       if (this.specialBehaviors.physBlockChance > 0 && Math.random() * 100 < this.specialBehaviors.physBlockChance) {
         return { damageTaken: 0, blocked: true, isDead: false };
       }
-      if (this.specialBehaviors.physDodgeChance > 0 && Math.random() * 100 < this.specialBehaviors.physDodgeChance) {
+      const flightDodge = (this.isFlying || this.ccEffects?.has?.("flight")) ? 35 : 0;
+      const totalPhysDodge = Math.min(75, Number(this.specialBehaviors.physDodgeChance || 0) + flightDodge);
+      if (totalPhysDodge > 0 && Math.random() * 100 < totalPhysDodge) {
         return { damageTaken: 0, dodged: true, isDead: false };
       }
     }

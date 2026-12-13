@@ -2260,9 +2260,9 @@
     "frameWidth": 256,
     "frameHeight": 256,
     "pattern": "4x4",
-    "scale": 0.34,
+    "scale": 0.44,
     "filter": "linear",
-    "category": "monster"
+    "category": "boss"
   },
   "tordo": {
     "key": "tordo",
@@ -2587,5 +2587,17 @@
     "scale": 0.52,
     "filter": "linear",
     "category": "boss"
+  },
+  "verme": {
+    "key": "verme",
+    "url": "/sprites_padronizados/verme.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.34,
+    "filter": "linear",
+    "category": "monster"
   }
 }

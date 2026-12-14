@@ -1,0 +1,39 @@
+{
+  "id": "dunas_da_costa_de_ofieri",
+  "name": "Dunas da Costa de Ofieri",
+  "width": 1376,
+  "height": 768,
+  "tileSize": 32,
+  "pixelWidth": 2688,
+  "pixelHeight": 1512,
+  "filter": "linear",
+  "bgImage": "/assets/maps/dunas_da_costa_de_ofieri.png",
+  "backgroundImage": "/assets/maps/dunas_da_costa_de_ofieri.png",
+  "overlayImage": null,
+  "playerSpawn": {
+    "x": 1344,
+    "y": 756
+  },
+  "collisions": [],
+  "spawns": [],
+  "events": [
+    {
+      "id": "notice_board_vila",
+      "name": "Quadro de Avisos da Vila",
+      "x": 15,
+      "y": 16,
+      "trigger": "click",
+      "commands": [
+        {
+          "type": "show_text",
+          "speaker": "Aviso da Aldeia",
+          "text": "ATENÇÃO VIAJANTES: Criaturas espectrais assombram o moinho e as margens do rio. Um mercador enigmático aguarda na encruzilhada."
+        }
+      ]
+    }
+  ],
+  "ambient": "temeria_forest",
+  "version": 1,
+  "cols": 43,
+  "rows": 24
+}

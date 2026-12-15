@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="coinGold" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#fff3b0"/>
+      <stop offset="45%" stop-color="#f5b700"/>
+      <stop offset="100%" stop-color="#8a5a00"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="26" fill="url(#coinGold)" stroke="#ffe066" stroke-width="3"/>
+  <circle cx="32" cy="32" r="20" fill="none" stroke="#6b4400" stroke-width="2" stroke-dasharray="4 3"/>
+  <polygon points="32,16 37,27 49,28 40,36 42,48 32,42 22,48 24,36 15,28 27,27" fill="#fff7cc" stroke="#7a4e00" stroke-width="1.8"/>
+</svg>

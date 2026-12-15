@@ -2203,6 +2203,28 @@ export function registerSocketHandlers(io, gameEngine) {
           return;
         }
 
+        // Runa Ofieri: abre modal de redistribuição sem consumir o item antes da confirmação
+        if (itemRow.item_id === "runa_ofieri") {
+          const nat = currentPlayer.getNaturalBaseStats();
+          return socket.emit("open_runa_ofieri_modal", {
+            inventoryId: itemRow.id,
+            heroId: currentPlayer.heroId,
+            heroName: currentPlayer.hero?.name || currentPlayer.name,
+            level: currentPlayer.level,
+            naturalStats: {
+              hp: nat.hp,
+              energy: nat.energy,
+              attack: nat.physAtk,
+              magicAtk: nat.magicAtk,
+              defense: nat.physDef,
+              magicDef: nat.magicDef
+            },
+            currentOffsets: currentPlayer.flags?.runa_ofieri_offsets || {
+              hp: 0, energy: 0, attack: 0, magicAtk: 0, defense: 0, magicDef: 0
+            }
+          });
+        }
+
         // Validação rigorosa de allowed_heroes para consumíveis de Bruxo, Amaldiçoados, Elixires e Tônicos
         const rawUseAllowed = itemDef?.allowed_heroes ?? itemRow?.allowed_heroes ?? "all";
         if (rawUseAllowed && String(rawUseAllowed).trim().toLowerCase() !== "all" && String(rawUseAllowed).trim() !== "*") {
@@ -3467,6 +3489,98 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    // Confirmação server-authoritative da Runa Ofieri (soma zero + ±20% rígido por atributo + não acumulável)
+    socket.on("confirm_runa_ofieri", async ({ inventoryId, offsets } = {}) => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId && i.item_id === "runa_ofieri" && Number(i.quantity || 0) >= 1);
+          if (!itemRow) {
+            return socket.emit("runa_ofieri_result", { ok: false, text: "Runa Ofieri não encontrada no inventário." });
+          }
+          if (!offsets || typeof offsets !== "object") {
+            return socket.emit("runa_ofieri_result", { ok: false, text: "Dados de redistribuição inválidos." });
+          }
+
+          const ALLOWED_KEYS = new Set(["hp", "energy", "attack", "magicAtk", "defense", "magicDef"]);
+          for (const k of Object.keys(offsets)) {
+            if (!ALLOWED_KEYS.has(k)) {
+              return socket.emit("runa_ofieri_result", { ok: false, text: `Atributo não permitido na Runa Ofieri: ${k}` });
+            }
+          }
+
+          const nat = currentPlayer.getNaturalBaseStats();
+          const natMap = {
+            hp: nat.hp,
+            energy: nat.energy,
+            attack: nat.physAtk,
+            magicAtk: nat.magicAtk,
+            defense: nat.physDef,
+            magicDef: nat.magicDef
+          };
+          const WEIGHTS = { hp: 8, energy: 4, attack: 1, magicAtk: 1, defense: 1, magicDef: 1 };
+
+          const validated = {};
+          let budgetSum = 0;
+          for (const k of ALLOWED_KEYS) {
+            const rawVal = Number(offsets[k] ?? 0);
+            if (!Number.isFinite(rawVal) || !Number.isInteger(rawVal)) {
+              return socket.emit("runa_ofieri_result", { ok: false, text: `Valor inválido para ${k}.` });
+            }
+            const step = WEIGHTS[k];
+            if (rawVal % step !== 0) {
+              return socket.emit("runa_ofieri_result", { ok: false, text: `${k} deve variar em múltiplos de ${step}.` });
+            }
+            const maxDelta = Math.floor(Math.max(0, natMap[k]) * 0.20);
+            if (Math.abs(rawVal) > maxDelta) {
+              return socket.emit("runa_ofieri_result", { ok: false, text: `${k} excede o limite de ±20% (±${maxDelta}).` });
+            }
+            validated[k] = rawVal;
+            budgetSum += (rawVal / step);
+          }
+
+          if (budgetSum !== 0) {
+            return socket.emit("runa_ofieri_result", { ok: false, text: `Soma líquida deve ser 0 (saldo atual: ${budgetSum}).` });
+          }
+
+          // Consome exatamente 1 unidade de runa_ofieri
+          let consRes;
+          if (Number(itemRow.quantity || 1) > 1) {
+            consRes = await db.execute({
+              sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1",
+              args: [itemRow.id, currentPlayer.id]
+            });
+          } else {
+            consRes = await db.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?",
+              args: [itemRow.id, currentPlayer.id]
+            });
+          }
+          if (Number(consRes?.rowsAffected || 0) !== 1) {
+            return socket.emit("runa_ofieri_result", { ok: false, text: "Falha ao consumir Runa Ofieri." });
+          }
+
+          // Substitui (não acumula) os offsets anteriores no personagem
+          currentPlayer.flags = currentPlayer.flags || {};
+          currentPlayer.flags.runa_ofieri_offsets = validated;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({
+            sql: "UPDATE characters SET flags = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+
+          currentPlayer.recalculateStats();
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("runa_ofieri_result", { ok: true, text: "✨ Redistribuição Ofieri aplicada com sucesso!" });
+        } catch (err) {
+          console.error("[confirm_runa_ofieri ERR]", err);
+          socket.emit("runa_ofieri_result", { ok: false, text: "Erro interno ao aplicar Runa Ofieri." });
+        }
+      });
+    });
+
     // Venda de item para NPC pagando exatamente 50% do valor cadastrado no banco de dados
     socket.on("shop_sell", async ({ npcId, inventoryId, qty = 1 } = {}) => {
       if (!currentPlayer || currentPlayer.isDead) return;
@@ -3496,6 +3610,9 @@ export function registerSocketHandlers(io, gameEngine) {
           const sellType = String(itemDef?.type || invRow.type || "").toLowerCase();
           const isSellBlocked = Number(itemDef?.tradeable ?? invRow.tradeable ?? 1) === 0
             || sellType === "quest"
+            || sellType === "currency"
+            || invRow.item_id === "moeda_antiga"
+            || invRow.item_id === "runa_ofieri"
             || String(invRow.equip_slot || "").toLowerCase() === "quest"
             || invRow.item_id === "key_bau"
             || String(invRow.item_id || "").startsWith("card_")

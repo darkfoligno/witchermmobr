@@ -492,10 +492,27 @@ export class Player {
     return this._equippedPassivesCache;
   }
 
+  getNaturalBaseStats() {
+    const heroClass = gameData?.getHeroClass ? (gameData.getHeroClass(this.heroId) || this.hero) : this.hero;
+    return calculateHeroBaseStats(this.level, heroClass);
+  }
+
   recalculateStats() {
     this.invalidatePassivesCache();
-    const heroClass = gameData?.getHeroClass ? (gameData.getHeroClass(this.heroId) || this.hero) : this.hero;
-    const baseStats = calculateHeroBaseStats(this.level, heroClass);
+    const baseStats = this.getNaturalBaseStats();
+    const ofieriOffsets = this.flags?.runa_ofieri_offsets;
+    if (ofieriOffsets && typeof ofieriOffsets === "object") {
+      const clampOff = (nat, val) => {
+        const cap = Math.floor(Math.max(0, Number(nat || 0)) * 0.20);
+        return Math.max(-cap, Math.min(cap, Math.trunc(Number(val || 0))));
+      };
+      baseStats.hp = Math.max(10, baseStats.hp + clampOff(baseStats.hp, ofieriOffsets.hp));
+      baseStats.energy = Math.max(10, baseStats.energy + clampOff(baseStats.energy, ofieriOffsets.energy));
+      baseStats.physAtk = Math.max(1, baseStats.physAtk + clampOff(baseStats.physAtk, ofieriOffsets.attack));
+      baseStats.magicAtk = Math.max(1, baseStats.magicAtk + clampOff(baseStats.magicAtk, ofieriOffsets.magicAtk));
+      baseStats.physDef = Math.max(0, baseStats.physDef + clampOff(baseStats.physDef, ofieriOffsets.defense));
+      baseStats.magicDef = Math.max(0, baseStats.magicDef + clampOff(baseStats.magicDef, ofieriOffsets.magicDef));
+    }
 
     let bonusAtk = 0;
     let bonusMagicAtk = 0;

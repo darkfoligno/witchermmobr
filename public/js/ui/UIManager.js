@@ -4603,6 +4603,22 @@ export class UIManager {
       }
     });
 
+    this.socket.off("open_runa_ofieri_modal");
+    this.socket.on("open_runa_ofieri_modal", (data) => {
+      this.openRunaOfieriModal(data);
+    });
+
+    this.socket.off("runa_ofieri_result");
+    this.socket.on("runa_ofieri_result", (res) => {
+      if (res?.ok) {
+        const modal = document.getElementById("modal-runa-ofieri");
+        if (modal) modal.remove();
+      }
+      if (res?.text) {
+        this.addChatMessage?.("Sistema", res.text, res.ok ? "#68d391" : "#fc8181");
+      }
+    });
+
     // Correio Socket Events
     this.socket.off("mail_data");
     this.socket.on("mail_data", (mails) => {
@@ -6648,6 +6664,116 @@ export class UIManager {
     }
   }
 
+  openRunaOfieriModal(data) {
+    if (!data || !data.inventoryId) return;
+    const prev = document.getElementById("modal-runa-ofieri");
+    if (prev) prev.remove();
+
+    const nat = data.naturalStats || {};
+    const cur = data.currentOffsets || {};
+    const ATTRS = [
+      { key: "hp", label: "HP", step: 8 },
+      { key: "energy", label: "Energia", step: 4 },
+      { key: "attack", label: "ATK Físico", step: 1 },
+      { key: "magicAtk", label: "MATK (Sinais)", step: 1 },
+      { key: "defense", label: "DEF Física", step: 1 },
+      { key: "magicDef", label: "MDEF", step: 1 }
+    ];
+
+    const state = {};
+    for (const a of ATTRS) {
+      const cap = Math.floor(Math.max(0, Number(nat[a.key] || 0)) * 0.20);
+      const aligned = Math.trunc(Number(cur[a.key] || 0) / a.step) * a.step;
+      state[a.key] = Math.max(-cap, Math.min(cap, aligned));
+    }
+
+    const modal = document.createElement("div");
+    modal.id = "modal-runa-ofieri";
+    modal.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(6,8,12,0.82);display:flex;align-items:center;justify-content:center;padding:16px;";
+    modal.innerHTML = `
+      <div style="width:100%;max-width:480px;background:#14171d;border:2px solid #d4af37;border-radius:10px;padding:18px;color:#edf2f7;font-family:inherit;box-shadow:0 12px 36px rgba(0,0,0,0.75);">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(212,175,55,0.35);padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div style="font-size:16px;font-weight:800;color:#ffd166;">🔮 Redistribuição Ofieri</div>
+            <div style="font-size:12px;color:#a0aec0;">${data.heroName || "Herói"} (Lv. ${data.level || 1}) • Limite ±20% natural • Soma Zero</div>
+          </div>
+          <button id="btn-close-runa-ofieri" style="background:none;border:none;color:#cbd5e0;font-size:20px;cursor:pointer;">✕</button>
+        </div>
+        <div id="ofieri-budget-bar" style="padding:8px 10px;border-radius:6px;margin-bottom:12px;font-size:13px;font-weight:700;text-align:center;"></div>
+        <div id="ofieri-rows-wrap" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;"></div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:12px;">Conversão: 1 ATK = 1 MATK = 1 DEF = 1 MDEF = 8 HP = 4 Energia. Uso substitui ajuste anterior.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button id="btn-reset-runa-ofieri" style="padding:8px 12px;border-radius:6px;border:1px solid #4a5568;background:#2d3748;color:#e2e8f0;cursor:pointer;font-weight:600;">Restaurar Padrão</button>
+          <button id="btn-confirm-runa-ofieri" style="padding:8px 14px;border-radius:6px;border:1px solid #d4af37;background:#975a16;color:#fff;cursor:pointer;font-weight:700;">Confirmar Redistribuição</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const rowsWrap = modal.querySelector("#ofieri-rows-wrap");
+    const budgetBar = modal.querySelector("#ofieri-budget-bar");
+    const btnConfirm = modal.querySelector("#btn-confirm-runa-ofieri");
+
+    const renderRows = () => {
+      let budget = 0;
+      for (const a of ATTRS) budget += state[a.key] / a.step;
+
+      const isZero = budget === 0;
+      budgetBar.style.background = isZero ? "rgba(56,161,105,0.2)" : "rgba(229,62,62,0.2)";
+      budgetBar.style.border = `1px solid ${isZero ? "#48bb78" : "#f56565"}`;
+      budgetBar.style.color = isZero ? "#9ae6b4" : "#feb2b2";
+      budgetBar.textContent = isZero
+        ? "Saldo: 0 pts (Pronto para confirmar)"
+        : `Saldo: ${budget > 0 ? `+${budget}` : budget} pts (Ajuste até ficar em 0)`;
+
+      btnConfirm.disabled = !isZero;
+      btnConfirm.style.opacity = isZero ? "1" : "0.5";
+
+      rowsWrap.innerHTML = "";
+      for (const a of ATTRS) {
+        const baseVal = Number(nat[a.key] || 0);
+        const cap = Math.floor(baseVal * 0.20);
+        const off = state[a.key];
+        const finalVal = baseVal + off;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,0.04);padding:7px 10px;border-radius:6px;";
+        row.innerHTML = `
+          <div>
+            <div style="font-size:13px;font-weight:700;">${a.label} <span style="font-size:11px;color:#94a3b8;">(±${a.step}/clique, máx ±${cap})</span></div>
+            <div style="font-size:11px;color:#cbd5e0;">Base: ${baseVal} → Final: <b style="color:${off > 0 ? "#68d391" : (off < 0 ? "#fc8181" : "#fff")}">${finalVal}</b> (${off >= 0 ? `+${off}` : off})</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button data-act="sub" style="width:28px;height:28px;border-radius:5px;border:1px solid #4a5568;background:#1a202c;color:#fc8181;font-weight:800;cursor:pointer;">-</button>
+            <button data-act="add" style="width:28px;height:28px;border-radius:5px;border:1px solid #4a5568;background:#1a202c;color:#68d391;font-weight:800;cursor:pointer;">+</button>
+          </div>
+        `;
+        row.querySelector('[data-act="sub"]').onclick = () => {
+          if (state[a.key] - a.step >= -cap) {
+            state[a.key] -= a.step;
+            renderRows();
+          }
+        };
+        row.querySelector('[data-act="add"]').onclick = () => {
+          if (state[a.key] + a.step <= cap) {
+            state[a.key] += a.step;
+            renderRows();
+          }
+        };
+        rowsWrap.appendChild(row);
+      }
+    };
+
+    renderRows();
+    modal.querySelector("#btn-close-runa-ofieri").onclick = () => modal.remove();
+    modal.querySelector("#btn-reset-runa-ofieri").onclick = () => {
+      for (const a of ATTRS) state[a.key] = 0;
+      renderRows();
+    };
+    btnConfirm.onclick = () => {
+      this.socket.emit("confirm_runa_ofieri", { inventoryId: data.inventoryId, offsets: state });
+    };
+  }
+
   renderInventory(items) {
     this.inventory = items;
     const grid = document.getElementById("backpack-grid");
@@ -6683,6 +6809,21 @@ export class UIManager {
     const count = Array.isArray(items) ? items.filter((i) => !Number(i.equipped)).length : 0;
     document.querySelectorAll(".val-slots").forEach(el => {
       el.innerText = `${count}/${maxSlots}`;
+    });
+    const moedaAntigaTotal = Array.isArray(items)
+      ? items.filter((i) => i.item_id === "moeda_antiga").reduce((acc, i) => acc + Number(i.quantity || 0), 0)
+      : 0;
+    const slotsEl = document.querySelector(".val-slots");
+    if (slotsEl && slotsEl.parentElement) {
+      let badge = document.getElementById("inv-moeda-antiga-badge");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.id = "inv-moeda-antiga-badge";
+        badge.style.cssText = "margin-left:10px;padding:2px 8px;border-radius:4px;background:rgba(212,175,55,0.16);border:1px solid rgba(212,175,55,0.45);color:#ffd166;font-size:11px;font-weight:700;";
+        slotsEl.parentElement.appendChild(badge);
+      }
+      badge.textContent = `🪙 Moedas Antigas: ${moedaAntigaTotal.toLocaleString()}`;
+    }
     });
     this.updateConsumableQuantities();
 

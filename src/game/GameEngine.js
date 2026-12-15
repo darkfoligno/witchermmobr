@@ -889,9 +889,10 @@ export class GameEngine {
         baseAtkValue = Math.max(Number(monster.magicAtk || 0), Number(monster.attack || 0));
       }
       if (chosenSkill.formula) {
-        hasFormulaDef = /b\.(def|mdf|mdef|defense)/i.test(String(chosenSkill.formula));
+        // Padronização Cap 1-5: remove subtração plana de defesa na fórmula para que TODAS as skills passem pela mitigação única 70 / (DEF + 70)
+        const cleanFormula = String(chosenSkill.formula).replace(/-\s*\(?\s*b\.(?:def|mdf|mdef|defense)\s*(?:\*\s*[\d.]+\s*)?\)?/gi, "");
         try {
-          const calc = evaluateSafeFormula(chosenSkill.formula, monster, player);
+          const calc = evaluateSafeFormula(cleanFormula, monster, player);
           if (Number.isFinite(calc)) baseAtkValue = calc <= 0 ? 1 : calc;
         } catch {}
       }
@@ -953,7 +954,7 @@ export class GameEngine {
 
     const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
     const ignoreDodge = Boolean(sb.ignoreDodge || chosenSkill?.ignoreDodge);
-    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: hasFormulaDef, killerMonster: monster }, monster.template?.name || "Inimigo");
+    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: Boolean(chosenSkill?.ignoreArmor), killerMonster: monster }, monster.template?.name || "Inimigo");
 
     if (chosenSkill?.status && chosenSkill.status !== "none" && !res.absorbed && !res.dodged && res.damageTaken > 0 && !res.isDead) {
       player.applyCC?.(chosenSkill.status, 3500);

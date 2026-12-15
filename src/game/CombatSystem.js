@@ -1385,8 +1385,15 @@ export class CombatSystem {
 
     // Multiplicadores Especiais por Efeito e Condicionais das 184 Skills
     const isBossTarget = Boolean(mon.isBoss || mon.template?.is_boss);
-    if (eff === "giant_slayer" && isBossTarget) rawDmg *= 1.50;
-    if (eff === "execute" && (mon.hp / Math.max(1, mon.maxHp)) <= 0.35) rawDmg *= 1.60;
+    if (eff === "giant_slayer" && isBossTarget) {
+      // Teto anti-exploit contra Mini-Boss/Boss: limita o bônus % de HP máximo a no máximo 5.5x o ATK do jogador antes da mitigação normal
+      const giantCap = Math.max(500, Math.round((player.attack || 100) * 5.5));
+      rawDmg = Math.min(rawDmg * 1.50, giantCap);
+    }
+    if (eff === "execute" && (mon.hp / Math.max(1, mon.maxHp)) <= 0.35) {
+      // Trava anti-exploit: nunca executa Boss/Mini-Boss instantaneamente; converte em bônus multiplicador alto
+      rawDmg *= (isBossTarget ? 1.85 : 1.60);
+    }
     if (eff === "bleed_amp" && (mon.ccEffects.has("bleed") || player.hp < player.maxHp * 0.50)) rawDmg *= 1.50;
     if (skill.id === "shani_3" && (mon.ccEffects.has("poison") || mon.dotEffects.has("poison"))) rawDmg *= 1.35;
     if (skill.id === "shani_7" && (mon.ccEffects.has("poison") || mon.dotEffects.has("poison"))) {

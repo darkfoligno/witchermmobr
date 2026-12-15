@@ -2048,12 +2048,20 @@ export class Monster {
         case "manticore_poison": {
           const tgt = player || this.resolveTargetPlayer(playersMap);
           if (tgt && !tgt.isDead) {
-            tgt._manticoreStacks = (tgt._manticoreStacks || 0) + 1;
-            tgt.applyCC?.("manticore_poison", 10000);
-            if (tgt._manticoreStacks >= (Number(act.executeAtStacks) || 5)) {
-              tgt._manticoreStacks = 0;
+            if (!tgt.manticorePoisonExpiresAt || now >= tgt.manticorePoisonExpiresAt) {
+              tgt.manticorePoisonStacks = 0;
+            }
+            const curStacks = Number(tgt.manticorePoisonStacks || 0);
+            const isLowHpLethal = Boolean(act.isLethalSting) && (tgt.hp / Math.max(1, tgt.maxHp)) < 0.35 && Math.random() < 0.25;
+            if (Boolean(act.isLethalSting) && (curStacks >= 3 || isLowHpLethal)) {
+              tgt.manticorePoisonStacks = 0;
+              tgt.manticorePoisonExpiresAt = 0;
               const eng = context?.engine || this.gameEngine;
-              eng?.damagePlayer ? eng.damagePlayer(tgt, 999999, { ignoreArmor: true, bypassShield: true }, this.name || "Execução da Manticora") : tgt.takeDamage(999999, true, { ignoreArmor: true, bypassShield: true });
+              eng?.damagePlayer ? eng.damagePlayer(tgt, 999999, { ignoreArmor: true, bypassShield: true }, this.name || "Ferroada Letal") : tgt.takeDamage(999999, true, { ignoreArmor: true, bypassShield: true });
+            } else {
+              tgt.manticorePoisonStacks = Math.min(3, curStacks + 1);
+              tgt.manticorePoisonExpiresAt = now + 12000;
+              tgt.applyCC?.("manticore_poison", 12000);
             }
             if (tgt.socketId) (context?.engine || this.gameEngine)?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
           }
@@ -2072,7 +2080,18 @@ export class Monster {
           break;
         }
         case "cursed_pact": {
-          const tgt = player || this.resolveTargetPlayer(playersMap);
+          let topTarget = null;
+          let topDmg = -1;
+          if (playersMap && this.damageContributors?.size > 0) {
+            for (const [pid, dmgVal] of this.damageContributors.entries()) {
+              const cand = playersMap.get(pid);
+              if (cand && cand.mapId === this.mapId && !cand.isDead && cand.hp > 0 && dmgVal > topDmg) {
+                topDmg = dmgVal;
+                topTarget = cand;
+              }
+            }
+          }
+          const tgt = topTarget || player || this.resolveTargetPlayer(playersMap);
           if (tgt && !tgt.isDead) {
             tgt.applyCC?.("cursed_pact", Number(act.durationMs) || 6000);
             if (tgt.socketId) (context?.engine || this.gameEngine)?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
@@ -2176,7 +2195,7 @@ export class Monster {
   applyCC(effectType, durationMs = null, extra = {}) {
     const resolved = gameData?.resolveStatusEffect?.(effectType) || { id: effectType, def: null };
     const canonId = resolved.id || effectType;
-    if (this.specialBehaviors?.ccImmune && !["cleanse", "dispel", "mark", "revealed"].includes(canonId)) return;
+    if (this.specialBehaviors?.ccImmune && !["cleanse", "dispel", "mark", "revealed", "taunt"].includes(canonId)) return;
     if (canonId === "root" && this.specialBehaviors?.rootImmune) return;
     if (canonId === "fear" && this.specialBehaviors?.fearImmune) return;
     if (canonId === "slow" && this.specialBehaviors?.slowImmune) return;

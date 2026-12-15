@@ -359,6 +359,8 @@ export class Player {
       return false;
     }
     if (canonId === "cleanse") {
+      this.manticorePoisonStacks = 0;
+      this.manticorePoisonExpiresAt = 0;
       this.cleanseDebuffs();
       return true;
     }
@@ -1530,7 +1532,7 @@ export class Player {
     let leveledUp = false;
     let expNeeded = this.getExpRequired(this.level);
 
-    while (this.exp >= expNeeded && this.level < 99) {
+    while (this.exp >= expNeeded && this.level < 150) {
       this.exp -= expNeeded;
       this.level += 1;
       this.recalculateStats();

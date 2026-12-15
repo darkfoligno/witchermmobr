@@ -43,7 +43,7 @@ const expCurveCache = new Map();
  * @returns {number} EXP total acumulada
  */
 export function rpgMakerExpForLevel(level, expParams = {}) {
-  const lvl = Math.max(1, Math.min(99, Math.floor(level)));
+  const lvl = Math.max(1, Math.min(150, Math.floor(level)));
   if (lvl <= 1) return 0;
 
   const base = Number(expParams.base ?? expParams.baseValue ?? 30);
@@ -86,7 +86,7 @@ export function rpgMakerExpForLevel(level, expParams = {}) {
  * @returns {number} EXP necessária para o próximo nível
  */
 export function rpgMakerNextLevelExp(level, expParams = {}) {
-  const currentLvl = Math.max(1, Math.min(98, Math.floor(level)));
+  const currentLvl = Math.max(1, Math.min(149, Math.floor(level)));
   const expNext = rpgMakerExpForLevel(currentLvl + 1, expParams);
   const expCurrent = rpgMakerExpForLevel(currentLvl, expParams);
   return Math.max(10, expNext - expCurrent);
@@ -102,7 +102,7 @@ export function rpgMakerNextLevelExp(level, expParams = {}) {
  * @returns {number} Valor do atributo calculado
  */
 export function rpgMakerStatForLevel(level, statCurve, fallbackVal1 = 10, fallbackPerLevel = 2) {
-  const lvl = Math.max(1, Math.min(99, Math.floor(level)));
+  const lvl = Math.max(1, Math.min(150, Math.floor(level)));
   if (lvl === 1) {
     return Number(statCurve?.val1 ?? fallbackVal1);
   }
@@ -112,7 +112,7 @@ export function rpgMakerStatForLevel(level, statCurve, fallbackVal1 = 10, fallba
     const val99 = Number(statCurve.val99);
     const gamma = Number(statCurve.gamma ?? 1.0);
 
-    const progress = Math.max(0, Math.min(1, (lvl - 1) / 98));
+    const progress = Math.max(0, (lvl - 1) / 98);
     const factor = Math.pow(progress, gamma);
     return Math.round(val1 + (val99 - val1) * factor);
   }

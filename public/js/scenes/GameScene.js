@@ -4819,9 +4819,10 @@ export class GameScene extends Phaser.Scene {
     const vignetteEl = document.getElementById("witcher-vignette-overlay");
     if (vignetteEl) {
       vignetteEl.classList.toggle("hypnosis-vignette", hasFx("hypnosis"));
+      vignetteEl.classList.toggle("time-stop-filter", hasFx("time_stop"));
     }
 
-    const isImmobilized = hasFx("freeze", "stun", "paralyze", "sleep", "root", "fear");
+    const isImmobilized = hasFx("freeze", "stun", "paralyze", "sleep", "root", "fear", "time_stop");
 
     if (!isNpcDialogOpen && !isImmobilized) {
       if (this.unstuckKey && Phaser.Input.Keyboard.JustDown(this.unstuckKey)) {

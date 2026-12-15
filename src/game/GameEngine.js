@@ -2175,6 +2175,9 @@ export class GameEngine {
           if (mon.critCheckWindowEnd > now && mon.specialBehaviors?.critCheckRegenBar) {
             const totalMs = (Number(mon.specialBehaviors.critCheckRegenBar.windowSec) || 30) * 1000;
             tmObj = { label: "CRÍTICO!", remainingMs: Math.ceil(Math.max(0, mon.critCheckWindowEnd - now) / 1000) * 1000, totalMs, type: "crit" };
+          } else if (mon.specialBehaviors?.hourglassWipeSec > 0 && mon.combatStartTime > 0) {
+            const totalMs = Number(mon.specialBehaviors.hourglassWipeSec) * 1000;
+            tmObj = { label: "AMPULHETA", remainingMs: Math.ceil(Math.max(0, totalMs - (now - mon.combatStartTime)) / 1000) * 1000, totalMs, type: "hourglass" };
           } else if (mon.specialBehaviors?.regenIfNotKilledSec > 0 && mon.combatStartTime > 0) {
             const totalMs = Number(mon.specialBehaviors.regenIfNotKilledSec) * 1000;
             tmObj = { label: "REGEN", remainingMs: Math.ceil(Math.max(0, totalMs - (now - mon.combatStartTime)) / 1000) * 1000, totalMs, type: "regen" };

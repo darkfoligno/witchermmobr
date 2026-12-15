@@ -97,6 +97,12 @@ body {
   transition: background 0.35s ease-in-out;
 }
 
+.witcher-vignette-overlay.time-stop-filter {
+  background: radial-gradient(ellipse at center, rgba(40, 32, 18, 0.18) 30%, rgba(15, 12, 8, 0.78) 100%) !important;
+  backdrop-filter: grayscale(100%) sepia(45%) contrast(1.15);
+  -webkit-backdrop-filter: grayscale(100%) sepia(45%) contrast(1.15);
+}
+
 .hidden {
   display: none !important;
 }

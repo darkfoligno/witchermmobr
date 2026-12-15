@@ -65,7 +65,7 @@ const PLAYER_DEBUFF_KEYS = new Set([
   "armor_shred", "magic_shred", "def_down", "atk_down", "weakness", "curse", "exhaustion",
   "blind", "fear", "silence", "root", "stun", "freeze", "knockdown",
   "antiheal", "necro_antiheal", "sleep", "paralyze", "confusion", "confusion_slow", "disorientation",
-  "hypnosis", "slippery",
+  "hypnosis", "slippery", "cursed_pact", "fracture", "manticore_poison", "time_stop",
   "charm_ally_attack"
 ]);
 
@@ -750,8 +750,8 @@ export class Player {
         this.evasion = Math.min(75, (this.evasion || 8) + pot);
       } else if (cid === "elem_res") {
         this.elemResistance = Math.min(85, (this.elemResistance || 10) + pot);
-      } else if (cid === "def_down" || cid === "corrosion" || cid === "acid_poison") {
-        const effPot = pot || (cid === "corrosion" ? 25 : 20);
+      } else if (cid === "def_down" || cid === "corrosion" || cid === "acid_poison" || cid === "fracture") {
+        const effPot = pot || (cid === "fracture" ? 40 : (cid === "corrosion" ? 25 : 20));
         this.defense = Math.max(0, Math.round(this.defense * (1 - Math.min(75, effPot) / 100)));
         this.physDef = this.defense;
         this.magicDef = Math.max(0, Math.round(this.magicDef * (1 - Math.min(75, effPot) / 100)));
@@ -957,6 +957,7 @@ export class Player {
       this.buffs.has("freeze") ||
       this.buffs.has("root") ||
       this.buffs.has("fear") ||
+      this.buffs.has("time_stop") ||
       this.buffs.has("charm_ally_attack")
     ) {
       this.isMoving = false;
@@ -1127,7 +1128,7 @@ export class Player {
     if (this.buffs.has("silence") && slotKey !== "1") {
       return { canCast: false, reason: "Você está silenciado!" };
     }
-    if ((this.buffs.has("stun") || this.buffs.has("freeze") || this.buffs.has("sleep") || this.buffs.has("paralyze")) && skill.effect_type !== "cleanse_and_atk_buff" && skill.effect_type !== "cleanse_and_energy") {
+    if ((this.buffs.has("stun") || this.buffs.has("freeze") || this.buffs.has("sleep") || this.buffs.has("paralyze") || this.buffs.has("time_stop")) && skill.effect_type !== "cleanse_and_atk_buff" && skill.effect_type !== "cleanse_and_energy") {
       return { canCast: false, reason: "Você está incapacitado!" };
     }
     const cdEnd = this.cooldowns.get(slotKey) || 0;
@@ -1395,14 +1396,16 @@ export class Player {
 
     // Yennefer / Morkvarg: Impede morte enquanto durar o efeito (mínimo 1 de HP)
     if (this.buffs.has("death_prevention") || this.buffs.has("undying")) {
-      this.hp = Math.max(1, this.hp - netDamage);
-      return {
-        damageTaken: netDamage,
-        absorbed: false,
-        isDead: false,
-        reflectedDamage,
-        counterDamage
-      };
+      if (!options?.bypassShield) {
+        this.hp = Math.max(1, this.hp - netDamage);
+        return {
+          damageTaken: netDamage,
+          absorbed: false,
+          isDead: false,
+          reflectedDamage,
+          counterDamage
+        };
+      }
     }
 
     this.hp = Math.max(0, this.hp - netDamage);
@@ -1491,6 +1494,11 @@ export class Player {
 
   heal(amount, options = {}) {
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) return { healed: 0, blocked: true };
+    if (this.buffs.has("cursed_pact")) {
+      const dmgAmt = Math.max(1, Math.round(Number(amount)));
+      this.takeDamage(dmgAmt, true, { ignoreArmor: true });
+      return { healed: 0, blocked: true, convertedToDamage: dmgAmt };
+    }
     if (!this.canHeal(!!options.isItem)) return { healed: 0, blocked: true };
     const effAmt = this.buffs.has("antiheal") ? Number(amount) * 0.35 : Number(amount);
     const prevHp = Number.isFinite(this.hp) ? this.hp : 0;

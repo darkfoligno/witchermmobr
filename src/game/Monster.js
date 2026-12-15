@@ -113,6 +113,10 @@ export class Monster {
     this._hymNpcId = null;
     this._hymNpcDeadTriggered = false;
     this._blockHitCounter = 0;
+    this._hourglassWiped = false;
+    this._seismicWatch = null;
+    this._adaptMode = null;
+    this._adaptHitCount = 0;
     this.atkStackPct = 10;
     this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
     this.currentPhaseBar = 1;
@@ -427,6 +431,35 @@ export class Monster {
           this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.30));
           this.atkStackPct = 10;
           this.atkStacks = Math.min(10, (this.atkStacks || 0) + 5);
+        }
+      }
+    }
+    if (this.specialBehaviors.hourglassWipeSec > 0 && this.combatStartTime > 0 && this.hp > 0 && !this._hourglassWiped) {
+      if (now - this.combatStartTime >= Number(this.specialBehaviors.hourglassWipeSec) * 1000) {
+        this._hourglassWiped = true;
+        if (playersMap) {
+          for (const p of playersMap.values()) {
+            if (p.mapId === this.mapId && !p.isDead && p.hp > 0 && this.isPlayerEngagedInFight(p, playersMap)) {
+              const eng = spatialCtx?.engine || this.gameEngine;
+              eng?.damagePlayer ? eng.damagePlayer(p, 999999, { ignoreArmor: true, bypassShield: true }, this.name || "Ampulheta") : p.takeDamage(999999, true, { ignoreArmor: true, bypassShield: true });
+            }
+          }
+        }
+      }
+    }
+    if (this.specialBehaviors.seismicSensor && this.state === "CHASE" && playersMap) {
+      if (!this._seismicWatch) this._seismicWatch = new Map();
+      for (const p of playersMap.values()) {
+        if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+        if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+        const rec = this._seismicWatch.get(p.id);
+        if (!rec || Math.hypot(p.x - rec.x, p.y - rec.y) > 12) {
+          this._seismicWatch.set(p.id, { x: p.x, y: p.y, since: now });
+        } else if (now - rec.since >= 3000) {
+          this._seismicWatch.set(p.id, { x: p.x, y: p.y, since: now });
+          p.applyCC?.("knockdown", 1500);
+          const eng = spatialCtx?.engine || this.gameEngine;
+          eng?.damagePlayer ? eng.damagePlayer(p, Math.round(p.maxHp * 0.18), { ignoreArmor: true }, this.name || "Sensor Sísmico") : p.takeDamage(Math.round(p.maxHp * 0.18), false, { ignoreArmor: true });
         }
       }
     }
@@ -1443,6 +1476,34 @@ export class Monster {
         attackerPlayer.applyCC?.("slow", 2000);
       }
     }
+    if (!options.isDot && this.specialBehaviors?.linkedImmunityCode && this.gameEngine?.monsters) {
+      const immCode = String(this.specialBehaviors.linkedImmunityCode).toLowerCase();
+      for (const m of this.gameEngine.monsters.values()) {
+        if (m && m.mapId === this.mapId && m.state !== "DEAD" && m.hp > 0 && String(m.code || "").toLowerCase() === immCode) {
+          return { damageTaken: 0, isDead: false, reflected: 0, absorbed: true };
+        }
+      }
+    }
+    if (!options.isDot && this.specialBehaviors?.dynamicAdaptation) {
+      const nowAd = Date.now();
+      if (!this._adaptMode || nowAd >= (this._adaptNextAt || 0)) {
+        this._adaptMode = this._adaptMode === "magic" ? "physical" : "magic";
+        this._adaptNextAt = nowAd + 8000;
+        this._adaptHitCount = 0;
+      }
+      const hitKind = isMagic ? "magic" : "physical";
+      if (hitKind === this._adaptMode) {
+        netDamage = Math.max(1, Math.round(netDamage * 0.30));
+        this._adaptHitCount = (this._adaptHitCount || 0) + 1;
+        if (this._adaptHitCount >= 4) {
+          this._adaptMode = this._adaptMode === "magic" ? "physical" : "magic";
+          this._adaptHitCount = 0;
+          this._adaptNextAt = nowAd + 8000;
+        }
+      } else {
+        netDamage = Math.round(netDamage * 1.20);
+      }
+    }
     if (!options.isDot && this.specialBehaviors?.linkedAddShieldCode && this.gameEngine?.monsters) {
       const targetCode = String(this.specialBehaviors.linkedAddShieldCode).toLowerCase();
       let hasAliveAdd = false;
@@ -1947,6 +2008,86 @@ export class Monster {
           }
           break;
         }
+        case "submerge": {
+          this.intangibleUntil = now + (Number(act.durationMs) || 3500);
+          break;
+        }
+        case "cataclysm_breath": {
+          const safeX = this.spawnX + (Math.random() > 0.5 ? 110 : -110);
+          const safeY = this.spawnY + (Math.random() > 0.5 ? 80 : -80);
+          const safeR = Number(act.safeRadius) || 72;
+          const dmg = Number(act.damage) || Math.round((this.magicAtk || 1200) * 1.85);
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+              if (Math.hypot(p.x - safeX, p.y - safeY) > safeR) {
+                const eng = context?.engine || this.gameEngine;
+                eng?.damagePlayer ? eng.damagePlayer(p, dmg, { isMagic: true }, this.name || "Sopro Cataclísmico") : p.takeDamage(dmg, true);
+                p.applyCC?.("burn", 4500);
+              }
+            }
+          }
+          break;
+        }
+        case "sweeping_cone": {
+          const rad = Number(act.radius) || 210;
+          const dmg = Number(act.damage) || Math.round((this.magicAtk || 1100) * 1.45);
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (Math.hypot(p.x - this.x, p.y - this.y) <= rad) {
+                const eng = context?.engine || this.gameEngine;
+                eng?.damagePlayer ? eng.damagePlayer(p, dmg, { isMagic: true }, this.name || "Sopro Flamejante") : p.takeDamage(dmg, true);
+                p.applyCC?.("burn", 4000);
+              }
+            }
+          }
+          break;
+        }
+        case "manticore_poison": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            tgt._manticoreStacks = (tgt._manticoreStacks || 0) + 1;
+            tgt.applyCC?.("manticore_poison", 10000);
+            if (tgt._manticoreStacks >= (Number(act.executeAtStacks) || 5)) {
+              tgt._manticoreStacks = 0;
+              const eng = context?.engine || this.gameEngine;
+              eng?.damagePlayer ? eng.damagePlayer(tgt, 999999, { ignoreArmor: true, bypassShield: true }, this.name || "Execução da Manticora") : tgt.takeDamage(999999, true, { ignoreArmor: true, bypassShield: true });
+            }
+            if (tgt.socketId) (context?.engine || this.gameEngine)?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
+          }
+          break;
+        }
+        case "time_stop": {
+          const dur = Number(act.durationMs) || 3000;
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+              p.applyCC?.("time_stop", dur);
+              if (p.socketId) (context?.engine || this.gameEngine)?.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+            }
+          }
+          break;
+        }
+        case "cursed_pact": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            tgt.applyCC?.("cursed_pact", Number(act.durationMs) || 6000);
+            if (tgt.socketId) (context?.engine || this.gameEngine)?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
+          }
+          break;
+        }
+        case "reverse_clock": {
+          if (playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
+              p.increaseSkillCooldowns?.(Number(act.seconds) || 5, false);
+            }
+          }
+          break;
+        }
       }
     }
   }
@@ -2112,6 +2253,10 @@ export class Monster {
     this._hymNpcId = null;
     this._hymNpcDeadTriggered = false;
     this._blockHitCounter = 0;
+    this._hourglassWiped = false;
+    this._seismicWatch = null;
+    this._adaptMode = null;
+    this._adaptHitCount = 0;
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
     this.critCheckNextAt = 0;

@@ -6824,7 +6824,6 @@ export class UIManager {
       }
       badge.textContent = `🪙 Moedas Antigas: ${moedaAntigaTotal.toLocaleString()}`;
     }
-    });
     this.updateConsumableQuantities();
 
     this.selectedInventoryItem = null;

@@ -3513,6 +3513,11 @@ export class GameScene extends Phaser.Scene {
                 });
               }
               this.socket?.emit("fast_travel_to_map", { targetMapId: opt.mapId });
+            } else if (act === "dlc_teleport" && opt.mapId) {
+              this.socket?.emit("dlc_teleport", { npcId, targetMapId: opt.mapId });
+            } else if (act === "dlc_restart_quest" && opt.questId) {
+              this.socket?.emit("dlc_restart_quest", { questId: opt.questId });
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else if (act === "roche_daily") {
               this.socket?.once("roche_daily_result", (res) => {
                 const opts = res.canTurnIn
@@ -5472,6 +5477,11 @@ export class GameScene extends Phaser.Scene {
           event?.stopPropagation?.();
           pointer?.event?.stopPropagation?.();
           this._entityClickHandledAt = performance.now();
+          const q7 = window.uiManager?.characterQuestProgress?.q_dlc_07;
+          if (String(mSprite.monsterCode || "").toLowerCase() === "dlc_boss_darko" && q7?.status === "active" && Number(q7?.progress || 0) === 0) {
+            this.socket?.emit("dlc_interact_darko");
+            return;
+          }
           this.handleWorldClick(mSprite.x, mSprite.y - (mSprite.displayHeight * 0.4), pointer?.x || 0, pointer?.y || 0);
         });
         const mcLower = String(mSprite.monsterCode || "").toLowerCase();

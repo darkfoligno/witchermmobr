@@ -4012,6 +4012,43 @@ export function registerSocketHandlers(io, gameEngine) {
             socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
           }
         }
+        if (questId === "q_dlc_02") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          const expiresAt = Date.now() + 120000;
+          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
+          socket.emit("system_event", { category: "system", text: "⏱️ Cronômetro de Baltazar iniciado: derrote 10 Denvis em 2 minutos sem matar nenhum outro monstro!" });
+        } else if (questId === "q_dlc_03") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_afflair_failed = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_04") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_vespera_kills = {};
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_07") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.sylvanna_dlc_active = true;
+          currentPlayer.flags.diedToCorvinoInRhys = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          const addPkg = await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
+          if (!addPkg?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Sylvanna', 'Encomenda de Sylvanna', 'Seu alforje estava cheio! Resgate a encomenda para Darko aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "quest_encomenda_sylvanna", qty: 1 }])]
+            }).catch(() => {});
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
+          socket.emit("system_event", { category: "system", text: "📦 Sylvanna entregou a Encomenda! Fale com Darko pacificamente (sem morrer para Corvino e sem atacá-lo)." });
+        }
         socket.emit("quest_accepted", {
           questId,
           targetCount,
@@ -4097,6 +4134,25 @@ export function registerSocketHandlers(io, gameEngine) {
               }
               multiConsumeItems.push({ stacks: matchingStacks, qty: rm.qty });
             }
+          } else if (questId === "q_dlc_09") {
+            const reqMuts = [
+              { id: "quest_mutagenico_chortor", label: "Mutagênico de Chortor", qty: 1 },
+              { id: "quest_mutagenico_venfayla", label: "Mutagênico de Venfayla", qty: 1 },
+              { id: "quest_mutagenico_verdum", label: "Mutagênico de Verdum", qty: 1 },
+            ];
+            for (const rm of reqMuts) {
+              const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === rm.id && Number(i.quantity || 0) > 0);
+              const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+              if (totalOwned < rm.qty) {
+                return socket.emit("system_event", {
+                  category: "system",
+                  text: `Itens necessários insuficientes: ${rm.label} (${totalOwned}/${rm.qty}).`
+                });
+              }
+              multiConsumeItems.push({ stacks: matchingStacks, qty: rm.qty });
+            }
+          } else if (questId === "q_dlc_05" && !new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer"]).has(String(currentPlayer.heroId || "").toLowerCase())) {
+            return socket.emit("system_event", { category: "system", text: "Apenas uma personagem feminina pode concluir a missão de Lirienne!" });
           } else if (q.target_item_id) {
             const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0);
             const totalOwned = matchingStacks.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
@@ -4125,6 +4181,10 @@ export function registerSocketHandlers(io, gameEngine) {
           } else if (String(questId).startsWith("q_ves_daily_")) {
             nextFlags.ves_daily_date = getBrtResetKey();
             nextFlags.ves_daily_done = true;
+          } else if (questId === "q_dlc_07") {
+            nextFlags.sylvanna_dlc_active = false;
+          } else if (questId === "q_dlc_10") {
+            nextFlags.kaen_glahel_completed = true;
           }
           const VESEMIR_NEXT_MAP = {
             q_vesemir_01: "ilhatarrafa",
@@ -4237,6 +4297,12 @@ export function registerSocketHandlers(io, gameEngine) {
             });
           }
 
+          if (questId === "q_dlc_10") {
+            socket.emit("system_event", {
+              category: "system",
+              text: "✨ Kaen Glahel enfraqueceu Lysandro permanentemente para você (-15% ATK e -15% Clarividência)!"
+            });
+          }
           console.log(`[QuestTurnIn] SUCESSO: char=${currentPlayer.name} quest=${questId} +${rewardGold}g +${rewardExp}exp`);
           socket.emit("quest_completed", { questId, rewardGold, rewardExp, rewardItemId, rewardItemCount });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
@@ -4252,6 +4318,140 @@ export function registerSocketHandlers(io, gameEngine) {
       if (shouldPostSave && currentPlayer) {
         await PersistenceManager.savePlayer(currentPlayer).catch(() => {});
       }
+    });
+
+    // Capítulo 6 DLC: Reiniciar tentativa de missão ativa (Baltazar / Rei Afflair / Véspera / Sylvanna)
+    socket.on("dlc_restart_quest", async ({ questId } = {}) => {
+      if (!currentPlayer || !questId) return;
+      if (!["q_dlc_02", "q_dlc_03", "q_dlc_04", "q_dlc_07"].includes(questId)) return;
+      try {
+        const res = await db.execute({
+          sql: "SELECT status, target_count FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'active' LIMIT 1",
+          args: [currentPlayer.id, questId]
+        });
+        if (!res.rows?.length) {
+          return socket.emit("system_event", { category: "system", text: "Aceite a missão primeiro antes de reiniciar." });
+        }
+        const targetCount = Number(res.rows[0].target_count || 1);
+        await db.execute({
+          sql: "UPDATE character_quests SET progress = 0, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
+          args: [currentPlayer.id, questId]
+        });
+        if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+        if (questId === "q_dlc_02") {
+          const expiresAt = Date.now() + 120000;
+          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
+          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
+          socket.emit("system_event", { category: "system", text: "⏱️ Tentativa reiniciada! Derrote 10 Denvis em 2 minutos." });
+        } else if (questId === "q_dlc_03") {
+          currentPlayer.flags.dlc_afflair_failed = false;
+          socket.emit("system_event", { category: "system", text: "🔄 Tentativa do Rei Afflair reiniciada! Derrote a Rainha Branca sem matar cópias de Alex." });
+        } else if (questId === "q_dlc_04") {
+          currentPlayer.flags.dlc_vespera_kills = {};
+          socket.emit("system_event", { category: "system", text: "🔄 Tentativa de Véspera reiniciada!" });
+        } else if (questId === "q_dlc_07") {
+          currentPlayer.flags.sylvanna_dlc_active = true;
+          currentPlayer.flags.diedToCorvinoInRhys = false;
+          const hasPkg = (currentPlayer.inventory || []).some((i) => i.item_id === "quest_encomenda_sylvanna" && Number(i.quantity || 0) > 0);
+          if (!hasPkg) {
+            await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
+          socket.emit("system_event", { category: "system", text: "🔄 Tentativa da Sylvanna reiniciada! Entregue a encomenda ao Darko sem morrer para Corvino." });
+        }
+        currentPlayer.markDirty?.("flags");
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        socket.emit("quest_progress", { questId, progress: 0, targetCount });
+      } catch (err) {
+        console.error("[DLC] Erro em dlc_restart_quest:", err.message);
+      }
+    });
+
+    // Capítulo 6 DLC: Interação pacífica com Darko (Missão 7 - Sylvanna)
+    socket.on("dlc_interact_darko", async () => {
+      if (!currentPlayer || currentPlayer.isDead || currentPlayer.mapId !== "dlc_castelo_rhys") return;
+      try {
+        const qRes = await db.execute({
+          sql: "SELECT status, progress FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_07' AND status = 'active' LIMIT 1",
+          args: [currentPlayer.id]
+        });
+        if (!qRes.rows?.length || Number(qRes.rows[0].progress || 0) >= 1) return;
+        if (currentPlayer.flags?.diedToCorvinoInRhys) {
+          return socket.emit("system_event", { category: "system", text: "⚔️ Você morreu para um Corvino! Darko não aceita falar com você — fale com Sylvanna para reiniciar." });
+        }
+        let darkoMon = null;
+        for (const m of gameEngine.monsters.values()) {
+          if (m && m.mapId === "dlc_castelo_rhys" && m.state !== "DEAD" && (m.code === "dlc_boss_darko" || m.template?.code === "dlc_boss_darko")) {
+            darkoMon = m;
+            break;
+          }
+        }
+        if (!darkoMon) {
+          return socket.emit("system_event", { category: "system", text: "Darko não está presente no salão no momento." });
+        }
+        if (darkoMon.damageContributors && darkoMon.damageContributors.size > 0) {
+          return socket.emit("system_event", { category: "system", text: "⚔️ Darko já entrou em combate! Não é mais possível entregar a encomenda pacificamente." });
+        }
+        const stack = (currentPlayer.inventory || []).find((i) => i.item_id === "quest_encomenda_sylvanna" && Number(i.quantity || 0) > 0);
+        if (!stack) {
+          return socket.emit("system_event", { category: "system", text: "Você não possui a Encomenda de Sylvanna no inventário." });
+        }
+        const rowQty = Number(stack.quantity || 0);
+        if (rowQty > 1) {
+          await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ?", args: [stack.id, currentPlayer.id] });
+        } else {
+          await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND character_id = ?", args: [stack.id, currentPlayer.id] });
+        }
+        await db.execute({
+          sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_07' AND status = 'active'",
+          args: [currentPlayer.id]
+        });
+        currentPlayer.flags.sylvanna_dlc_active = false;
+        currentPlayer.markDirty?.("flags");
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("quest_progress", { questId: "q_dlc_07", progress: 1, targetCount: 1 });
+        socket.emit("system_event", { category: "system", text: "📜 Darko recebeu a Encomenda de Sylvanna em paz! Retorne à Sylvanna para concluir a missão." });
+      } catch (err) {
+        console.error("[DLC] Erro em dlc_interact_darko:", err.message);
+      }
+    });
+
+    // Capítulo 6 DLC: Teleportes dos 10 NPCs com validação server-side de travas
+    safeOn("dlc_teleport", async ({ npcId, targetMapId } = {}) => {
+      if (!currentPlayer || !targetMapId) return;
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin && Number(currentPlayer.level || 1) < 50 && targetMapId !== "pomarbranco") {
+        return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50!");
+      }
+      const dk = currentPlayer.flags?.dlc_kills || {};
+      const NEXT_UNLOCK_CHECKS = {
+        dlc_vattweir: { ok: Number(dk.dlc_boss_lugubre || 0) >= 1, msg: "🔒 Derrote Lúgubre ao menos 1 vez para desbloquear Vattweir!" },
+        dlc_tauren_sodden: { ok: Number(dk.dlc_escuridao_templo || 0) >= 1, msg: "🔒 Derrote Escuridão do Templo ao menos 1 vez para desbloquear Tauren!" },
+        dlc_callejan: { ok: Number(dk.dlc_rainha_branca || 0) >= 1, msg: "🔒 Derrote a Rainha Branca ao menos 1 vez para desbloquear Callejan!" },
+        dlc_casa_das_lagrimas: { ok: Number(dk.dlc_shaw_okami || 0) >= 1, msg: "🔒 Derrote Shaw Okami ao menos 1 vez para desbloquear a Casa das Lágrimas!" },
+        dlc_kaer_levr: {
+          ok: Number(dk.dlc_obake || 0) >= 2 && Number(dk.dlc_prestcha || 0) >= 2 && Number(dk.dlc_helel || 0) >= 2,
+          msg: "🔒 Derrote cada inimigo da Casa das Lágrimas (Obake, Prestcha e Helel) pelo menos 2 vezes cada!"
+        },
+        dlc_castelo_rhys: { ok: Number(dk.dlc_boss_nargor || 0) >= 1, msg: "🔒 Derrote Nargor ao menos 1 vez para desbloquear o Castelo Rhys!" },
+        dlc_caed_myrkvid: { ok: Number(dk.dlc_etereo_darko || 0) >= 2, msg: "🔒 Derrote o Etéreo do Darko ao menos 2 vezes para desbloquear Caed Myrkvid!" },
+        dlc_gruta_do_diabo: { ok: Number(dk.dlc_nightfall || 0) >= 1, msg: "🔒 Derrote Nightfall ao menos 1 vez para desbloquear a Gruta do Diabo!" },
+        dlc_fortaleza_primordial: { ok: Number(dk.dlc_boss_verdum || 0) >= 1, msg: "🔒 Derrote Verdum ao menos 1 vez para desbloquear a Fortaleza Primordial!" }
+      };
+      if (!isAdmin) {
+        if (npcId === "npc_dlc_kaen_glahel" && targetMapId === "pomarbranco" && Number(dk.dlc_boss_lysandro || 0) < 1) {
+          return socket.emit("fast_travel_error", "🔒 Derrote Lysandro, o Primordial ao menos 1 vez para liberar o retorno ao Pomar Branco por Kaen Glahel!");
+        }
+        const check = NEXT_UNLOCK_CHECKS[targetMapId];
+        const alreadyUnlocked = Array.isArray(currentPlayer.flags?.unlocked_maps) && currentPlayer.flags.unlocked_maps.includes(targetMapId);
+        if (check && !check.ok && !alreadyUnlocked) {
+          return socket.emit("fast_travel_error", check.msg);
+        }
+      }
+      await doFastTravel(targetMapId, { bypassUnlockCheck: true });
     });
 
     // Amuleto de Ursulla: encanta o monstro mais próximo por 30s (cooldown longo de 120s)
@@ -4635,6 +4835,43 @@ export function registerSocketHandlers(io, gameEngine) {
             socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
           }
         }
+        if (questId === "q_dlc_02") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          const expiresAt = Date.now() + 120000;
+          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
+          socket.emit("system_event", { category: "system", text: "⏱️ Cronômetro de Baltazar iniciado: derrote 10 Denvis em 2 minutos sem matar nenhum outro monstro!" });
+        } else if (questId === "q_dlc_03") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_afflair_failed = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_04") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_vespera_kills = {};
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_07") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.sylvanna_dlc_active = true;
+          currentPlayer.flags.diedToCorvinoInRhys = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          const addPkg = await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
+          if (!addPkg?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Sylvanna', 'Encomenda de Sylvanna', 'Seu alforje estava cheio! Resgate a encomenda para Darko aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "quest_encomenda_sylvanna", qty: 1 }])]
+            }).catch(() => {});
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
+          socket.emit("system_event", { category: "system", text: "📦 Sylvanna entregou a Encomenda! Fale com Darko pacificamente (sem morrer para Corvino e sem atacá-lo)." });
+        }
         socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0, title: q.title || q.id, description: q.description || "" });
         socket.emit("roche_daily_result", {
           ok: true,
@@ -4727,6 +4964,43 @@ export function registerSocketHandlers(io, gameEngine) {
             socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
             socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
           }
+        }
+        if (questId === "q_dlc_02") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          const expiresAt = Date.now() + 120000;
+          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
+          socket.emit("system_event", { category: "system", text: "⏱️ Cronômetro de Baltazar iniciado: derrote 10 Denvis em 2 minutos sem matar nenhum outro monstro!" });
+        } else if (questId === "q_dlc_03") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_afflair_failed = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_04") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.dlc_vespera_kills = {};
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+        } else if (questId === "q_dlc_07") {
+          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
+          currentPlayer.flags.sylvanna_dlc_active = true;
+          currentPlayer.flags.diedToCorvinoInRhys = false;
+          currentPlayer.markDirty?.("flags");
+          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+          const addPkg = await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
+          if (!addPkg?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Sylvanna', 'Encomenda de Sylvanna', 'Seu alforje estava cheio! Resgate a encomenda para Darko aqui.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "quest_encomenda_sylvanna", qty: 1 }])]
+            }).catch(() => {});
+          } else {
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
+          socket.emit("system_event", { category: "system", text: "📦 Sylvanna entregou a Encomenda! Fale com Darko pacificamente (sem morrer para Corvino e sem atacá-lo)." });
         }
         socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0, title: `Treino em ${mapName}`, description: `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.` });
         socket.emit("ves_daily_result", {

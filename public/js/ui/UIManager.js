@@ -5753,6 +5753,36 @@ export class UIManager {
       }
     });
 
+    this.socket.off("dlc_baltazar_timer");
+    this.socket.on("dlc_baltazar_timer", ({ active, expiresAt, progress = 0, target = 10 } = {}) => {
+      if (this._baltazarTimerInterval) {
+        clearInterval(this._baltazarTimerInterval);
+        this._baltazarTimerInterval = null;
+      }
+      let el = document.getElementById("dlc-baltazar-timer-hud");
+      if (!active || !expiresAt) {
+        if (el) el.remove();
+        return;
+      }
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "dlc-baltazar-timer-hud";
+        el.style.cssText = "position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:9500;background:rgba(18,12,8,0.92);border:1px solid #d4af37;color:#f6e27f;padding:6px 14px;border-radius:8px;font-weight:700;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,0.6);pointer-events:none;";
+        document.body.appendChild(el);
+      }
+      const updateTimer = () => {
+        const rem = Math.max(0, Math.ceil((Number(expiresAt) - Date.now()) / 1000));
+        el.textContent = `⏱️ Salvar Vattweir: ${rem}s | Denvis: ${Number(progress)}/${Number(target)}`;
+        if (rem <= 0) {
+          clearInterval(this._baltazarTimerInterval);
+          this._baltazarTimerInterval = null;
+          el.remove();
+        }
+      };
+      updateTimer();
+      this._baltazarTimerInterval = setInterval(updateTimer, 500);
+    });
+
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
       this.playMissionConfirmSfx?.();

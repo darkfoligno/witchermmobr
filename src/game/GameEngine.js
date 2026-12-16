@@ -1162,6 +1162,19 @@ export class GameEngine {
         player.flags.diedToCorvinoInRhys = true;
         player.markDirty?.("flags");
       }
+      if (killerMonCode === "dlc_mabel" && player.mapId === "dlc_callejan") {
+        player.flags.dlc_vespera_kills = {};
+        player.markDirty?.("flags");
+        db.execute({
+          sql: "UPDATE character_quests SET progress = 0, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_04' AND status = 'active'",
+          args: [player.id]
+        }).catch(() => {});
+        this.io.to(player.socketId).emit("quest_progress", { questId: "q_dlc_04", progress: 0, targetCount: 3 });
+        this.io.to(player.socketId).emit("system_event", {
+          category: "system",
+          text: "💀 Você foi derrotado pela Feiticeira Mabel! O progresso da missão de Véspera foi zerado."
+        });
+      }
       this.io.to(player.socketId).emit("bestiary_updated", { code: killerMonCode, deaths: player.flags[deathKey] });
     }
     player.markDirty?.("flags");
@@ -1593,6 +1606,164 @@ export class GameEngine {
               this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
             }
             const isBossKill = Boolean(monster.isBoss || monster.template?.is_boss || monster.template?.isBoss);
+            if (String(monCodeForQuest).startsWith("dlc_") && !monster.isAlexClone && !monster.specialBehaviors?.isAlexClone) {
+              if (!p.flags || typeof p.flags !== "object") p.flags = {};
+              if (!p.flags.dlc_kills || typeof p.flags.dlc_kills !== "object") p.flags.dlc_kills = {};
+              p.flags.dlc_kills[monCodeForQuest] = Number(p.flags.dlc_kills[monCodeForQuest] || 0) + 1;
+              const dk = p.flags.dlc_kills;
+              const unlockedSet = new Set(Array.isArray(p.flags.unlocked_maps) ? p.flags.unlocked_maps : []);
+              if (Number(dk.dlc_boss_lugubre || 0) >= 1) unlockedSet.add("dlc_vattweir");
+              if (Number(dk.dlc_escuridao_templo || 0) >= 1) unlockedSet.add("dlc_tauren_sodden");
+              if (Number(dk.dlc_rainha_branca || 0) >= 1) unlockedSet.add("dlc_callejan");
+              if (Number(dk.dlc_shaw_okami || 0) >= 1) unlockedSet.add("dlc_casa_das_lagrimas");
+              if (Number(dk.dlc_obake || 0) >= 2 && Number(dk.dlc_prestcha || 0) >= 2 && Number(dk.dlc_helel || 0) >= 2) unlockedSet.add("dlc_kaer_levr");
+              if (Number(dk.dlc_boss_nargor || 0) >= 1) unlockedSet.add("dlc_castelo_rhys");
+              if (Number(dk.dlc_etereo_darko || 0) >= 2) unlockedSet.add("dlc_caed_myrkvid");
+              if (Number(dk.dlc_nightfall || 0) >= 1) unlockedSet.add("dlc_gruta_do_diabo");
+              if (Number(dk.dlc_boss_verdum || 0) >= 1) unlockedSet.add("dlc_fortaleza_primordial");
+              p.flags.unlocked_maps = Array.from(unlockedSet);
+
+              // Missão 2: Baltazar (10 Denvis em 120s sem matar outro monstro em Vattweir)
+              if (monster.mapId === "dlc_vattweir") {
+                const q2Res = await db.execute({
+                  sql: "SELECT progress, target_count FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_02' AND status = 'active' LIMIT 1",
+                  args: [p.id]
+                });
+                if (q2Res.rows?.length && Number(q2Res.rows[0].progress || 0) < 10) {
+                  const expired = Date.now() > Number(p.flags.dlc_baltazar_timer_end || 0);
+                  if (expired || monCodeForQuest !== "dlc_denvis") {
+                    p.flags.dlc_baltazar_timer_end = 0;
+                    await db.execute({
+                      sql: "UPDATE character_quests SET progress = 0, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_02' AND status = 'active'",
+                      args: [p.id]
+                    });
+                    this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_02", progress: 0, targetCount: 10 });
+                    this.io.to(p.socketId).emit("dlc_baltazar_timer", { active: false });
+                    this.io.to(p.socketId).emit("system_event", {
+                      category: "system",
+                      text: expired
+                        ? "⏱️ O tempo de 2 minutos de Baltazar expirou! Fale com ele para reiniciar a tentativa."
+                        : "❌ Você derrotou outro monstro em Vattweir! A tentativa de Baltazar falhou — fale com ele para reiniciar."
+                    });
+                  } else {
+                    const nextProg = Math.min(10, Number(q2Res.rows[0].progress || 0) + 1);
+                    await db.execute({
+                      sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_02' AND status = 'active'",
+                      args: [nextProg, p.id]
+                    });
+                    this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_02", progress: nextProg, targetCount: 10 });
+                    if (nextProg >= 10) {
+                      p.flags.dlc_baltazar_timer_end = 0;
+                      this.io.to(p.socketId).emit("dlc_baltazar_timer", { active: false });
+                      this.io.to(p.socketId).emit("system_event", { category: "system", text: "✅ 10 Denvis derrotados a tempo! Volte até Baltazar." });
+                    } else {
+                      this.io.to(p.socketId).emit("dlc_baltazar_timer", {
+                        active: true,
+                        expiresAt: Number(p.flags.dlc_baltazar_timer_end || 0),
+                        progress: nextProg,
+                        target: 10
+                      });
+                    }
+                  }
+                }
+              }
+
+              // Missão 3: Rei Afflair (Rainha Branca sem matar cópias de Alex)
+              if (monCodeForQuest === "dlc_rainha_branca" && !p.flags.dlc_afflair_failed) {
+                const q3Res = await db.execute({
+                  sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_03' AND status = 'active' AND progress < 1 RETURNING quest_id",
+                  args: [p.id]
+                });
+                if (q3Res.rows?.length) {
+                  this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_03", progress: 1, targetCount: 1 });
+                }
+              }
+
+              // Missão 4: Véspera (1 de cada em Callejan sem morrer para Mabel)
+              if (["dlc_aspidochelone", "dlc_mabel", "dlc_shaw_okami"].includes(monCodeForQuest)) {
+                const q4Res = await db.execute({
+                  sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_04' AND status = 'active' LIMIT 1",
+                  args: [p.id]
+                });
+                if (q4Res.rows?.length) {
+                  if (!p.flags.dlc_vespera_kills || typeof p.flags.dlc_vespera_kills !== "object") p.flags.dlc_vespera_kills = {};
+                  p.flags.dlc_vespera_kills[monCodeForQuest] = true;
+                  const cnt = ["dlc_aspidochelone", "dlc_mabel", "dlc_shaw_okami"].filter((k) => p.flags.dlc_vespera_kills[k]).length;
+                  await db.execute({
+                    sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_04' AND status = 'active'",
+                    args: [cnt, p.id]
+                  });
+                  this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_04", progress: cnt, targetCount: 3 });
+                }
+              }
+
+              // Missão 5: Lirienne (Helel com personagem feminina)
+              if (monCodeForQuest === "dlc_helel") {
+                const FEMALE_HEROES = new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer"]);
+                const q5Res = await db.execute({
+                  sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_05' AND status = 'active' AND progress < 1 LIMIT 1",
+                  args: [p.id]
+                });
+                if (q5Res.rows?.length) {
+                  if (FEMALE_HEROES.has(String(p.heroId || "").toLowerCase())) {
+                    await db.execute({
+                      sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_05' AND status = 'active'",
+                      args: [p.id]
+                    });
+                    this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_05", progress: 1, targetCount: 1 });
+                  } else {
+                    this.io.to(p.socketId).emit("system_event", {
+                      category: "system",
+                      text: "⚠️ Para a missão de Lirienne, você precisa derrotar Helel usando uma personagem feminina!"
+                    });
+                  }
+                }
+              }
+
+              // Missão 6: Noldorath (Nargor em grupo)
+              if (monCodeForQuest === "dlc_boss_nargor") {
+                const q6Res = await db.execute({
+                  sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_06' AND status = 'active' AND progress < 1 LIMIT 1",
+                  args: [p.id]
+                });
+                if (q6Res.rows?.length) {
+                  if (p.partyId) {
+                    await db.execute({
+                      sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_06' AND status = 'active'",
+                      args: [p.id]
+                    });
+                    this.io.to(p.socketId).emit("quest_progress", { questId: "q_dlc_06", progress: 1, targetCount: 1 });
+                  } else {
+                    this.io.to(p.socketId).emit("system_event", {
+                      category: "system",
+                      text: "⚠️ Nargor precisa ser derrotado em GRUPO (Party) para concluir a missão de Noldorath!"
+                    });
+                  }
+                }
+              }
+
+              await db.execute({
+                sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                args: [JSON.stringify(p.flags), p.id]
+              });
+            } else if ((monster.isAlexClone || monster.specialBehaviors?.isAlexClone) && monster.mapId === "dlc_tauren_sodden") {
+              const q3Res = await db.execute({
+                sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_03' AND status = 'active' AND progress < 1 LIMIT 1",
+                args: [p.id]
+              });
+              if (q3Res.rows?.length) {
+                if (!p.flags || typeof p.flags !== "object") p.flags = {};
+                p.flags.dlc_afflair_failed = true;
+                await db.execute({
+                  sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                  args: [JSON.stringify(p.flags), p.id]
+                });
+                this.io.to(p.socketId).emit("system_event", {
+                  category: "system",
+                  text: "❌ Você derrotou uma cópia de Alex de Tauren! Fale com o Rei Afflair para reiniciar a tentativa."
+                });
+              }
+            }
             if (isBossKill) {
               const magnusCheck = await db.execute({
                 sql: "SELECT progress, target_count FROM character_quests WHERE character_id = ? AND quest_id = 'q_magnus_bosses' AND status = 'active' AND progress < target_count LIMIT 1",

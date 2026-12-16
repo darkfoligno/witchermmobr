@@ -3061,8 +3061,11 @@ export class UIManager {
 
   updatePlayerHUD(player) {
     const portraitEl = document.getElementById("hud-portrait");
-    if (portraitEl && player.sprite) {
-      portraitEl.style.backgroundImage = `url('/assets/portraits/${player.sprite}_bust.png')`;
+    const rawPortraitId = String(player.heroId || player.sprite || "geralt").replace(/^skin_([a-z0-9]+)_\d+$/i, "$1");
+    const portraitKey = encodeURIComponent(rawPortraitId);
+    if (portraitEl && portraitEl.dataset.lastPortraitKey !== portraitKey) {
+      portraitEl.dataset.lastPortraitKey = portraitKey;
+      portraitEl.style.backgroundImage = `url('/assets/portraits/${portraitKey}_bust.png'), url('/assets/portraits/geralt_bust.png')`;
       portraitEl.style.backgroundRepeat = "no-repeat";
       portraitEl.style.backgroundPosition = "center";
       portraitEl.style.backgroundSize = "contain";
@@ -3084,7 +3087,10 @@ export class UIManager {
 
     // Espelha dados na HUD Mobile dedicada (se presente)
     const mobPort = document.getElementById("mob-hud-portrait");
-    if (mobPort && player.sprite) mobPort.style.backgroundImage = `url('/assets/portraits/${player.sprite}_bust.png')`;
+    if (mobPort && mobPort.dataset.lastPortraitKey !== portraitKey) {
+      mobPort.dataset.lastPortraitKey = portraitKey;
+      mobPort.style.backgroundImage = `url('/assets/portraits/${portraitKey}_bust.png'), url('/assets/portraits/geralt_bust.png')`;
+    }
     const mobName = document.getElementById("mob-hud-name");
     if (mobName) mobName.innerText = player.username || displayName;
     const mobLvl = document.getElementById("mob-hud-level");
@@ -3322,8 +3328,12 @@ export class UIManager {
   updateCharacterSheet(player) {
     const sheetAvatar = document.getElementById("char-sheet-avatar");
     if (sheetAvatar) {
-      const spriteKey = encodeURIComponent(player.sprite || player.heroId || "geralt");
-      sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" data-fallback="/sprites_padronizados/${spriteKey}.png" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
+      const rawKey = String(player.heroId || player.sprite || "geralt").replace(/^skin_([a-z0-9]+)_\d+$/i, "$1");
+      const spriteKey = encodeURIComponent(rawKey);
+      if (sheetAvatar.dataset.lastPortraitKey !== spriteKey) {
+        sheetAvatar.dataset.lastPortraitKey = spriteKey;
+        sheetAvatar.innerHTML = `<img src="/assets/portraits/${spriteKey}_bust.png" data-fallback="/sprites_padronizados/${spriteKey}.png" onerror="if(!this.dataset.fb1){this.dataset.fb1='1';this.src=this.dataset.fallback;}else if(!this.dataset.fb2){this.dataset.fb2='1';this.src='/assets/portraits/geralt_bust.png';}" style="width: 96px; height: 108px; image-rendering: pixelated; object-fit: contain;">`;
+      }
     }
     const nameEl = document.getElementById("char-sheet-name");
     const heroDisplayName = (this.currentHero && this.currentHero.name) || player.hero_name || player.heroName || player.hero?.name || "—";
@@ -5804,7 +5814,7 @@ export class UIManager {
 
     this.socket.off("vip_hero_expired_switch");
     this.socket.on("vip_hero_expired_switch", ({ fallbackHeroId = "geralt" } = {}) => {
-      this.socket?.emit("switch_hero", { heroId: fallbackHeroId });
+      this.socket?.emit("switch_hero_in_game", { heroId: fallbackHeroId });
     });
 
     this.socket.off("hero_skins_data");

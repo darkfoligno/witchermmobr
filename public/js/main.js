@@ -118,6 +118,16 @@ try {
     scene: [BootScene, GameScene]
   };
   game = new Phaser.Game(config);
+  if (game?.scale?.resize) {
+    const _origScaleResize = game.scale.resize.bind(game.scale);
+    game.scale.resize = (rw, rh) => {
+      if (document.hidden) return game.scale;
+      const w = Number(rw);
+      const h = Number(rh);
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) return game.scale;
+      return _origScaleResize(Math.max(320, Math.round(w)), Math.max(240, Math.round(h)));
+    };
+  }
   window.__witcherGame = game;
 } catch (err) {
   showBootError(err);
@@ -129,9 +139,13 @@ const handleViewportResize = () => {
   syncMobileBodyClass();
   if (_resizeDebounce) clearTimeout(_resizeDebounce);
   _resizeDebounce = setTimeout(() => {
+    if (document.hidden) return;
     syncMobileBodyClass();
-    const w = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
-    const h = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+    const container = document.getElementById("game-container");
+    const cw = container?.clientWidth || 0;
+    const ch = container?.clientHeight || 0;
+    const w = Math.max(320, cw || window.innerWidth || document.documentElement.clientWidth || 1280);
+    const h = Math.max(240, ch || window.innerHeight || document.documentElement.clientHeight || 720);
     if (game?.scale?.resize) {
       game.scale.resize(w, h);
     }

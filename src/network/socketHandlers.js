@@ -719,9 +719,21 @@ export function registerSocketHandlers(io, gameEngine) {
             await createTx.commit();
           } catch (createErr) {
             await createTx.rollback().catch(() => {});
-            throw createErr;
+            if (String(createErr?.message || "").includes("UNIQUE") && String(createErr?.message || "").includes("characters.name")) {
+              await db.execute({
+                sql: `INSERT INTO characters 
+                      (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                      VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)
+                      ON CONFLICT(id) DO NOTHING`,
+                args: [charId, finalUserId, heroId, `${initialCharName} (${heroId})`, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, startPosX, startPosY, targetMapId]
+              });
+            } else {
+              throw createErr;
+            }
           }
-          await PersistenceManager.grantInitialEquipment(charId, hero);
+          await PersistenceManager.grantInitialEquipment(charId, hero).catch((eqErr) => {
+            console.warn(`[Join] Aviso ao conceder equipamento inicial (${charId}):`, eqErr?.message);
+          });
           preloadedInventory = await PersistenceManager.getInventory(charId);
 
           charRow = {
@@ -1355,13 +1367,27 @@ export function registerSocketHandlers(io, gameEngine) {
 
           if (!charRow) {
             const safeHeroCharName = String(authenticatedUser?.username || currentPlayer.username || currentPlayer.name || "Bruxo").trim() || "Bruxo";
-            await db.execute({
-              sql: `INSERT INTO characters 
-                    (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
-                    VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)
-                    ON CONFLICT(id) DO NOTHING`,
-              args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
-            });
+            try {
+              await db.execute({
+                sql: `INSERT INTO characters 
+                      (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                      VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)
+                      ON CONFLICT(id) DO NOTHING`,
+                args: [charId, userId, heroId, safeHeroCharName, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
+              });
+            } catch (insErr) {
+              if (String(insErr?.message || "").includes("UNIQUE") && String(insErr?.message || "").includes("characters.name")) {
+                await db.execute({
+                  sql: `INSERT INTO characters 
+                        (id, user_id, hero_id, name, level, experience, current_hp, max_hp, current_energy, max_energy, pos_x, pos_y, map_id, gold)
+                        VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, 50)
+                        ON CONFLICT(id) DO NOTHING`,
+                  args: [charId, userId, heroId, `${safeHeroCharName} (${heroId})`, hero.base_hp, hero.base_hp, hero.base_energy, hero.base_energy, currentPlayer.x, currentPlayer.y, currentPlayer.mapId]
+                });
+              } else {
+                throw insErr;
+              }
+            }
             await PersistenceManager.grantInitialEquipment(charId, hero).catch(() => {});
             charRow = (await AuthManager.loadCharacter(charId, userId)) || {
               id: charId,

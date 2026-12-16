@@ -909,6 +909,9 @@ export async function runMigrations() {
   await enableForeignKeys();
 
   try {
+    await db.execute("DROP INDEX IF EXISTS idx_characters_name_nocase");
+  } catch {}
+  try {
     const charCols = new Set((await db.execute("PRAGMA table_info(characters)")).rows.map((r) => String(r.name)));
     if (!charCols.has("save_ts")) {
       await db.execute("ALTER TABLE characters ADD COLUMN save_ts INTEGER DEFAULT 0");

@@ -209,6 +209,19 @@ export class PersistenceManager {
       ts
     ];
 
+    if (force) {
+      return {
+        stmt: {
+          sql: `UPDATE characters SET ${setClauses.join(", ")} WHERE id = ?`,
+          args: [...args, player.id]
+        },
+        snap,
+        ts,
+        dirtyFields,
+        includeGold: false
+      };
+    }
+
     args.push(player.id, ts);
 
     return {

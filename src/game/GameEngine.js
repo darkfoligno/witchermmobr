@@ -1044,6 +1044,36 @@ export class GameEngine {
       vfx: chosenSkill?.vfx || null
     });
 
+    if (chosenSkill?.vfx) {
+      const skVfx = String(chosenSkill.vfx);
+      if (skVfx.startsWith("pvfx:ground/")) {
+        this.spawnGroundZone({
+          type: "monster_hazard",
+          vfx: skVfx,
+          mapId: player.mapId,
+          x: player.x,
+          y: player.y,
+          radius: Math.max(48, Number(chosenSkill.radius || 75)),
+          durationMs: Math.max(3500, Number(chosenSkill.groundDurationMs || 5000)),
+          debuffs: chosenSkill.status && chosenSkill.status !== "none" ? [{ effect: chosenSkill.status, durationMs: 2500 }] : [],
+          damagePerTick: Math.max(4, Math.round((monster.magicAtk || monster.attack || 20) * 0.14)),
+          ownerId: monster.instanceId,
+          broadcast: true
+        });
+      } else if (skVfx.startsWith("pvfx:")) {
+        this.io.to(player.mapId).emit("combat_event", {
+          type: "skill_vfx",
+          vfx_key: skVfx,
+          fromX: monster.x,
+          fromY: monster.y,
+          x: player.x,
+          y: player.y,
+          range: Number(chosenSkill.range || 120),
+          aoeRadius: Number(chosenSkill.radius || 96)
+        });
+      }
+    }
+
     if (res.isDead && monster.state !== "DEAD") {
       monster.targetPlayerId = null;
       monster.state = "RETURNING";
@@ -1510,55 +1540,62 @@ export class GameEngine {
       }
       // 0. Passiva de Explosão Mortal ao Morrer
       if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
-        const exp = monster.specialBehaviors.explodeOnDeath;
-        const radius = exp.radius || 100;
-        const dmg = exp.damage || 80;
-        const mCodeLow = String(monster.code || monster.templateId || "").toLowerCase();
-        const isRotfiend = mCodeLow.includes("rotfiend");
-        const expVfx = exp.vfx || monster.specialBehaviors.deathExplodeVfx || (isRotfiend ? "pvfx:explode/blood-rot" : "pvfx:explode/acid-burst");
-        const expX = monster.x;
-        const expY = monster.y;
-        const expMapId = monster.mapId;
-        const expName = `${monster.template.name} (Explosão Mortal)`;
-        const delayMs = Number(exp.delayMs ?? (isRotfiend ? 850 : 0));
+        const exp = typeof monster.specialBehaviors.explodeOnDeath === "object" ? monster.specialBehaviors.explodeOnDeath : {};
+        const meleeOnly = Boolean(exp.meleeOnly || monster.specialBehaviors.deathExplodeMeleeOnly);
+        const killerDist = killerPlayer ? Math.hypot(killerPlayer.x - monster.x, killerPlayer.y - monster.y) : Infinity;
+        if (!meleeOnly || killerDist <= 95) {
+          const radius = exp.radius || 100;
+          const dmg = exp.damage || 80;
+          const mCodeLow = String(monster.code || monster.templateId || "").toLowerCase();
+          const isRotfiend = mCodeLow.includes("rotfiend");
+          const expVfx = exp.vfx || monster.specialBehaviors.deathExplodeVfx || (isRotfiend ? "pvfx:explode/blood-rot" : "pvfx:explode/acid-burst");
+          const expX = monster.x;
+          const expY = monster.y;
+          const expMapId = monster.mapId;
+          const expName = `${monster.template.name} (Explosão Mortal)`;
+          const delayMs = Number(exp.delayMs ?? (isRotfiend ? 1000 : 0));
+          const expDebuff = exp.debuff || null;
+          const expDebuffDur = Number(exp.debuffDurationMs || 3000);
 
-        this.io.to(expMapId).emit("combat_event", {
-          type: "skill_vfx",
-          vfx_key: expVfx,
-          x: expX,
-          y: expY,
-          aoeRadius: radius
-        });
+          this.io.to(expMapId).emit("combat_event", {
+            type: "skill_vfx",
+            vfx_key: expVfx,
+            x: expX,
+            y: expY,
+            aoeRadius: radius
+          });
 
-        const applyDeathExplosionDmg = () => {
-          for (const p of this.players.values()) {
-            if (p.mapId === expMapId && p.hp > 0 && !p.isDead) {
-              if (p.spawnProtectionUntil && Date.now() < p.spawnProtectionUntil) continue;
-              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
-              if (typeof monster.isPlayerEngagedInFight === "function" && !monster.isPlayerEngagedInFight(p, this.players)) continue;
-              const d = Math.hypot(p.x - expX, p.y - expY);
-              if (d <= radius) {
-                const pRes = this.damagePlayer(p, dmg, {}, `${monster.template.name} (Explosão)`);
-                this.io.to(expMapId).emit("combat_event", {
-                  type: "monster_attack",
-                  monsterId: monster.instanceId,
-                  monsterName: expName,
-                  targetPlayerId: p.id,
-                  damage: pRes.damageTaken,
-                  absorbed: pRes.absorbed
-                });
-                if (pRes.isDead) {
-                  this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`, monster);
+          const applyDeathExplosionDmg = () => {
+            for (const p of this.players.values()) {
+              if (p.mapId === expMapId && p.hp > 0 && !p.isDead) {
+                if (p.spawnProtectionUntil && Date.now() < p.spawnProtectionUntil) continue;
+                if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+                if (typeof monster.isPlayerEngagedInFight === "function" && !monster.isPlayerEngagedInFight(p, this.players)) continue;
+                const d = Math.hypot(p.x - expX, p.y - expY);
+                if (d <= radius) {
+                  const pRes = this.damagePlayer(p, dmg, {}, `${monster.template.name} (Explosão)`);
+                  if (expDebuff) p.applyCC?.(expDebuff, expDebuffDur);
+                  this.io.to(expMapId).emit("combat_event", {
+                    type: "monster_attack",
+                    monsterId: monster.instanceId,
+                    monsterName: expName,
+                    targetPlayerId: p.id,
+                    damage: pRes.damageTaken,
+                    absorbed: pRes.absorbed
+                  });
+                  if (pRes.isDead) {
+                    this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`, monster);
+                  }
                 }
               }
             }
-          }
-        };
+          };
 
-        if (delayMs > 0) {
-          setTimeout(applyDeathExplosionDmg, delayMs);
-        } else {
-          applyDeathExplosionDmg();
+          if (delayMs > 0) {
+            setTimeout(applyDeathExplosionDmg, delayMs);
+          } else {
+            applyDeathExplosionDmg();
+          }
         }
       }
 

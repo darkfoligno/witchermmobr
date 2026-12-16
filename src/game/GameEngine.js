@@ -957,7 +957,8 @@ export class GameEngine {
 
     const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
     const ignoreDodge = Boolean(sb.ignoreDodge || chosenSkill?.ignoreDodge);
-    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: Boolean(chosenSkill?.ignoreArmor), killerMonster: monster }, monster.template?.name || "Inimigo");
+    const ignoreArmorFinal = Boolean(chosenSkill?.ignoreArmor || sb.trueDamageMelee);
+    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: ignoreArmorFinal, killerMonster: monster }, monster.template?.name || "Inimigo");
 
     if (chosenSkill?.status && chosenSkill.status !== "none" && !res.absorbed && !res.dodged && res.damageTaken > 0 && !res.isDead) {
       player.applyCC?.(chosenSkill.status, 3500);
@@ -3153,8 +3154,17 @@ export class GameEngine {
       const m = new Monster(instId, tpl.id || tplKey, pos.x, pos.y, summoner.mapId, tpl, this.mapManager, {
         isTemporarySummon: true,
         summonExpiresAt: now + durationMs,
+        isAlexClone: Boolean(act.isAlexClone),
         gameEngine: this
       });
+      m.isAlexClone = Boolean(act.isAlexClone);
+      if (Number(act.hpOverride) > 0) {
+        m.maxHp = Number(act.hpOverride);
+        m.hp = Number(act.hpOverride);
+      } else if (Number(act.hpScale) > 0 && Number(act.hpScale) !== 1) {
+        m.maxHp = Math.max(1, Math.round(m.maxHp * Number(act.hpScale)));
+        m.hp = m.maxHp;
+      }
       m.targetPlayerId = summoner.targetPlayerId;
       m.state = m.targetPlayerId ? "CHASE" : "IDLE";
       this.monsters.set(instId, m);

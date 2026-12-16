@@ -3496,6 +3496,22 @@ export class GameScene extends Phaser.Scene {
                 }
               });
               this.socket?.emit("avallach_wild_hunt_boss");
+            } else if (act === "wild_hunt_tier" && opt.bossKey) {
+              this.socket?.once("avallach_wild_hunt_result", (res) => {
+                if (res && !res.ok) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: res.message || "Você ainda não cumpre os requisitos para este portal.",
+                      avatar: defaultAvatar,
+                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                }
+              });
+              this.socket?.emit("avallach_wild_hunt_tier", { bossKey: opt.bossKey });
             } else if (act === "loan_request") {
               const loanText = opt.loanEnabled
                 ? `Posso liberar um empréstimo de até ${opt.loanMaxAmount || 500} Coroas com juros anões moderados.`

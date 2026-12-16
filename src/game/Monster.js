@@ -1490,6 +1490,48 @@ export class Monster {
     if (isMagic && !options.isDot && this.specialBehaviors?.magicDmgReductionPct > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(80, Number(this.specialBehaviors.magicDmgReductionPct)) / 100)));
     }
+    if (!options.isDot && this.specialBehaviors?.determinationMaxHits > 0 && this.hp > 0) {
+      this._detHits = (this._detHits || 0) + 1;
+      if (this._detHits >= Number(this.specialBehaviors.determinationMaxHits)) {
+        this._detHits = 0;
+        const eng = this.gameEngine;
+        if (eng?.players) {
+          for (const pl of eng.players.values()) {
+            if (pl && pl.mapId === this.mapId && !pl.isDead && Math.hypot(pl.x - this.x, pl.y - this.y) <= 155) {
+              eng.damagePlayer?.(pl, Math.max(40, Math.round((this.attack || 500) * 0.7)), {}, `${this.name} (Onda de Determinação)`);
+              pl.applyCC?.("knockback", 700, { fromX: this.x, fromY: this.y, force: 75 });
+            }
+          }
+          eng.io?.to(this.mapId).emit("skill_used", {
+            playerId: this.instanceId, skillId: "imlerith_det_wave", skillName: "Armadura do General",
+            vfx_key: "pvfx:impacts/ground-slam", x: this.x, y: this.y, targetX: this.x, targetY: this.y, targetMode: "aoe_self", aoeRadius: 155
+          });
+        }
+      }
+    }
+    if (Array.isArray(this.specialBehaviors?.hpThresholdEnrage) && this.hp > 0) {
+      const hpPctAfter = ((this.hp - netDamage) / Math.max(1, this.maxHp)) * 100;
+      if (!this._enrageThresholds) this._enrageThresholds = new Set();
+      for (const th of this.specialBehaviors.hpThresholdEnrage) {
+        if (!this._enrageThresholds.has(th) && hpPctAfter <= th) {
+          this._enrageThresholds.add(th);
+          this._enrageUntil = Date.now() + 8000;
+          this.gameEngine?.io?.to(this.mapId).emit("skill_used", {
+            playerId: this.instanceId, skillId: "eredin_enrage", skillName: "Rei da Caçada",
+            vfx_key: "pvfx:status/arcane-aura", x: this.x, y: this.y, targetX: this.x, targetY: this.y, targetMode: "aoe_self", aoeRadius: 110
+          });
+        }
+      }
+    }
+    if (!options.isDot && !options.isBasicAttack && this.specialBehaviors?.arcaneBarrierOnSkillHitPct > 0 && this.hp > 0) {
+      if (Math.random() * 100 < Number(this.specialBehaviors.arcaneBarrierOnSkillHitPct)) {
+        this.shield = (this.shield || 0) + Math.round(this.maxHp * 0.04);
+        this.gameEngine?.io?.to(this.mapId).emit("skill_used", {
+          playerId: this.instanceId, skillId: "geels_barrier", skillName: "Intelecto Ancestral",
+          vfx_key: "pvfx:holy/shield-bubble", x: this.x, y: this.y, targetX: this.x, targetY: this.y, targetMode: "aoe_self", aoeRadius: 95
+        });
+      }
+    }
     if (isMagic && !options.isDot && this.specialBehaviors?.magicVulnerabilityPct > 0) {
       netDamage = Math.round(netDamage * (1 + Number(this.specialBehaviors.magicVulnerabilityPct) / 100));
     }

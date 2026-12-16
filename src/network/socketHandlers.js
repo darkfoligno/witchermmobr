@@ -5048,6 +5048,74 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    // Avallac'h: 4 Bosses da Caçada Selvagem (Imlerith, Caranthir, Eredin, Ge'els)
+    socket.on("avallach_wild_hunt_tier", async ({ bossKey } = {}) => {
+      if (!currentPlayer || currentPlayer.isDead) return;
+      const TIER_CFG = {
+        boss_imlerith: {
+          arenaMap: "arena_cacada_imlerith",
+          name: "Imlerith (Lv 90)",
+          bestiaryAny: ["etereo", "draugir", "katakan", "sapo_principe"],
+          mapUnlock: "moinho_de_dulcinea",
+          reqText: "Requisito: Concluir o Capítulo 2 (derrote o boss final do Cap. 2 / desbloqueie Toussaint)."
+        },
+        boss_caranthir: {
+          arenaMap: "arena_cacada_caranthir",
+          name: "Caranthir (Lv 105)",
+          bestiaryAny: ["protofleder", "orianna", "bruxa_ma"],
+          mapUnlock: "costa_de_ard_skellig",
+          reqText: "Requisito: Concluir o Capítulo 3 — Toussaint (derrote os bosses finais de Toussaint / desbloqueie Skellige)."
+        },
+        boss_eredin: {
+          arenaMap: "arena_cacada_eredin",
+          name: "Eredin (Lv 110)",
+          bestiaryAny: ["dagon", "boss_morkvarg", "gigante_de_gelo", "sibilante"],
+          mapUnlock: "dunas_da_costa_de_ofieri",
+          reqText: "Requisito: Concluir o Capítulo 4 — Skellige (derrote os bosses finais de Skellige / desbloqueie Ofieri)."
+        },
+        boss_geels: {
+          arenaMap: "arena_cacada_geels",
+          name: "Ge'els (Lv 160)",
+          bestiaryAny: ["gaunter_odimm_boss"],
+          mapUnlock: null,
+          reqText: "Requisito: Concluir o Capítulo 5 — Ofieri (derrote Gaunter O'Dimm)."
+        }
+      };
+      const cfg = TIER_CFG[String(bossKey || "")];
+      if (!cfg) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          if (getCombatLockRemainingSec(currentPlayer) > 0 || currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel) {
+            return socket.emit("avallach_wild_hunt_result", {
+              ok: false,
+              message: "Não é possível abrir o portal da Caçada Selvagem durante combate, duelo ou Arena."
+            });
+          }
+          let allowed = Boolean(currentPlayer.isAdmin);
+          if (!allowed) {
+            const unlockedMaps = new Set(Array.isArray(currentPlayer.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
+            if (cfg.mapUnlock && unlockedMaps.has(cfg.mapUnlock)) {
+              allowed = true;
+            } else {
+              const placeholders = cfg.bestiaryAny.map(() => "?").join(",");
+              const bRes = await db.execute({
+                sql: `SELECT 1 FROM bestiary WHERE character_id = ? AND monster_code IN (${placeholders}) AND kills > 0 LIMIT 1`,
+                args: [currentPlayer.id, ...cfg.bestiaryAny]
+              });
+              if (bRes.rows?.length) allowed = true;
+            }
+          }
+          if (!allowed) {
+            return socket.emit("avallach_wild_hunt_result", { ok: false, message: `🔒 Portal selado para ${cfg.name}!\n\n${cfg.reqText}` });
+          }
+          socket.emit("avallach_wild_hunt_result", { ok: true, message: `Portal aberto para enfrentar ${cfg.name}!` });
+          await doFastTravel(cfg.arenaMap, { bypassUnlockCheck: true });
+        } catch (err) {
+          console.error("[Avallach] Erro em avallach_wild_hunt_tier:", err.message);
+        }
+      });
+    });
+
     // Helper: Data de referência BRT com reset às 00:01 America/Sao_Paulo
     const getBrtResetKey = () => {
       const now = new Date();

@@ -1,6 +1,24 @@
 import { VFXManager, SKILL_PROCEDURAL_VFX } from "../vfx/VFXManager.js";
 
 export class GameScene extends Phaser.Scene {
+  static CONTINUOUS_FLYING_SPRITES = new Set([
+    "harpia", "harpia_celaeno", "erinia", "sereia", "tatterwing", "royal_wyvern",
+    "basilisco", "basilisco_de_prata", "grifo", "arquegrifo", "cocatriz", "opinicus",
+    "lagaz", "mosca_da_zerrikania", "silfide_arcana", "aparicao", "aparicaonoturna",
+    "damadapeste", "jenny_dos_bosques", "tordo", "beannshie", "nocnica", "penitente",
+    "hym", "djinn", "ifrit", "miasma", "volet_meir", "dlc_escuridao_templo",
+    "dlc_boss_verdum", "dlc_helel", "dlc_corvino", "dlc_matinta_pereira"
+  ]);
+
+  static PVFX_ALIASES = {
+    "pvfx:custom/crow-swarm": "pvfx:custom/obsidian-raven",
+    "pvfx:custom/shattered-mirror": "pvfx:custom/shattering-mirror",
+    "pvfx:holy/judgment-beam": "pvfx:holy/divine-beam",
+    "pvfx:melee/heavy-charge": "pvfx:melee/shield-bash",
+    "pvfx:status/poison-cloud": "pvfx:nature/poison-cloud",
+    "pvfx:earth/stone-spikes": "pvfx:impacts/ground-slam"
+  };
+
   constructor() {
     super({ key: "GameScene" });
     this.socket = null;
@@ -130,6 +148,12 @@ export class GameScene extends Phaser.Scene {
           if (json && Array.isArray(json.effects)) {
             for (const eff of json.effects) {
               this.pvfxCatalogMap.set(eff.id, eff);
+            }
+            for (const [aliasKey, targetKey] of Object.entries(GameScene.PVFX_ALIASES)) {
+              const targetEff = this.pvfxCatalogMap.get(targetKey);
+              if (targetEff && !this.pvfxCatalogMap.has(aliasKey)) {
+                this.pvfxCatalogMap.set(aliasKey, { ...targetEff, id: aliasKey });
+              }
             }
           }
           if (manifest && typeof manifest === "object") {
@@ -5739,7 +5763,7 @@ export class GameScene extends Phaser.Scene {
               mSprite.setAlpha(1);
             }
           });
-        } else if (m.isMoving || cleanMKey === "dlc_corvino") {
+        } else if (m.isMoving || GameScene.CONTINUOUS_FLYING_SPRITES.has(cleanMKey)) {
           mSprite._lastMoveTime = Date.now();
           const mFacing = m.facing || 'down';
           const animCandidates = [
@@ -6564,8 +6588,9 @@ export class GameScene extends Phaser.Scene {
         window.WitcherAudio?.playSfx("attack_sword", 80);
       }
     }
-    const rawAnimKey = data.vfx_key || data.animationId || "anim_slash";
-    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? this.pvfxCatalogMap?.get(rawAnimKey) : null;
+    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
+    const rawAnimKey = GameScene.PVFX_ALIASES[rawAnimKeyRaw] || rawAnimKeyRaw;
+    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
     if (pvfxEntry) {
       let vfxCfg = data.vfx_config || {};
       if (typeof vfxCfg === "string") {

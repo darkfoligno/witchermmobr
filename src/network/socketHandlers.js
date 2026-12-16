@@ -12,7 +12,7 @@ import WitcherItemEffects from "../game/WitcherItemEffects.js";
 import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
-import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters } from "../game/QuestPools.js";
+import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters, hasKaenHologram, getKaenHologramProgress, KAEN_POMAR_REQUIRED_QUESTS } from "../game/QuestPools.js";
 import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
@@ -851,6 +851,7 @@ export function registerSocketHandlers(io, gameEngine) {
         PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});
 
         socket.emit("join_success", buildJoinSuccess(player, mapInfo));
+        await checkAndGrantKaenHologram(player, socket).catch(() => {});
         });
       } catch (err) {
         console.error("[Join] Erro ao entrar no jogo:", err);
@@ -1029,6 +1030,51 @@ export function registerSocketHandlers(io, gameEngine) {
       return 0;
     };
 
+    const checkAndGrantKaenHologram = async (player, sock) => {
+      if (!player?.id) return false;
+      const prog = await getKaenHologramProgress(player);
+      if (prog.completedCount < prog.totalRequired) return false;
+      const alreadyInv = (player.inventory || []).some((i) => i.item_id === "holograma_kaen_glahel" && Number(i.quantity || 0) >= 1);
+      const alreadyFlag = Number(player.flags?.has_kaen_hologram || 0) === 1;
+      if (alreadyInv && alreadyFlag) return false;
+
+      if (!alreadyInv) {
+        const addRes = await PersistenceManager.addItemToInventory(
+          player.id,
+          "holograma_kaen_glahel",
+          1,
+          player.maxInventorySlots || 60,
+          { skipLock: true }
+        );
+        if (!addRes?.success) {
+          await db.execute({
+            sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                  VALUES (?, ?, 'Kaen Glahel', 'Holograma de Kaen Glahel', 'Seu alforje estava cheio! Resgate o Holograma de Kaen Glahel aqui.', 0, ?, datetime('now', '+30 days'))`,
+            args: [`mail_${crypto.randomUUID()}`, player.id, JSON.stringify([{ itemId: "holograma_kaen_glahel", qty: 1 }])]
+          }).catch(() => {});
+        }
+        player.inventory = await PersistenceManager.getInventory(player.id);
+      }
+      player.flags = player.flags || {};
+      player.flags.has_kaen_hologram = 1;
+      player.markDirty?.("flags");
+      await db.execute({
+        sql: "UPDATE characters SET flags = ? WHERE id = ?",
+        args: [JSON.stringify(player.flags), player.id]
+      }).catch(() => {});
+
+      sock?.emit("inventory_data", { items: player.inventory, gold: player.gold });
+      sock?.emit("self_stats", player.toSelfStats());
+      sock?.emit("kaen_hologram_granted", {
+        message: "✨ Você concluiu todas as missões do Pomar Branco e recebeu o Holograma de Kaen Glahel! O Capítulo 6 (DLC Autoral) foi desbloqueado!"
+      });
+      sock?.emit("system_event", {
+        category: "quest",
+        text: "✨ Você concluiu todas as missões do Pomar Branco e recebeu o Holograma de Kaen Glahel! O Capítulo 6 (DLC Autoral) foi desbloqueado!"
+      });
+      return true;
+    };
+
     const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false } = {}) => {
       if (!currentPlayer) return;
       if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
@@ -1077,18 +1123,25 @@ export function registerSocketHandlers(io, gameEngine) {
       }
       if (!isAdmin && !bypassUnlockCheck) {
         const isDlcMap = targetMap.data?.chapter === 6 || String(targetMapId).startsWith("dlc_");
-        if (isDlcMap && Number(currentPlayer?.level || 1) < 50) {
-          socket.emit("fast_travel_error", "🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50!");
-          return;
+        if (isDlcMap) {
+          if (Number(currentPlayer?.level || 1) < 50) {
+            socket.emit("fast_travel_error", "🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50!");
+            return;
+          }
+          if (!hasKaenHologram(currentPlayer)) {
+            const kp = await getKaenHologramProgress(currentPlayer);
+            socket.emit("fast_travel_error", `🔒 Faltam ${kp.missingCount}/${kp.totalRequired} missões do Pomar Branco para obter o Holograma de Kaen Glahel!`);
+            return;
+          }
         }
         const baseOpen = new Set(["pomarbranco", "encruzilhadadopomar"]);
         const unlocked = new Set(Array.isArray(currentPlayer?.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
-        if (targetMapId === "dlc_daevon_kaedwen" && Number(currentPlayer?.level || 1) >= 50) {
+        if (targetMapId === "dlc_daevon_kaedwen" && Number(currentPlayer?.level || 1) >= 50 && hasKaenHologram(currentPlayer)) {
           unlocked.add("dlc_daevon_kaedwen");
         }
         if (!baseOpen.has(targetMapId) && !unlocked.has(targetMapId)) {
           const lockMsg = String(targetMapId).startsWith("dlc_")
-            ? "🔒 Mapa DLC bloqueado! Requisito mínimo Lv 50 e conclusão da missão do mapa anterior."
+            ? "🔒 Mapa DLC bloqueado! Requisito mínimo Lv 50, Holograma de Kaen Glahel e conclusão da fase anterior."
             : "🔒 Mapa bloqueado! Derrote o Boss anterior, entregue o contrato ao Vesemir e fale com Avallac'h em Pomar Branco.";
           socket.emit("fast_travel_error", lockMsg);
           return;
@@ -1263,8 +1316,14 @@ export function registerSocketHandlers(io, gameEngine) {
         }
         if (!isAdmin) {
           const isDlcMap = targetMap.data?.chapter === 6 || String(targetMapId).startsWith("dlc_");
-          if (isDlcMap && Number(currentPlayer.level || 1) < 50) {
-            return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (DLC) requer no mínimo Nível 50!");
+          if (isDlcMap) {
+            if (Number(currentPlayer.level || 1) < 50) {
+              return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (DLC) requer no mínimo Nível 50!");
+            }
+            if (!hasKaenHologram(currentPlayer)) {
+              const kp = await getKaenHologramProgress(currentPlayer);
+              return socket.emit("fast_travel_error", `🔒 Faltam ${kp.missingCount}/${kp.totalRequired} missões do Pomar Branco para obter o Holograma de Kaen Glahel!`);
+            }
           }
           const unlockedSet = getUnlockedMapSetForPlayer(currentPlayer);
           unlockedSet.add("pomarbranco");
@@ -1294,6 +1353,27 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("system_event", { category: "system", text: `📜 1x Pergaminho de Viagem Rápida consumido. Teleportando para ${targetMap.name || targetMapId}...` });
         await doFastTravel(targetMapId, { bypassCombatCheck: true, bypassUnlockCheck: true });
       });
+    });
+
+    safeOn("kaen_hologram_teleport", async () => {
+      if (!currentPlayer) return;
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin) {
+        if (Number(currentPlayer.level || 1) < 50) {
+          return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (DLC Autoral) requer no mínimo Nível 50!");
+        }
+        if (!hasKaenHologram(currentPlayer)) {
+          const kp = await getKaenHologramProgress(currentPlayer);
+          return socket.emit("fast_travel_error", `🔒 Faltam ${kp.missingCount}/${kp.totalRequired} missões do Pomar Branco para obter o Holograma de Kaen Glahel!`);
+        }
+      }
+      for (const mon of gameEngine.monsters.values()) {
+        if (mon.mapId !== currentPlayer.mapId || mon.hp <= 0 || mon.state === "DEAD") continue;
+        if ((mon.isBoss || mon.template?.is_boss || mon.isWorldBoss) && mon.targetPlayerId === currentPlayer.id) {
+          return socket.emit("fast_travel_error", "👑 Não é possível usar o Holograma durante combate ativo contra um Boss!");
+        }
+      }
+      await doFastTravel("dlc_daevon_kaedwen", { bypassCombatCheck: true, bypassUnlockCheck: true });
     });
 
     // 5.2 Obter Personagens e Níveis do Jogador para Troca Rápida In-Game
@@ -2354,6 +2434,20 @@ export function registerSocketHandlers(io, gameEngine) {
 
         if (itemRow.item_id === "pergaminho_viagem_rapida") {
           socket.emit("open_scroll_fast_travel");
+          return;
+        }
+
+        if (itemRow.item_id === "holograma_kaen_glahel") {
+          for (const mon of gameEngine.monsters.values()) {
+            if (mon.mapId !== currentPlayer.mapId || mon.hp <= 0 || mon.state === "DEAD") continue;
+            if ((mon.isBoss || mon.template?.is_boss || mon.isWorldBoss) && mon.targetPlayerId === currentPlayer.id) {
+              return socket.emit("system_event", { category: "combat", text: "👑 Não é possível ativar o Holograma de Kaen Glahel durante combate contra um Boss!" });
+            }
+          }
+          socket.emit("open_kaen_hologram_dialog", {
+            levelOk: Number(currentPlayer.level || 1) >= 50,
+            playerLevel: Number(currentPlayer.level || 1)
+          });
           return;
         }
 
@@ -3823,6 +3917,7 @@ export function registerSocketHandlers(io, gameEngine) {
             || sellType === "quest"
             || sellType === "currency"
             || invRow.item_id === "item_florins"
+            || invRow.item_id === "holograma_kaen_glahel"
             || invRow.item_id === "runa_ofieri"
             || String(invRow.equip_slot || "").toLowerCase() === "quest"
             || invRow.item_id === "key_bau"
@@ -4507,6 +4602,9 @@ export function registerSocketHandlers(io, gameEngine) {
           socket.emit("quest_completed", { questId, rewardGold, rewardExp, rewardItemId, rewardItemCount });
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           socket.emit("self_stats", currentPlayer.toSelfStats());
+          if (KAEN_POMAR_REQUIRED_QUESTS.includes(String(questId))) {
+            await checkAndGrantKaenHologram(currentPlayer, socket).catch(() => {});
+          }
           if (currentPlayer._flagsDirty) {
             currentPlayer._flagsDirty = false;
           }
@@ -4622,10 +4720,18 @@ export function registerSocketHandlers(io, gameEngine) {
     // Capítulo 6 DLC: Teleportes dos 10 NPCs com validação server-side de travas
     safeOn("dlc_teleport", async ({ npcId, targetMapId } = {}) => {
       if (!currentPlayer || !targetMapId) return;
-      if (Number(currentPlayer.level || 1) < 50 && targetMapId !== "pomarbranco") {
-        const msg = `🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50! (Atual: Lv ${currentPlayer.level || 1})`;
-        socket.emit("dlc_teleport_blocked", { message: msg });
-        return socket.emit("fast_travel_error", msg);
+      if (targetMapId !== "pomarbranco") {
+        if (Number(currentPlayer.level || 1) < 50) {
+          const msg = `🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50! (Atual: Lv ${currentPlayer.level || 1})`;
+          socket.emit("dlc_teleport_blocked", { message: msg });
+          return socket.emit("fast_travel_error", msg);
+        }
+        if (!hasKaenHologram(currentPlayer)) {
+          const kp = await getKaenHologramProgress(currentPlayer);
+          const msg = `🔒 Faltam ${kp.missingCount}/${kp.totalRequired} missões do Pomar Branco para obter o Holograma de Kaen Glahel!`;
+          socket.emit("dlc_teleport_blocked", { message: msg });
+          return socket.emit("fast_travel_error", msg);
+        }
       }
       const dk = currentPlayer.flags?.dlc_kills || {};
       const cLug = Number(dk.dlc_boss_lugubre || 0);

@@ -4505,6 +4505,37 @@ export class UIManager {
       }
     });
 
+    this.socket.on("kaen_hologram_granted", (data) => {
+      this.showGameToast?.(data?.message || "✨ Você recebeu o Holograma de Kaen Glahel! Capítulo 6 desbloqueado!", "success");
+    });
+
+    this.socket.on("open_kaen_hologram_dialog", (data = {}) => {
+      const lv = Number(data?.playerLevel || this.localPlayerState?.level || 1);
+      const lvOk = lv >= 50;
+      const opts = [];
+      if (lvOk) {
+        opts.push({ text: "🌀 Teleportar para Daevon — Kaedwen (Cap. 6)", action: "kaen_tp" });
+      }
+      opts.push({ text: "Fechar", action: "close" });
+      window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+        detail: {
+          speaker: "Kaen Glahel (Holograma)",
+          title: "Artefato Arcano Aen Elle",
+          text: lvOk
+            ? "Saudações, campeão de Pomar Branco. Meu holograma reconheceu seus feitos. Deseja cruzar o véu para Daevon — Kaedwen (Capítulo 6 — DLC Autoral)?"
+            : `Seu espírito ainda precisa amadurecer antes de atravessar para Daevon — Kaedwen (Requer Nível 50+; atual Lv.${lv}).`,
+          avatar: "/assets/items/holograma_kaen_glahel.svg",
+          options: opts,
+          onSelectOption: (opt) => {
+            document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+            if (opt?.action === "kaen_tp") {
+              this.socket.emit("kaen_hologram_teleport");
+            }
+          }
+        }
+      }));
+    });
+
     this.socket.on("open_scroll_fast_travel", () => {
       this.openModal("modal-map");
       this.loadAndRenderWorldMapFastTravel?.();
@@ -7669,7 +7700,8 @@ export class UIManager {
       const unlockedList = Array.isArray(flags.unlocked_maps) ? flags.unlocked_maps : [];
       if (unlockedList.includes(mapId)) return true;
       const lv = Number(this.playerStats?.level || this.localPlayerState?.level || 1);
-      if (String(mapId).startsWith("dlc_") && lv >= 50) {
+      const hasHologram = Number(flags.has_kaen_hologram || 0) === 1 || (Array.isArray(this.cachedInventory) && this.cachedInventory.some((i) => i.item_id === "holograma_kaen_glahel" && Number(i.quantity || 0) >= 1));
+      if (String(mapId).startsWith("dlc_") && lv >= 50 && hasHologram) {
         if (mapId === "dlc_daevon_kaedwen") return true;
         const dk = flags.dlc_kills || {};
         if (mapId === "dlc_vattweir") return Number(dk.dlc_boss_lugubre || 0) >= 1;
@@ -7761,7 +7793,19 @@ export class UIManager {
       if (imgEl) imgEl.src = map.bgImage || `/assets/maps/${map.id}.png`;
 
       if (statusEl) {
-        statusEl.textContent = unlocked ? "🔓 Desbloqueado" : `🔒 Bloqueado (${meta.req || "Via Portal / Missão"})`;
+        let reqText = meta.req || "Via Portal / Missão";
+        if (!unlocked && String(map.id).startsWith("dlc_")) {
+          const flags = this.playerStats?.flags || this.localPlayerState?.flags || {};
+          const hasHologram = Number(flags.has_kaen_hologram || 0) === 1 || (Array.isArray(this.cachedInventory) && this.cachedInventory.some((i) => i.item_id === "holograma_kaen_glahel" && Number(i.quantity || 0) >= 1));
+          if (!hasHologram) {
+            const reqQuests = ["q_trevor_wraiths", "q_magnus_bosses", "q_morvim_zurbaran", "q_altair_feiticeiras", "q_ursulla_300", "q_lucius_trovoada", "q_eliah_rubedo", "q_sigrith_poder", "q_diana_espada"];
+            const progMap = this.characterQuestProgress || {};
+            const done = reqQuests.filter((qid) => progMap[qid]?.status === "completed").length;
+            const miss = Math.max(0, reqQuests.length - done);
+            reqText = `Faltam ${miss}/${reqQuests.length} missões do Pomar Branco (Holograma de Kaen Glahel)`;
+          }
+        }
+        statusEl.textContent = unlocked ? "🔓 Desbloqueado" : `🔒 Bloqueado (${reqText})`;
         statusEl.style.color = unlocked ? "#9ae6b4" : "#fc8181";
         statusEl.style.borderColor = unlocked ? "#48bb78" : "#e53e3e";
       }

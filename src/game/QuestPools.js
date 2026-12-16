@@ -2,6 +2,47 @@ import { db } from "../db/client.js";
 import { gameData } from "./GameData.js";
 import { rpgMakerNextLevelExp } from "./rpgMakerCurves.js";
 
+export const KAEN_POMAR_REQUIRED_QUESTS = [
+  "q_trevor_wraiths",
+  "q_magnus_bosses",
+  "q_morvim_zurbaran",
+  "q_altair_feiticeiras",
+  "q_ursulla_300",
+  "q_lucius_trovoada",
+  "q_eliah_rubedo",
+  "q_sigrith_poder",
+  "q_diana_espada"
+];
+
+export function hasKaenHologram(player) {
+  if (!player) return false;
+  if (Number(player.flags?.has_kaen_hologram || 0) === 1) return true;
+  if (Array.isArray(player.inventory)) {
+    return player.inventory.some((i) => i.item_id === "holograma_kaen_glahel" && Number(i.quantity || 0) >= 1);
+  }
+  return false;
+}
+
+export async function getKaenHologramProgress(player) {
+  if (!player?.id) {
+    return { completedCount: 0, totalRequired: KAEN_POMAR_REQUIRED_QUESTS.length, missingCount: KAEN_POMAR_REQUIRED_QUESTS.length, hasHologram: false };
+  }
+  const ph = KAEN_POMAR_REQUIRED_QUESTS.map(() => "?").join(",");
+  const res = await db.execute({
+    sql: `SELECT quest_id FROM character_quests WHERE character_id = ? AND status = 'completed' AND quest_id IN (${ph})`,
+    args: [player.id, ...KAEN_POMAR_REQUIRED_QUESTS]
+  }).catch(() => ({ rows: [] }));
+  const doneSet = new Set((res.rows || []).map((r) => String(r.quest_id)));
+  const completedCount = doneSet.size;
+  const totalRequired = KAEN_POMAR_REQUIRED_QUESTS.length;
+  return {
+    completedCount,
+    totalRequired,
+    missingCount: Math.max(0, totalRequired - completedCount),
+    hasHologram: hasKaenHologram(player)
+  };
+}
+
 const EXCLUDED_MONSTER_CODES = new Set([
   "verdum",
   "lugubre",
@@ -25,7 +66,7 @@ export function getUnlockedMapSetForPlayer(player) {
     }
   }
   const lv = Number(player?.level || 1);
-  if (lv >= 50) {
+  if (lv >= 50 && hasKaenHologram(player)) {
     set.add("dlc_daevon_kaedwen");
     const dk = flags.dlc_kills || {};
     if (Number(dk.dlc_boss_lugubre || 0) >= 1) set.add("dlc_vattweir");

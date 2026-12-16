@@ -4509,6 +4509,87 @@ export class UIManager {
       this.showGameToast?.(data?.message || "✨ Você recebeu o Holograma de Kaen Glahel! Capítulo 6 desbloqueado!", "success");
     });
 
+    this.socket.on("hunt_event_banner", (data = {}) => {
+      let banner = document.getElementById("hunt-event-join-banner");
+      if (data.status !== "lobby" && data.status !== "active") {
+        banner?.remove();
+        document.getElementById("hunt-event-hud")?.remove();
+        return;
+      }
+      const inHuntMap = this.localPlayerState?.mapId === "mapa_cacada_wild_hunt";
+      if (inHuntMap) {
+        banner?.remove();
+        return;
+      }
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "hunt-event-join-banner";
+        banner.style.cssText = "position:fixed; top:74px; left:50%; transform:translateX(-50%); z-index:9500; background:linear-gradient(135deg, rgba(44,24,64,0.95), rgba(20,16,12,0.95)); border:1px solid #ecc94b; border-radius:8px; padding:8px 14px; display:flex; align-items:center; gap:12px; box-shadow:0 4px 18px rgba(0,0,0,0.7); color:#fefcbf; font-size:12px;";
+        document.body.appendChild(banner);
+      }
+      banner.innerHTML = `
+        <span>${escapeHtml(data.message || "🏹 Evento de Caçada (Lv 150) aberto!")}</span>
+        <button type="button" id="btn-join-hunt-event" style="background:#b7791f; border:1px solid #f6e05e; color:#fff; font-weight:bold; padding:4px 10px; border-radius:5px; cursor:pointer; font-size:11px;">🏹 Entrar na Caçada</button>
+      `;
+      document.getElementById("btn-join-hunt-event")?.addEventListener("click", () => {
+        this.socket.emit("join_hunt_event");
+        banner?.remove();
+      });
+    });
+
+    this.socket.on("hunt_event_state", (st = {}) => {
+      document.getElementById("hunt-event-join-banner")?.remove();
+      let hud = document.getElementById("hunt-event-hud");
+      if (st.status !== "active" || this.localPlayerState?.mapId !== "mapa_cacada_wild_hunt") {
+        hud?.remove();
+        return;
+      }
+      if (!hud) {
+        hud = document.createElement("div");
+        hud.id = "hunt-event-hud";
+        hud.style.cssText = "position:fixed; top:72px; left:50%; transform:translateX(-50%); z-index:9500; background:rgba(18,12,24,0.92); border:1px solid #ecc94b; border-radius:8px; padding:6px 16px; color:#fefcbf; font-family:'Cinzel',Georgia,serif; font-size:13px; font-weight:bold; letter-spacing:0.5px; box-shadow:0 4px 16px rgba(0,0,0,0.65); white-space:nowrap;";
+        document.body.appendChild(hud);
+      }
+      const rem = Math.max(0, Number(st.remainingSec || 0));
+      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+      const ss = String(rem % 60).padStart(2, "0");
+      hud.textContent = `🏹 CAÇADA LV. 150 | ⏱️ ${mm}:${ss} | 💀 Restantes: ${st.remainingMonsters ?? 0} / ${st.totalMonsters ?? 0}`;
+    });
+
+    this.socket.on("hunt_event_result", (res = {}) => {
+      document.getElementById("hunt-event-hud")?.remove();
+      document.getElementById("hunt-event-result-modal")?.remove();
+      const modal = document.createElement("div");
+      modal.id = "hunt-event-result-modal";
+      modal.style.cssText = "position:fixed; inset:0; z-index:9900; background:rgba(0,0,0,0.72); display:flex; align-items:center; justify-content:center;";
+      modal.innerHTML = `
+        <div style="background:#17120d; border:2px solid #ecc94b; border-radius:10px; padding:22px 26px; max-width:420px; width:90vw; text-align:center; color:#f0e6d2; box-shadow:0 8px 30px rgba(0,0,0,0.85);">
+          <h3 style="margin:0 0 8px 0; font-family:'Cinzel',Georgia,serif; color:${res.cleared ? "#f6e05e" : "#fc8181"};">
+            ${res.cleared ? "🏆 CAÇADA CONCLUÍDA!" : "⏱️ TEMPO ESGOTADO NA CAÇADA"}
+          </h3>
+          <p style="margin:6px 0; font-size:13px;">Tempo decorrido: <strong>${res.elapsedSec || 0}s</strong></p>
+          <p style="margin:6px 0; font-size:13px;">Monstros abatidos: <strong>${res.killedMonsters || 0} / ${res.totalMonsters || 0}</strong></p>
+          <p style="margin:10px 0 16px 0; font-size:15px; color:#63b3ed; font-weight:bold;">💠 Recompensa: +${res.florinsReward || 1} Florin(s)!</p>
+          <button type="button" id="btn-hunt-return-pomar" class="btn-primary" style="padding:8px 16px;">Voltar ao Pomar Branco</button>
+          <div style="margin-top:8px; font-size:11px; color:#a0aec0;">Retorno automático em 10 segundos...</div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      document.getElementById("btn-hunt-return-pomar")?.addEventListener("click", () => {
+        modal.remove();
+        this.socket.emit("leave_hunt_event");
+      });
+      setTimeout(() => modal.remove(), 11000);
+    });
+
+    this.socket.on("hunt_event_force_return", () => {
+      document.getElementById("hunt-event-hud")?.remove();
+      document.getElementById("hunt-event-result-modal")?.remove();
+      if (this.localPlayerState?.mapId === "mapa_cacada_wild_hunt") {
+        this.socket.emit("leave_hunt_event");
+      }
+    });
+
     this.socket.on("open_kaen_hologram_dialog", (data = {}) => {
       const lv = Number(data?.playerLevel || this.localPlayerState?.level || 1);
       const lvOk = lv >= 50;

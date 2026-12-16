@@ -546,6 +546,24 @@ function initAdminApp() {
       setEditorMode("chestzone");
       showToast("🧰 Zona de Baús (Tile a Tile): clique/arraste nos tiles para marcar ou clique de novo para apagar.", "info");
     });
+    document.getElementById("btn-hunt-zone-tool")?.addEventListener("click", () => {
+      setEditorMode("huntzone");
+      showToast("🏹 Área de Spawn de Caçada (Tile a Tile): clique/arraste nos tiles para marcar ou apagar.", "info");
+    });
+    document.getElementById("btn-start-hunt-event")?.addEventListener("click", async () => {
+      const nCount = Number(prompt("Quantidade de Monstros Normais (Lv 150):", "24") || 24);
+      const mCount = Number(prompt("Quantidade de Mini-Bosses (Lv 150):", "5") || 5);
+      const lSec = Number(prompt("Janela de entrada/lobby em segundos (0 para iniciar imediato):", "30") || 30);
+      try {
+        const res = await apiFetch("/api/admin/hunt-event/start", {
+          method: "POST",
+          body: JSON.stringify({ normalCount: nCount, miniBossCount: mCount, lobbySec: lSec, durationSec: 300 })
+        });
+        showToast(res.message || "🏹 Evento de Caçada iniciado!", "success");
+      } catch (err) {
+        showToast(`Erro ao iniciar Caçada: ${err.message}`, "error");
+      }
+    });
     document.getElementById("btn-clear-safezones")?.addEventListener("click", () => {
       if (!currentMap?.data) return;
       pushUndoState();
@@ -607,6 +625,7 @@ function initAdminApp() {
     const safeZoneBtn = document.getElementById("btn-safe-zone-tool");
     const respawnZoneBtn = document.getElementById("btn-respawn-zone-tool");
     const chestZoneBtn = document.getElementById("btn-chest-zone-tool");
+    const huntZoneBtn = document.getElementById("btn-hunt-zone-tool");
     const fishBtn = document.getElementById("btn-fishing-spot-tool");
     const mineBtn = document.getElementById("btn-mining-node-tool");
     const menuEvents = document.getElementById("menu-mode-events");
@@ -619,6 +638,7 @@ function initAdminApp() {
     safeZoneBtn?.classList.toggle("active", editorMode === "safezone");
     respawnZoneBtn?.classList.toggle("active", editorMode === "respawnzone");
     chestZoneBtn?.classList.toggle("active", editorMode === "chestzone");
+    huntZoneBtn?.classList.toggle("active", editorMode === "huntzone");
     fishBtn?.classList.toggle("active", editorMode === "fishingspot");
     mineBtn?.classList.toggle("active", editorMode === "miningnode");
 
@@ -1919,6 +1939,21 @@ function initAdminApp() {
         return;
       }
 
+      if (editorMode === "huntzone") {
+        if (!Array.isArray(currentMap.data.huntSpawnTiles)) currentMap.data.huntSpawnTiles = [];
+        const arr = currentMap.data.huntSpawnTiles;
+        const idx = arr.findIndex((t) => Number(t.x) === tileX && Number(t.y) === tileY);
+        const action = idx >= 0 ? "remove" : "add";
+        pushUndoState();
+        if (action === "remove") arr.splice(idx, 1);
+        else arr.push({ x: tileX, y: tileY });
+        window.__huntPaintAction = action;
+        isPainting = true;
+        renderFullMapCanvas();
+        markMapDirty();
+        return;
+      }
+
       if (editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") {
         const zoneCfg = {
           safezone: { arrKey: "safeZones", prefix: "sz", label: "Safe" },
@@ -2652,6 +2687,7 @@ function initAdminApp() {
       safeZones: Array.isArray(currentMap.data.safeZones) ? currentMap.data.safeZones : [],
       respawnZones: Array.isArray(currentMap.data.respawnZones) ? currentMap.data.respawnZones : [],
       chestZones: Array.isArray(currentMap.data.chestZones) ? currentMap.data.chestZones : [],
+      huntSpawnTiles: Array.isArray(currentMap.data.huntSpawnTiles) ? currentMap.data.huntSpawnTiles : [],
       fishingSpots: Array.isArray(currentMap.data.fishingSpots) ? currentMap.data.fishingSpots : [],
       miningNodes: Array.isArray(currentMap.data.miningNodes) ? currentMap.data.miningNodes : [],
       spawns: Array.isArray(currentMap.data.spawns) ? currentMap.data.spawns : [],
@@ -2666,6 +2702,7 @@ function initAdminApp() {
     currentMap.data.safeZones = Array.isArray(snap.safeZones) ? snap.safeZones : [];
     currentMap.data.respawnZones = Array.isArray(snap.respawnZones) ? snap.respawnZones : [];
     currentMap.data.chestZones = Array.isArray(snap.chestZones) ? snap.chestZones : [];
+    currentMap.data.huntSpawnTiles = Array.isArray(snap.huntSpawnTiles) ? snap.huntSpawnTiles : [];
     currentMap.data.fishingSpots = Array.isArray(snap.fishingSpots) ? snap.fishingSpots : [];
     currentMap.data.miningNodes = Array.isArray(snap.miningNodes) ? snap.miningNodes : [];
     currentMap.data.spawns = Array.isArray(snap.spawns) ? snap.spawns : [];
@@ -2852,6 +2889,19 @@ function initAdminApp() {
     };
     drawCustomZones(currentMap.data?.respawnZones, selectedRespawnZoneIdx, "rgba(56, 189, 248, 0.22)", "rgba(56, 189, 248, 0.34)", "#38bdf8", "🔄", "Respawn");
     drawCustomZones(currentMap.data?.chestZones, selectedChestZoneIdx, "rgba(246, 173, 85, 0.22)", "rgba(246, 173, 85, 0.34)", "#f6ad55", "🧰", "Baús");
+    if (Array.isArray(currentMap.data?.huntSpawnTiles) && currentMap.data.huntSpawnTiles.length > 0 && !ingamePreviewActive) {
+      ctx.save();
+      ctx.fillStyle = "rgba(159, 122, 234, 0.24)";
+      ctx.strokeStyle = "#ecc94b";
+      ctx.lineWidth = 1;
+      for (const ht of currentMap.data.huntSpawnTiles) {
+        const hx = Number(ht.x || 0) * 32;
+        const hy = Number(ht.y || 0) * 32;
+        ctx.fillRect(hx, hy, 32, 32);
+        ctx.strokeRect(hx + 0.5, hy + 0.5, 31, 31);
+      }
+      ctx.restore();
+    }
     const legacyCol = currentMap.data?.layers?.collision || [];
     if (legacyCol.length > 0) {
       ctx.fillStyle = "rgba(230, 80, 80, 0.45)";

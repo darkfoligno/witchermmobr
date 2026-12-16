@@ -61,6 +61,282 @@ export class GameEngine {
     this._lastSheepBroadcast = 0;
     this.groundZones = [];
     this._lastGroundZoneTick = 0;
+    this.huntEvent = {
+      status: "idle",
+      id: null,
+      mapId: "mapa_cacada_wild_hunt",
+      startedAt: 0,
+      endsAt: 0,
+      lobbyEndsAt: 0,
+      totalMonsters: 0,
+      remainingMonsters: 0,
+      killedMonsters: 0,
+      participants: new Set(),
+      rewardedUsers: new Set(),
+      monsterIds: new Set(),
+      normalCount: 24,
+      miniBossCount: 5,
+      durationSec: 300,
+      _timer: null,
+      _lobbyTimer: null,
+      _tickTimer: null
+    };
+  }
+
+  getHuntEventState() {
+    const he = this.huntEvent;
+    const now = Date.now();
+    return {
+      status: he.status,
+      id: he.id,
+      mapId: he.mapId,
+      startedAt: he.startedAt,
+      endsAt: he.endsAt,
+      lobbyEndsAt: he.lobbyEndsAt,
+      remainingSec: he.status === "active" ? Math.max(0, Math.ceil((he.endsAt - now) / 1000)) : 0,
+      lobbyRemainingSec: he.status === "lobby" ? Math.max(0, Math.ceil((he.lobbyEndsAt - now) / 1000)) : 0,
+      totalMonsters: he.totalMonsters,
+      remainingMonsters: he.remainingMonsters,
+      killedMonsters: he.killedMonsters,
+      participantCount: he.participants.size
+    };
+  }
+
+  async startHuntEvent(opts = {}) {
+    const he = this.huntEvent;
+    if (he.status === "lobby" || he.status === "active") {
+      return { ok: false, error: "Já existe um Evento de Caçada em andamento." };
+    }
+    const mapObj = this.mapManager?.getMapStrict?.("mapa_cacada_wild_hunt");
+    if (!mapObj) {
+      return { ok: false, error: "Mapa mapa_cacada_wild_hunt não encontrado." };
+    }
+
+    if (he._timer) clearTimeout(he._timer);
+    if (he._lobbyTimer) clearTimeout(he._lobbyTimer);
+    if (he._tickTimer) clearInterval(he._tickTimer);
+
+    const normalCount = Math.max(1, Math.min(40, Number(opts.normalCount ?? 24)));
+    const miniBossCount = Math.max(0, Math.min(12, Number(opts.miniBossCount ?? 5)));
+    const lobbySec = Math.max(0, Math.min(180, Number(opts.lobbySec ?? 30)));
+    const durationSec = Math.max(30, Math.min(600, Number(opts.durationSec ?? 300)));
+
+    he.id = `hunt_${Date.now()}`;
+    he.normalCount = normalCount;
+    he.miniBossCount = miniBossCount;
+    he.durationSec = durationSec;
+    he.participants.clear();
+    he.rewardedUsers.clear();
+    he.monsterIds.clear();
+    he.killedMonsters = 0;
+    he.totalMonsters = 0;
+    he.remainingMonsters = 0;
+
+    if (lobbySec > 0) {
+      he.status = "lobby";
+      he.lobbyEndsAt = Date.now() + lobbySec * 1000;
+      this.io?.emit("hunt_event_banner", {
+        status: "lobby",
+        lobbyEndsAt: he.lobbyEndsAt,
+        lobbySec,
+        message: `🏹 EVENTO DE CAÇADA (Lv. 150) começa em ${lobbySec}s! Entre agora!`
+      });
+      this.io?.emit("system_event", {
+        category: "quest",
+        text: `🏹 EVENTO DE CAÇADA (Lv. 150) aberto por ${lobbySec}s! Clique em "Entrar na Caçada" para participar!`
+      });
+      he._lobbyTimer = setTimeout(() => {
+        this._beginHuntCombat();
+      }, lobbySec * 1000);
+      return { ok: true, status: "lobby", lobbySec, message: `Lobby da Caçada aberto por ${lobbySec}s.` };
+    }
+
+    this._beginHuntCombat();
+    return { ok: true, status: "active", totalMonsters: he.totalMonsters, message: `Caçada Lv. 150 iniciada com ${he.totalMonsters} monstros!` };
+  }
+
+  _beginHuntCombat() {
+    const he = this.huntEvent;
+    const mapObj = this.mapManager?.getMapStrict?.("mapa_cacada_wild_hunt");
+    if (!mapObj) return;
+
+    // Remove eventuais monstros remanescentes da sala
+    for (const [id, m] of Array.from(this.monsters.entries())) {
+      if (m.mapId === he.mapId && m.isHuntEventMonster) {
+        this.monsters.delete(id);
+      }
+    }
+
+    const rawTiles = Array.isArray(mapObj.data?.huntSpawnTiles) ? mapObj.data.huntSpawnTiles : [];
+    const candidates = [];
+    for (const t of rawTiles) {
+      const px = Number(t.x || 0) * 32 + 16;
+      const py = Number(t.y || 0) * 32 + 16;
+      if (this.mapManager?.isBlocked?.(he.mapId, px, py)) continue;
+      if (this.mapManager?.isInSafeZone?.(he.mapId, px, py)) continue;
+      candidates.push({ x: px, y: py });
+    }
+    if (candidates.length === 0) {
+      for (let tx = 8; tx <= 36; tx++) {
+        for (let ty = 4; ty <= 19; ty++) {
+          const px = tx * 32 + 16;
+          const py = ty * 32 + 16;
+          if (!this.mapManager?.isBlocked?.(he.mapId, px, py) && !this.mapManager?.isInSafeZone?.(he.mapId, px, py)) {
+            candidates.push({ x: px, y: py });
+          }
+        }
+      }
+    }
+
+    const normals = [];
+    const minis = [];
+    for (const tpl of gameData.monsters.values()) {
+      const c = String(tpl.code || tpl.id || "").toLowerCase();
+      if (EXCLUDED_BESTIARY_CODES.has(c)) continue;
+      const tier = String(tpl.tier || "").toLowerCase();
+      if (tier === "world_boss") continue;
+      if (tier === "miniboss") minis.push(tpl);
+      else if (tier === "normal" && tpl.is_boss !== 1) normals.push(tpl);
+    }
+
+    const pickedTemplates = [];
+    for (let i = 0; i < he.normalCount && normals.length > 0; i++) {
+      pickedTemplates.push(normals[Math.floor(Math.random() * normals.length)]);
+    }
+    for (let i = 0; i < he.miniBossCount && minis.length > 0; i++) {
+      pickedTemplates.push(minis[Math.floor(Math.random() * minis.length)]);
+    }
+
+    // Espalha responsivamente respeitando distância mínima (56px, relaxa se precisar)
+    const shuffled = [...candidates].sort(() => Math.random() - 0.5);
+    const chosenCoords = [];
+    const pickSpot = () => {
+      for (const minDist of [64, 42, 24, 0]) {
+        for (const pt of shuffled) {
+          if (chosenCoords.every((c) => Math.hypot(c.x - pt.x, c.y - pt.y) >= minDist)) {
+            chosenCoords.push(pt);
+            return pt;
+          }
+        }
+      }
+      return shuffled[Math.floor(Math.random() * Math.max(1, shuffled.length))] || { x: 600, y: 384 };
+    };
+
+    he.monsterIds.clear();
+    let seq = 1;
+    for (const tpl of pickedTemplates) {
+      const spot = pickSpot();
+      const instId = `hunt_${he.id}_${seq++}`;
+      const mon = new Monster(instId, tpl.code || tpl.id, spot.x, spot.y, he.mapId, tpl, this.mapManager, {
+        behavior: "aggressive",
+        moveMode: "roam",
+        roamRadius: 96,
+        noRespawn: true,
+        isHuntEventMonster: true
+      });
+      mon.gameEngine = this;
+      mon.applyDynamicLevelScaling(150);
+      this.monsters.set(instId, mon);
+      he.monsterIds.add(instId);
+    }
+
+    // Registra participantes já presentes na sala
+    for (const p of this.players.values()) {
+      if (p && p.mapId === he.mapId) he.participants.add(p.id);
+    }
+
+    he.status = "active";
+    he.startedAt = Date.now();
+    he.endsAt = he.startedAt + he.durationSec * 1000;
+    he.totalMonsters = he.monsterIds.size;
+    he.remainingMonsters = he.monsterIds.size;
+    he.killedMonsters = 0;
+
+    this.io?.emit("hunt_event_banner", {
+      status: "active",
+      endsAt: he.endsAt,
+      message: `🏹 A CAÇADA LV. 150 COMEÇOU! (${he.totalMonsters} monstros — 5 minutos!)`
+    });
+    this.io?.to(he.mapId).emit("hunt_event_state", this.getHuntEventState());
+
+    if (he._tickTimer) clearInterval(he._tickTimer);
+    he._tickTimer = setInterval(() => {
+      if (he.status !== "active") return;
+      this.io?.to(he.mapId).emit("hunt_event_state", this.getHuntEventState());
+    }, 1000);
+
+    if (he._timer) clearTimeout(he._timer);
+    he._timer = setTimeout(() => {
+      if (he.status === "active") this.finishHuntEvent(false);
+    }, he.durationSec * 1000);
+  }
+
+  async finishHuntEvent(cleared = false) {
+    const he = this.huntEvent;
+    if (he.status !== "active" && he.status !== "lobby") return;
+    if (he._timer) clearTimeout(he._timer);
+    if (he._lobbyTimer) clearTimeout(he._lobbyTimer);
+    if (he._tickTimer) clearInterval(he._tickTimer);
+    he._timer = null;
+    he._lobbyTimer = null;
+    he._tickTimer = null;
+
+    const elapsedSec = he.startedAt > 0 ? Math.max(1, Math.round((Date.now() - he.startedAt) / 1000)) : he.durationSec;
+    let florinsReward = 1;
+    if (cleared) {
+      if (elapsedSec < 60) florinsReward = 5;
+      else if (elapsedSec < 120) florinsReward = 4;
+      else if (elapsedSec < 180) florinsReward = 3;
+      else florinsReward = 2;
+    }
+
+    // Remove monstros restantes do evento
+    for (const id of Array.from(he.monsterIds)) {
+      this.monsters.delete(id);
+    }
+    he.monsterIds.clear();
+    he.status = "idle";
+    he.remainingMonsters = 0;
+
+    // Premia participantes presentes no mapa (1 prêmio por conta/userId)
+    for (const p of this.players.values()) {
+      if (!p) continue;
+      if (p.mapId === he.mapId) he.participants.add(p.id);
+      if (!he.participants.has(p.id)) continue;
+      if (p.userId && he.rewardedUsers.has(p.userId)) continue;
+      if (p.userId) he.rewardedUsers.add(p.userId);
+
+      const flRes = await PersistenceManager.earnFlorins(p, florinsReward, "hunt_event").catch(() => null);
+      if (p.socketId) {
+        this.io?.to(p.socketId).emit("florins_gained", { amount: florinsReward, totalFlorins: flRes?.florins ?? p.florins });
+        this.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+      }
+    }
+
+    const resultPayload = {
+      cleared: Boolean(cleared),
+      elapsedSec,
+      killedMonsters: he.killedMonsters,
+      totalMonsters: he.totalMonsters,
+      florinsReward
+    };
+    this.io?.emit("hunt_event_banner", { status: "idle" });
+    this.io?.to(he.mapId).emit("hunt_event_result", resultPayload);
+    this.io?.emit("system_event", {
+      category: "quest",
+      text: cleared
+        ? `🏆 CAÇADA CONCLUÍDA em ${elapsedSec}s! Todos os participantes receberam +${florinsReward} Florin(s)!`
+        : `⏱️ Tempo esgotado na Caçada! Participantes receberam +${florinsReward} Florin de consolação.`
+    });
+
+    // Retorna jogadores ao Pomar Branco após 10s se ainda estiverem na sala
+    setTimeout(() => {
+      for (const p of this.players.values()) {
+        if (p && p.mapId === he.mapId && p.socketId) {
+          this.io?.to(p.socketId).emit("hunt_event_force_return");
+        }
+      }
+    }, 10000);
   }
 
   spawnGroundZone(zone) {
@@ -1534,10 +1810,22 @@ export class GameEngine {
         }
       }
 
-      // Remove invocações temporárias instantaneamente ao morrer (sem respawn)
+      // Remove invocações temporárias ou monstros de Caçada (zero respawn)
       if (monster.isTemporarySummon) {
         this.monsters.delete(monster.instanceId);
         return;
+      }
+      if (monster.isHuntEventMonster || monster.noRespawn) {
+        this.monsters.delete(monster.instanceId);
+        if (monster.isHuntEventMonster && this.huntEvent.status === "active") {
+          this.huntEvent.monsterIds.delete(monster.instanceId);
+          this.huntEvent.killedMonsters += 1;
+          this.huntEvent.remainingMonsters = this.huntEvent.monsterIds.size;
+          this.io?.to(this.huntEvent.mapId).emit("hunt_event_state", this.getHuntEventState());
+          if (this.huntEvent.remainingMonsters <= 0) {
+            this.finishHuntEvent(true).catch((e) => console.error("[HuntEvent] finish error:", e));
+          }
+        }
       }
       // 0. Passiva de Explosão Mortal ao Morrer
       if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
@@ -2212,7 +2500,7 @@ export class GameEngine {
           ts: nowDeath
         });
         this.io?.emit("system_event", { category: "boss", text: victoryMsg, ts: nowDeath });
-      } else if (!monster.isTemporarySummon && !String(monster.instanceId || "").startsWith("barao_duel_")) {
+      } else if (!monster.isTemporarySummon && !monster.noRespawn && !monster.isHuntEventMonster && !String(monster.instanceId || "").startsWith("barao_duel_")) {
         if (!monster.respawnAt || monster.respawnAt <= nowDeath) {
           monster.respawnAt = nowDeath + Math.max(5, Number(monster.respawnSec || 20)) * 1000;
         }

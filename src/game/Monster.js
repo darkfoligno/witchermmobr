@@ -59,6 +59,8 @@ export class Monster {
     this.sprite = this.template.sprite_key || this.template.sprite || "endriuga";
     this.iconUrl = this.template.icon_url || "/assets/icons/it_brain.png";
     this.respawnSec = this.template.respawn_sec || 15;
+    this.noRespawn = Boolean(spawnOpts?.noRespawn);
+    this.isHuntEventMonster = Boolean(spawnOpts?.isHuntEventMonster);
 
     // FSM: 'IDLE', 'CHASE', 'ATTACK', 'RETURNING', 'DEAD'
     this.state = "IDLE";
@@ -352,7 +354,8 @@ export class Monster {
     const prevMax = Math.max(1, this.maxHp);
     const hpRatio = Math.max(0, Math.min(1, this.hp / prevMax));
     const isBoss = Boolean(this.isBoss || this.template?.is_boss);
-    const isMini = isBoss && String(this.template?.name || this.name || "").includes("Mini-Boss");
+    const isMini = String(this.tier || "").toLowerCase() === "miniboss"
+      || String(this.template?.name || this.name || "").includes("Mini-Boss");
     let baseHp, baseAtk, baseDef, baseExp;
     if (!isBoss) {
       baseHp = Math.round(3200 + (L - 50) * 325);

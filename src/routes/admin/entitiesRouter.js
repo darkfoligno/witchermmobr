@@ -411,6 +411,23 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
     }
   });
 
+  router.get("/hunt-event/status", checkAdminAuth, (req, res) => {
+    res.json({ ok: true, state: gameEngine?.getHuntEventState?.() || null });
+  });
+
+  router.post("/hunt-event/start", checkAdminAuth, async (req, res) => {
+    try {
+      if (!gameEngine || typeof gameEngine.startHuntEvent !== "function") {
+        return res.status(500).json({ ok: false, error: "GameEngine indisponível." });
+      }
+      const result = await gameEngine.startHuntEvent(req.body || {});
+      if (!result?.ok) return res.status(400).json(result);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
 
   // 10. PRESETS DE IA DE MONSTROS MMO (18 COMPORTAMENTOS CLÁSSICOS)
   const MMO_AI_PRESETS = [

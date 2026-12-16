@@ -195,6 +195,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/skills\/[^/]+$/, schema: SkillPayloadSchema },
     { method: "POST", re: /^\/world-bosses$/, schema: WorldBossPayloadSchema },
     { method: "POST", re: /^\/world-bosses\/[^/]+\/trigger$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/hunt-event\/start$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/patch-notes$/, schema: PatchNotePayloadSchema },
     { method: "PUT",  re: /^\/maps\/[^/]+\/bgm$/, schema: MapBgmPayloadSchema },
     { method: "POST", re: /^\/maps$/, schema: MapCreatePayloadSchema },

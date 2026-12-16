@@ -852,6 +852,23 @@ export function registerSocketHandlers(io, gameEngine) {
 
         socket.emit("join_success", buildJoinSuccess(player, mapInfo));
         await checkAndGrantKaenHologram(player, socket).catch(() => {});
+        if (gameEngine?.getHuntEventState) {
+          const heSt = gameEngine.getHuntEventState();
+          if (heSt.status === "lobby" || heSt.status === "active") {
+            socket.emit("hunt_event_banner", {
+              status: heSt.status,
+              lobbyEndsAt: heSt.lobbyEndsAt,
+              endsAt: heSt.endsAt,
+              message: heSt.status === "lobby"
+                ? `🏹 EVENTO DE CAÇADA (Lv. 150) aberto (${heSt.lobbyRemainingSec}s)!`
+                : `🏹 CAÇADA LV. 150 ATIVA! Restantes: ${heSt.remainingMonsters}/${heSt.totalMonsters}`
+            });
+            if (player.mapId === heSt.mapId) {
+              gameEngine.huntEvent.participants.add(player.id);
+              socket.emit("hunt_event_state", heSt);
+            }
+          }
+        }
         });
       } catch (err) {
         console.error("[Join] Erro ao entrar no jogo:", err);
@@ -1374,6 +1391,22 @@ export function registerSocketHandlers(io, gameEngine) {
         }
       }
       await doFastTravel("dlc_daevon_kaedwen", { bypassCombatCheck: true, bypassUnlockCheck: true });
+    });
+
+    safeOn("join_hunt_event", async () => {
+      if (!currentPlayer) return;
+      const heSt = gameEngine?.getHuntEventState?.();
+      if (!heSt || (heSt.status !== "lobby" && heSt.status !== "active")) {
+        return socket.emit("fast_travel_error", "🏹 Não há nenhum Evento de Caçada ativo no momento.");
+      }
+      gameEngine.huntEvent.participants.add(currentPlayer.id);
+      await doFastTravel("mapa_cacada_wild_hunt", { bypassCombatCheck: true, bypassUnlockCheck: true });
+      socket.emit("hunt_event_state", gameEngine.getHuntEventState());
+    });
+
+    safeOn("leave_hunt_event", async () => {
+      if (!currentPlayer) return;
+      await doFastTravel("pomarbranco", { bypassCombatCheck: true, bypassUnlockCheck: true });
     });
 
     // 5.2 Obter Personagens e Níveis do Jogador para Troca Rápida In-Game

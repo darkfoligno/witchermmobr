@@ -66,18 +66,55 @@ export function registerGmRoutes(router, { gameEngine, checkAdminAuth }) {
 
   router.get("/vip/overview", checkAdminAuth, async (req, res) => {
     try {
+      await db.execute(`CREATE TABLE IF NOT EXISTS vip_payment_requests (
+        id TEXT PRIMARY KEY, account_id TEXT NOT NULL, player_name TEXT, reference_code TEXT,
+        picpay_payer TEXT, note TEXT, days_requested INTEGER NOT NULL DEFAULT 30,
+        amount_brl REAL NOT NULL DEFAULT 20, status TEXT NOT NULL DEFAULT 'pending',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP, reviewed_at DATETIME
+      )`);
+      await db.execute(`CREATE TABLE IF NOT EXISTS vip_vouchers (
+        code TEXT PRIMARY KEY, days INTEGER NOT NULL DEFAULT 30, used_by TEXT, used_at DATETIME
+      )`);
       const q = String(req.query.q || "").trim();
-      const [reqs, vouchers, usersRes] = await Promise.all([
+      const [reqs, vouchers, usersRes, kpiVipRes, kpiPendRes] = await Promise.all([
         db.execute("SELECT * FROM vip_payment_requests ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 60"),
-        db.execute("SELECT * FROM vip_vouchers ORDER BY used_at IS NOT NULL ASC, code DESC LIMIT 30"),
+        db.execute("SELECT * FROM vip_vouchers ORDER BY used_at IS NOT NULL ASC, code DESC LIMIT 40"),
         q
           ? db.execute({
-              sql: "SELECT id, username, florins, vip_active, vip_days_remaining, vip_last_deducted_date FROM users WHERE username LIKE ? OR id LIKE ? ORDER BY vip_active DESC, username ASC LIMIT 25",
-              args: [`%${q}%`, `%${q}%`]
+              sql: "SELECT id, username, email, florins, vip_active, vip_days_remaining, vip_last_deducted_date FROM users WHERE username LIKE ? OR email LIKE ? OR id LIKE ? ORDER BY vip_active DESC, username ASC LIMIT 30",
+              args: [`%${q}%`, `%${q}%`, `%${q}%`]
             })
-          : db.execute("SELECT id, username, florins, vip_active, vip_days_remaining, vip_last_deducted_date FROM users ORDER BY vip_active DESC, florins DESC, username ASC LIMIT 25")
+          : db.execute("SELECT id, username, email, florins, vip_active, vip_days_remaining, vip_last_deducted_date FROM users ORDER BY vip_active DESC, florins DESC, created_at DESC LIMIT 30"),
+        db.execute("SELECT COUNT(*) AS cnt FROM users WHERE vip_active = 1 AND vip_days_remaining > 0"),
+        db.execute("SELECT COUNT(*) AS cnt FROM vip_payment_requests WHERE status = 'pending'")
       ]);
-      res.json({ ok: true, requests: reqs.rows, vouchers: vouchers.rows, accounts: usersRes.rows });
+      res.json({
+        ok: true,
+        kpi: {
+          activeVips: Number(kpiVipRes.rows?.[0]?.cnt || 0),
+          pendingRequests: Number(kpiPendRes.rows?.[0]?.cnt || 0)
+        },
+        requests: reqs.rows,
+        vouchers: vouchers.rows,
+        accounts: usersRes.rows
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.delete("/vip/vouchers/:code", checkAdminAuth, async (req, res) => {
+    try {
+      const code = String(req.params.code || "").trim();
+      if (!code) return res.status(400).json({ ok: false, error: "Código inválido." });
+      const del = await db.execute({
+        sql: "DELETE FROM vip_vouchers WHERE code = ? AND used_by IS NULL",
+        args: [code]
+      });
+      if (Number(del.rowsAffected || 0) !== 1) {
+        return res.status(400).json({ ok: false, error: "Voucher não encontrado ou já utilizado." });
+      }
+      res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

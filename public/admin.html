@@ -3125,36 +3125,51 @@
     </section>
 
     <!-- ABA: VIP & FLORINS -->
-    <section id="tab-vip-florins" class="tab-content" style="padding:18px; overflow-y:auto;">
-      <div style="max-width:1100px; margin:0 auto; display:flex; flex-direction:column; gap:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-          <h2 style="margin:0; color:#f6e05e;">👑 Gerenciador VIP &amp; Florins</h2>
-          <div style="display:flex; gap:8px; align-items:center;">
-            <button type="button" id="btn-vip-gen-voucher" class="btn-action save">🎟️ Gerar Voucher VIP (30 dias)</button>
-            <button type="button" id="btn-vip-refresh" class="btn-action">🔄 Atualizar</button>
+    <section id="tab-vip-florins" class="engine-tab-content" style="padding:18px; overflow-y:auto; width:100%; height:100%; box-sizing:border-box;">
+      <div style="max-width:1280px; margin:0 auto; display:flex; flex-direction:column; gap:16px;">
+        <!-- Barra Superior de Resumo (KPIs rápidos) -->
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:#16100b; border:1px solid #d4af37; border-radius:8px; padding:12px 16px;">
+          <div style="display:flex; align-items:center; gap:18px; flex-wrap:wrap;">
+            <h2 style="margin:0; color:#f6e05e; font-size:18px;">👑 Gerenciador VIP &amp; Florins</h2>
+            <span style="background:#1c2516; border:1px solid #48bb78; color:#9ae6b4; padding:4px 10px; border-radius:6px; font-size:12px;">VIPs Ativos: <b id="vip-kpi-active">0</b></span>
+            <span style="background:#2d2210; border:1px solid #ecc94b; color:#fefcbf; padding:4px 10px; border-radius:6px; font-size:12px;">PicPay Pendentes: <b id="vip-kpi-pending">0</b></span>
+            <span style="background:#1a202c; border:1px solid #4a5568; color:#cbd5e0; padding:4px 10px; border-radius:6px; font-size:12px;">⏰ Desconto diário: <b>00:01 BRT</b></span>
           </div>
-        </div>
-        <div id="vip-voucher-created-box" class="hidden" style="padding:10px; background:#1c2516; border:1px solid #68d391; border-radius:6px; color:#c6f6d5; font-size:13px;"></div>
-
-        <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
-          <h3 style="margin:0 0 10px; color:#f6e05e;">💳 Fila de Pedidos PicPay (Aprovação Semi-Automática)</h3>
-          <div id="vip-picpay-requests-list" style="display:flex; flex-direction:column; gap:8px;">Carregando...</div>
+          <button type="button" id="btn-vip-refresh" class="btn-action save">🔄 Atualizar Tudo</button>
         </div>
 
-        <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+        <!-- Bloco 1: Gerenciador Manual de Contas (Destaque Principal) -->
+        <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
             <h3 style="margin:0; color:#f6e05e;">👥 Gerenciador Manual de Contas (VIP &amp; Florins)</h3>
             <div style="display:flex; gap:6px;">
-              <input type="text" id="vip-account-search" placeholder="Buscar por nick ou ID..." style="background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:6px 10px; border-radius:4px;">
+              <input type="text" id="vip-account-search" placeholder="Buscar por nick, email ou ID..." style="min-width:240px; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:6px 10px; border-radius:4px;">
               <button type="button" id="btn-vip-account-search" class="btn-action">🔍 Buscar</button>
             </div>
           </div>
-          <div id="vip-accounts-list" style="display:flex; flex-direction:column; gap:8px;">Carregando...</div>
+          <div id="vip-accounts-list" style="overflow-x:auto;">Aguardando abertura da aba...</div>
         </div>
 
-        <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
-          <h3 style="margin:0 0 8px; color:#f6e05e;">🎟️ Vouchers Recentes</h3>
-          <div id="vip-vouchers-list" style="font-size:12px; color:#cbd5e0;">Carregando...</div>
+        <div style="display:grid; grid-template-columns:1.35fr 1fr; gap:16px;">
+          <!-- Bloco 2: Fila de Pedidos PicPay -->
+          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:14px;">
+            <h3 style="margin:0 0 10px; color:#f6e05e;">💳 Fila de Pedidos PicPay (Semi-Automática)</h3>
+            <div id="vip-picpay-requests-list" style="overflow-x:auto;">Aguardando abertura da aba...</div>
+          </div>
+
+          <!-- Bloco 3: Gerador de Vouchers VIP -->
+          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+              <h3 style="margin:0; color:#f6e05e;">🎟️ Gerador de Vouchers VIP</h3>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="number" id="vip-voucher-days" min="1" max="365" value="30" style="width:62px; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:5px; border-radius:4px;">
+                <span style="font-size:12px; color:#cbd5e0;">dias</span>
+                <button type="button" id="btn-vip-gen-voucher" class="btn-action save">➕ Gerar Voucher</button>
+              </div>
+            </div>
+            <div id="vip-voucher-created-box" class="hidden" style="padding:8px 10px; margin-bottom:10px; background:#1c2516; border:1px solid #68d391; border-radius:6px; color:#c6f6d5; font-size:12px;"></div>
+            <div id="vip-vouchers-list" style="overflow-x:auto; max-height:320px; overflow-y:auto;">Aguardando abertura da aba...</div>
+          </div>
         </div>
       </div>
     </section>
@@ -3170,6 +3185,7 @@
     <button class="engine-tab-btn" data-tab="tab-npcs" id="nav-btn-npcs" style="color: #f6e05e; font-weight: bold;">👤 NPCs & Lojas</button>
     <button class="engine-tab-btn" data-tab="tab-notice-board-quests" id="nav-btn-quests">📜 Missões & Bestiário</button>
     <button class="engine-tab-btn" data-tab="tab-skills" id="nav-btn-skills">⚔️ Habilidades & Itens</button>
+    <button class="engine-tab-btn" data-tab="tab-vip-florins" id="nav-btn-vip-florins" style="color: #f6e05e; font-weight: bold;">👑 VIP &amp; Florins</button>
 
     <!-- Menu Dropdown: Configurações Técnicas & Avançadas -->
     <div class="nav-dropdown-advanced" id="dropdown-advanced-container">
@@ -4234,6 +4250,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=2.9"></script>
+  <script type="module" src="/js/admin.js?v=3.0"></script>
 </body>
 </html>

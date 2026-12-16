@@ -290,7 +290,7 @@ function initAdminApp() {
     if (targetContent) targetContent.classList.add("active");
 
     // Destaca o botão ⚙️ Avançado caso uma aba avançada esteja ativa
-    const advancedTabs = ["tab-bosses", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools", "tab-vip-florins", "tab-states", "tab-ai-assistant"];
+    const advancedTabs = ["tab-bosses", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools", "tab-states", "tab-ai-assistant"];
     const btnAdv = document.getElementById("btn-dropdown-advanced");
     if (btnAdv) {
       if (advancedTabs.includes(tabId)) {
@@ -8765,29 +8765,151 @@ function initAdminApp() {
     const reqList = document.getElementById("vip-picpay-requests-list");
     const accList = document.getElementById("vip-accounts-list");
     const vList = document.getElementById("vip-vouchers-list");
-    if (!reqList || !accList) return;
+    const kpiActive = document.getElementById("vip-kpi-active");
+    const kpiPending = document.getElementById("vip-kpi-pending");
+    if (!reqList || !accList || !vList) return;
+
+    const showLoadErr = (msg) => {
+      const errHtml = `<div style="padding:10px; background:#2d1616; border:1px solid #e53e3e; border-radius:6px; color:#fed7d7; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>❌ Erro ao carregar: ${escapeHtml(msg)}</span>
+        <button type="button" class="btn-action btn-vip-retry">🔄 Tentar novamente</button>
+      </div>`;
+      reqList.innerHTML = errHtml;
+      accList.innerHTML = errHtml;
+      vList.innerHTML = errHtml;
+      document.querySelectorAll(".btn-vip-retry").forEach((b) => b.addEventListener("click", loadAdminVipOverview));
+    };
+
     try {
-      const res = await fetch(`/api/admin/vip/overview?q=${encodeURIComponent(q)}`, { headers: getHeaders() });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "Falha ao carregar VIP");
+      const res = await fetch(`/api/admin/vip/overview?q=${encodeURIComponent(q)}`, { headers: getHeaders(), credentials: "include" });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if (!res.ok || !data?.ok) {
+        const errMsg = data?.error || `HTTP ${res.status} (${res.statusText || "Falha de autenticação/servidor"})`;
+        return showLoadErr(errMsg);
+      }
+
+      if (kpiActive) kpiActive.textContent = String(Number(data.kpi?.activeVips || 0));
+      if (kpiPending) kpiPending.textContent = String(Number(data.kpi?.pendingRequests || 0));
+
+      const accs = data.accounts || [];
+      accList.innerHTML = accs.length
+        ? `<table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead>
+              <tr style="text-align:left; color:#f6e05e; border-bottom:1px solid #4a3828;">
+                <th style="padding:6px;">Jogador</th>
+                <th style="padding:6px;">Status VIP &amp; Dias</th>
+                <th style="padding:6px;">Florins</th>
+                <th style="padding:6px;">Ações Rápidas</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${accs.map((a) => `
+                <tr style="border-bottom:1px solid #2d2219;">
+                  <td style="padding:8px 6px;">
+                    <b style="color:#f4e4c1;">${escapeHtml(a.username || "-")}</b><br>
+                    <span style="color:#a0aec0; font-size:11px;">${escapeHtml(a.email || a.id)}</span>
+                  </td>
+                  <td style="padding:8px 6px;">
+                    <span style="color:${a.vip_active ? "#68d391" : "#a0aec0"}; font-weight:700;">
+                      ${a.vip_active ? `👑 Ativo (${Number(a.vip_days_remaining || 0)}d)` : "Inativo"}
+                    </span>
+                  </td>
+                  <td style="padding:8px 6px; color:#f6e05e; font-weight:700;">💠 ${Number(a.florins || 0)}</td>
+                  <td style="padding:8px 6px;">
+                    <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+                      <input type="number" class="vip-fl-input" data-id="${escapeHtml(a.id)}" value="50" min="1" style="width:58px; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:3px 5px; border-radius:4px;">
+                      <button type="button" class="btn-action btn-vip-fl-add" data-id="${escapeHtml(a.id)}">+ Florins</button>
+                      <button type="button" class="btn-action btn-vip-fl-rem" data-id="${escapeHtml(a.id)}">- Florins</button>
+                      <button type="button" class="btn-action btn-vip-adj" data-id="${escapeHtml(a.id)}" data-addfl="50">+50</button>
+                      <button type="button" class="btn-action btn-vip-adj" data-id="${escapeHtml(a.id)}" data-addfl="500">+500</button>
+                      <span style="color:#5a4228;">|</span>
+                      <input type="number" class="vip-days-input" data-id="${escapeHtml(a.id)}" value="30" min="1" style="width:52px; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:3px 5px; border-radius:4px;">
+                      <button type="button" class="btn-action btn-vip-days-add" data-id="${escapeHtml(a.id)}">+ Dias VIP</button>
+                      <button type="button" class="btn-action btn-vip-days-rem" data-id="${escapeHtml(a.id)}">- Dias VIP</button>
+                      <button type="button" class="btn-action save btn-vip-adj" data-id="${escapeHtml(a.id)}" data-addvip="30">+30d VIP</button>
+                      <button type="button" class="btn-action btn-vip-adj" data-id="${escapeHtml(a.id)}" data-clearvip="1" style="background:#742a2a;">Remover VIP</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`
+        : `<p style="color:#a0aec0; margin:0;">Nenhuma conta encontrada.</p>`;
+
+      const sendAdjust = async (payload) => {
+        const r = await fetch("/api/admin/vip/account-adjust", {
+          method: "POST",
+          headers: getHeaders(),
+          credentials: "include",
+          body: JSON.stringify(payload)
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          showToast("Conta atualizada!", "success");
+          loadAdminVipOverview();
+        } else {
+          showToast(j.error || `Erro HTTP ${r.status}`, "error");
+        }
+      };
+
+      accList.querySelectorAll(".btn-vip-adj").forEach((btn) => {
+        btn.addEventListener("click", () => sendAdjust({
+          accountId: btn.dataset.id,
+          addVipDays: Number(btn.dataset.addvip || 0),
+          removeVipDays: Number(btn.dataset.remvip || 0),
+          clearVip: btn.dataset.clearvip === "1",
+          addFlorins: Number(btn.dataset.addfl || 0),
+          removeFlorins: Number(btn.dataset.remfl || 0)
+        }));
+      });
+      accList.querySelectorAll(".btn-vip-fl-add, .btn-vip-fl-rem").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const val = Math.max(1, Number(accList.querySelector(`.vip-fl-input[data-id="${id}"]`)?.value || 0));
+          sendAdjust(btn.classList.contains("btn-vip-fl-add") ? { accountId: id, addFlorins: val } : { accountId: id, removeFlorins: val });
+        });
+      });
+      accList.querySelectorAll(".btn-vip-days-add, .btn-vip-days-rem").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const val = Math.max(1, Number(accList.querySelector(`.vip-days-input[data-id="${id}"]`)?.value || 0));
+          sendAdjust(btn.classList.contains("btn-vip-days-add") ? { accountId: id, addVipDays: val } : { accountId: id, removeVipDays: val });
+        });
+      });
 
       const reqs = data.requests || [];
       reqList.innerHTML = reqs.length
-        ? reqs.map((r) => `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px; background:#0e0a07; border:1px solid #4a3828; border-radius:6px; flex-wrap:wrap;">
-              <div style="font-size:12px; color:#f4e4c1;">
-                <b>${r.player_name || r.account_id}</b> | Ref: <code>${r.reference_code}</code> | PicPay: <b>${r.picpay_payer || "-"}</b> | Status: <b style="color:${r.status === "pending" ? "#f6e05e" : (r.status === "approved" ? "#68d391" : "#fc8181")}">${r.status}</b>
-                ${r.note ? `<div style="color:#a0aec0;">Obs: ${r.note}</div>` : ""}
-              </div>
-              ${r.status === "pending" ? `
-                <div style="display:flex; gap:6px;">
-                  <button type="button" class="btn-action save btn-vip-approve" data-id="${r.id}">✅ Aprovar (+30 dias VIP)</button>
-                  <button type="button" class="btn-action btn-vip-reject" data-id="${r.id}" style="background:#742a2a;">❌ Rejeitar</button>
-                </div>
-              ` : ""}
-            </div>
-          `).join("")
-        : `<p style="color:#a0aec0; margin:0;">Nenhum pedido PicPay encontrado.</p>`;
+        ? `<table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead>
+              <tr style="text-align:left; color:#f6e05e; border-bottom:1px solid #4a3828;">
+                <th style="padding:6px;">Jogador</th>
+                <th style="padding:6px;">Código Ref.</th>
+                <th style="padding:6px;">Pagador PicPay</th>
+                <th style="padding:6px;">Data/Hora</th>
+                <th style="padding:6px;">Status</th>
+                <th style="padding:6px;">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${reqs.map((r) => `
+                <tr style="border-bottom:1px solid #2d2219;">
+                  <td style="padding:6px;"><b>${escapeHtml(r.player_name || r.account_id)}</b></td>
+                  <td style="padding:6px;"><code>${escapeHtml(r.reference_code)}</code></td>
+                  <td style="padding:6px;">${escapeHtml(r.picpay_payer || "-")}</td>
+                  <td style="padding:6px; color:#a0aec0;">${escapeHtml(r.created_at || "-")}</td>
+                  <td style="padding:6px;"><b style="color:${r.status === "pending" ? "#f6e05e" : (r.status === "approved" ? "#68d391" : "#fc8181")}">${escapeHtml(r.status)}</b></td>
+                  <td style="padding:6px;">
+                    ${r.status === "pending" ? `
+                      <button type="button" class="btn-action save btn-vip-approve" data-id="${escapeHtml(r.id)}">✅ Aprovar (+30d VIP)</button>
+                      <button type="button" class="btn-action btn-vip-reject" data-id="${escapeHtml(r.id)}" style="background:#742a2a;">❌ Rejeitar</button>
+                    ` : "-"}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`
+        : `<p style="color:#a0aec0; margin:0;">Nenhum pedido PicPay pendente.</p>`;
 
       reqList.querySelectorAll(".btn-vip-approve, .btn-vip-reject").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -8795,91 +8917,101 @@ function initAdminApp() {
           const r = await fetch("/api/admin/vip/picpay-review", {
             method: "POST",
             headers: getHeaders(),
+            credentials: "include",
             body: JSON.stringify({ requestId: btn.dataset.id, action, days: 30 })
           });
-          const j = await r.json();
-          if (j.ok) {
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) {
             showToast(action === "approve" ? "VIP aprovado (+30 dias)!" : "Pedido rejeitado.", "success");
             loadAdminVipOverview();
           } else {
-            showToast(j.error || "Erro", "error");
-          }
-        });
-      });
-
-      const accs = data.accounts || [];
-      accList.innerHTML = accs.map((a) => `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px; background:#0e0a07; border:1px solid #4a3828; border-radius:6px; flex-wrap:wrap;">
-          <div style="font-size:12px; color:#f4e4c1;">
-            <b>${a.username}</b> <span style="color:#a0aec0;">(${a.id})</span><br>
-            VIP: <b style="color:${a.vip_active ? "#68d391" : "#a0aec0"}">${a.vip_active ? `Ativo (${a.vip_days_remaining} dias)` : "Inativo"}</b> | Florins: <b style="color:#f6e05e">${a.florins || 0}</b>
-          </div>
-          <div style="display:flex; gap:5px; flex-wrap:wrap;">
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-addvip="30">+30d VIP</button>
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-remvip="5">-5d VIP</button>
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-clearvip="1" style="background:#742a2a;">Zerar VIP</button>
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-addfl="50">+50 Florins</button>
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-addfl="500">+500 Florins</button>
-            <button type="button" class="btn-action btn-vip-adj" data-id="${a.id}" data-remfl="50">-50 Florins</button>
-          </div>
-        </div>
-      `).join("");
-
-      accList.querySelectorAll(".btn-vip-adj").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const payload = {
-            accountId: btn.dataset.id,
-            addVipDays: Number(btn.dataset.addvip || 0),
-            removeVipDays: Number(btn.dataset.remvip || 0),
-            clearVip: btn.dataset.clearvip === "1",
-            addFlorins: Number(btn.dataset.addfl || 0),
-            removeFlorins: Number(btn.dataset.remfl || 0)
-          };
-          const r = await fetch("/api/admin/vip/account-adjust", {
-            method: "POST",
-            headers: getHeaders(),
-            body: JSON.stringify(payload)
-          });
-          const j = await r.json();
-          if (j.ok) {
-            showToast("Conta atualizada!", "success");
-            loadAdminVipOverview();
-          } else {
-            showToast(j.error || "Erro", "error");
+            showToast(j.error || `Erro HTTP ${r.status}`, "error");
           }
         });
       });
 
       const vouchers = data.vouchers || [];
-      if (vList) {
-        vList.innerHTML = vouchers.length
-          ? vouchers.map((v) => `<div><code>${v.code}</code> (${v.days}d) — ${v.used_by ? `Usado por ${v.used_by}` : "<b style='color:#68d391'>Disponível</b>"}</div>`).join("")
-          : "Nenhum voucher gerado.";
-      }
+      vList.innerHTML = vouchers.length
+        ? `<table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead>
+              <tr style="text-align:left; color:#f6e05e; border-bottom:1px solid #4a3828;">
+                <th style="padding:5px;">Código</th>
+                <th style="padding:5px;">Dias</th>
+                <th style="padding:5px;">Status</th>
+                <th style="padding:5px;">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${vouchers.map((v) => `
+                <tr style="border-bottom:1px solid #2d2219;">
+                  <td style="padding:5px;"><code>${escapeHtml(v.code)}</code></td>
+                  <td style="padding:5px;">${Number(v.days || 30)}d</td>
+                  <td style="padding:5px;">${v.used_by ? `<span style="color:#a0aec0;">Usado por ${escapeHtml(v.used_by)}</span>` : `<b style="color:#68d391;">Disponível</b>`}</td>
+                  <td style="padding:5px;">
+                    <button type="button" class="btn-action btn-vip-copy-voucher" data-code="${escapeHtml(v.code)}">📋 Copiar</button>
+                    ${!v.used_by ? `<button type="button" class="btn-action btn-vip-del-voucher" data-code="${escapeHtml(v.code)}" style="background:#742a2a;">🗑️ Excluir</button>` : ""}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`
+        : `<p style="color:#a0aec0; margin:0;">Nenhum voucher gerado ainda.</p>`;
+
+      vList.querySelectorAll(".btn-vip-copy-voucher").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await navigator.clipboard?.writeText(b.dataset.code || "").catch(() => {});
+          showToast(`Copiado: ${b.dataset.code}`, "success");
+        });
+      });
+      vList.querySelectorAll(".btn-vip-del-voucher").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const r = await fetch(`/api/admin/vip/vouchers/${encodeURIComponent(b.dataset.code)}`, {
+            method: "DELETE",
+            headers: getHeaders(),
+            credentials: "include"
+          });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) {
+            showToast("Voucher excluído.", "success");
+            loadAdminVipOverview();
+          } else {
+            showToast(j.error || `Erro HTTP ${r.status}`, "error");
+          }
+        });
+      });
 
       if (!window._boundAdminVipBtns) {
         window._boundAdminVipBtns = true;
         document.getElementById("btn-vip-refresh")?.addEventListener("click", loadAdminVipOverview);
         document.getElementById("btn-vip-account-search")?.addEventListener("click", loadAdminVipOverview);
+        document.getElementById("admin-key-input")?.addEventListener("change", () => {
+          if (document.getElementById("tab-vip-florins")?.classList.contains("active")) {
+            loadAdminVipOverview();
+          }
+        });
         document.getElementById("btn-vip-gen-voucher")?.addEventListener("click", async () => {
+          const days = Math.max(1, Math.min(365, Number(document.getElementById("vip-voucher-days")?.value || 30)));
           const r = await fetch("/api/admin/vip/vouchers", {
             method: "POST",
             headers: getHeaders(),
-            body: JSON.stringify({ days: 30 })
+            credentials: "include",
+            body: JSON.stringify({ days })
           });
-          const j = await r.json();
-          if (j.ok) {
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) {
             const box = document.getElementById("vip-voucher-created-box");
             if (box) {
               box.classList.remove("hidden");
-              box.innerHTML = `🎟️ Voucher criado: <b>${j.code}</b> (${j.days} dias)`;
+              box.innerHTML = `🎟️ Voucher criado: <b>${escapeHtml(j.code)}</b> (${j.days} dias)`;
             }
             loadAdminVipOverview();
+          } else {
+            showToast(j.error || `Erro HTTP ${r.status}`, "error");
           }
         });
       }
     } catch (err) {
-      reqList.innerHTML = `<p style="color:#fc8181;">Erro: ${err.message}</p>`;
+      showLoadErr(err?.message || "Falha de rede");
     }
   }
 

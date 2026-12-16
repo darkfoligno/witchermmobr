@@ -185,6 +185,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/vip\/picpay-review$/, schema: VipPicpayReviewSchema },
     { method: "POST", re: /^\/vip\/account-adjust$/, schema: VipAccountAdjustSchema },
     { method: "POST", re: /^\/vip\/vouchers$/, schema: VipVoucherCreateSchema },
+    { method: "DELETE", re: /^\/vip\/vouchers\/[^/]+$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/npcs$/, schema: NpcPayloadSchema },
     { method: "POST", re: /^\/monsters$/, schema: MonsterPayloadSchema },
     { method: "POST", re: /^\/items$/, schema: ItemPayloadSchema },

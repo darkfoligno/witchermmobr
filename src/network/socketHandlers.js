@@ -4960,6 +4960,48 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
+    socket.on("buy_florins_conjunction_scroll", async () => {
+      if (!currentPlayer?.userId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const debRes = await db.execute({
+            sql: "UPDATE users SET florins = florins - 10 WHERE id = ? AND florins >= 10",
+            args: [currentPlayer.userId]
+          });
+          if (Number(debRes.rowsAffected || 0) !== 1) {
+            return socket.emit("system_event", { category: "system", text: "Florins insuficientes! São necessários 10 Florins." });
+          }
+          const addRes = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            "pergaminho_conjuncao_esferas",
+            1,
+            currentPlayer.maxInventorySlots || 60,
+            { skipLock: true }
+          );
+          if (!addRes?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Loja de Florins', 'Pergaminho de Conjunção', 'Seu alforje estava cheio ao comprar o Pergaminho de Conjunção de Esferas.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "pergaminho_conjuncao_esferas", qty: 1 }])]
+            }).catch(() => {});
+          }
+          await syncPlayerVipAndSkins(currentPlayer);
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", {
+            category: "system",
+            text: addRes?.success
+              ? "🌀 Pergaminho de Conjunção de Esferas adquirido por 10 Florins!"
+              : "🌀 Pergaminho de Conjunção de Esferas adquirido por 10 Florins e enviado ao seu Correio!"
+          });
+          await emitDevGmShopData();
+        } catch (err) {
+          socket.emit("system_event", { category: "system", text: `Erro ao comprar pergaminho: ${err.message}` });
+        }
+      });
+    });
+
     socket.on("buy_florins_vip_hero", async ({ heroId } = {}) => {
       if (!currentPlayer?.userId || !heroId) return;
       const hid = String(heroId).toLowerCase();
@@ -5710,9 +5752,12 @@ export function registerSocketHandlers(io, gameEngine) {
       }
       const totalCreatures = validCodes.size;
       const unlockedSet = new Set();
+      const accId = player.userId || null;
       const pbkRs = await db.execute({
-        sql: "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
-        args: [player.id]
+        sql: accId
+          ? "SELECT monster_code, MAX(kills) as kills, MAX(unlocked) as unlocked FROM player_bestiary_kills WHERE account_id = ? OR character_id = ? GROUP BY monster_code"
+          : "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
+        args: accId ? [accId, player.id] : [player.id]
       }).catch(() => ({ rows: [] }));
       for (const r of pbkRs.rows || []) {
         const c = String(r.monster_code || "").toLowerCase();
@@ -5720,14 +5765,31 @@ export function registerSocketHandlers(io, gameEngine) {
           unlockedSet.add(c);
         }
       }
-      for (const [k, v] of Object.entries(player.flags || {})) {
-        if (k.startsWith("kills_") && Number(v) >= 20) {
-          const c = k.slice(6).toLowerCase();
-          if (validCodes.has(c)) unlockedSet.add(c);
+      let milestone = Math.max(0, Number(player.flags?.vesemir_bestiary_milestone || 0));
+      if (accId) {
+        const accChars = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [accId] }).catch(() => ({ rows: [] }));
+        for (const ch of accChars.rows || []) {
+          if (!ch?.flags) continue;
+          try {
+            const fl = JSON.parse(ch.flags || "{}");
+            milestone = Math.max(milestone, Number(fl.vesemir_bestiary_milestone || 0));
+            for (const [k, v] of Object.entries(fl)) {
+              if (k.startsWith("kills_") && Number(v) >= 20) {
+                const c = k.slice(6).toLowerCase();
+                if (validCodes.has(c)) unlockedSet.add(c);
+              }
+            }
+          } catch {}
+        }
+      } else {
+        for (const [k, v] of Object.entries(player.flags || {})) {
+          if (k.startsWith("kills_") && Number(v) >= 20) {
+            const c = k.slice(6).toLowerCase();
+            if (validCodes.has(c)) unlockedSet.add(c);
+          }
         }
       }
       const unlockedCount = unlockedSet.size;
-      const milestone = Math.max(0, Number(player.flags?.vesemir_bestiary_milestone || 0));
       const completedAll = milestone >= totalCreatures && totalCreatures > 0;
       const nextTarget = completedAll ? totalCreatures : Math.min(totalCreatures, milestone + 10);
       const canTurnIn = !completedAll && unlockedCount >= nextTarget;
@@ -5773,6 +5835,14 @@ export function registerSocketHandlers(io, gameEngine) {
             sql: "UPDATE characters SET experience = ?, level = ?, max_hp = ?, max_energy = ?, flags = ? WHERE id = ?",
             args: [currentPlayer.exp || 0, currentPlayer.level || 1, currentPlayer.maxHp, currentPlayer.maxEnergy, JSON.stringify(currentPlayer.flags), currentPlayer.id]
           });
+          if (currentPlayer.userId) {
+            await db.execute({
+              sql: `UPDATE characters
+                    SET flags = json_set(CASE WHEN json_valid(flags) THEN flags ELSE '{}' END, '$.vesemir_bestiary_milestone', ?)
+                    WHERE user_id = ? AND id != ?`,
+              args: [st.nextTarget, currentPlayer.userId, currentPlayer.id]
+            }).catch(() => {});
+          }
 
           const nextSt = await computeVesemirBestiaryState(currentPlayer);
           socket.emit("self_stats", currentPlayer.toSelfStats());

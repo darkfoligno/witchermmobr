@@ -529,17 +529,24 @@ app.get("/api/bestiary", async (req, res) => {
     const charId = String(req.query.characterId || "").trim();
     const killsByCode = new Map();
     if (charId) {
+      const chOwner = await db.execute({ sql: "SELECT user_id, flags FROM characters WHERE id = ? LIMIT 1", args: [charId] }).catch(() => ({ rows: [] }));
+      const accountId = chOwner.rows?.[0]?.user_id || null;
       const pbk = await db.execute({
-        sql: "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
-        args: [charId]
+        sql: accountId
+          ? "SELECT monster_code, MAX(kills) as kills, MAX(unlocked) as unlocked FROM player_bestiary_kills WHERE account_id = ? OR character_id = ? GROUP BY monster_code"
+          : "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
+        args: accountId ? [accountId, charId] : [charId]
       }).catch(() => ({ rows: [] }));
       for (const r of pbk.rows || []) {
         killsByCode.set(String(r.monster_code).toLowerCase(), { kills: Number(r.kills || 0), unlocked: Number(r.unlocked || 0) === 1 });
       }
-      const chRes = await db.execute({ sql: "SELECT flags FROM characters WHERE id = ? LIMIT 1", args: [charId] }).catch(() => ({ rows: [] }));
-      if (chRes.rows?.[0]?.flags) {
+      const allChars = accountId
+        ? await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [accountId] }).catch(() => ({ rows: [] }))
+        : chOwner;
+      for (const row of allChars.rows || []) {
+        if (!row?.flags) continue;
         try {
-          const fl = JSON.parse(chRes.rows[0].flags || "{}");
+          const fl = JSON.parse(row.flags || "{}");
           for (const [k, v] of Object.entries(fl)) {
             if (k.startsWith("kills_") && Number(v) > 0) {
               const mc = k.slice(6).toLowerCase();

@@ -695,12 +695,8 @@ export class Player {
     const baseAtkSpeedMs = this.hero?.attackSpeedMs || 800;
     this.attackSpeedMs = stanceMods.atkSpeedMult ? Math.max(350, Math.round(baseAtkSpeedMs / Number(stanceMods.atkSpeedMult))) : baseAtkSpeedMs;
 
-    // Maestria Pós-Última Skill: recompensa progressão contínua até o Lv 150
-    const heroSkills = gameData?.getHeroSkills ? gameData.getHeroSkills(this.heroId) : [];
-    const defaultUnlockLv = ["iorveth", "saskia", "vivienne"].includes(String(this.heroId || "").toLowerCase()) ? 25 : 50;
-    const maxSkillUnlockLv = Array.isArray(heroSkills) && heroSkills.length > 0
-      ? Math.max(1, ...heroSkills.map((s) => Number(s.required_level || 1)))
-      : defaultUnlockLv;
+    // Maestria Pós-Última Skill: recompensa progressão contínua do Lv 50 ao Lv 150 (+50% no Lv 150 para todos os 26 heróis)
+    const maxSkillUnlockLv = 50;
     if (this.level > maxSkillUnlockLv) {
       const lvDiff = this.level - maxSkillUnlockLv;
       let milestoneBonus = 0;

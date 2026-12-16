@@ -6081,9 +6081,17 @@ export class UIManager {
             <div style="font-size:11px; color:#68d391; margin-bottom:8px;">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</div>
             <button type="button" class="btn-primary btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:7px;">Comprar &amp; Ativar (5 Florins)</button>
           </div>
+          <div style="background:#16100b; border:1px solid #b794f4; border-radius:8px; padding:12px; grid-column:1 / -1;">
+            <h4 style="color:#e9d8fd; margin:0 0 6px;">🌀 Pergaminho de Conjunção de Esferas</h4>
+            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo (3+ jogadores): Boss aleatório Lv+15 em instância privada com TODOS os drops em 50%!</p>
+            <button type="button" id="btn-buy-conjunction-scroll" class="btn-primary" style="width:100%; padding:8px; background:linear-gradient(135deg,#553c9a,#805ad5); border-color:#d6bcfa;">Comprar Pergaminho (10 Florins)</button>
+          </div>
         </div>`;
         body.querySelectorAll(".btn-buy-booster").forEach((btn) => {
           btn.addEventListener("click", () => this.socket?.emit("buy_florins_booster", { itemId: btn.dataset.item }));
+        });
+        document.getElementById("btn-buy-conjunction-scroll")?.addEventListener("click", () => {
+          this.socket?.emit("buy_florins_conjunction_scroll");
         });
       } else if (tab === "heroes") {
         const owned = new Set(data?.unlockedVipHeroes || []);

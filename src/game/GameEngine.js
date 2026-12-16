@@ -85,9 +85,11 @@ export class GameEngine {
   }
 
   getConjunctionBossPool() {
+    const EXCLUDED_CONJUNCTION_BOSSES = new Set(["dlc_escuridao_templo", "dlc_boss_verdum"]);
     const pool = [];
     for (const tpl of gameData.monsters?.values() || []) {
       if (!tpl) continue;
+      if (EXCLUDED_CONJUNCTION_BOSSES.has(String(tpl.id || "").toLowerCase())) continue;
       const tier = String(tpl.tier || "").toLowerCase();
       if (tier !== "boss") continue;
       if (tpl.is_world_boss || String(tpl.status || "active") === "unimplemented") continue;
@@ -2439,30 +2441,51 @@ export class GameEngine {
             p.markDirty?.("flags");
 
             if (!EXCLUDED_BESTIARY_CODES.has(monCodeLow)) {
-              db.execute({
-                sql: `INSERT INTO player_bestiary_kills (id, character_id, account_id, monster_code, kills, unlocked, unlocked_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, CURRENT_TIMESTAMP)
-                      ON CONFLICT(character_id, monster_code) DO UPDATE SET
-                        kills = MAX(player_bestiary_kills.kills, ?) + 1,
-                        unlocked = CASE WHEN MAX(player_bestiary_kills.kills, ?) + 1 >= 20 THEN 1 ELSE player_bestiary_kills.unlocked END,
-                        unlocked_at = CASE WHEN MAX(player_bestiary_kills.kills, ?) + 1 >= 20 AND player_bestiary_kills.unlocked = 0 THEN CURRENT_TIMESTAMP ELSE player_bestiary_kills.unlocked_at END,
-                        updated_at = CURRENT_TIMESTAMP
-                      RETURNING kills, unlocked`,
-                args: [
-                  `pbk_${crypto.randomUUID().slice(0, 12)}`,
-                  p.id,
-                  p.userId || null,
-                  monCodeLow,
-                  nextKills,
-                  nextKills >= 20 ? 1 : 0,
-                  nextKills >= 20 ? 1 : 0,
-                  prevKills,
-                  prevKills,
-                  prevKills
-                ]
-              }).then((pbkRes) => {
+              const accId = p.userId || null;
+              (async () => {
+                let accPrev = prevKills;
+                if (accId) {
+                  const accRes = await db.execute({
+                    sql: "SELECT COALESCE(MAX(kills), 0) as max_k FROM player_bestiary_kills WHERE (account_id = ? OR character_id = ?) AND monster_code = ?",
+                    args: [accId, p.id, monCodeLow]
+                  }).catch(() => ({ rows: [] }));
+                  accPrev = Math.max(prevKills, Number(accRes.rows?.[0]?.max_k || 0));
+                }
+                const nextAccKills = accPrev + 1;
+                p.flags[killKey] = nextAccKills;
+                const pbkRes = await db.execute({
+                  sql: `INSERT INTO player_bestiary_kills (id, character_id, account_id, monster_code, kills, unlocked, unlocked_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, CURRENT_TIMESTAMP)
+                        ON CONFLICT(character_id, monster_code) DO UPDATE SET
+                          account_id = COALESCE(excluded.account_id, player_bestiary_kills.account_id),
+                          kills = MAX(player_bestiary_kills.kills, excluded.kills),
+                          unlocked = CASE WHEN MAX(player_bestiary_kills.kills, excluded.kills) >= 20 THEN 1 ELSE player_bestiary_kills.unlocked END,
+                          unlocked_at = CASE WHEN MAX(player_bestiary_kills.kills, excluded.kills) >= 20 AND player_bestiary_kills.unlocked = 0 THEN CURRENT_TIMESTAMP ELSE player_bestiary_kills.unlocked_at END,
+                          updated_at = CURRENT_TIMESTAMP
+                        RETURNING kills, unlocked`,
+                  args: [
+                    `pbk_${crypto.randomUUID().slice(0, 12)}`,
+                    p.id,
+                    accId,
+                    monCodeLow,
+                    nextAccKills,
+                    nextAccKills >= 20 ? 1 : 0,
+                    nextAccKills >= 20 ? 1 : 0
+                  ]
+                });
+                if (accId) {
+                  await db.execute({
+                    sql: `UPDATE player_bestiary_kills
+                          SET kills = MAX(kills, ?),
+                              unlocked = CASE WHEN MAX(kills, ?) >= 20 THEN 1 ELSE unlocked END,
+                              unlocked_at = CASE WHEN MAX(kills, ?) >= 20 AND unlocked = 0 THEN CURRENT_TIMESTAMP ELSE unlocked_at END,
+                              updated_at = CURRENT_TIMESTAMP
+                          WHERE account_id = ? AND monster_code = ?`,
+                    args: [nextAccKills, nextAccKills, nextAccKills, accId, monCodeLow]
+                  }).catch(() => {});
+                }
                 const pbkRow = pbkRes?.rows?.[0];
-                const dbKills = Number(pbkRow?.kills || nextKills);
+                const dbKills = Math.max(nextAccKills, Number(pbkRow?.kills || 0));
                 if (dbKills === 20) {
                   const mName = monster.template?.name || monCode;
                   this.io.to(p.socketId).emit("bestiary_unlocked", {
@@ -2475,7 +2498,7 @@ export class GameEngine {
                     text: `📖 Nova criatura desbloqueada no Bestiário: ${mName}!`
                   });
                 }
-              }).catch(() => {});
+              })().catch(() => {});
             }
 
             this.io.to(p.socketId).emit("bestiary_updated", {

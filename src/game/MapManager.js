@@ -291,10 +291,19 @@ export class MapManager {
 
   getMapStrict(mapId) {
     if (!mapId) return null;
+    if (String(mapId).startsWith("inst_conj_")) {
+      const tpl = this.maps.get("ruinas_elficas_instancia");
+      if (!tpl) return null;
+      return { ...tpl, id: mapId, baseMapId: "ruinas_elficas_instancia", isConjunctionInstance: true };
+    }
     return this.maps.get(mapId) || null;
   }
 
   getMap(mapId) {
+    if (mapId && String(mapId).startsWith("inst_conj_")) {
+      const tpl = this.maps.get("ruinas_elficas_instancia");
+      if (tpl) return { ...tpl, id: mapId, baseMapId: "ruinas_elficas_instancia", isConjunctionInstance: true };
+    }
     if (mapId && this.maps.has(mapId)) return this.maps.get(mapId);
 
     // Procura por alias ou nome aproximado

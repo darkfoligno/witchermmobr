@@ -632,7 +632,7 @@ export function registerSocketHandlers(io, gameEngine) {
         const loadedBundle = await AuthManager.loadCharacterWithInventory(charId, finalUserId);
         let charRow = loadedBundle.charRow;
         let preloadedInventory = loadedBundle.inventory;
-        let targetMapId = (charRow && charRow.map_id && charRow.map_id !== "drakkar" && !charRow.map_id.startsWith("map_parallax") && gameEngine.mapManager.getMapStrict(charRow.map_id)) ? charRow.map_id : defaultMapId;
+        let targetMapId = (charRow && charRow.map_id && charRow.map_id !== "drakkar" && !charRow.map_id.startsWith("map_parallax") && !(String(charRow.map_id).startsWith("inst_conj_") && !gameEngine.conjunctionInstances.has(charRow.map_id)) && gameEngine.mapManager.getMapStrict(charRow.map_id)) ? charRow.map_id : defaultMapId;
 
         // 1.6 Teleporte rápido via ?testMap=ID_DO_MAPA restrito estritamente a administradores
         const testMapObj = (payload.testMap && authPayload.isAdmin) ? gameEngine.mapManager.getMapStrict(payload.testMap) : null;
@@ -1092,8 +1092,12 @@ export function registerSocketHandlers(io, gameEngine) {
       return true;
     };
 
-    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false } = {}) => {
+    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false, allowLeaveConjunction = false } = {}) => {
       if (!currentPlayer) return;
+      if (!allowLeaveConjunction && String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+        socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+        return;
+      }
       if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
         socket.emit("fast_travel_error", "💀 Você não pode viajar enquanto estiver derrotado!");
         return;
@@ -1302,6 +1306,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     safeOn("fast_travel_with_scroll", async ({ targetMapId } = {}) => {
       if (!currentPlayer || !targetMapId) return;
+      if (String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+        return socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+      }
       return withPlayerLock(currentPlayer.id, async () => {
         if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
           return socket.emit("fast_travel_error", "💀 Você não pode usar o Pergaminho enquanto estiver derrotado!");
@@ -1395,6 +1402,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     safeOn("join_hunt_event", async () => {
       if (!currentPlayer) return;
+      if (String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+        return socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+      }
       const heSt = gameEngine?.getHuntEventState?.();
       if (!heSt || (heSt.status !== "lobby" && heSt.status !== "active")) {
         return socket.emit("fast_travel_error", "🏹 Não há nenhum Evento de Caçada ativo no momento.");
@@ -2211,6 +2221,9 @@ export function registerSocketHandlers(io, gameEngine) {
       const destMapId = targetPlayer.mapId;
       const destMap = gameEngine.mapManager.getMapStrict(destMapId);
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (String(currentPlayer.mapId || "").startsWith("inst_conj_") || String(destMapId || "").startsWith("inst_conj_")) {
+        return socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+      }
       if (currentPlayer.arenaRoomId || targetPlayer.arenaRoomId || destMapId === "drakkar") {
         return socket.emit("fast_travel_error", "⚔️ Não é possível teletransportar para dentro ou fora da Arena.");
       }
@@ -2466,7 +2479,28 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         if (itemRow.item_id === "pergaminho_viagem_rapida") {
+          if (String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+            return socket.emit("system_event", { category: "system", text: "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair." });
+          }
           socket.emit("open_scroll_fast_travel");
+          return;
+        }
+
+        if (itemRow.item_id === "pergaminho_conjuncao_esferas") {
+          if (Number(itemRow.quantity || 0) < 1) {
+            return socket.emit("system_event", { category: "system", text: "⚠️ Você não possui Pergaminho de Conjunção de Esferas." });
+          }
+          currentPlayer.flags = currentPlayer.flags || {};
+          currentPlayer.flags.conjunction_portal_armed = 1;
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", {
+            category: "quest",
+            text: "🌀 Pergaminho de Conjunção ativado! Fale com Avallac'h no Pomar Branco com um grupo de pelo menos 3 jogadores."
+          });
           return;
         }
 
@@ -3951,6 +3985,7 @@ export function registerSocketHandlers(io, gameEngine) {
             || sellType === "currency"
             || invRow.item_id === "item_florins"
             || invRow.item_id === "holograma_kaen_glahel"
+            || invRow.item_id === "pergaminho_conjuncao_esferas"
             || invRow.item_id === "runa_ofieri"
             || String(invRow.equip_slot || "").toLowerCase() === "quest"
             || invRow.item_id === "key_bau"
@@ -5413,6 +5448,243 @@ export function registerSocketHandlers(io, gameEngine) {
           console.error("[Avallach] Erro em avallach_wild_hunt_tier:", err.message);
         }
       });
+    });
+
+    // Avallac'h: Portal de Monstro em Grupo (3+ jogadores, Pergaminho de Conjunção de Esferas)
+    safeOn("avallach_conjunction_portal", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
+            return socket.emit("avallach_conjunction_result", { ok: false, message: "💀 Você não pode abrir o portal enquanto estiver derrotado." });
+          }
+          if (currentPlayer.arenaRoomId || String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+            return socket.emit("avallach_conjunction_result", { ok: false, message: "⚠️ Você não pode abrir outro portal de Conjunção a partir desta área." });
+          }
+          if (Number(currentPlayer.flags?.conjunction_portal_armed || 0) !== 1) {
+            return socket.emit("avallach_conjunction_result", {
+              ok: false,
+              message: "🌀 Ative primeiro o Pergaminho de Conjunção de Esferas no seu inventário!"
+            });
+          }
+
+          const scrollRes = await db.execute({
+            sql: "SELECT id, quantity FROM inventory WHERE character_id = ? AND item_id = 'pergaminho_conjuncao_esferas' AND quantity >= 1 LIMIT 1",
+            args: [currentPlayer.id]
+          });
+          const scrollRow = scrollRes.rows?.[0];
+          if (!scrollRow) {
+            return socket.emit("avallach_conjunction_result", {
+              ok: false,
+              message: "🌀 Você precisa possuir pelo menos 1x Pergaminho de Conjunção de Esferas no inventário."
+            });
+          }
+
+          const party = currentPlayer.partyId ? gameEngine.parties.get(currentPlayer.partyId) : null;
+          if (!party || !party.members) {
+            return socket.emit("avallach_conjunction_result", {
+              ok: false,
+              message: "Requisito: estar em um grupo com pelo menos 3 jogadores no total (atual: 1/3)."
+            });
+          }
+
+          const onlineAliveMembers = [];
+          for (const memId of party.members) {
+            const mp = gameEngine.findPlayerById ? gameEngine.findPlayerById(memId) : Array.from(gameEngine.players.values()).find((p) => p && p.id === memId);
+            if (mp && mp.hp > 0 && !mp.isDead && mp.socketId && !mp.arenaRoomId) {
+              onlineAliveMembers.push(mp);
+            }
+          }
+          if (party.members.size < 3 || onlineAliveMembers.length < 3) {
+            return socket.emit("avallach_conjunction_result", {
+              ok: false,
+              message: `Requisito: estar em um grupo com pelo menos 3 jogadores no total (atual: ${onlineAliveMembers.length}/3).`
+            });
+          }
+
+          // Consome exatamente 1x Pergaminho somente ao abrir o portal com sucesso
+          let delRes;
+          if (Number(scrollRow.quantity) > 1) {
+            delRes = await db.execute({
+              sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity >= 1",
+              args: [scrollRow.id, currentPlayer.id]
+            });
+          } else {
+            delRes = await db.execute({
+              sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND quantity = 1",
+              args: [scrollRow.id, currentPlayer.id]
+            });
+          }
+          if ((delRes?.rowsAffected ?? 0) === 0) {
+            return socket.emit("avallach_conjunction_result", { ok: false, message: "Falha ao consumir o Pergaminho de Conjunção de Esferas." });
+          }
+
+          currentPlayer.flags = currentPlayer.flags || {};
+          currentPlayer.flags.conjunction_portal_armed = 0;
+          await db.execute({
+            sql: "UPDATE characters SET flags = ? WHERE id = ?",
+            args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+
+          const created = gameEngine.createConjunctionInstance(currentPlayer, onlineAliveMembers);
+          if (!created?.ok) {
+            return socket.emit("avallach_conjunction_result", { ok: false, message: created?.error || "Erro ao criar instância de Conjunção." });
+          }
+
+          const { instanceId, boss, tplMap, playerSpawnX, playerSpawnY } = created;
+          let requiredSprites = [];
+          try {
+            requiredSprites = collectRequiredSpritesForMap(tplMap);
+          } catch {}
+          if (boss?.sprite && !requiredSprites.includes(boss.sprite)) {
+            requiredSprites.push(boss.sprite);
+          }
+
+          for (const member of onlineAliveMembers) {
+            const mSock = io.sockets.sockets.get(member.socketId);
+            const oldMapId = member.mapId;
+            if (mSock) {
+              mSock.leave(oldMapId);
+              mSock.join(instanceId);
+            }
+            io.to(oldMapId).emit("player_left", { id: member.id });
+            member.mapId = instanceId;
+            member.x = playerSpawnX;
+            member.y = playerSpawnY;
+            member.spawnProtectionUntil = Date.now() + 5000;
+            gameEngine.resetPlayerAoi(member.socketId);
+            if (mSock) {
+              mSock.emit("fast_travel_success", {
+                player: member.toSnapshot(),
+                map: {
+                  id: instanceId,
+                  baseMapId: "ruinas_elficas_instancia",
+                  isConjunctionInstance: true,
+                  name: tplMap.name,
+                  version: tplMap.version,
+                  nativeWidth: tplMap.nativeWidth,
+                  nativeHeight: tplMap.nativeHeight,
+                  mapScale: tplMap.mapScale,
+                  map_scale: tplMap.mapScale,
+                  imageUrl: tplMap.imageUrl,
+                  imageVersion: tplMap.imageVersion,
+                  requiredSprites,
+                  ...tplMap.data
+                }
+              });
+              mSock.emit("system_event", {
+                category: "boss",
+                text: `🌀 Conjunção de Esferas iniciada! Boss conjurado: ${boss.template?.name || "Boss"} (Nv. ${boss.level}) — TODOS os drops em 50%!`
+              });
+            }
+          }
+
+          gameEngine.broadcastConjunctionState(instanceId);
+          socket.emit("avallach_conjunction_result", { ok: true, instanceId, bossName: boss.template?.name || "Boss", bossLevel: boss.level });
+        } catch (err) {
+          console.error("[Avallach] Erro em avallach_conjunction_portal:", err.message);
+          socket.emit("avallach_conjunction_result", { ok: false, message: "Erro interno ao abrir Portal de Conjunção." });
+        }
+      });
+    });
+
+    safeOn("conjunction_leave_victory", async () => {
+      if (!currentPlayer) return;
+      const instId = currentPlayer.mapId;
+      if (!String(instId || "").startsWith("inst_conj_") || !gameEngine.conjunctionInstances.has(instId)) {
+        return;
+      }
+      const inst = gameEngine.conjunctionInstances.get(instId);
+      if (!inst.bossDefeated) {
+        return socket.emit("system_event", {
+          category: "system",
+          text: "⚠️ O Boss ainda está vivo! Derrote-o ou vote na bandeira de desistência para sair."
+        });
+      }
+      await doFastTravel("pomarbranco", { bypassCombatCheck: true, bypassUnlockCheck: true, allowLeaveConjunction: true });
+      socket.emit("conjunction_instance_state", { active: false });
+      let rem = 0;
+      for (const p of gameEngine.players.values()) {
+        if (p && p.mapId === instId) rem++;
+      }
+      if (rem <= 0) {
+        gameEngine.destroyConjunctionInstance(instId);
+      } else {
+        gameEngine.broadcastConjunctionState(instId);
+      }
+    });
+
+    safeOn("conjunction_vote_surrender", async () => {
+      if (!currentPlayer) return;
+      const instId = currentPlayer.mapId;
+      if (!String(instId || "").startsWith("inst_conj_") || !gameEngine.conjunctionInstances.has(instId)) {
+        return;
+      }
+      const inst = gameEngine.conjunctionInstances.get(instId);
+      if (inst.bossDefeated) return;
+      if (inst.surrenderVotes.has(currentPlayer.id)) {
+        inst.surrenderVotes.delete(currentPlayer.id);
+      } else {
+        inst.surrenderVotes.add(currentPlayer.id);
+      }
+      const statePayload = gameEngine.getConjunctionStatePayload(instId);
+      gameEngine.broadcastConjunctionState(instId);
+      if (statePayload.totalMembers > 0 && statePayload.surrenderVotes >= statePayload.totalMembers) {
+        const membersToExit = [];
+        for (const p of gameEngine.players.values()) {
+          if (p && p.mapId === instId) membersToExit.push(p);
+        }
+        const pomarMap = gameEngine.mapManager.getMapStrict("pomarbranco");
+        const pSpawn = pomarMap?.data?.playerSpawn || { x: pomarMap?.nativeSpawnX || 600, y: pomarMap?.nativeSpawnY || 400 };
+        const pScale = Number(pomarMap?.mapScale || 1.0);
+        const destX = Math.round(Number(pSpawn.x || 600) * pScale);
+        const destY = Math.round(Number(pSpawn.y || 400) * pScale);
+        let reqSprites = [];
+        try { reqSprites = collectRequiredSpritesForMap(pomarMap); } catch {}
+        for (const mp of membersToExit) {
+          const mSock = io.sockets.sockets.get(mp.socketId);
+          if (mSock) {
+            mSock.leave(instId);
+            mSock.join("pomarbranco");
+          }
+          mp.mapId = "pomarbranco";
+          mp.x = destX;
+          mp.y = destY;
+          mp.spawnProtectionUntil = Date.now() + 5000;
+          gameEngine.resetPlayerAoi(mp.socketId);
+          await db.execute({
+            sql: "UPDATE characters SET map_id = ?, pos_x = ?, pos_y = ? WHERE id = ?",
+            args: ["pomarbranco", destX, destY, mp.id]
+          }).catch(() => {});
+          if (mSock) {
+            mSock.emit("fast_travel_success", {
+              player: mp.toSnapshot(),
+              map: {
+                id: pomarMap.id,
+                name: pomarMap.name,
+                version: pomarMap.version,
+                nativeWidth: pomarMap.nativeWidth,
+                nativeHeight: pomarMap.nativeHeight,
+                mapScale: pomarMap.mapScale,
+                map_scale: pomarMap.mapScale,
+                imageUrl: pomarMap.imageUrl,
+                imageVersion: pomarMap.imageVersion,
+                requiredSprites: reqSprites,
+                ...pomarMap.data
+              }
+            });
+            mSock.emit("conjunction_instance_state", { active: false });
+            mSock.emit("system_event", {
+              category: "system",
+              text: "🏳️ Desistência unânime aprovada! Todos retornaram ao Pomar Branco."
+            });
+          }
+        }
+        gameEngine.destroyConjunctionInstance(instId);
+      }
     });
 
     // Helper: Data de referência BRT com reset às 00:01 America/Sao_Paulo
@@ -7307,6 +7579,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // 8. Teleporte de Evento de World Boss para Kaer Morhen (bloqueado fora do evento para não-admins)
     socket.on("world_boss_teleport", async () => {
       if (!currentPlayer || currentPlayer.isDead) return;
+      if (String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
+        return socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+      }
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
       const wb = gameEngine.activeWorldBoss;
       if (!isAdmin && (!wb || Date.now() >= wb.expiresAt)) {

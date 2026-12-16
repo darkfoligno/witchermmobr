@@ -501,6 +501,10 @@ function initAdminApp() {
     // Modos F6 / F7 / Colisão HD
     document.getElementById("btn-mode-events")?.addEventListener("click", () => setEditorMode("events"));
     document.getElementById("btn-mode-spawn")?.addEventListener("click", () => setEditorMode("spawn"));
+    document.getElementById("btn-boss-spawn-tool")?.addEventListener("click", () => {
+      setEditorMode("bossspawn");
+      showToast("👹 Clique no mapa para posicionar o Ponto de Spawn do Boss da Instância.", "info");
+    });
     document.getElementById("menu-mode-events")?.addEventListener("click", () => setEditorMode("events"));
 
     // Zoom
@@ -620,6 +624,7 @@ function initAdminApp() {
     editorMode = mode === "tiles" ? "collision" : mode;
     const eventsBtn = document.getElementById("btn-mode-events");
     const spawnBtn = document.getElementById("btn-mode-spawn");
+    const bossSpawnBtn = document.getElementById("btn-boss-spawn-tool");
     const rectCollBtn = document.getElementById("btn-rect-collision-tool");
     const eraseCollBtn = document.getElementById("btn-erase-collision-tool");
     const safeZoneBtn = document.getElementById("btn-safe-zone-tool");
@@ -633,6 +638,7 @@ function initAdminApp() {
 
     eventsBtn?.classList.toggle("active", editorMode === "events");
     spawnBtn?.classList.toggle("active", editorMode === "spawn");
+    bossSpawnBtn?.classList.toggle("active", editorMode === "bossspawn");
     rectCollBtn?.classList.toggle("active", editorMode === "collision");
     eraseCollBtn?.classList.toggle("active", editorMode === "collision-erase");
     safeZoneBtn?.classList.toggle("active", editorMode === "safezone");
@@ -2130,6 +2136,19 @@ function initAdminApp() {
       } else if (editorMode === "spawn") {
         // Modo Ponto de Início / Respawn
         setMapPlayerSpawn(tileX, tileY);
+      } else if (editorMode === "bossspawn") {
+        if (!currentMap?.data) return;
+        pushUndoState();
+        currentMap.data.bossSpawnPoint = {
+          x: tileX * 32 + 16,
+          y: tileY * 32 + 16,
+          tileX,
+          tileY
+        };
+        renderFullMapCanvas();
+        renderMapEventsOverlay();
+        markMapDirty();
+        showToast(`👹 Spawn do Boss da Instância definido em (${tileX}, ${tileY})!`, "success");
       }
     });
 
@@ -3019,6 +3038,31 @@ function initAdminApp() {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(`🚩 SPAWN (${spawnTileX}, ${spawnTileY})`, spPx + 16, ly + labelH / 2);
+      ctx.restore();
+    }
+
+    if (currentMap.data?.bossSpawnPoint) {
+      const bp = currentMap.data.bossSpawnPoint;
+      const bTx = bp.tileX !== undefined ? bp.tileX : Math.floor(Number(bp.x || 0) / 32);
+      const bTy = bp.tileY !== undefined ? bp.tileY : Math.floor(Number(bp.y || 0) / 32);
+      const bPx = bTx * 32;
+      const bPy = bTy * 32;
+      ctx.save();
+      ctx.fillStyle = "rgba(159, 122, 234, 0.35)";
+      ctx.strokeStyle = "#d6bcfa";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bPx + 16, bPy + 16, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "rgba(18, 10, 28, 0.92)";
+      ctx.fillRect(bPx + 16 - 58, bPy - 24, 116, 18);
+      ctx.strokeRect(bPx + 16 - 58, bPy - 24, 116, 18);
+      ctx.fillStyle = "#e9d8fd";
+      ctx.font = "bold 9px 'Cinzel', serif, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`👹 BOSS (${bTx}, ${bTy})`, bPx + 16, bPy - 15);
       ctx.restore();
     }
 

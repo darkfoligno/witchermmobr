@@ -386,6 +386,13 @@ export const MapDataSchema = z.object({
   chestZones: z.array(BoundedRecord).max(2000).optional(),
   huntSpawnTiles: z.array(z.object({ x: z.number().int().min(0).max(500), y: z.number().int().min(0).max(500) }).passthrough()).max(5000).optional(),
   isHuntEventMap: z.boolean().optional(),
+  isInstanceTemplate: z.boolean().optional(),
+  bossSpawnPoint: z.object({
+    x: z.number().finite().min(0).max(20000),
+    y: z.number().finite().min(0).max(20000),
+    tileX: z.number().int().min(0).max(500).optional(),
+    tileY: z.number().int().min(0).max(500).optional()
+  }).passthrough().optional().nullable(),
   fishingSpots: z.array(BoundedRecord).max(300).optional(),
   miningNodes: z.array(BoundedRecord).max(300).optional(),
   layers: z.object({

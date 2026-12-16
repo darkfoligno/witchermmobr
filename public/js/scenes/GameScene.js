@@ -3482,6 +3482,17 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
+      // Injeta opção "🌀 Acessar Portal de Monstro em Grupo" no Avallac'h quando o Pergaminho de Conjunção estiver armado
+      if ((String(npcId || "").toLowerCase() === "avalach" || String(npcId || "").toLowerCase() === "avallach") && (page.id === "page_intro" || !page.id)) {
+        const isArmed = Number(window.uiManager?.localPlayerState?.flags?.conjunction_portal_armed || 0) === 1;
+        if (isArmed && !resolvedOptions.some((o) => o.action === "avallach_conjunction_portal")) {
+          resolvedOptions.unshift({
+            text: "🌀 Acessar Portal de Monstro em Grupo",
+            action: "avallach_conjunction_portal"
+          });
+        }
+      }
+
       // Injeta opção "🧪 Laboratório Alquímico" no diálogo introdutório do Arminho
       if (String(npcId || "").toLowerCase() === "arminho" && (page.id === "page_intro" || !page.id)) {
         if (!resolvedOptions.some((o) => o.action === "open_arminho_lab")) {
@@ -3640,6 +3651,24 @@ export class GameScene extends Phaser.Scene {
                 }
               });
               this.socket?.emit("avallach_wild_hunt_boss");
+            } else if (act === "avallach_conjunction_portal") {
+              this.socket?.once("avallach_conjunction_result", (res) => {
+                if (res && !res.ok) {
+                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: npcData.title,
+                      text: res.message || "Não foi possível abrir o Portal de Conjunção.",
+                      avatar: defaultAvatar,
+                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                } else {
+                  document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                }
+              });
+              this.socket?.emit("avallach_conjunction_portal");
             } else if (act === "wild_hunt_tier" && opt.bossKey) {
               this.socket?.once("avallach_wild_hunt_result", (res) => {
                 if (res && !res.ok) {

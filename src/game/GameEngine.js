@@ -81,6 +81,124 @@ export class GameEngine {
       _lobbyTimer: null,
       _tickTimer: null
     };
+    this.conjunctionInstances = new Map(); // instanceId -> { id, invokerId, invokerName, memberIds, bossInstanceId, bossName, bossLevel, bossDefeated, surrenderVotes, createdAt }
+  }
+
+  getConjunctionBossPool() {
+    const pool = [];
+    for (const tpl of gameData.monsters?.values() || []) {
+      if (!tpl) continue;
+      const tier = String(tpl.tier || "").toLowerCase();
+      if (tier !== "boss") continue;
+      if (tpl.is_world_boss || String(tpl.status || "active") === "unimplemented") continue;
+      if (String(tpl.id || "").includes("clone")) continue;
+      const rules = this.loot?.lootTables?.get(tpl.id) || [];
+      if (rules.length === 0) continue;
+      pool.push(tpl);
+    }
+    return pool;
+  }
+
+  createConjunctionInstance(invoker, members = []) {
+    const pool = this.getConjunctionBossPool();
+    if (pool.length === 0) {
+      return { ok: false, error: "Nenhum Boss elegível encontrado no catálogo." };
+    }
+    const tplMap = this.mapManager?.getMapStrict?.("ruinas_elficas_instancia");
+    if (!tplMap) {
+      return { ok: false, error: "Mapa template ruinas_elficas_instancia não encontrado." };
+    }
+    const bossTpl = pool[Math.floor(Math.random() * pool.length)];
+    const instanceId = `inst_conj_${crypto.randomUUID().slice(0, 8)}`;
+    const mapScale = Number(tplMap.mapScale || tplMap.data?.map_scale || 1.6);
+    const rawSpawn = tplMap.data?.playerSpawn || tplMap.data?.spawn || { x: tplMap.nativeSpawnX || 224, y: tplMap.nativeSpawnY || 384 };
+    const rawBossPt = tplMap.data?.bossSpawnPoint || { x: 768, y: 384 };
+    const playerSpawnX = Math.round(Number(rawSpawn.x || 224) * mapScale);
+    const playerSpawnY = Math.round(Number(rawSpawn.y || 384) * mapScale);
+    const bossSpawnX = Math.round(Number(rawBossPt.x || 768) * mapScale);
+    const bossSpawnY = Math.round(Number(rawBossPt.y || 384) * mapScale);
+
+    const bossLevel = Math.min(165, Math.max(1, Number(invoker?.level || 1) + 15));
+    const bossInstId = `conj_boss_${instanceId}_${bossTpl.id}`;
+    const boss = new Monster(
+      bossInstId,
+      bossTpl.id,
+      bossSpawnX,
+      bossSpawnY,
+      instanceId,
+      bossTpl,
+      this.mapManager,
+      {
+        noRespawn: true,
+        isConjunctionBoss: true,
+        forceAllDropsChancePct: 50
+      }
+    );
+    boss.gameEngine = this;
+    boss.applyConjunctionLevelScaling(bossLevel);
+    this.monsters.set(bossInstId, boss);
+
+    const inst = {
+      id: instanceId,
+      invokerId: invoker.id,
+      invokerName: invoker.name,
+      memberIds: new Set(members.map((m) => m.id)),
+      bossInstanceId: bossInstId,
+      bossTemplateId: bossTpl.id,
+      bossName: boss.template?.name || bossTpl.name || "Boss da Conjunção",
+      bossLevel,
+      bossDefeated: false,
+      surrenderVotes: new Set(),
+      createdAt: Date.now()
+    };
+    this.conjunctionInstances.set(instanceId, inst);
+    return {
+      ok: true,
+      instanceId,
+      inst,
+      boss,
+      tplMap,
+      playerSpawnX,
+      playerSpawnY
+    };
+  }
+
+  getConjunctionStatePayload(instanceId) {
+    const inst = this.conjunctionInstances.get(instanceId);
+    if (!inst) return { active: false };
+    const presentMembers = [];
+    for (const p of this.players.values()) {
+      if (p && p.mapId === instanceId) presentMembers.push(p);
+    }
+    const presentSet = new Set(presentMembers.map((p) => p.id));
+    for (const vid of Array.from(inst.surrenderVotes)) {
+      if (!presentSet.has(vid)) inst.surrenderVotes.delete(vid);
+    }
+    return {
+      active: true,
+      instanceId,
+      bossName: inst.bossName,
+      bossLevel: inst.bossLevel,
+      bossDefeated: Boolean(inst.bossDefeated),
+      surrenderVotes: inst.surrenderVotes.size,
+      totalMembers: presentMembers.length,
+      votedPlayerIds: Array.from(inst.surrenderVotes)
+    };
+  }
+
+  broadcastConjunctionState(instanceId) {
+    if (!instanceId || !this.conjunctionInstances.has(instanceId)) return;
+    this.io?.to(instanceId).emit("conjunction_instance_state", this.getConjunctionStatePayload(instanceId));
+  }
+
+  destroyConjunctionInstance(instanceId) {
+    if (!instanceId) return;
+    for (const [mId, mon] of this.monsters.entries()) {
+      if (mon && mon.mapId === instanceId) {
+        this.monsters.delete(mId);
+      }
+    }
+    this.conjunctionInstances.delete(instanceId);
   }
 
   getHuntEventState() {
@@ -1641,6 +1759,55 @@ export class GameEngine {
     const rules = this.loot?.lootTables?.get(monId) || [];
     if (!rules.length) return [];
 
+    // Regra especial de Instância de Conjunção: TODOS os drops rolados individualmente com % fixa (ex: 50%)
+    const forcedPct = Number(monster?.forceAllDropsChancePct || 0);
+    if (forcedPct > 0) {
+      const awardedDrops = [];
+      for (const rule of rules) {
+        if (Math.random() * 100 <= forcedPct) {
+          const minQ = Math.max(1, Number(rule.min_quantity || 1));
+          const maxQ = Math.max(minQ, Number(rule.max_quantity || minQ));
+          const qty = Math.max(1, Math.floor(Math.random() * (maxQ - minQ + 1)) + minQ);
+          if (rule.item_id === "item_gold") {
+            if (qty > 0) awardedDrops.push({ itemId: "item_gold", quantity: qty });
+            continue;
+          }
+          if (rule.item_id === "item_florins" || rule.item_id === "florins") {
+            if (qty > 0) awardedDrops.push({ itemId: "item_florins", quantity: qty });
+            continue;
+          }
+          const item = this.loot.itemsCache.get(rule.item_id) || gameData.items?.get(rule.item_id);
+          if (!item || item.status === "unimplemented") continue;
+          const res = await PersistenceManager.addItemToInventory(recipient.id, item.id, qty, recipient.maxInventorySlots || 60);
+          if (res?.success) {
+            awardedDrops.push({
+              itemId: item.id,
+              name: item.name,
+              code: item.code,
+              type: item.type,
+              icon: item.icon,
+              quantity: qty,
+              slotIndex: res.slotIndex
+            });
+          } else if (res?.reason === "FULL") {
+            const mailId = `mail_loot_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+            try {
+              const mailRes = await db.execute({
+                sql: "INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at) VALUES (?, ?, 'Espólio de Conjunção', ?, ?, 0, ?, datetime('now', '+30 days'))",
+                args: [mailId, recipient.id, `Mochila Cheia: ${item.name}`, `Sua mochila estava cheia. ${qty}x ${item.name} enviado ao correio.`, JSON.stringify([{ itemId: item.id, qty }])]
+              });
+              if ((mailRes?.rowsAffected ?? 0) > 0) {
+                awardedDrops.push({ itemId: item.id, name: item.name, code: item.code, type: item.type, icon: item.icon, quantity: qty, sentToMail: true });
+              }
+            } catch (mailErr) {
+              console.error("[Loot] Falha ao enviar item de conjunção ao correio:", mailErr.message);
+            }
+          }
+        }
+      }
+      return awardedDrops;
+    }
+
     const goldRules = rules.filter((r) => r.item_id === "item_gold");
     const florinsRules = rules.filter((r) => r.item_id === "item_florins" || r.item_id === "florins");
     const itemRules = rules.filter((r) => r.item_id !== "item_gold" && r.item_id !== "item_florins" && r.item_id !== "florins");
@@ -1826,6 +1993,15 @@ export class GameEngine {
             this.finishHuntEvent(true).catch((e) => console.error("[HuntEvent] finish error:", e));
           }
         }
+        if (monster.isConjunctionBoss && this.conjunctionInstances.has(monster.mapId)) {
+          const inst = this.conjunctionInstances.get(monster.mapId);
+          inst.bossDefeated = true;
+          this.broadcastConjunctionState(monster.mapId);
+          this.io?.to(monster.mapId).emit("system_event", {
+            category: "quest",
+            text: `🏆 ${monster.template?.name || "Boss"} foi derrotado! Todos os drops tiveram 50% de chance. Colete seu espólio e clique em "🚪 Sair para o Pomar Branco".`
+          });
+        }
       }
       // 0. Passiva de Explosão Mortal ao Morrer
       if (monster.specialBehaviors && monster.specialBehaviors.explodeOnDeath) {
@@ -1901,6 +2077,7 @@ export class GameEngine {
       const minContribDmg = Math.max(1, (monster.maxHp || 1) * 0.03);
       const isPlayerQualified = (p) => {
         if (!p || p.mapId !== monster.mapId) return false;
+        if (monster.isConjunctionBoss) return true;
         if (killerPlayer?.id && p.id === killerPlayer.id) return true;
         const dealt = Number(monster.damageContributors.get(p.id) || 0);
         if (dealt >= minContribDmg) return true;
@@ -1910,6 +2087,7 @@ export class GameEngine {
       };
       const isLootQualified = (p) => {
         if (!p || p.mapId !== monster.mapId) return false;
+        if (monster.isConjunctionBoss) return true;
         const dealt = Number(monster.damageContributors.get(p.id) || 0);
         if (dealt >= minContribDmg) return true;
         if (killerPlayer?.id && p.id === killerPlayer.id && (dealt > 0 || monster.damageContributors.size <= 1)) return true;
@@ -2597,6 +2775,22 @@ export class GameEngine {
               monster.dotEffects.delete(dk);
             }
           }
+        }
+      }
+
+      // Instância de Conjunção: limpa voto e destrói instância se vazia
+      if (String(player.mapId || "").startsWith("inst_conj_") && this.conjunctionInstances.has(player.mapId)) {
+        const instId = player.mapId;
+        const inst = this.conjunctionInstances.get(instId);
+        inst.surrenderVotes.delete(player.id);
+        let remainingInInst = 0;
+        for (const p of this.players.values()) {
+          if (p && p.id !== player.id && p.mapId === instId) remainingInInst++;
+        }
+        if (remainingInInst <= 0) {
+          this.destroyConjunctionInstance(instId);
+        } else {
+          this.broadcastConjunctionState(instId);
         }
       }
 

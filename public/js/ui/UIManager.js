@@ -4590,6 +4590,42 @@ export class UIManager {
       }
     });
 
+    this.socket.off("conjunction_instance_state");
+    this.socket.on("conjunction_instance_state", (st = {}) => {
+      let hud = document.getElementById("conjunction-instance-hud");
+      if (!st || !st.active || !String(this.localPlayerState?.mapId || "").startsWith("inst_conj_")) {
+        hud?.remove();
+        return;
+      }
+      if (!hud) {
+        hud = document.createElement("div");
+        hud.id = "conjunction-instance-hud";
+        hud.style.cssText = "position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:9200;display:flex;align-items:center;gap:12px;background:rgba(18,10,30,0.94);border:1.5px solid #b794f4;border-radius:10px;padding:7px 14px;color:#f3e8ff;font-size:13px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,0.6);";
+        document.body.appendChild(hud);
+      }
+      const bossName = this.escapeHtml?.(st.bossName || "Boss") || (st.bossName || "Boss");
+      const bossLv = Number(st.bossLevel || 15);
+      const votedIds = Array.isArray(st.votedPlayerIds) ? st.votedPlayerIds : [];
+      const myVoted = this.localPlayerState?.id && votedIds.includes(this.localPlayerState.id);
+      if (st.bossDefeated) {
+        hud.innerHTML = `
+          <span>🌀 Conjunção Concluída: ${bossName} (Nv. ${bossLv})</span>
+          <button id="btn-conjunction-leave-victory" style="background:linear-gradient(135deg,#2f855a,#38a169);border:1px solid #9ae6b4;color:#fff;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:800;">🚪 Sair para o Pomar Branco</button>
+        `;
+        document.getElementById("btn-conjunction-leave-victory")?.addEventListener("click", () => {
+          this.socket.emit("conjunction_leave_victory");
+        });
+      } else {
+        hud.innerHTML = `
+          <span>🌀 ${bossName} (Nv. ${bossLv}) • Drops 50%</span>
+          <button id="btn-conjunction-surrender" style="background:${myVoted ? "#9b2c2c" : "#2d3748"};border:1px solid ${myVoted ? "#feb2b2" : "#cbd5e0"};color:#fff;padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:700;">🏳️ Desistir (${Number(st.surrenderVotes || 0)}/${Number(st.totalMembers || 1)})</button>
+        `;
+        document.getElementById("btn-conjunction-surrender")?.addEventListener("click", () => {
+          this.socket.emit("conjunction_vote_surrender");
+        });
+      }
+    });
+
     this.socket.on("open_kaen_hologram_dialog", (data = {}) => {
       const lv = Number(data?.playerLevel || this.localPlayerState?.level || 1);
       const lvOk = lv >= 50;
@@ -7804,6 +7840,10 @@ export class UIManager {
     };
 
     const doFastTravel = (mapId) => {
+      if (String(this.localPlayerState?.mapId || "").startsWith("inst_conj_")) {
+        this.addChatMessage?.("Sistema", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.", "system");
+        return;
+      }
       this.closeModal("modal-map");
       if (window.WitcherLoading) {
         window.WitcherLoading.show({

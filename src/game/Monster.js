@@ -61,6 +61,8 @@ export class Monster {
     this.respawnSec = this.template.respawn_sec || 15;
     this.noRespawn = Boolean(spawnOpts?.noRespawn);
     this.isHuntEventMonster = Boolean(spawnOpts?.isHuntEventMonster);
+    this.isConjunctionBoss = Boolean(spawnOpts?.isConjunctionBoss);
+    this.forceAllDropsChancePct = Number(spawnOpts?.forceAllDropsChancePct || 0);
 
     // FSM: 'IDLE', 'CHASE', 'ATTACK', 'RETURNING', 'DEAD'
     this.state = "IDLE";
@@ -377,6 +379,33 @@ export class Monster {
     this.level = L;
     this.maxHp = Math.round(baseHp * (Number(sb.dynHpMult) || 1));
     this.hp = this._lastDynamicLevel === 0 ? this.maxHp : Math.max(1, Math.round(this.maxHp * hpRatio));
+    this.attack = Math.round(baseAtk * (Number(sb.dynAtkMult) || 1));
+    this.magicAtk = Math.round(baseAtk * (Number(sb.dynMatkMult) || 1));
+    this.defense = Math.round(baseDef * (Number(sb.dynDefMult) || 1));
+    this.magicDef = Math.round(baseDef * (Number(sb.dynMdefMult) || 1));
+    this.expReward = baseExp;
+    this._lastDynamicLevel = L;
+  }
+
+  /**
+   * Escala o Boss da Instância de Conjunção para exatamente (invokerLevel + 15),
+   * preservando habilidades, passivas, resistências e VFX originais.
+   */
+  applyConjunctionLevelScaling(bossLevel) {
+    const L = Math.min(165, Math.max(1, Math.floor(Number(bossLevel) || 15)));
+    if (L >= 50) {
+      this._lastDynamicLevel = 0;
+      this.applyDynamicLevelScaling(L);
+      return;
+    }
+    const baseHp = Math.round(1200 + (L - 1) * 425);
+    const baseAtk = Math.round(45 + (L - 1) * 8.8);
+    const baseDef = Math.round(18 + (L - 1) * 2.7);
+    const baseExp = Math.round(350 + (L - 1) * 207);
+    const sb = this.specialBehaviors || {};
+    this.level = L;
+    this.maxHp = Math.round(baseHp * (Number(sb.dynHpMult) || 1));
+    this.hp = this.maxHp;
     this.attack = Math.round(baseAtk * (Number(sb.dynAtkMult) || 1));
     this.magicAtk = Math.round(baseAtk * (Number(sb.dynMatkMult) || 1));
     this.defense = Math.round(baseDef * (Number(sb.dynDefMult) || 1));

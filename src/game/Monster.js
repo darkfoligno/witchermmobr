@@ -1168,6 +1168,29 @@ export class Monster {
 
     // Padrão MMORPG 2D: sem colisão sólida monstro <-> monstro (entidades colidem apenas com obstáculos do mapa via isBlocked)
 
+    // Passiva leaveGroundTrail: cria trilhas viscosas/tóxicas no chão enquanto o monstro se move
+    if (this.isMoving && this.specialBehaviors?.leaveGroundTrail) {
+      const trail = this.specialBehaviors.leaveGroundTrail;
+      const intervalMs = Math.max(300, Number(trail.intervalMs || 700));
+      if (now - (this._lastGroundTrailAt || 0) >= intervalMs) {
+        this._lastGroundTrailAt = now;
+        const eng = spatialCtx?.engine || this.gameEngine;
+        eng?.spawnGroundZone?.({
+          type: "monster_hazard",
+          vfx: trail.vfx || "pvfx:ground/slime-trail",
+          mapId: this.mapId,
+          x: this.x,
+          y: this.y,
+          radius: Math.max(20, Number(trail.radius || 34)),
+          durationMs: Math.max(800, Number(trail.durationMs || 5000)),
+          debuffs: Array.isArray(trail.debuffs) ? trail.debuffs : [],
+          damagePerTick: Number(trail.damagePerTick || 0),
+          ownerId: this.instanceId,
+          broadcast: true
+        });
+      }
+    }
+
     // Detector Anti-Stuck: impede qualquer monstro de ficar travado > 1.5s em árvores/bordas
     this.checkAntiStuck(dt);
   }

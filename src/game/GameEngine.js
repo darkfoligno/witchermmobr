@@ -65,16 +65,32 @@ export class GameEngine {
   spawnGroundZone(zone) {
     if (!zone || !zone.mapId) return;
     const now = Date.now();
-    this.groundZones.push({
+    const durationMs = Math.max(500, Number(zone.durationMs) || 9000);
+    const entry = {
       id: `gz_${now}_${Math.random().toString(36).slice(2, 7)}`,
       type: zone.type || "yrden",
+      vfx: zone.vfx || null,
       mapId: zone.mapId,
       x: Number(zone.x) || 0,
       y: Number(zone.y) || 0,
       radius: Math.max(20, Number(zone.radius) || 105),
-      expiresAt: now + Math.max(500, Number(zone.durationMs) || 9000),
-      ownerId: zone.ownerId || null
-    });
+      expiresAt: now + durationMs,
+      ownerId: zone.ownerId || null,
+      debuffs: Array.isArray(zone.debuffs) ? zone.debuffs : [],
+      damagePerTick: Number(zone.damagePerTick || 0)
+    };
+    this.groundZones.push(entry);
+    if (zone.broadcast && this.io) {
+      this.io.to(entry.mapId).emit("combat_event", {
+        type: "ground_zone_spawn",
+        x: entry.x,
+        y: entry.y,
+        radius: entry.radius,
+        durationMs,
+        vfx: entry.vfx,
+        zoneType: entry.vfx || entry.type
+      });
+    }
   }
 
   updateGroundZones(now) {
@@ -85,12 +101,30 @@ export class GameEngine {
     this._lastGroundZoneTick = now;
 
     for (const zone of this.groundZones) {
-      if (zone.type !== "yrden") continue;
-      for (const mon of this.monsters.values()) {
-        if (mon.state === "DEAD" || mon.mapId !== zone.mapId) continue;
-        if (Math.hypot(mon.x - zone.x, mon.y - zone.y) <= zone.radius) {
-          mon.applyCC?.("root", 1200);
-          mon.applyCC?.("weakness", 2000);
+      if (zone.type === "yrden") {
+        for (const mon of this.monsters.values()) {
+          if (mon.state === "DEAD" || mon.mapId !== zone.mapId) continue;
+          if (Math.hypot(mon.x - zone.x, mon.y - zone.y) <= zone.radius) {
+            mon.applyCC?.("root", 1200);
+            mon.applyCC?.("weakness", 2000);
+          }
+        }
+      } else if (zone.type === "monster_hazard") {
+        for (const p of this.players.values()) {
+          if (!p || p.mapId !== zone.mapId || p.hp <= 0 || p.isDead) continue;
+          if (p.spawnProtectionUntil && now < p.spawnProtectionUntil) continue;
+          if (this.mapManager?.isInSafeZone?.(p.mapId, p.x, p.y)) continue;
+          if (Math.hypot(p.x - zone.x, p.y - zone.y) <= zone.radius) {
+            if (zone.damagePerTick > 0) {
+              const pRes = this.damagePlayer(p, zone.damagePerTick, { isMagic: true }, "Zona Tóxica");
+              if (pRes.isDead) this.handlePlayerDeath(p, "Zona Tóxica");
+            }
+            for (const dbSpec of zone.debuffs) {
+              const eff = typeof dbSpec === "string" ? dbSpec : dbSpec?.effect;
+              const dur = typeof dbSpec === "object" ? Number(dbSpec.durationMs || 2000) : 2000;
+              if (eff) p.applyCC?.(eff, dur);
+            }
+          }
         }
       }
     }
@@ -1434,6 +1468,14 @@ export class GameEngine {
 
       // Necroso: deathExplodeTargetHpPct (ao morrer explode tirando X% do HP atual de quem matou)
       if (monster.specialBehaviors?.deathExplodeTargetHpPct > 0 && killerPlayer && !killerPlayer.isDead) {
+        const deathVfx = monster.specialBehaviors.deathExplodeVfx || "pvfx:explode/blood-rot";
+        this.io.to(monster.mapId).emit("combat_event", {
+          type: "skill_vfx",
+          vfx_key: deathVfx,
+          x: monster.x,
+          y: monster.y,
+          aoeRadius: 110
+        });
         const pct = Number(monster.specialBehaviors.deathExplodeTargetHpPct) / 100;
         const expDmg = Math.max(1, Math.round(killerPlayer.hp * pct));
         const pRes = this.damagePlayer(killerPlayer, expDmg, { isMagic: true }, `${monster.template.name} (Explosão)`);
@@ -1471,27 +1513,52 @@ export class GameEngine {
         const exp = monster.specialBehaviors.explodeOnDeath;
         const radius = exp.radius || 100;
         const dmg = exp.damage || 80;
-        for (const p of this.players.values()) {
-          if (p.mapId === monster.mapId && p.hp > 0 && !p.isDead) {
-            if (p.spawnProtectionUntil && Date.now() < p.spawnProtectionUntil) continue;
-            if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
-            if (typeof monster.isPlayerEngagedInFight === "function" && !monster.isPlayerEngagedInFight(p, this.players)) continue;
-            const d = Math.hypot(p.x - monster.x, p.y - monster.y);
-            if (d <= radius) {
-              const pRes = this.damagePlayer(p, dmg, {}, `${monster.template.name} (Explosão)`);
-              this.io.to(monster.mapId).emit("combat_event", {
-                type: "monster_attack",
-                monsterId: monster.instanceId,
-                monsterName: `${monster.template.name} (Explosão Mortal)`,
-                targetPlayerId: p.id,
-                damage: pRes.damageTaken,
-                absorbed: pRes.absorbed
-              });
-              if (pRes.isDead) {
-                this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`, monster);
+        const mCodeLow = String(monster.code || monster.templateId || "").toLowerCase();
+        const isRotfiend = mCodeLow.includes("rotfiend");
+        const expVfx = exp.vfx || monster.specialBehaviors.deathExplodeVfx || (isRotfiend ? "pvfx:explode/blood-rot" : "pvfx:explode/acid-burst");
+        const expX = monster.x;
+        const expY = monster.y;
+        const expMapId = monster.mapId;
+        const expName = `${monster.template.name} (Explosão Mortal)`;
+        const delayMs = Number(exp.delayMs ?? (isRotfiend ? 850 : 0));
+
+        this.io.to(expMapId).emit("combat_event", {
+          type: "skill_vfx",
+          vfx_key: expVfx,
+          x: expX,
+          y: expY,
+          aoeRadius: radius
+        });
+
+        const applyDeathExplosionDmg = () => {
+          for (const p of this.players.values()) {
+            if (p.mapId === expMapId && p.hp > 0 && !p.isDead) {
+              if (p.spawnProtectionUntil && Date.now() < p.spawnProtectionUntil) continue;
+              if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
+              if (typeof monster.isPlayerEngagedInFight === "function" && !monster.isPlayerEngagedInFight(p, this.players)) continue;
+              const d = Math.hypot(p.x - expX, p.y - expY);
+              if (d <= radius) {
+                const pRes = this.damagePlayer(p, dmg, {}, `${monster.template.name} (Explosão)`);
+                this.io.to(expMapId).emit("combat_event", {
+                  type: "monster_attack",
+                  monsterId: monster.instanceId,
+                  monsterName: expName,
+                  targetPlayerId: p.id,
+                  damage: pRes.damageTaken,
+                  absorbed: pRes.absorbed
+                });
+                if (pRes.isDead) {
+                  this.handlePlayerDeath(p, `${monster.template.name} (Explosão)`, monster);
+                }
               }
             }
           }
+        };
+
+        if (delayMs > 0) {
+          setTimeout(applyDeathExplosionDmg, delayMs);
+        } else {
+          applyDeathExplosionDmg();
         }
       }
 

@@ -1357,4 +1357,375 @@ export class VFXManager {
     });
     this.createHitSparks(x, y - 16, tintColor);
   }
+
+  static PROCEDURAL_PVFX_KEYS = new Set([
+    "pvfx:explode/blood-rot",
+    "pvfx:explode/acid-burst",
+    "pvfx:explode/nerve-cloud",
+    "pvfx:explode/ember-feathers",
+    "pvfx:ground/acid-puddle",
+    "pvfx:ground/slime-trail",
+    "pvfx:ground/fungal-bloom",
+    "pvfx:ground/dark-pool",
+    "pvfx:ground/ice-patch",
+    "pvfx:ground/fire-trail",
+    "pvfx:ground/quicksand-vortex",
+    "pvfx:proj/mud-glob",
+    "pvfx:proj/acid-spray",
+    "pvfx:proj/venom-needles",
+    "pvfx:proj/boomerang-head",
+    "pvfx:water/geyser-eruption",
+    "pvfx:water/abyssal-wave",
+    "pvfx:fire/dragon-breath-cone",
+    "pvfx:fire/ash-rings",
+    "pvfx:shadow/hypnotic-spiral"
+  ]);
+
+  hasProceduralPvfx(key) {
+    return VFXManager.PROCEDURAL_PVFX_KEYS.has(String(key || ""));
+  }
+
+  createGroundZoneVisual(zoneType, cx, cy, radius, durMs) {
+    const s = this.scene;
+    const r = Math.max(24, Number(radius || 64));
+    const dur = Math.max(800, Number(durMs || 5000));
+    const key = String(zoneType || "yrden");
+
+    const PALETTES = {
+      "pvfx:ground/acid-puddle": { fill: 0x68d391, stroke: 0xbef264, bubble: 0xd9f99d, alpha: 0.34 },
+      "pvfx:ground/slime-trail": { fill: 0x48bb78, stroke: 0xa3e635, bubble: 0xd9f99d, alpha: 0.30 },
+      "pvfx:ground/fungal-bloom": { fill: 0x9f7aea, stroke: 0x68d391, bubble: 0xd6bcfa, alpha: 0.32 },
+      "pvfx:ground/dark-pool": { fill: 0x1a1026, stroke: 0x805ad5, bubble: 0xb794f4, alpha: 0.55 },
+      "pvfx:ground/ice-patch": { fill: 0x90cdf4, stroke: 0xe0f2fe, bubble: 0xffffff, alpha: 0.36 },
+      "pvfx:ground/fire-trail": { fill: 0xdd6b20, stroke: 0xfbd38d, bubble: 0xfef08a, alpha: 0.38 },
+      "pvfx:ground/quicksand-vortex": { fill: 0xd69e2e, stroke: 0xf6e05e, bubble: 0xfefcbf, alpha: 0.38 }
+    };
+    const pal = PALETTES[key] || { fill: 0x9f7aea, stroke: 0xd6bcfa, bubble: 0xb794f4, alpha: 0.22 };
+
+    const outer = s.add.graphics().setDepth(92);
+    outer.fillStyle(pal.fill, pal.alpha);
+    if (key === "pvfx:ground/ice-patch") {
+      outer.fillPoints([
+        { x: cx - r * 0.9, y: cy - r * 0.2 },
+        { x: cx - r * 0.3, y: cy - r * 0.65 },
+        { x: cx + r * 0.75, y: cy - r * 0.35 },
+        { x: cx + r * 0.85, y: cy + r * 0.3 },
+        { x: cx + r * 0.1, y: cy + r * 0.62 },
+        { x: cx - r * 0.75, y: cy + r * 0.4 }
+      ], true);
+      outer.lineStyle(2, pal.stroke, 0.85);
+      outer.strokePoints([
+        { x: cx - r * 0.9, y: cy - r * 0.2 },
+        { x: cx - r * 0.3, y: cy - r * 0.65 },
+        { x: cx + r * 0.75, y: cy - r * 0.35 },
+        { x: cx + r * 0.85, y: cy + r * 0.3 },
+        { x: cx + r * 0.1, y: cy + r * 0.62 },
+        { x: cx - r * 0.75, y: cy + r * 0.4 }
+      ], true);
+    } else {
+      outer.fillEllipse(cx, cy, r * 2, r * 1.25);
+      outer.lineStyle(2.5, pal.stroke, 0.85);
+      outer.strokeEllipse(cx, cy, r * 2, r * 1.25);
+    }
+
+    const inner = s.add.graphics().setDepth(93);
+    if (key === "pvfx:ground/quicksand-vortex") {
+      inner.lineStyle(2, pal.stroke, 0.75);
+      inner.strokeEllipse(cx, cy, r * 1.1, r * 0.7);
+      inner.strokeEllipse(cx, cy, r * 0.5, r * 0.32);
+    } else if (key === "pvfx:ground/fire-trail") {
+      inner.lineStyle(2, 0xfef08a, 0.85);
+      inner.lineBetween(cx - r * 0.6, cy - r * 0.2, cx + r * 0.5, cy + r * 0.2);
+      inner.lineBetween(cx - r * 0.3, cy + r * 0.3, cx + r * 0.4, cy - r * 0.3);
+    } else {
+      inner.fillStyle(pal.bubble, 0.32);
+      inner.fillEllipse(cx, cy, r * 0.9, r * 0.55);
+    }
+
+    const tween = s.tweens.add({
+      targets: [outer, inner],
+      alpha: { from: 0.95, to: 0.52 },
+      duration: 600,
+      yoyo: true,
+      repeat: -1
+    });
+
+    const timer = s.time.addEvent({
+      delay: 320,
+      loop: true,
+      callback: () => {
+        if (!s.add || !outer.scene) return;
+        const ang = Math.random() * Math.PI * 2;
+        const dist = Math.random() * (r * 0.7);
+        const px = cx + Math.cos(ang) * dist;
+        const py = cy + Math.sin(ang) * dist * 0.62;
+        const dot = s.add.circle(px, py, 2.5 + Math.random() * 2.5, pal.bubble, 0.85).setDepth(95);
+        s.tweens.add({
+          targets: dot,
+          y: py - (key === "pvfx:ground/quicksand-vortex" ? 2 : 14),
+          x: key === "pvfx:ground/quicksand-vortex" ? cx : px,
+          scale: 0.2,
+          alpha: 0,
+          duration: 360,
+          onComplete: () => dot.destroy()
+        });
+      }
+    });
+
+    const entry = { outer, inner, tween, timer };
+    if (!Array.isArray(s._groundZones)) s._groundZones = [];
+    s._groundZones.push(entry);
+
+    s.time.delayedCall(dur, () => {
+      timer?.remove?.(false);
+      tween?.stop?.();
+      outer?.destroy?.();
+      inner?.destroy?.();
+      if (Array.isArray(s._groundZones)) {
+        s._groundZones = s._groundZones.filter((z) => z !== entry);
+      }
+    });
+    return entry;
+  }
+
+  playProceduralCustomPvfx(rawKey, opts = {}) {
+    const s = this.scene;
+    if (!s || !s.add) return false;
+    const cx = Number(opts.fromX ?? opts.x ?? 0);
+    const cy = Number(opts.fromY ?? opts.y ?? 0) - 18;
+    const tx = Number(opts.x ?? cx);
+    const ty = Number(opts.y ?? (cy + 18)) - 18;
+    const radius = Math.max(36, Number(opts.aoeRadius || opts.range || 90));
+    const facingMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+    const angle = Number.isFinite(Number(opts.angle))
+      ? Number(opts.angle)
+      : (Math.hypot(tx - cx, ty - cy) > 4 ? Phaser.Math.Angle.Between(cx, cy, tx, ty) : (facingMap[opts.facing] ?? 0));
+
+    if (rawKey.startsWith("pvfx:ground/")) {
+      this.createGroundZoneVisual(rawKey, Number(opts.x ?? cx), Number(opts.y ?? (cy + 18)), radius, Number(opts.duration || 5000));
+      return true;
+    }
+
+    if (rawKey === "pvfx:explode/blood-rot") {
+      const warn = s.add.graphics().setDepth(96);
+      s.tweens.add({
+        targets: { t: 0 },
+        t: 1,
+        duration: 800,
+        onUpdate: (tw) => {
+          const v = tw.getValue();
+          warn.clear();
+          warn.lineStyle(3, 0xff2a2a, 0.55 + Math.sin(v * Math.PI * 6) * 0.35);
+          warn.strokeCircle(tx, ty + 14, radius);
+          warn.fillStyle(0xc53030, 0.14 + v * 0.22);
+          warn.fillCircle(tx, ty + 14, radius * v);
+        },
+        onComplete: () => {
+          warn.destroy();
+          this.playExplosion(tx, ty, 0xb91c1c, Math.round(radius * 0.95));
+          this.playExplosion(tx, ty, 0x48bb78, Math.round(radius * 0.65));
+        }
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:explode/acid-burst") {
+      const b = s.add.circle(tx, ty, 10, 0xa3e635, 0.8).setDepth(135);
+      s.tweens.add({
+        targets: b,
+        scale: 2.6,
+        alpha: 0.2,
+        duration: 240,
+        onComplete: () => {
+          b.destroy();
+          this.playExplosion(tx, ty, 0x84cc16, Math.round(radius * 0.85));
+          this.createHitSparks(tx, ty, 0xd9f99d);
+        }
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:explode/nerve-cloud") {
+      this.playExplosion(tx, ty, 0xfacc15, Math.round(radius * 0.9));
+      this.createHitSparks(tx, ty, 0xfef08a);
+      return true;
+    }
+
+    if (rawKey === "pvfx:explode/ember-feathers") {
+      this.playExplosion(tx, ty, 0xf97316, Math.round(radius * 0.85));
+      for (let i = 0; i < 10; i++) {
+        const a = (Math.PI * 2 * i) / 10 + Math.random() * 0.3;
+        const f = s.add.rectangle(tx, ty, 9, 3, i % 2 === 0 ? 0x1a202c : 0xed8936, 0.95).setDepth(138).setRotation(a);
+        s.tweens.add({
+          targets: f,
+          x: tx + Math.cos(a) * (radius * 0.85),
+          y: ty + Math.sin(a) * (radius * 0.75) + 10,
+          alpha: 0,
+          duration: 460,
+          onComplete: () => f.destroy()
+        });
+      }
+      return true;
+    }
+
+    if (rawKey === "pvfx:proj/mud-glob") {
+      const glob = s.add.circle(cx, cy, 8, 0x5c4033, 0.95).setDepth(135);
+      glob.setStrokeStyle(2, 0x2d1b12, 1);
+      s.tweens.add({
+        targets: glob,
+        x: tx,
+        y: ty,
+        duration: 260,
+        onComplete: () => {
+          glob.destroy();
+          this.playExplosion(tx, ty, 0x744210, 42);
+        }
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:proj/acid-spray") {
+      const g = s.add.graphics().setDepth(135);
+      for (const off of [-0.28, 0, 0.28]) {
+        const a = angle + off;
+        const ex = cx + Math.cos(a) * Math.max(110, radius);
+        const ey = cy + Math.sin(a) * Math.max(110, radius);
+        g.lineStyle(5, 0xa3e635, 0.9);
+        g.lineBetween(cx, cy, ex, ey);
+      }
+      s.tweens.add({ targets: g, alpha: 0, duration: 320, onComplete: () => g.destroy() });
+      this.createHitSparks(tx, ty, 0xbef264);
+      return true;
+    }
+
+    if (rawKey === "pvfx:proj/venom-needles") {
+      for (let i = -3; i <= 3; i++) {
+        const a = angle + i * 0.18;
+        const needle = s.add.rectangle(cx, cy, 14, 2.5, 0x84cc16, 1).setDepth(135).setRotation(a);
+        s.tweens.add({
+          targets: needle,
+          x: cx + Math.cos(a) * Math.max(130, radius),
+          y: cy + Math.sin(a) * Math.max(130, radius),
+          alpha: 0,
+          duration: 260,
+          onComplete: () => needle.destroy()
+        });
+      }
+      return true;
+    }
+
+    if (rawKey === "pvfx:proj/boomerang-head") {
+      const orb = s.add.circle(cx, cy, 10, 0xf97316, 0.95).setDepth(136);
+      orb.setStrokeStyle(3, 0xfef08a, 1);
+      s.tweens.add({
+        targets: orb,
+        x: tx,
+        y: ty,
+        duration: 240,
+        yoyo: true,
+        onComplete: () => orb.destroy()
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:water/geyser-eruption") {
+      const pool = s.add.ellipse(tx, ty + 12, radius * 1.1, radius * 0.65, 0x1e3a5f, 0.65).setDepth(132);
+      const col = s.add.rectangle(tx, ty + 6, Math.max(20, radius * 0.45), 10, 0x63b3ed, 0.85).setOrigin(0.5, 1).setDepth(136);
+      s.tweens.add({
+        targets: col,
+        height: 95,
+        alpha: 0.1,
+        duration: 420,
+        onComplete: () => {
+          pool.destroy();
+          col.destroy();
+        }
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:water/abyssal-wave") {
+      const wave = s.add.graphics().setDepth(134);
+      s.tweens.add({
+        targets: { d: 0 },
+        d: Math.max(140, radius),
+        duration: 420,
+        onUpdate: (tw) => {
+          const d = tw.getValue();
+          wave.clear();
+          const wx = cx + Math.cos(angle) * d;
+          const wy = cy + Math.sin(angle) * d;
+          wave.lineStyle(12, 0x0d9488, 0.72);
+          wave.lineBetween(wx - Math.sin(angle) * 55, wy + Math.cos(angle) * 55, wx + Math.sin(angle) * 55, wy - Math.cos(angle) * 55);
+          wave.lineStyle(4, 0xffffff, 0.85);
+          wave.lineBetween(wx - Math.sin(angle) * 55, wy + Math.cos(angle) * 55, wx + Math.sin(angle) * 55, wy - Math.cos(angle) * 55);
+        },
+        onComplete: () => wave.destroy()
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:fire/dragon-breath-cone") {
+      const cone = s.add.graphics().setDepth(135);
+      s.tweens.add({
+        targets: { t: 0 },
+        t: 1,
+        duration: 480,
+        onUpdate: (tw) => {
+          const p = tw.getValue();
+          cone.clear();
+          cone.fillStyle(0xe53e3e, 0.45 * (1 - p * 0.4));
+          cone.slice(cx, cy, Math.max(120, radius) * (0.4 + p * 0.6), angle - 0.45, angle + 0.45, false);
+          cone.fillPath();
+          cone.fillStyle(0xf6ad55, 0.55 * (1 - p * 0.5));
+          cone.slice(cx, cy, Math.max(90, radius * 0.75) * (0.4 + p * 0.6), angle - 0.25, angle + 0.25, false);
+          cone.fillPath();
+        },
+        onComplete: () => cone.destroy()
+      });
+      return true;
+    }
+
+    if (rawKey === "pvfx:fire/ash-rings") {
+      for (const delay of [0, 140]) {
+        s.time.delayedCall(delay, () => {
+          const ring = s.add.graphics().setDepth(134);
+          s.tweens.add({
+            targets: { r: 12 },
+            r: radius,
+            duration: 380,
+            onUpdate: (tw) => {
+              const rr = tw.getValue();
+              ring.clear();
+              ring.lineStyle(4, delay === 0 ? 0xf97316 : 0xfacc15, Math.max(0, 1 - rr / radius));
+              ring.strokeCircle(tx, ty + 10, rr);
+            },
+            onComplete: () => ring.destroy()
+          });
+        });
+      }
+      return true;
+    }
+
+    if (rawKey === "pvfx:shadow/hypnotic-spiral") {
+      const sp = s.add.graphics().setDepth(134);
+      s.tweens.add({
+        targets: { r: 10 },
+        r: radius,
+        duration: 500,
+        onUpdate: (tw) => {
+          const rr = tw.getValue();
+          sp.clear();
+          sp.lineStyle(3, 0x9f1239, Math.max(0, 0.9 - rr / (radius * 1.1)));
+          sp.strokeCircle(tx, ty + 10, rr);
+          sp.lineStyle(2, 0x7e22ce, Math.max(0, 0.9 - rr / (radius * 1.1)));
+          sp.strokeCircle(tx, ty + 10, rr * 0.6);
+        },
+        onComplete: () => sp.destroy()
+      });
+      return true;
+    }
+
+    return false;
+  }
 }

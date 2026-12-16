@@ -1389,6 +1389,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (Array.isArray(this._groundZones) && this._groundZones.length > 0) {
       this._groundZones.forEach((z) => {
+        z.timer?.remove?.(false);
         z.tween?.stop?.();
         z.outer?.destroy?.();
         z.inner?.destroy?.();
@@ -6653,6 +6654,10 @@ export class GameScene extends Phaser.Scene {
     }
     const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
     const rawAnimKey = GameScene.PVFX_ALIASES[rawAnimKeyRaw] || rawAnimKeyRaw;
+    if (this.vfx?.hasProceduralPvfx?.(rawAnimKey)) {
+      this.vfx.playProceduralCustomPvfx(rawAnimKey, { ...data, x: rawImpactX, y: rawImpactY });
+      return;
+    }
     const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
     if (pvfxEntry) {
       let vfxCfg = data.vfx_config || {};
@@ -7099,32 +7104,37 @@ export class GameScene extends Phaser.Scene {
             dome?.destroy?.();
           });
         } else if (ev.type === "ground_zone_spawn") {
-          const r = Math.max(40, Number(ev.radius || 105));
-          const dur = Math.max(1000, Number(ev.durationMs || 9000));
+          const r = Math.max(24, Number(ev.radius || 105));
+          const dur = Math.max(800, Number(ev.durationMs || 9000));
           const cx = Number(ev.x ?? this.localPlayerSprite?.x ?? 0);
           const cy = Number(ev.y ?? this.localPlayerSprite?.y ?? 0);
-          const outer = this.add.circle(cx, cy, r, 0x9f7aea, 0.18).setDepth(92);
-          outer.setStrokeStyle(3, 0xd6bcfa, 0.9);
-          const inner = this.add.circle(cx, cy, Math.round(r * 0.65), 0x805ad5, 0.08).setDepth(92);
-          inner.setStrokeStyle(2, 0xb794f4, 0.75);
-          const yrdenTween = this.tweens.add({
-            targets: [outer, inner],
-            alpha: { from: 0.95, to: 0.45 },
-            duration: 650,
-            yoyo: true,
-            repeat: -1
-          });
-          if (!Array.isArray(this._groundZones)) this._groundZones = [];
-          const entry = { outer, inner, tween: yrdenTween };
-          this._groundZones.push(entry);
-          this.time.delayedCall(dur, () => {
-            yrdenTween?.stop?.();
-            outer?.destroy?.();
-            inner?.destroy?.();
-            if (Array.isArray(this._groundZones)) {
-              this._groundZones = this._groundZones.filter((z) => z !== entry);
-            }
-          });
+          const zoneVfx = String(ev.vfx || ev.zoneType || "");
+          if (zoneVfx.startsWith("pvfx:ground/") && this.vfx?.createGroundZoneVisual) {
+            this.vfx.createGroundZoneVisual(zoneVfx, cx, cy, r, dur);
+          } else {
+            const outer = this.add.circle(cx, cy, r, 0x9f7aea, 0.18).setDepth(92);
+            outer.setStrokeStyle(3, 0xd6bcfa, 0.9);
+            const inner = this.add.circle(cx, cy, Math.round(r * 0.65), 0x805ad5, 0.08).setDepth(92);
+            inner.setStrokeStyle(2, 0xb794f4, 0.75);
+            const yrdenTween = this.tweens.add({
+              targets: [outer, inner],
+              alpha: { from: 0.95, to: 0.45 },
+              duration: 650,
+              yoyo: true,
+              repeat: -1
+            });
+            if (!Array.isArray(this._groundZones)) this._groundZones = [];
+            const entry = { outer, inner, tween: yrdenTween };
+            this._groundZones.push(entry);
+            this.time.delayedCall(dur, () => {
+              yrdenTween?.stop?.();
+              outer?.destroy?.();
+              inner?.destroy?.();
+              if (Array.isArray(this._groundZones)) {
+                this._groundZones = this._groundZones.filter((z) => z !== entry);
+              }
+            });
+          }
         } else if (ev.type === "debuff_applied") {
           const tgt = ev.playerId === this.localPlayer?.id ? this.localPlayerSprite : this.otherPlayers.get(ev.playerId);
           if (tgt) {

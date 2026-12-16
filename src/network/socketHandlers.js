@@ -4278,7 +4278,7 @@ export function registerSocketHandlers(io, gameEngine) {
               }
               multiConsumeItems.push({ stacks: matchingStacks, qty: rm.qty });
             }
-          } else if (questId === "q_dlc_05" && !new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer"]).has(String(currentPlayer.heroId || "").toLowerCase())) {
+          } else if (questId === "q_dlc_05" && !new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer", "saskia", "vivienne"]).has(String(currentPlayer.heroId || "").toLowerCase())) {
             return socket.emit("system_event", { category: "system", text: "Apenas uma personagem feminina pode concluir a missão de Lirienne!" });
           } else if (q.target_item_id) {
             const matchingStacks = (currentPlayer.inventory || []).filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0);
@@ -4549,34 +4549,49 @@ export function registerSocketHandlers(io, gameEngine) {
     // Capítulo 6 DLC: Teleportes dos 10 NPCs com validação server-side de travas
     safeOn("dlc_teleport", async ({ npcId, targetMapId } = {}) => {
       if (!currentPlayer || !targetMapId) return;
-      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
-      if (!isAdmin && Number(currentPlayer.level || 1) < 50 && targetMapId !== "pomarbranco") {
-        return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50!");
+      if (Number(currentPlayer.level || 1) < 50 && targetMapId !== "pomarbranco") {
+        const msg = `🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50! (Atual: Lv ${currentPlayer.level || 1})`;
+        socket.emit("dlc_teleport_blocked", { message: msg });
+        return socket.emit("fast_travel_error", msg);
       }
       const dk = currentPlayer.flags?.dlc_kills || {};
+      const cLug = Number(dk.dlc_boss_lugubre || 0);
+      const cEsc = Number(dk.dlc_escuridao_templo || 0);
+      const cRai = Number(dk.dlc_rainha_branca || 0);
+      const cSha = Number(dk.dlc_shaw_okami || 0);
+      const cOba = Number(dk.dlc_obake || 0);
+      const cPre = Number(dk.dlc_prestcha || 0);
+      const cHel = Number(dk.dlc_helel || 0);
+      const cNar = Number(dk.dlc_boss_nargor || 0);
+      const cEte = Number(dk.dlc_etereo_darko || 0);
+      const cNig = Number(dk.dlc_nightfall || 0);
+      const cVer = Number(dk.dlc_boss_verdum || 0);
+      const cLys = Number(dk.dlc_boss_lysandro || 0);
+
       const NEXT_UNLOCK_CHECKS = {
-        dlc_vattweir: { ok: Number(dk.dlc_boss_lugubre || 0) >= 1, msg: "🔒 Derrote Lúgubre ao menos 1 vez para desbloquear Vattweir!" },
-        dlc_tauren_sodden: { ok: Number(dk.dlc_escuridao_templo || 0) >= 1, msg: "🔒 Derrote Escuridão do Templo ao menos 1 vez para desbloquear Tauren!" },
-        dlc_callejan: { ok: Number(dk.dlc_rainha_branca || 0) >= 1, msg: "🔒 Derrote a Rainha Branca ao menos 1 vez para desbloquear Callejan!" },
-        dlc_casa_das_lagrimas: { ok: Number(dk.dlc_shaw_okami || 0) >= 1, msg: "🔒 Derrote Shaw Okami ao menos 1 vez para desbloquear a Casa das Lágrimas!" },
+        dlc_vattweir: { ok: cLug >= 1, msg: `🔒 Derrote Lúgubre ao menos 1 vez para desbloquear Vattweir! (${Math.min(1, cLug)}/1)` },
+        dlc_tauren_sodden: { ok: cEsc >= 1, msg: `🔒 Derrote Escuridão do Templo ao menos 1 vez para desbloquear Tauren! (${Math.min(1, cEsc)}/1)` },
+        dlc_callejan: { ok: cRai >= 1, msg: `🔒 Derrote a Rainha Branca ao menos 1 vez para desbloquear Callejan! (${Math.min(1, cRai)}/1)` },
+        dlc_casa_das_lagrimas: { ok: cSha >= 1, msg: `🔒 Derrote Shaw Okami ao menos 1 vez para desbloquear a Casa das Lágrimas! (${Math.min(1, cSha)}/1)` },
         dlc_kaer_levr: {
-          ok: Number(dk.dlc_obake || 0) >= 2 && Number(dk.dlc_prestcha || 0) >= 2 && Number(dk.dlc_helel || 0) >= 2,
-          msg: "🔒 Derrote cada inimigo da Casa das Lágrimas (Obake, Prestcha e Helel) pelo menos 2 vezes cada!"
+          ok: cOba >= 2 && cPre >= 2 && cHel >= 2,
+          msg: `🔒 Derrote cada inimigo da Casa das Lágrimas 2 vezes! (Obake ${Math.min(2, cOba)}/2, Prestcha ${Math.min(2, cPre)}/2, Helel ${Math.min(2, cHel)}/2)`
         },
-        dlc_castelo_rhys: { ok: Number(dk.dlc_boss_nargor || 0) >= 1, msg: "🔒 Derrote Nargor ao menos 1 vez para desbloquear o Castelo Rhys!" },
-        dlc_caed_myrkvid: { ok: Number(dk.dlc_etereo_darko || 0) >= 2, msg: "🔒 Derrote o Etéreo do Darko ao menos 2 vezes para desbloquear Caed Myrkvid!" },
-        dlc_gruta_do_diabo: { ok: Number(dk.dlc_nightfall || 0) >= 1, msg: "🔒 Derrote Nightfall ao menos 1 vez para desbloquear a Gruta do Diabo!" },
-        dlc_fortaleza_primordial: { ok: Number(dk.dlc_boss_verdum || 0) >= 1, msg: "🔒 Derrote Verdum ao menos 1 vez para desbloquear a Fortaleza Primordial!" }
+        dlc_castelo_rhys: { ok: cNar >= 1, msg: `🔒 Derrote Nargor ao menos 1 vez para desbloquear o Castelo Rhys! (${Math.min(1, cNar)}/1)` },
+        dlc_caed_myrkvid: { ok: cEte >= 2, msg: `🔒 Derrote o Etéreo do Darko ao menos 2 vezes para desbloquear Caed Myrkvid! (${Math.min(2, cEte)}/2)` },
+        dlc_gruta_do_diabo: { ok: cNig >= 1, msg: `🔒 Derrote Nightfall ao menos 1 vez para desbloquear a Gruta do Diabo! (${Math.min(1, cNig)}/1)` },
+        dlc_fortaleza_primordial: { ok: cVer >= 1, msg: `🔒 Derrote Verdum ao menos 1 vez para desbloquear a Fortaleza Primordial! (${Math.min(1, cVer)}/1)` }
       };
-      if (!isAdmin) {
-        if (npcId === "npc_dlc_kaen_glahel" && targetMapId === "pomarbranco" && Number(dk.dlc_boss_lysandro || 0) < 1) {
-          return socket.emit("fast_travel_error", "🔒 Derrote Lysandro, o Primordial ao menos 1 vez para liberar o retorno ao Pomar Branco por Kaen Glahel!");
-        }
-        const check = NEXT_UNLOCK_CHECKS[targetMapId];
-        const alreadyUnlocked = Array.isArray(currentPlayer.flags?.unlocked_maps) && currentPlayer.flags.unlocked_maps.includes(targetMapId);
-        if (check && !check.ok && !alreadyUnlocked) {
-          return socket.emit("fast_travel_error", check.msg);
-        }
+
+      if (npcId === "npc_dlc_kaen_glahel" && targetMapId === "pomarbranco" && cLys < 1) {
+        const msg = `🔒 Derrote Lysandro, o Primordial ao menos 1 vez para liberar o retorno ao Pomar Branco por Kaen Glahel! (${Math.min(1, cLys)}/1)`;
+        socket.emit("dlc_teleport_blocked", { message: msg });
+        return socket.emit("fast_travel_error", msg);
+      }
+      const check = NEXT_UNLOCK_CHECKS[targetMapId];
+      if (check && !check.ok) {
+        socket.emit("dlc_teleport_blocked", { message: check.msg });
+        return socket.emit("fast_travel_error", check.msg);
       }
       await doFastTravel(targetMapId, { bypassUnlockCheck: true });
     });

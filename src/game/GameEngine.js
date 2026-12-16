@@ -1699,7 +1699,7 @@ export class GameEngine {
 
               // Missão 5: Lirienne (Helel com personagem feminina)
               if (monCodeForQuest === "dlc_helel") {
-                const FEMALE_HEROES = new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer"]);
+                const FEMALE_HEROES = new Set(["cerys", "ciri", "filippa", "fringilla", "keira", "priscilla", "shani", "syanna", "triss", "yennefer", "saskia", "vivienne"]);
                 const q5Res = await db.execute({
                   sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = 'q_dlc_05' AND status = 'active' AND progress < 1 LIMIT 1",
                   args: [p.id]
@@ -1727,7 +1727,8 @@ export class GameEngine {
                   args: [p.id]
                 });
                 if (q6Res.rows?.length) {
-                  if (p.partyId) {
+                  const activeParty = p.partyId ? this.parties?.get(p.partyId) : null;
+                  if (activeParty && activeParty.members && activeParty.members.size >= 2) {
                     await db.execute({
                       sql: "UPDATE character_quests SET progress = 1, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_dlc_06' AND status = 'active'",
                       args: [p.id]
@@ -1736,7 +1737,7 @@ export class GameEngine {
                   } else {
                     this.io.to(p.socketId).emit("system_event", {
                       category: "system",
-                      text: "⚠️ Nargor precisa ser derrotado em GRUPO (Party) para concluir a missão de Noldorath!"
+                      text: "⚠️ Nargor precisa ser derrotado em GRUPO (mínimo 2 membros) para concluir a missão de Noldorath!"
                     });
                   }
                 }

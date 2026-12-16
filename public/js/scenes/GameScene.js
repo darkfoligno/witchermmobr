@@ -3324,6 +3324,27 @@ export class GameScene extends Phaser.Scene {
               }
             }
           }
+          if (copy.action === "dlc_teleport" && copy.mapId) {
+            const dk = uiMgr?.localPlayerState?.flags?.dlc_kills || this.localPlayer?.flags?.dlc_kills || {};
+            const reqMap = {
+              dlc_vattweir: [Math.min(1, Number(dk.dlc_boss_lugubre || 0)), 1],
+              dlc_tauren_sodden: [Math.min(1, Number(dk.dlc_escuridao_templo || 0)), 1],
+              dlc_callejan: [Math.min(1, Number(dk.dlc_rainha_branca || 0)), 1],
+              dlc_casa_das_lagrimas: [Math.min(1, Number(dk.dlc_shaw_okami || 0)), 1],
+              dlc_kaer_levr: [Math.min(2, Number(dk.dlc_obake || 0)) + Math.min(2, Number(dk.dlc_prestcha || 0)) + Math.min(2, Number(dk.dlc_helel || 0)), 6],
+              dlc_castelo_rhys: [Math.min(1, Number(dk.dlc_boss_nargor || 0)), 1],
+              dlc_caed_myrkvid: [Math.min(2, Number(dk.dlc_etereo_darko || 0)), 2],
+              dlc_gruta_do_diabo: [Math.min(1, Number(dk.dlc_nightfall || 0)), 1],
+              dlc_fortaleza_primordial: [Math.min(1, Number(dk.dlc_boss_verdum || 0)), 1]
+            };
+            const req = (npcId === "npc_dlc_kaen_glahel" && copy.mapId === "pomarbranco")
+              ? [Math.min(1, Number(dk.dlc_boss_lysandro || 0)), 1]
+              : reqMap[copy.mapId];
+            if (req) {
+              const [cur, need] = req;
+              copy.text = cur >= need ? `✅ ${copy.text} (${cur}/${need})` : `🔒 ${copy.text} (${cur}/${need})`;
+            }
+          }
           return copy;
         });
 
@@ -3560,6 +3581,18 @@ export class GameScene extends Phaser.Scene {
               }
               this.socket?.emit("fast_travel_to_map", { targetMapId: opt.mapId });
             } else if (act === "dlc_teleport" && opt.mapId) {
+              this.socket?.once("dlc_teleport_blocked", ({ message } = {}) => {
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: npcData.title,
+                    text: message || "Você ainda não cumpriu os requisitos para avançar.",
+                    avatar: defaultAvatar,
+                    options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
+                    onSelectOption: () => showPage("page_intro")
+                  }
+                }));
+              });
               this.socket?.emit("dlc_teleport", { npcId, targetMapId: opt.mapId });
             } else if (act === "dlc_restart_quest" && opt.questId) {
               this.socket?.emit("dlc_restart_quest", { questId: opt.questId });

@@ -1448,6 +1448,11 @@ export class CombatSystem {
       mon.buffs?.delete?.("shield");
     }
 
+    // Maestria Pós-Última Skill (slots >= 2)
+    if (Number(skill?.slot || 1) >= 2 && Number(player.skillMasteryPct || 0) > 0) {
+      rawDmg *= (1 + Number(player.skillMasteryPct) / 100);
+    }
+
     // Buffs Ativos do Conjurador
     if (player.buffs.has("atk_buff")) rawDmg *= 1.25;
     if (player.buffs.has("magic_weapon_buff")) rawDmg *= 1.30;

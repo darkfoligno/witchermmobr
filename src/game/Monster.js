@@ -1415,7 +1415,8 @@ export class Monster {
       effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - Math.min(1, options.armorPenPct))));
     }
 
-    const reduction = effectiveDefense / (effectiveDefense + 70);
+    const defScaleConst = 70 + Math.max(0, Number(this.level || 1) - 1) * 1.4;
+    const reduction = effectiveDefense / (effectiveDefense + defScaleConst);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
     if (isMagic && this.specialBehaviors.magicDmgReductionPct > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - Math.min(95, this.specialBehaviors.magicDmgReductionPct) / 100)));

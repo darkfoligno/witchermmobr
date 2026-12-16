@@ -3438,7 +3438,8 @@ export class UIManager {
         ["Res. Física", `${player.physResistance ?? 0}%`],
         ["Res. Elemental", `${player.elemResistance ?? 0}%`],
         ["Res. Debuff", `${player.debuffResistance ?? 0}%`],
-        ["Res. Dano Crít.", `${player.critDamageResistance ?? player.critResistance ?? 0}%`]
+        ["Res. Dano Crít.", `${player.critDamageResistance ?? player.critResistance ?? 0}%`],
+        ["Maestria Skills", `+${player.skillMasteryPct ?? 0}%`]
       ];
       advGrid.innerHTML = rows16.map(([lbl, val]) =>
         `<div style="display:flex;justify-content:space-between;gap:6px;"><span style="color:#a89b82;">${lbl}:</span><strong style="color:#f6e05e;">${val}</strong></div>`

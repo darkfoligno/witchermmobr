@@ -695,6 +695,23 @@ export class Player {
     const baseAtkSpeedMs = this.hero?.attackSpeedMs || 800;
     this.attackSpeedMs = stanceMods.atkSpeedMult ? Math.max(350, Math.round(baseAtkSpeedMs / Number(stanceMods.atkSpeedMult))) : baseAtkSpeedMs;
 
+    // Maestria Pós-Última Skill: recompensa progressão contínua até o Lv 150
+    const heroSkills = gameData?.getHeroSkills ? gameData.getHeroSkills(this.heroId) : [];
+    const defaultUnlockLv = ["iorveth", "saskia", "vivienne"].includes(String(this.heroId || "").toLowerCase()) ? 25 : 50;
+    const maxSkillUnlockLv = Array.isArray(heroSkills) && heroSkills.length > 0
+      ? Math.max(1, ...heroSkills.map((s) => Number(s.required_level || 1)))
+      : defaultUnlockLv;
+    if (this.level > maxSkillUnlockLv) {
+      const lvDiff = this.level - maxSkillUnlockLv;
+      let milestoneBonus = 0;
+      for (const m of [60, 80, 100, 120, 140, 150]) {
+        if (this.level >= m) milestoneBonus += 2.5;
+      }
+      this.skillMasteryPct = Number((lvDiff * 0.35 + milestoneBonus).toFixed(2));
+    } else {
+      this.skillMasteryPct = 0;
+    }
+
     // Aplica cartas da Arena 3v3 de forma idempotente dentro do recálculo
     const arenaBuffs = Array.isArray(this.arenaBuffs) ? this.arenaBuffs : [];
     if (arenaBuffs.length > 0) {
@@ -1269,7 +1286,8 @@ export class Player {
       effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - Math.min(1, Number(options.armorPenPct) / 100))));
     }
 
-    const reduction = effectiveDefense / (effectiveDefense + 100);
+    const defScaleConst = 100 + Math.max(0, Number(this.level || 1) - 1) * 1.2;
+    const reduction = effectiveDefense / (effectiveDefense + defScaleConst);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
     // Redução percentual real por Resistência Física ou Elemental (16 atributos)
@@ -1722,6 +1740,7 @@ export class Player {
       energyRegen: this.energyRegen ?? 8,
       physResistance: this.physResistance ?? 10,
       elemResistance: this.elemResistance ?? 10,
+      skillMasteryPct: Number(this.skillMasteryPct || 0),
       speed: Math.round(this.baseSpeed),
       partyId: this.partyId,
       activeStance: this.activeStance || "mode_a",
@@ -1778,6 +1797,7 @@ export class Player {
       energyRegen: this.energyRegen ?? 8,
       physResistance: this.physResistance ?? 10,
       elemResistance: this.elemResistance ?? 10,
+      skillMasteryPct: Number(this.skillMasteryPct || 0),
       speed: Math.round(this.baseSpeed),
       activeStance: this.activeStance || "mode_a",
       isTransformed: !!this.transformedSprite,

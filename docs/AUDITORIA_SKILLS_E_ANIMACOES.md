@@ -1,15 +1,13 @@
 # Auditoria de Skills, Passivas, VFX e Animações 4x4 (Todos os Monstros)
 
-- **Total de criaturas auditadas:** 199
-- **Criaturas com pendências/alertas:** 1
+- **Total de criaturas auditadas:** 198
+- **Criaturas com pendências/alertas:** 0
 
 ## ⚠️ PENDÊNCIAS ENCONTRADAS
 
-| ID | Nome | Tier | Mapa | Alertas |
-|---|---|---|---|---|
-| `geels_reflexo` | Reflexo Ancestral | Monstro Normal | Sem spawn em mapa | 0 skills |
+Nenhuma pendência encontrada.
 
-## Tabela Completa de Auditoria (199 criaturas)
+## Tabela Completa de Auditoria (198 criaturas)
 
 | ID | Nome | Mapa | Tier | Sprite PNG | Animação 4x4 | Qtd. Skills | Lista de Skills / Passivas / VFX | Alertas |
 |---|---|---|---|---|---|---:|---|---|
@@ -171,7 +169,6 @@
 | `chernobog` | Chernobog (Boss) | Ilha de Eldberg (`ilha_de_eldberg`) | Boss | OK | OK | 2 | Rasgo Sombrio [VFX: `pvfx:shadow/blood-slash`]; Explosão de Maldição [VFX: `pvfx:arcane/rune-trap`]; Rules: 2; Passivas: burnImmune, poisonImmune | OK |
 | `gigante_de_gelo` | Gigante de Gelo (Boss) | Undvik (`undvik_skellige`) | Boss | OK | OK | 2 | Golpe da Âncora [VFX: `pvfx:impacts/ground-slam`]; Destroços de Navio [VFX: `pvfx:ice/frost-breath`]; Rules: 2; Passivas: stunImmune, knockbackImmune, slowImmune, physicalDmgReductionPct | OK |
 | `hym` | Hym (Boss) | Slorvag (`slorvag`) | Boss | OK | OK | 2 | Garra da Penumbra [VFX: `pvfx:shadow/blood-slash`]; Sussurro Atormentador [VFX: `pvfx:shadow/shadow-bolt`]; Rules: 3; Passivas: physicalDmgReductionPct, basicAttackDodgePct, magicVulnerabilityPct, backDmgBonusPct, hymArenaNpc | OK |
-| `morkvarg` | Morkvarg (Boss) | Jardim de Freya (`jardim_de_freya`) | Boss | OK | OK | 2 | Estraçalhar [VFX: `pvfx:shadow/blood-slash`]; Uivo da Maldição [VFX: `pvfx:telegraphs/boss-roar-wave`]; Rules: 3; Passivas: magicDmgReductionPct, regenPctPerSec | OK |
 | `boss_morkvarg` | Morkvarg (Boss) | Jardim de Freya (`jardim_de_freya`) | Boss | OK | OK | 2 | Estraçalhar [VFX: `pvfx:shadow/blood-slash`]; Uivo da Maldição [VFX: `pvfx:telegraphs/boss-roar-wave`]; Rules: 3; Passivas: magicDmgReductionPct, regenPctPerSec | OK |
 | `morvudd` | Morvudd (Boss) | Montanhas de An Skellig (`montanhas_de_an_skellig`) | Boss | OK | OK | 2 | Investida do Demônio [VFX: `pvfx:impacts/ground-slam`]; Onda Hipnótica [VFX: `pvfx:status/charm-hearts`]; Rules: 2; Passivas: physicalDmgReductionPct, phaseTeleportThresholds, phaseApplyEffect | OK |
 | `alquimista` | Alquimista — Moira (Boss) | Montanha Careca — Ilha Sagrada (`montanha_careca_ilha_sagrada`) | Boss | OK | OK | 2 | Poça de Caldo Podre [VFX: `pvfx:status/poison-cloud`]; Esmagamento do Cutelo [VFX: `pvfx:impacts/ground-slam`]; Rules: 3; Passivas: physicalDmgReductionPct, poisonImmune, bleedImmune | OK |
@@ -211,4 +208,4 @@
 | `djinn` | Djinn (Boss) | Torre dos Ventos de Ofieri (`torre_dos_ventos_de_ofieri`) | Boss | OK | OK | 2 | Tempestade dos Desejos [VFX: `pvfx:lightning/arc-discharge`]; Vórtice Planar [VFX: `pvfx:wind/wind-slash-wave`]; Rules: 2; Passivas: physicalDmgReductionPct, poisonImmune, bleedImmune, stunImmune, slowImmune, knockbackImmune, teleportCooldownMs, dynamicAdaptation | OK |
 | `gaunter_odimm_boss` | Gaunter O'Dimm — Senhor dos Desejos (Boss Final) | Palácio Astral de Ofieri (`palacio_astral_de_ofieri`) | Boss | OK | OK | 3 | Marca do Contrato [VFX: `pvfx:custom/shattered-mirror`]; Salão de Reflexos [VFX: `pvfx:shadow/shadow-bolt`]; Relógio Reverso [VFX: `pvfx:arcane/rune-trap`]; Rules: 3; Passivas: ccImmune, burnImmune, poisonImmune, bleedImmune, fearImmune, physicalDmgReductionPct, magicDmgReductionPct, hourglassWipeSec, phaseTeleportThresholds, phaseApplyEffect | OK |
 | `boss_geels` | Ge'els — Conselheiro da Caçada Selvagem (Boss) | Arena da Caçada — Ge'els (Lv 160) (`arena_cacada_geels`) | Boss | OK | OK | 2 | Distorção Arcana [VFX: `pvfx:holy/judgment-beam`]; Reflexo Ancestral [VFX: `pvfx:arcane/rune-trap`]; Rules: 2; Passivas: magicDmgReductionPct, ccResistPct, arcaneBarrierOnSkillHitPct | OK |
-| `geels_reflexo` | Reflexo Ancestral | Sem spawn em mapa | Monstro Normal | OK | OK | 0 | Nenhuma | 0 skills |
+| `geels_reflexo` | Reflexo Ancestral | Sem spawn em mapa | Monstro Normal | OK | OK | 1 | Raio Ilusório [VFX: `pvfx:shadow/shadow-bolt`] | OK |

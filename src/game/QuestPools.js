@@ -6,7 +6,9 @@ const EXCLUDED_MONSTER_CODES = new Set([
   "verdum",
   "lugubre",
   "geels_reflexo",
-  "dlc_soldados_ordem"
+  "ovelha",
+  "porco",
+  "vaca"
 ]);
 
 const EXCLUDED_MAP_IDS = new Set([
@@ -60,11 +62,13 @@ export function isEligibleDynamicMonster(mon) {
 }
 
 export function getMonsterTier(mon) {
+  const dbTier = String(mon.tier || mon.template?.tier || "").toLowerCase();
+  if (dbTier === "world_boss" || mon.isWorldBoss) return "world_boss";
+  if (dbTier === "miniboss") return "mini_boss";
   const name = String(mon.template?.name || mon.name || "");
   const isMini = /mini[\s-]?boss/i.test(name) || Boolean(mon.isMiniBoss || mon.specialBehaviors?.isMiniBoss);
-  if (mon.isWorldBoss) return "world_boss";
-  if ((mon.isBoss || mon.template?.is_boss) && !isMini) return "boss";
   if (isMini) return "mini_boss";
+  if (dbTier === "boss" || mon.isBoss || mon.template?.is_boss) return "boss";
   return "normal";
 }
 
@@ -81,11 +85,14 @@ export function computeScaledQuestReward(playerLevel, targetLevel, tier = "norma
 }
 
 export async function collectEligiblePoolForPlayer(player, gameEngine) {
+  const pLvl = Math.max(1, Number(player?.level || 1));
   const unlockedSet = getUnlockedMapSetForPlayer(player);
   const unlockedMaps = Array.from(unlockedSet).filter((mid) => {
     const m = gameEngine.mapManager.getMap(mid);
     if (!m) return false;
-    if (mid.startsWith("dlc_") && Number(player?.level || 1) < 50) return false;
+    if (mid.startsWith("dlc_")) return pLvl >= 50;
+    const mapMinLv = Number(m?.data?.minLevel ?? m?.minLevel ?? 0);
+    if (mapMinLv > pLvl && !(pLvl <= 4 && mid === "encruzilhadadopomar")) return false;
     return true;
   });
   if (unlockedMaps.length === 0) unlockedMaps.push("encruzilhadadopomar");
@@ -99,7 +106,18 @@ export async function collectEligiblePoolForPlayer(player, gameEngine) {
   for (const mon of gameEngine.monsters.values()) {
     if (!validMapSet.has(mon.mapId)) continue;
     if (!isEligibleDynamicMonster(mon)) continue;
+    const isDlcMap = String(mon.mapId).startsWith("dlc_");
+    const monLv = Number(mon.level || mon.template?.level || 1);
     const mId = String(mon.template?.id || mon.code || "");
+    const mCodeLow = String(mon.template?.code || mId).toLowerCase();
+
+    // Trava dupla: nível do monstro <= nível do jogador (exceto DLC dinâmica Lv 50+ e fallback inicial Lv 1-4 em encruzilhadadopomar)
+    if (!isDlcMap && monLv > pLvl) {
+      if (!(pLvl <= 4 && mon.mapId === "encruzilhadadopomar" && mCodeLow === "lobo")) {
+        continue;
+      }
+    }
+
     const key = `${mon.mapId}:${mId}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -111,7 +129,7 @@ export async function collectEligiblePoolForPlayer(player, gameEngine) {
       id: mId,
       code: String(mon.template?.code || mId),
       name: mon.template?.name || mId,
-      level: Number(mon.level || mon.template?.level || 1),
+      level: monLv,
       tier
     };
     if (tier === "boss") bosses.push(entry);

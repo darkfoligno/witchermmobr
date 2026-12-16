@@ -1301,7 +1301,8 @@ export class GameEngine {
     if (!rules.length) return [];
 
     const goldRules = rules.filter((r) => r.item_id === "item_gold");
-    const itemRules = rules.filter((r) => r.item_id !== "item_gold");
+    const florinsRules = rules.filter((r) => r.item_id === "item_florins" || r.item_id === "florins");
+    const itemRules = rules.filter((r) => r.item_id !== "item_gold" && r.item_id !== "item_florins" && r.item_id !== "florins");
     const totalItemWeight = itemRules.reduce((acc, r) => acc + Number(r.drop_chance_percent || 0), 0);
 
     // Fallback para monstros preservados que ainda usam regras independentes (> 100%)
@@ -1324,6 +1325,16 @@ export class GameEngine {
         if (eqPassives.goldPlus10) qty = Math.round(qty * 1.10);
         if (hasAssassinoBoots) qty = Math.round(qty * 1.10);
         if (qty > 0) awardedDrops.push({ itemId: "item_gold", quantity: qty });
+      }
+    }
+
+    // 1.5. Florins independentes (item_florins) -> creditado diretamente em users.florins
+    for (const fr of florinsRules) {
+      if (Math.random() * 100 <= Number(fr.drop_chance_percent || 0)) {
+        const minQ = Math.max(1, Number(fr.min_quantity || 1));
+        const maxQ = Math.max(minQ, Number(fr.max_quantity || minQ));
+        const qty = Math.max(1, Math.floor(Math.random() * (maxQ - minQ + 1)) + minQ);
+        if (qty > 0) awardedDrops.push({ itemId: "item_florins", quantity: qty });
       }
     }
 
@@ -1900,6 +1911,14 @@ export class GameEngine {
                 await PersistenceManager.earnGold(recipient, drop.quantity, "monster_drop");
               }
               this.io.to(recipient.socketId).emit("gold_gained", { amount: drop.quantity });
+            } else if (drop.itemId === "item_florins" || drop.itemId === "florins") {
+              let nextFlorins = Number(recipient.florins || 0);
+              if (!drop.florinsPaid) {
+                const flRes = await PersistenceManager.earnFlorins(recipient, drop.quantity, "monster_drop");
+                if (flRes?.ok) nextFlorins = flRes.florins;
+              }
+              this.io.to(recipient.socketId).emit("florins_gained", { amount: drop.quantity, totalFlorins: nextFlorins });
+              this.io.to(recipient.socketId).emit("player_stats", recipient.toPrivateSnapshot());
             } else {
               this.io.to(recipient.socketId).emit("loot_collected", { item: drop });
             }

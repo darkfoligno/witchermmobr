@@ -995,8 +995,9 @@ export async function runMigrations() {
     }
 
     const coreGatherItems = [
-      { id: "vara_pesca", name: "Vara de Pesca", type: "tool", desc: "Vara rústica para pescar nos pontos com bolhas na beira da água.", value: 50, rarity: "common", icon: "/assets/items/vara_pesca.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
-      { id: "picareta", name: "Picareta", type: "tool", desc: "Picareta resistente usada para extrair minérios e cristais em rochas de cavernas.", value: 60, rarity: "common", icon: "/assets/items/picareta.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
+      { id: "vara_pesca", name: "Vara de Pesca", type: "tool", desc: "Vara rústica para pescar nos pontos com bolhas na beira da água.", value: 90, rarity: "common", icon: "/assets/items/vara_pesca.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
+      { id: "picareta", name: "Picareta", type: "tool", desc: "Picareta resistente usada para extrair minérios e cristais em rochas de cavernas.", value: 185, rarity: "common", icon: "/assets/items/picareta.png", use_effect: null, max_stack: 1, max_durability: 10, full_sell_value: 0 },
+      { id: "pergaminho_viagem_rapida", name: "Pergaminho de Viagem Rápida", type: "consumable", desc: "Permite teleportar instantaneamente para qualquer mapa já desbloqueado sem precisar retornar ao Pomar Branco.", value: 300, rarity: "uncommon", icon: "📜", use_effect: "fast_travel_scroll", max_stack: 99, max_durability: 0, full_sell_value: 0 },
       { id: "peixe", name: "Peixe", type: "consumable", desc: "Peixe fresco assado na brasa. Recupera 15% de HP e 15% de Energia.", value: 6, rarity: "common", icon: "/assets/icons/witcher3/icon_tw3_consumivel_001.png", use_effect: JSON.stringify([{ action: "healHpPct", pct: 15 }, { action: "healEnergyPct", pct: 15 }]), max_stack: 99, max_durability: 0, full_sell_value: 0 },
       { id: "perola", name: "Pérola", type: "material", desc: "Pérola luminosa encontrada ao pescar. Comerciantes pagam 100% do valor.", value: 80, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_gema_010.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
       { id: "perola_negra", name: "Pérola Negra", type: "material", desc: "Raríssima pérola negra abissal. Vale 100% na venda ou pode ser trocada por Gwent com o Rei Pescador.", value: 150, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_gema_012.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
@@ -1025,8 +1026,9 @@ export async function runMigrations() {
     if (tomRes.rows[0]) {
       const tomShop = JSON.parse(tomRes.rows[0].shop_items || "[]");
       const tools = [
-        { itemId: "vara_pesca", price: 50, name: "Vara de Pesca", icon_url: "/assets/items/vara_pesca.png", description: "Vara rústica para pescar nos pontos com bolhas na beira da água (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 50 },
-        { itemId: "picareta", price: 60, name: "Picareta", icon_url: "/assets/items/picareta.png", description: "Picareta resistente usada para extrair minérios em rochas de cavernas (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 60 }
+        { itemId: "vara_pesca", price: 90, name: "Vara de Pesca", icon_url: "/assets/items/vara_pesca.png", description: "Vara rústica para pescar nos pontos com bolhas na beira da água (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 90 },
+        { itemId: "picareta", price: 185, name: "Picareta", icon_url: "/assets/items/picareta.png", description: "Picareta resistente usada para extrair minérios em rochas de cavernas (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 185 },
+        { itemId: "pergaminho_viagem_rapida", price: 300, name: "Pergaminho de Viagem Rápida", icon_url: "📜", description: "Permite teleportar instantaneamente para qualquer mapa já desbloqueado sem precisar retornar ao Pomar Branco.", rarity: "uncommon", stat_bonus: "{}", equip_slot: "none", type: "consumable", value: 300 }
       ];
       let changed = false;
       for (const t of tools) {

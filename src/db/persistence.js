@@ -399,6 +399,29 @@ export class PersistenceManager {
   }
 
   /**
+   * Credita Florins atomicamente na conta (users.florins) usando RETURNING florins.
+   */
+  static async earnFlorins(player, amount, reason = "monster_drop") {
+    if (!player || !player.userId) return { ok: false, florins: Number(player?.florins || 0) };
+    const amt = Math.floor(Number(amount));
+    if (!Number.isFinite(amt) || amt <= 0) return { ok: false, florins: Number(player.florins || 0) };
+    const res = await db.execute({
+      sql: "UPDATE users SET florins = COALESCE(florins, 0) + ? WHERE id = ? RETURNING florins",
+      args: [amt, player.userId]
+    });
+    if (!res.rows || res.rows.length === 0) {
+      return { ok: false, florins: Number(player.florins || 0) };
+    }
+    const nextFlorins = Number(res.rows[0].florins || 0);
+    player.florins = nextFlorins;
+    await db.execute({
+      sql: "INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, balance_after, ref) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      args: [`tx_florins_${crypto.randomUUID()}`, player.id || null, player.userId, String(reason || "florins_earn"), amt, nextFlorins, `florins:${reason}`]
+    }).catch(() => {});
+    return { ok: true, florins: nextFlorins, delta: amt, reason };
+  }
+
+  /**
    * Credita ouro atomicamente no banco usando RETURNING gold (Fonte Única de Verdade).
    */
   static async earnGold(player, amount, reason = "earn", { skipLock = false } = {}) {

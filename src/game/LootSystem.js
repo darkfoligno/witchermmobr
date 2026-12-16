@@ -73,6 +73,11 @@ export class LootSystem {
         const qty = Math.max(1, Math.floor(Math.random() * (maxQty - minQty + 1)) + minQty);
 
         const itemIdLower = String(item.id || "").toLowerCase();
+        if (itemIdLower === "item_florins" || itemIdLower === "florins") {
+          const flRes = await PersistenceManager.earnFlorins(killerPlayer, qty, "monster_drop");
+          awardedDrops.push({ itemId: "item_florins", quantity: qty, florinsPaid: Boolean(flRes?.ok) });
+          continue;
+        }
         if (itemIdLower === "item_gold" || itemIdLower.startsWith("coroa") || String(item.type || "").toLowerCase() === "currency") {
           await PersistenceManager.earnGold(killerPlayer, qty, "monster_drop");
           awardedDrops.push({ itemId: "item_gold", quantity: qty, goldPaid: true });

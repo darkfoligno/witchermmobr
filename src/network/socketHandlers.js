@@ -12,6 +12,7 @@ import WitcherItemEffects from "../game/WitcherItemEffects.js";
 import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
+import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters } from "../game/QuestPools.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -1228,6 +1229,72 @@ export function registerSocketHandlers(io, gameEngine) {
       await doFastTravel(targetMapId);
     });
 
+    safeOn("fast_travel_with_scroll", async ({ targetMapId } = {}) => {
+      if (!currentPlayer || !targetMapId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
+          return socket.emit("fast_travel_error", "💀 Você não pode usar o Pergaminho enquanto estiver derrotado!");
+        }
+        if (currentPlayer.arenaRoomId) {
+          return socket.emit("fast_travel_error", "⚔️ Não é possível usar o Pergaminho dentro da Arena!");
+        }
+        // Bloqueia uso durante combate ativo contra Boss
+        let inBossCombat = false;
+        for (const mon of gameEngine.monsters.values()) {
+          if (mon.mapId !== currentPlayer.mapId || mon.hp <= 0 || mon.state === "DEAD") continue;
+          const isBossLike = Boolean(mon.isBoss || mon.template?.is_boss || mon.isWorldBoss);
+          if (isBossLike && mon.targetPlayerId === currentPlayer.id) {
+            inBossCombat = true;
+            break;
+          }
+        }
+        if (inBossCombat) {
+          return socket.emit("fast_travel_error", "👑 Não é possível usar o Pergaminho de Viagem Rápida durante combate ativo contra um Boss!");
+        }
+
+        const targetMap = gameEngine.mapManager.getMapStrict(targetMapId);
+        if (!targetMap) {
+          return socket.emit("fast_travel_error", "Mapa de destino não encontrado.");
+        }
+        const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+        if (targetMap.isTestOnly && !isAdmin) {
+          return socket.emit("fast_travel_error", "Este mapa é restrito à administração.");
+        }
+        if (!isAdmin) {
+          const isDlcMap = targetMap.data?.chapter === 6 || String(targetMapId).startsWith("dlc_");
+          if (isDlcMap && Number(currentPlayer.level || 1) < 50) {
+            return socket.emit("fast_travel_error", "🔒 O Capítulo 6 (DLC) requer no mínimo Nível 50!");
+          }
+          const unlockedSet = getUnlockedMapSetForPlayer(currentPlayer);
+          unlockedSet.add("pomarbranco");
+          if (!unlockedSet.has(targetMapId)) {
+            return socket.emit("fast_travel_error", "🔒 Mapa de destino ainda bloqueado! Desbloqueie-o primeiro antes de usar o Pergaminho.");
+          }
+        }
+
+        const invRes = await db.execute({
+          sql: "SELECT id, quantity FROM inventory WHERE character_id = ? AND item_id = 'pergaminho_viagem_rapida' AND quantity >= 1 LIMIT 1",
+          args: [currentPlayer.id]
+        });
+        const scrollRow = invRes.rows?.[0];
+        if (!scrollRow) {
+          return socket.emit("fast_travel_error", "📜 Você precisa de pelo menos 1x Pergaminho de Viagem Rápida no inventário!");
+        }
+
+        const updRes = Number(scrollRow.quantity) > 1
+          ? await db.execute({ sql: "UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND quantity >= 1", args: [scrollRow.id] })
+          : await db.execute({ sql: "DELETE FROM inventory WHERE id = ? AND quantity >= 1", args: [scrollRow.id] });
+        if (Number(updRes.rowsAffected || 0) !== 1) {
+          return socket.emit("fast_travel_error", "Falha ao consumir o Pergaminho de Viagem Rápida.");
+        }
+
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("system_event", { category: "system", text: `📜 1x Pergaminho de Viagem Rápida consumido. Teleportando para ${targetMap.name || targetMapId}...` });
+        await doFastTravel(targetMapId, { bypassCombatCheck: true, bypassUnlockCheck: true });
+      });
+    });
+
     // 5.2 Obter Personagens e Níveis do Jogador para Troca Rápida In-Game
     socket.on("get_player_characters", async () => {
       try {
@@ -2282,6 +2349,11 @@ export function registerSocketHandlers(io, gameEngine) {
         const itemDef = gameData.items?.get(itemRow.item_id) || gameData.items?.get(itemRow.code);
         if (itemRow.status === "unimplemented" || itemDef?.status === "unimplemented") {
           return socket.emit("system_event", { category: "system", text: "Este item ainda não está disponível para uso." });
+        }
+
+        if (itemRow.item_id === "pergaminho_viagem_rapida") {
+          socket.emit("open_scroll_fast_travel");
+          return;
         }
 
         // Bola de Cristal (Sigrith): ativável 1x por dia no horário de Brasília, concede 1 item aleatório do banco sem consumir a relíquia
@@ -3749,7 +3821,7 @@ export function registerSocketHandlers(io, gameEngine) {
           const isSellBlocked = Number(itemDef?.tradeable ?? invRow.tradeable ?? 1) === 0
             || sellType === "quest"
             || sellType === "currency"
-            || invRow.item_id === "moeda_antiga"
+            || invRow.item_id === "item_florins"
             || invRow.item_id === "runa_ofieri"
             || String(invRow.equip_slot || "").toLowerCase() === "quest"
             || invRow.item_id === "key_bau"
@@ -5265,15 +5337,38 @@ export function registerSocketHandlers(io, gameEngine) {
           { boss: "damadapeste", questId: "q_roche_02" },
           { boss: "grifo", questId: "q_roche_01" }
         ];
-        let chosenQuestId = "q_roche_00";
-        for (const t of tiers) {
-          if (Number(f[`kills_${t.boss}`] || 0) > 0) {
-            chosenQuestId = t.questId;
-            break;
+        let q = null;
+        // Se o jogador desbloqueou mapas além de Cap 1 / início Cap 2, sorteia patrulha dinâmica nos mapas desbloqueados (Cap 2-6)
+        const pool = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
+        const advancedTargets = [...pool.commons, ...pool.miniBosses].filter((e) => Number(e.level || 1) >= 60);
+        if (advancedTargets.length > 0) {
+          const picked = advancedTargets[Math.floor(Math.random() * advancedTargets.length)];
+          const mInfo = gameEngine.mapManager.getMap(picked.mapId);
+          const mapName = mInfo?.name || picked.mapId;
+          const tCount = picked.tier === "mini_boss" ? 5 : 20;
+          const { rewardGold, rewardExp } = computeScaledQuestReward(currentPlayer.level, picked.level, picked.tier, picked.tier === "mini_boss" ? 1.2 : 1.0);
+          const dynId = `q_roche_dyn_${picked.mapId}_${picked.code}`;
+          const dynTitle = `Patrulha em ${mapName}: ${picked.name}`;
+          const dynDesc = `Derrote ${tCount}x ${picked.name} em ${mapName} e retorne ao Vernon Roche.`;
+          await db.execute({
+            sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                  VALUES (?, 'cacadas', ?, 'Nv. 60+', 1, 150, ?, 'Patrulha avançada dos Listras Azuis.', 'kill', ?, ?, ?, ?, ?, '', 1, ?, 'roche', 'active')
+                  ON CONFLICT(id) DO UPDATE SET reward_gold = excluded.reward_gold, reward_exp = excluded.reward_exp, target_count = excluded.target_count, title = excluded.title, description = excluded.description`,
+            args: [dynId, dynTitle, dynDesc, picked.code, picked.code, tCount, rewardGold, rewardExp, picked.mapId]
+          });
+          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [dynId] });
+          q = qRes.rows[0];
+        } else {
+          let chosenQuestId = "q_roche_00";
+          for (const t of tiers) {
+            if (Number(f[`kills_${t.boss}`] || 0) > 0) {
+              chosenQuestId = t.questId;
+              break;
+            }
           }
+          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [chosenQuestId] });
+          q = qRes.rows[0];
         }
-        const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [chosenQuestId] });
-        const q = qRes.rows[0];
         if (!q) {
           return socket.emit("roche_daily_result", { ok: false, text: "Nenhuma missão diária configurada no momento." });
         }
@@ -5388,25 +5483,27 @@ export function registerSocketHandlers(io, gameEngine) {
           });
         }
 
-        // Mapas desbloqueados (pelas missões do jogador ou Encruzilhada do Pomar por padrão)
-        const unlRes = await db.execute({
-          sql: `SELECT DISTINCT gq.map_id FROM character_quests cq
-                JOIN game_quests gq ON gq.id = cq.quest_id
-                WHERE cq.character_id = ? AND gq.map_id IS NOT NULL AND gq.map_id != 'pomarbranco'`,
-          args: [currentPlayer.id]
-        });
-        const unlocked = (unlRes.rows || []).map((r) => r.map_id).filter(Boolean);
+        // Mapas desbloqueados dinamicamente (Cap 1 a Cap 6 com trava Lv 50+)
+        const vesPool = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
+        const mapsWithMobs = Array.from(new Set([...vesPool.commons, ...vesPool.miniBosses].map((e) => e.mapId)));
+        const unlocked = mapsWithMobs.length > 0 ? mapsWithMobs : vesPool.unlockedMaps;
         if (unlocked.length === 0) unlocked.push("encruzilhadadopomar");
         const pickedMapId = unlocked[Math.floor(Math.random() * unlocked.length)];
         const mInfo = gameEngine.mapManager.getMap(pickedMapId);
         const mapName = mInfo?.name || pickedMapId;
+        const mapMobs = [...vesPool.commons, ...vesPool.miniBosses].filter((e) => e.mapId === pickedMapId);
+        const avgMapLv = mapMobs.length > 0
+          ? Math.round(mapMobs.reduce((s, e) => s + Number(e.level || 1), 0) / mapMobs.length)
+          : Number(currentPlayer.level || 1);
+        const { rewardGold: vesGold, rewardExp: vesExp } = computeScaledQuestReward(currentPlayer.level, avgMapLv, "normal", 1.15);
         const qId = `q_ves_daily_${pickedMapId}`;
 
-        // Garante que a quest existe em game_quests (editável no /admin)
+        // Garante que a quest existe em game_quests (editável no /admin) e atualiza recompensa escalada
         await db.execute({
-          sql: `INSERT OR IGNORE INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
-                VALUES (?, 'cacadas', ?, 'Nv. 1+', 1, 99, ?, 'Treino intensivo dos Listras Azuis.', 'kill_any_in_map', '', '', 30, 350, 600, '', 1, ?, 'ves', 'active')`,
-          args: [qId, `Treino em ${mapName}`, `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.`, pickedMapId]
+          sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                VALUES (?, 'cacadas', ?, 'Nv. 1+', 1, 150, ?, 'Treino intensivo dos Listras Azuis.', 'kill_any_in_map', '', '', 30, ?, ?, '', 1, ?, 'ves', 'active')
+                ON CONFLICT(id) DO UPDATE SET reward_gold = excluded.reward_gold, reward_exp = excluded.reward_exp, max_level = 150`,
+          args: [qId, `Treino em ${mapName}`, `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.`, vesGold, vesExp, pickedMapId]
         });
         await db.execute({
           sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 30, CURRENT_TIMESTAMP)",
@@ -5626,63 +5723,30 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("gaunter_quest_result", { ok: true, quest: currentPlayer.flags.gaunter_quest });
         }
 
-        // Apenas mapas desbloqueados pelo jogador (sempre inclui encruzilhadadopomar)
-        const unlockedSet = new Set(["encruzilhadadopomar", ...(Array.isArray(currentPlayer.flags.unlocked_maps) ? currentPlayer.flags.unlocked_maps : [])]);
-        unlockedSet.delete("pomarbranco");
-        unlockedSet.delete("drakkar");
-        const unlockedMaps = Array.from(unlockedSet).filter((mid) => gameEngine.mapManager.getMap(mid));
-        if (unlockedMaps.length === 0) unlockedMaps.push("encruzilhadadopomar");
-
-        // Coleta monstros comuns e bosses reais spawnados nos mapas desbloqueados
-        const commons = [];
-        const bosses = [];
-        const seenCommon = new Set();
-        const seenBoss = new Set();
-        for (const mon of gameEngine.monsters.values()) {
-          if (!unlockedSet.has(mon.mapId)) continue;
-          const mId = String(mon.template?.id || mon.code || "");
-          if (!mId) continue;
-          const isBoss = Boolean(mon.isBoss || mon.template?.is_boss);
-          if (isBoss) {
-            if (!seenBoss.has(`${mon.mapId}:${mId}`)) {
-              seenBoss.add(`${mon.mapId}:${mId}`);
-              bosses.push({ mapId: mon.mapId, id: mId, name: mon.template?.name || mId, level: Number(mon.level || 5) });
-            }
-          } else if (mon.behavior !== "fauna" && mon.behavior !== "passive") {
-            if (!seenCommon.has(`${mon.mapId}:${mId}`)) {
-              seenCommon.add(`${mon.mapId}:${mId}`);
-              commons.push({ mapId: mon.mapId, id: mId, name: mon.template?.name || mId, level: Number(mon.level || 2) });
-            }
-          }
-        }
+        const { unlockedMaps, commons, miniBosses, bosses } = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
 
         const roll = Math.random();
         let newQuest = null;
 
-        // Tipo B: Troféu de Boss (30%)
-        if (roll >= 0.35 && roll < 0.65 && bosses.length > 0) {
-          const boss = bosses[Math.floor(Math.random() * bosses.length)];
-          const lootRes = await db.execute({
-            sql: "SELECT item_id FROM loot_tables WHERE monster_id = ? AND item_id != 'item_gold'",
-            args: [boss.id]
-          }).catch(() => ({ rows: [] }));
-          const validDrops = (lootRes.rows || []).map((r) => gameData.items.get(String(r.item_id))).filter(Boolean);
-          if (validDrops.length > 0) {
-            const drop = validDrops[Math.floor(Math.random() * validDrops.length)];
-            const mInfo = gameEngine.mapManager.getMap(boss.mapId);
-            const pLvl = Math.max(1, Number(currentPlayer.level || 1));
-            const nextLvExp = rpgMakerNextLevelExp(Math.min(98, pLvl));
-            const rewardGold = Math.round(180 + Math.min(boss.level, pLvl + 10) * 20);
-            const rewardExp = Math.max(80, Math.min(120000, Math.round((nextLvExp * 0.32) / 10) * 10));
+        // Tipo B: Troféu / Drop de Boss, Mini-Boss ou Monstro Desbloqueado (30%)
+        if (roll >= 0.35 && roll < 0.65) {
+          const dropPool = bosses.length > 0 && Math.random() < 0.65
+            ? bosses
+            : [...miniBosses, ...commons];
+          const pickedDrop = await pickValidDropForMonsters(dropPool);
+          if (pickedDrop) {
+            const { monster: targetMon, drop } = pickedDrop;
+            const mInfo = gameEngine.mapManager.getMap(targetMon.mapId);
+            const { rewardGold, rewardExp } = computeScaledQuestReward(currentPlayer.level, targetMon.level, targetMon.tier, 1.15);
             newQuest = {
               id: `gdq_${Date.now()}`,
               kind: "boss_drop",
               title: `Troféu de O'Dimm: ${drop.name}`,
-              description: `Derrote ${boss.name} em ${mInfo?.name || boss.mapId} e entregue 1x ${drop.name} ao Gaunter O'Dimm.`,
-              mapId: boss.mapId,
-              mapName: mInfo?.name || boss.mapId,
-              monsterId: boss.id,
-              monsterName: boss.name,
+              description: `Derrote ${targetMon.name} em ${mInfo?.name || targetMon.mapId} e entregue 1x ${drop.name} ao Gaunter O'Dimm.`,
+              mapId: targetMon.mapId,
+              mapName: mInfo?.name || targetMon.mapId,
+              monsterId: targetMon.id,
+              monsterName: targetMon.name,
               itemId: drop.id,
               itemName: drop.name,
               targetCount: 1,
@@ -5732,8 +5796,7 @@ export function registerSocketHandlers(io, gameEngine) {
             }
           ];
           const pact = pacts[Math.floor(Math.random() * pacts.length)];
-          const pactNextLvExp = rpgMakerNextLevelExp(Math.min(98, mapLvl));
-          const pactExpRatio = Math.min(0.36, 0.20 * pact.mult);
+          const { rewardGold: pactGold, rewardExp: pactExp } = computeScaledQuestReward(mapLvl, mapLvl, "normal", pact.mult);
           newQuest = {
             id: `gdq_${Date.now()}`,
             kind: pact.kind,
@@ -5748,24 +5811,26 @@ export function registerSocketHandlers(io, gameEngine) {
             targetCount: pact.targetCount,
             progress: 0,
             completed: false,
-            rewardGold: Math.round((160 + mapLvl * 18) * pact.mult),
-            rewardExp: Math.max(70, Math.min(110000, Math.round((pactNextLvExp * pactExpRatio) / 10) * 10)),
+            rewardGold: pactGold,
+            rewardExp: pactExp,
             createdAt: Date.now()
           };
         }
 
-        // Tipo A: Caçada RNG (10, 20 ou 50 abates) — padrão e fallback seguro
+        // Tipo A: Caçada RNG (Normal, Mini-Boss ou Boss desbloqueado) — padrão e fallback seguro
         if (!newQuest) {
-          const target = commons.length
-            ? commons[Math.floor(Math.random() * commons.length)]
-            : { mapId: "encruzilhadadopomar", id: "lobo", name: "Lobo", level: 2 };
-          const counts = [10, 20, 50];
-          const targetCount = counts[Math.floor(Math.random() * counts.length)];
-          const countMult = targetCount === 50 ? 2.0 : targetCount === 20 ? 1.4 : 1.0;
+          const allHuntTargets = [...commons, ...miniBosses, ...bosses];
+          const target = allHuntTargets.length
+            ? allHuntTargets[Math.floor(Math.random() * allHuntTargets.length)]
+            : { mapId: "encruzilhadadopomar", id: "lobo", name: "Lobo", level: 2, tier: "normal" };
+          const targetCount = target.tier === "boss"
+            ? (Math.random() < 0.5 ? 1 : 2)
+            : (target.tier === "mini_boss" ? [3, 5, 8][Math.floor(Math.random() * 3)] : [10, 20, 50][Math.floor(Math.random() * 3)]);
+          const countMult = target.tier === "normal"
+            ? (targetCount === 50 ? 2.0 : targetCount === 20 ? 1.4 : 1.0)
+            : (targetCount > 1 ? 1.35 : 1.0);
           const mInfo = gameEngine.mapManager.getMap(target.mapId);
-          const pLvl = Math.max(1, Number(currentPlayer.level || 1));
-          const huntNextLvExp = rpgMakerNextLevelExp(Math.min(98, pLvl));
-          const huntRatio = Math.min(0.32, 0.14 * countMult);
+          const { rewardGold: huntGold, rewardExp: huntExp } = computeScaledQuestReward(currentPlayer.level, target.level, target.tier, countMult);
           newQuest = {
             id: `gdq_${Date.now()}`,
             kind: "hunt",
@@ -5780,8 +5845,8 @@ export function registerSocketHandlers(io, gameEngine) {
             targetCount,
             progress: 0,
             completed: false,
-            rewardGold: Math.round((110 + Math.min(target.level, pLvl + 8) * 14) * countMult),
-            rewardExp: Math.max(60, Math.min(95000, Math.round((huntNextLvExp * huntRatio) / 10) * 10)),
+            rewardGold: huntGold,
+            rewardExp: huntExp,
             createdAt: Date.now()
           };
         }
@@ -5844,7 +5909,7 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         const rewardGold = Number(gq.rewardGold || 150);
-        const maxSafeGaunterExp = Math.max(100, Math.min(120000, Math.round(rpgMakerNextLevelExp(Math.min(98, Number(currentPlayer.level || 1))) * 0.40)));
+        const maxSafeGaunterExp = Math.max(100, Math.round(rpgMakerNextLevelExp(Math.min(149, Number(currentPlayer.level || 1))) * 0.50));
         const rewardExp = Math.min(maxSafeGaunterExp, Math.max(0, Number(gq.rewardExp || 120)));
         if (rewardGold > 0) {
           await PersistenceManager.earnGold(currentPlayer, rewardGold, "gaunter_turn_in", { skipLock: true });

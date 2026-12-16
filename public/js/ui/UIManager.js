@@ -4487,6 +4487,11 @@ export class UIManager {
       }
     });
 
+    this.socket.on("open_scroll_fast_travel", () => {
+      this.openModal("modal-map");
+      this.loadAndRenderWorldMapFastTravel?.();
+    });
+
     this.socket.on("fast_travel_error", (msgText) => {
       if (window.WitcherLoading) {
         window.WitcherLoading.hide();
@@ -4551,6 +4556,24 @@ export class UIManager {
       container.appendChild(msg);
       this.filterChatMessages();
       container.scrollTop = container.scrollHeight;
+    });
+
+    this.socket.on("florins_gained", (data) => {
+      const amt = Number(data?.amount || 0);
+      if (Number.isFinite(Number(data?.totalFlorins))) {
+        if (this.playerStats) this.playerStats.florins = Number(data.totalFlorins);
+        const balEl = document.getElementById("dev-gm-florins-bal");
+        if (balEl) balEl.textContent = String(Number(data.totalFlorins));
+      }
+      if (amt > 0) {
+        const msg = document.createElement("div");
+        msg.className = "chat-msg loot";
+        msg.dataset.channel = "loot";
+        msg.innerText = `[Florins] +${amt} Florin${amt > 1 ? "s" : ""} creditado${amt > 1 ? "s" : ""} na sua conta!`;
+        container.appendChild(msg);
+        this.filterChatMessages();
+        container.scrollTop = container.scrollHeight;
+      }
     });
 
     // Atualização em tempo real do Bestiário ao abater qualquer criatura
@@ -7534,34 +7557,125 @@ export class UIManager {
   }
 
   initRegionalMaps() {
-    let selectedMapId = "pomarbranco";
+    let selectedMapId = this.localPlayerState?.mapId || "pomarbranco";
+    let selectedChapterTab = null;
     let readyMapsList = [];
 
+    const CHAPTER_TABS = [
+      { key: "cap1", label: "Cap. 1 — Prólogo" },
+      { key: "cap2", label: "Cap. 2 — Continente" },
+      { key: "cap3", label: "Cap. 3 — Toussaint" },
+      { key: "cap4", label: "Cap. 4 — Skellige" },
+      { key: "cap5", label: "Cap. 5 — Ofieri" },
+      { key: "cap6", label: "Cap. 6 — DLC (Lv 50+)" },
+      { key: "cacada", label: "Caçada Selvagem" }
+    ];
+
     const ATLAS_META = {
-      pomarbranco: { group: "hub", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true },
-      encruzilhadadopomar: { group: "velen", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true },
-      ilhatarrafa: { group: "velen", order: 11, lvl: "Nv. 6–10", boss: "Dama Bubônica (Pesta)" },
-      midcopse: { group: "velen", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques" },
-      ruinascarbonizadas: { group: "velen", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz (O Gritador)" },
-      lindenvale: { group: "velen", order: 14, lvl: "Nv. 26–33", boss: "Mourntart (Bruxa Sepulcral)" },
-      byways: { group: "velen", order: 15, lvl: "Nv. 34–40", boss: "Sarasti (Ekimmu)" },
-      minadoirmao: { group: "velen", order: 16, lvl: "Nv. 41–45", boss: "Harrisi" },
-      carvalhoancestral: { group: "velen", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral" },
-      pantanoretorcido: { group: "velen", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)" },
-      poleirodocorvo: { group: "velen", order: 19, lvl: "Nv. 56–60", boss: "Fetulho" },
-      undvik: { group: "endgame", order: 30, lvl: "Nv. 50–60 (End-Game)", boss: "Nithral (Caçada Selvagem)" },
-      kaermorhen: { group: "endgame", order: 31, lvl: "World Boss", boss: "World Boss Ativo" },
-      drakkar: { group: "endgame", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige" },
-      dlc_daevon_kaedwen: { group: "dlc", order: 60, lvl: "Nv. 50+ (Escala J+0)", boss: "DLC Cap. 6" },
-      dlc_vattweir: { group: "dlc", order: 61, lvl: "Nv. 50+ (Escala J+2)", boss: "DLC Cap. 6" },
-      dlc_tauren_sodden: { group: "dlc", order: 62, lvl: "Nv. 50+ (Escala J+3)", boss: "DLC Cap. 6" },
-      dlc_callejan: { group: "dlc", order: 63, lvl: "Nv. 50+ (Escala J+4)", boss: "DLC Cap. 6" },
-      dlc_casa_das_lagrimas: { group: "dlc", order: 64, lvl: "Nv. 50+ (Escala J+5)", boss: "DLC Cap. 6" },
-      dlc_kaer_levr: { group: "dlc", order: 65, lvl: "Nv. 50+ (Escala J+6)", boss: "DLC Cap. 6" },
-      dlc_castelo_rhys: { group: "dlc", order: 66, lvl: "Nv. 50+ (Escala J+7)", boss: "DLC Cap. 6" },
-      dlc_caed_myrkvid: { group: "dlc", order: 67, lvl: "Nv. 50+ (Escala J+8)", boss: "DLC Cap. 6" },
-      dlc_gruta_do_diabo: { group: "dlc", order: 68, lvl: "Nv. 50+ (Escala J+9)", boss: "DLC Cap. 6" },
-      dlc_fortaleza_primordial: { group: "dlc", order: 69, lvl: "Nv. 50+ (Escala J+10)", boss: "DLC Cap. 6" }
+      // Cap. 1 — Prólogo
+      pomarbranco: { group: "cap1", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true, req: "Sempre aberto" },
+      // Cap. 2 — Continente
+      encruzilhadadopomar: { group: "cap2", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true, req: "Sempre aberto" },
+      ilhatarrafa: { group: "cap2", order: 11, lvl: "Nv. 6–10", boss: "Dama da Peste", req: "Derrote Grifo + Vesemir" },
+      midcopse: { group: "cap2", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques", req: "Derrote Dama da Peste + Vesemir" },
+      ruinascarbonizadas: { group: "cap2", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz", req: "Derrote Jenny + Vesemir" },
+      lindenvale: { group: "cap2", order: 14, lvl: "Nv. 26–33", boss: "Bruxa Sepulcral", req: "Derrote Cocatriz + Vesemir" },
+      byways: { group: "cap2", order: 15, lvl: "Nv. 34–40", boss: "Ekkimu", req: "Derrote Bruxa Sepulcral + Vesemir" },
+      minadoirmao: { group: "cap2", order: 16, lvl: "Nv. 41–45", boss: "Harrisi", req: "Derrote Ekkimu + Vesemir" },
+      carvalhoancestral: { group: "cap2", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral", req: "Derrote Harrisi + Vesemir" },
+      pantanoretorcido: { group: "cap2", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)", req: "Derrote Liche + Vesemir" },
+      poleirodocorvo: { group: "cap2", order: 19, lvl: "Nv. 56–60", boss: "Fetulho", req: "Derrote Fiend + Vesemir" },
+      apiario_de_honeyfill: { group: "cap2", order: 20, lvl: "Nv. 60–68", boss: "Fantasma Apiário", req: "Progressão Cap. 2" },
+      florestas_de_flotsam: { group: "cap2", order: 21, lvl: "Nv. 60–68", boss: "Rainha Endriúga", req: "Progressão Cap. 2" },
+      margens_do_rio_pontar: { group: "cap2", order: 22, lvl: "Nv. 62–68", boss: "Kayran", req: "Progressão Cap. 2" },
+      cripta_real_de_vizima: { group: "cap2", order: 23, lvl: "Nv. 65–73", boss: "Estrige", req: "Progressão Cap. 2" },
+      esgotos_de_vizima: { group: "cap2", order: 24, lvl: "Nv. 65–73", boss: "Zeugl", req: "Progressão Cap. 2" },
+      catacumbas_da_ilha_do_templo: { group: "cap2", order: 25, lvl: "Nv. 68–78", boss: "Katakan", req: "Progressão Cap. 2" },
+      ruas_e_esgotos_de_oxenfurt: { group: "cap2", order: 26, lvl: "Nv. 70–78", boss: "Sapo Príncipe", req: "Progressão Cap. 2" },
+      planicie_da_nevoa_kaedwen: { group: "cap2", order: 27, lvl: "Nv. 70–78", boss: "Draugir", req: "Progressão Cap. 2" },
+      ruinas_de_kaer_morhen: { group: "cap2", order: 28, lvl: "Nv. 72–83", boss: "Espanto", req: "Progressão Cap. 2" },
+      mansao_von_everec: { group: "cap2", order: 29, lvl: "Nv. 75–85", boss: "Etéreo", req: "Progressão Cap. 2" },
+      undvik: { group: "cap2", order: 30, lvl: "Nv. 50–72 (End-Game)", boss: "Nithral", req: "200 Frag. Élficos + Avallac'h" },
+      kaermorhen: { group: "cap2", order: 31, lvl: "World Boss", boss: "World Boss Ativo", req: "Portal em Pomar Branco" },
+      drakkar: { group: "cap2", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige", req: "Arena PvP" },
+      // Cap. 3 — Toussaint
+      moinho_de_dulcinea: { group: "cap3", order: 40, lvl: "Nv. 80–85", boss: "Golyat", req: "Desbloqueie Cap. 3" },
+      arena_do_torneio_de_beauclair: { group: "cap3", order: 41, lvl: "Nv. 80–85", boss: "Shaelmaar", req: "Desbloqueie Cap. 3" },
+      vinhedos_de_coronata_e_vermentino: { group: "cap3", order: 42, lvl: "Nv. 80–85", boss: "Gruteiro", req: "Desbloqueie Cap. 3" },
+      ruinas_de_trastamara: { group: "cap3", order: 43, lvl: "Nv. 85–90", boss: "Liche Ancião", req: "Desbloqueie Cap. 3" },
+      monte_gorgon: { group: "cap3", order: 44, lvl: "Nv. 85–90", boss: "Basilisco de Prata", req: "Desbloqueie Cap. 3" },
+      picos_de_sansretour: { group: "cap3", order: 45, lvl: "Nv. 85–90", boss: "Arquegrifo", req: "Desbloqueie Cap. 3" },
+      ruinas_do_castelo_de_zurbarran: { group: "cap3", order: 46, lvl: "Nv. 85–90", boss: "Korrigan", req: "Desbloqueie Cap. 3" },
+      tesham_mutna: { group: "cap3", order: 47, lvl: "Nv. 90–95", boss: "Protofleder", req: "Desbloqueie Cap. 3" },
+      caverna_do_sonegado_anciao: { group: "cap3", order: 48, lvl: "Nv. 90–95", boss: "Orianna", req: "Desbloqueie Cap. 3" },
+      terra_das_mil_fabulas: { group: "cap3", order: 49, lvl: "Nv. 90–95", boss: "Bruxa Má", req: "Desbloqueie Cap. 3" },
+      // Cap. 4 — Skellige
+      costa_de_ard_skellig: { group: "cap4", order: 50, lvl: "Nv. 95–99", boss: "Ekhnidea", req: "Desbloqueie Cap. 4" },
+      penhascos_de_spikeroog: { group: "cap4", order: 51, lvl: "Nv. 95–99", boss: "Melusine", req: "Desbloqueie Cap. 4" },
+      floresta_de_fayrlund: { group: "cap4", order: 52, lvl: "Nv. 95–99", boss: "Kernun", req: "Desbloqueie Cap. 4" },
+      jardim_de_freya: { group: "cap4", order: 53, lvl: "Nv. 95–99", boss: "Morkvarg", req: "Desbloqueie Cap. 4" },
+      ilha_de_eldberg: { group: "cap4", order: 54, lvl: "Nv. 95–99", boss: "Chernobog", req: "Desbloqueie Cap. 4" },
+      slorvag: { group: "cap4", order: 55, lvl: "Nv. 95–99", boss: "Hym", req: "Desbloqueie Cap. 4" },
+      undvik_skellige: { group: "cap4", order: 56, lvl: "Nv. 95–99", boss: "Gigante de Gelo", req: "Desbloqueie Cap. 4" },
+      montanhas_de_an_skellig: { group: "cap4", order: 57, lvl: "Nv. 95–99", boss: "Morvudd", req: "Desbloqueie Cap. 4" },
+      montanha_careca_ilha_sagrada: { group: "cap4", order: 58, lvl: "Nv. 95–99", boss: "As 3 Moiras", req: "Desbloqueie Cap. 4" },
+      altar_submerso_de_skellige: { group: "cap4", order: 59, lvl: "Nv. 95–99", boss: "Dagon & Kraken", req: "Desbloqueie Cap. 4" },
+      // Cap. 5 — Ofieri
+      dunas_da_costa_de_ofieri: { group: "cap5", order: 60, lvl: "Nv. 100–115", boss: "Aeschna", req: "Desbloqueie Cap. 5" },
+      oasis_de_zangvebar: { group: "cap5", order: 61, lvl: "Nv. 100–115", boss: "Armadilha Solar", req: "Desbloqueie Cap. 5" },
+      deserto_de_korath: { group: "cap5", order: 62, lvl: "Nv. 115–125", boss: "Verme de Areia", req: "Desbloqueie Cap. 5" },
+      ruinas_do_templo_solar: { group: "cap5", order: 63, lvl: "Nv. 115–125", boss: "Ifrit", req: "Desbloqueie Cap. 5" },
+      canion_das_sombras_escaldantes: { group: "cap5", order: 64, lvl: "Nv. 125–135", boss: "Chorabash", req: "Desbloqueie Cap. 5" },
+      catacumbas_dos_sultoes_antigos: { group: "cap5", order: 65, lvl: "Nv. 125–135", boss: "Therazane", req: "Desbloqueie Cap. 5" },
+      fortaleza_de_obsidiana: { group: "cap5", order: 66, lvl: "Nv. 125–135", boss: "Dragão Vermelho", req: "Desbloqueie Cap. 5" },
+      sea_of_sands: { group: "cap5", order: 67, lvl: "Nv. 135–150", boss: "Manticora", req: "Desbloqueie Cap. 5" },
+      torre_dos_ventos_de_ofieri: { group: "cap5", order: 68, lvl: "Nv. 135–150", boss: "Djinn", req: "Desbloqueie Cap. 5" },
+      palacio_astral_de_ofieri: { group: "cap5", order: 69, lvl: "Nv. 135–150", boss: "Gaunter O'Dimm", req: "Desbloqueie Cap. 5" },
+      // Cap. 6 — DLC Autoral (Lv 50+)
+      dlc_daevon_kaedwen: { group: "cap6", order: 70, lvl: "Dinâmico Lv 50+ (J+0)", boss: "Lúgubre, o Dullahan", req: "Nível 50+" },
+      dlc_vattweir: { group: "cap6", order: 71, lvl: "Dinâmico Lv 50+ (J+2)", boss: "Escuridão do Templo", req: "Derrote Lúgubre (Cap. 6)" },
+      dlc_tauren_sodden: { group: "cap6", order: 72, lvl: "Dinâmico Lv 50+ (J+3)", boss: "Rainha Branca", req: "Derrote Escuridão do Templo" },
+      dlc_callejan: { group: "cap6", order: 73, lvl: "Dinâmico Lv 50+ (J+4)", boss: "Shaw Okami", req: "Derrote Rainha Branca" },
+      dlc_casa_das_lagrimas: { group: "cap6", order: 74, lvl: "Dinâmico Lv 50+ (J+5)", boss: "Helel", req: "Derrote Shaw Okami" },
+      dlc_kaer_levr: { group: "cap6", order: 75, lvl: "Dinâmico Lv 50+ (J+6)", boss: "Nargor", req: "2x Obake, 2x Prestcha, 2x Helel" },
+      dlc_castelo_rhys: { group: "cap6", order: 76, lvl: "Dinâmico Lv 50+ (J+7)", boss: "Darko, o Sombrio", req: "Derrote Nargor" },
+      dlc_caed_myrkvid: { group: "cap6", order: 77, lvl: "Dinâmico Lv 50+ (J+8)", boss: "Nightfall", req: "2x Etéreo do Darko" },
+      dlc_gruta_do_diabo: { group: "cap6", order: 78, lvl: "Dinâmico Lv 50+ (J+9)", boss: "Verdum, o Corruptor", req: "Derrote Nightfall" },
+      dlc_fortaleza_primordial: { group: "cap6", order: 79, lvl: "Dinâmico Lv 50+ (J+10)", boss: "Lysandro, o Primordial", req: "Derrote Verdum (Cap. 6)" },
+      // Caçada Selvagem
+      arena_cacada_imlerith: { group: "cacada", order: 80, lvl: "Nv. 90 (Caçada)", boss: "Imlerith", req: "Avallac'h (Fim Cap. 2)" },
+      arena_cacada_caranthir: { group: "cacada", order: 81, lvl: "Nv. 105 (Caçada)", boss: "Caranthir", req: "Avallac'h (Fim Cap. 3)" },
+      arena_cacada_eredin: { group: "cacada", order: 82, lvl: "Nv. 110 (Caçada)", boss: "Eredin", req: "Avallac'h (Fim Cap. 4)" },
+      arena_cacada_geels: { group: "cacada", order: 83, lvl: "Nv. 160 (Caçada)", boss: "Ge'els", req: "Avallac'h (Fim Cap. 5)" }
+    };
+
+    const isMapUnlockedForClient = (mapId) => {
+      if (this.localPlayerState?.isAdmin) return true;
+      const meta = ATLAS_META[mapId] || {};
+      if (meta.unlockedByDefault) return true;
+      const flags = this.playerStats?.flags || this.localPlayerState?.flags || {};
+      const unlockedList = Array.isArray(flags.unlocked_maps) ? flags.unlocked_maps : [];
+      if (unlockedList.includes(mapId)) return true;
+      const lv = Number(this.playerStats?.level || this.localPlayerState?.level || 1);
+      if (String(mapId).startsWith("dlc_") && lv >= 50) {
+        if (mapId === "dlc_daevon_kaedwen") return true;
+        const dk = flags.dlc_kills || {};
+        if (mapId === "dlc_vattweir") return Number(dk.dlc_boss_lugubre || 0) >= 1;
+        if (mapId === "dlc_tauren_sodden") return Number(dk.dlc_escuridao_templo || 0) >= 1;
+        if (mapId === "dlc_callejan") return Number(dk.dlc_rainha_branca || 0) >= 1;
+        if (mapId === "dlc_casa_das_lagrimas") return Number(dk.dlc_shaw_okami || 0) >= 1;
+        if (mapId === "dlc_kaer_levr") return Number(dk.dlc_obake || 0) >= 2 && Number(dk.dlc_prestcha || 0) >= 2 && Number(dk.dlc_helel || 0) >= 2;
+        if (mapId === "dlc_castelo_rhys") return Number(dk.dlc_boss_nargor || 0) >= 1;
+        if (mapId === "dlc_caed_myrkvid") return Number(dk.dlc_etereo_darko || 0) >= 2;
+        if (mapId === "dlc_gruta_do_diabo") return Number(dk.dlc_nightfall || 0) >= 1;
+        if (mapId === "dlc_fortaleza_primordial") return Number(dk.dlc_boss_verdum || 0) >= 1;
+      }
+      return false;
+    };
+
+    const getScrollCount = () => {
+      const inv = Array.isArray(this.cachedInventory) ? this.cachedInventory : [];
+      return inv.filter((i) => i.item_id === "pergaminho_viagem_rapida").reduce((s, i) => s + Number(i.quantity || 0), 0);
     };
 
     const doFastTravel = (mapId) => {
@@ -7598,19 +7712,46 @@ export class UIManager {
       const travelBtn = document.getElementById("btn-travel-selected-region");
 
       const isAdmin = Boolean(this.localPlayerState?.isAdmin);
+      const unlocked = isMapUnlockedForClient(map.id);
+      const currentMapId = this.localPlayerState?.mapId || "pomarbranco";
+      const scrollQty = getScrollCount();
       if (travelBtn) {
         travelBtn.style.display = isAdmin ? "inline-flex" : "none";
       }
+      let scrollBtn = document.getElementById("btn-scroll-travel-selected-region");
+      if (!scrollBtn && travelBtn?.parentElement) {
+        scrollBtn = document.createElement("button");
+        scrollBtn.id = "btn-scroll-travel-selected-region";
+        scrollBtn.type = "button";
+        scrollBtn.className = "btn-primary";
+        scrollBtn.style.cssText = "padding:6px 10px; font-size:0.78rem; margin-left:6px; background:linear-gradient(135deg,#2b6cb0,#1a365d); border:1px solid #63b3ed;";
+        scrollBtn.addEventListener("click", () => {
+          this.closeModal("modal-map");
+          if (window.WitcherLoading) {
+            window.WitcherLoading.show({ title: "Pergaminho de Viagem...", subtitle: "Teleportando pelo Continente..." });
+          }
+          this.socket.emit("fast_travel_with_scroll", { targetMapId: selectedMapId });
+        });
+        travelBtn.parentElement.appendChild(scrollBtn);
+      }
+      if (scrollBtn) {
+        const canUseScroll = unlocked && map.id !== currentMapId && scrollQty > 0;
+        scrollBtn.style.display = (unlocked && map.id !== currentMapId) ? "inline-flex" : "none";
+        scrollBtn.disabled = !canUseScroll;
+        scrollBtn.style.opacity = canUseScroll ? "1" : "0.55";
+        scrollBtn.textContent = scrollQty > 0
+          ? `📜 Viajar (1 Pergaminho · ${scrollQty}x)`
+          : "📜 Sem Pergaminho";
+      }
 
-      if (titleEl) titleEl.innerText = map.name;
+      if (titleEl) titleEl.innerText = map.name + (map.id === currentMapId ? " (Você está aqui)" : "");
       if (lvlEl) lvlEl.innerText = meta.lvl || "Região";
       if (imgEl) imgEl.src = map.bgImage || `/assets/maps/${map.id}.png`;
 
-      const unlocked = Boolean(meta.unlockedByDefault || map.is_default_spawn);
       if (statusEl) {
-        statusEl.textContent = unlocked ? "🔓 Desbloqueado" : "🧭 Via Portal / Missão";
-        statusEl.style.color = unlocked ? "#9ae6b4" : "#f6e05e";
-        statusEl.style.borderColor = unlocked ? "#48bb78" : "#d69e2e";
+        statusEl.textContent = unlocked ? "🔓 Desbloqueado" : `🔒 Bloqueado (${meta.req || "Via Portal / Missão"})`;
+        statusEl.style.color = unlocked ? "#9ae6b4" : "#fc8181";
+        statusEl.style.borderColor = unlocked ? "#48bb78" : "#e53e3e";
       }
 
       const bossText = map.boss
@@ -7687,58 +7828,89 @@ export class UIManager {
         selectedMapId = readyMapsList[0].id;
       }
 
+      const currentMapId = this.localPlayerState?.mapId || "pomarbranco";
+      if (!selectedChapterTab) {
+        selectedChapterTab = ATLAS_META[currentMapId]?.group || "cap1";
+        selectedMapId = currentMapId;
+      }
+
       const listEl = document.getElementById("map-atlas-list");
       if (listEl) {
-        const groups = [
-          { key: "hub", label: "🏰 Cidade Hub" },
-          { key: "velen", label: "⚔️ Arco 1 — Velen (Por Nível)" },
-          { key: "endgame", label: "❄️ Especial / End-Game" },
-          { key: "dlc", label: "🗝️ Cap. 6 — Mapa Extra DLC (Lv 50+)" }
-        ];
         listEl.innerHTML = "";
-        for (const g of groups) {
-          const items = readyMapsList.filter((m) => (ATLAS_META[m.id]?.group || "velen") === g.key);
-          if (items.length === 0) continue;
-          const hdr = document.createElement("div");
-          hdr.style.cssText = "font-size:0.72rem; color:#ecc94b; font-weight:bold; text-transform:uppercase; letter-spacing:0.6px; margin:6px 2px 2px 2px; border-bottom:1px solid #3d2c1c; padding-bottom:2px;";
-          hdr.textContent = g.label;
-          listEl.appendChild(hdr);
 
-          for (const m of items) {
-            const meta = ATLAS_META[m.id] || {};
-            const btn = document.createElement("button");
-            btn.type = "button";
-            const isActive = m.id === selectedMapId;
-            // Badge de Missão Ativa / Entregar Missão cruzando characterQuestProgress com o mapa
-            let questBadgeHtml = "";
-            const qProgMap = this.characterQuestProgress || {};
-            const mapMonCodes = new Set((m.monsterDetails || []).map((md) => String(md.code || "").toLowerCase()));
-            for (const q of (this.cachedQuestsList || [])) {
-              const cq = qProgMap[q.id];
-              if (!cq || cq.status !== "active") continue;
-              const isReady = Number(cq.progress || 0) >= Number(cq.target_count || q.target_count || 1);
-              const matchesMap = String(q.map_id || "") === m.id || mapMonCodes.has(String(q.target_type || "").toLowerCase()) || (isReady && m.id === "pomarbranco");
-              if (matchesMap) {
-                questBadgeHtml = isReady
-                  ? `<span style="background:#b7791f; color:#fff; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">⭐ Entregar</span>`
-                  : `<span style="background:rgba(236,201,75,0.22); color:#f6e05e; border:1px solid #ecc94b; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">📜 Missão</span>`;
-                if (isReady) break;
-              }
+        // Abas por Capítulo no topo do Atlas
+        const tabsBar = document.createElement("div");
+        tabsBar.style.cssText = "display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid #4a3828;";
+        for (const tab of CHAPTER_TABS) {
+          const tabMaps = readyMapsList.filter((m) => (ATLAS_META[m.id]?.group || "cap2") === tab.key);
+          if (tabMaps.length === 0) continue;
+          const isTabActive = selectedChapterTab === tab.key;
+          const tBtn = document.createElement("button");
+          tBtn.type = "button";
+          tBtn.textContent = tab.label;
+          tBtn.style.cssText = `
+            padding:4px 7px; font-size:0.7rem; border-radius:4px; cursor:pointer; font-weight:bold;
+            background:${isTabActive ? "#c89b3c" : "rgba(26,20,14,0.9)"};
+            color:${isTabActive ? "#1a120b" : "#e2e8f0"};
+            border:1px solid ${isTabActive ? "#f6e05e" : "#4a3828"};
+          `;
+          tBtn.onclick = () => {
+            selectedChapterTab = tab.key;
+            if (tabMaps.length > 0 && !tabMaps.some((m) => m.id === selectedMapId)) {
+              selectedMapId = tabMaps[0].id;
             }
-            btn.style.cssText = `
-              display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left;
-              padding:6px 8px; border-radius:4px; cursor:pointer; font-size:0.78rem;
-              background:${isActive ? "#3a2816" : "rgba(26,20,14,0.85)"};
-              border:1px solid ${isActive ? "#ecc94b" : (questBadgeHtml ? "#d69e2e" : "#4a3828")};
-              color:${isActive ? "#fff5d6" : "#e2e8f0"};
-            `;
-            btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}${questBadgeHtml}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
-            btn.onclick = () => {
-              selectedMapId = m.id;
-              loadAndRenderMaps();
-            };
-            listEl.appendChild(btn);
+            loadAndRenderMaps();
+          };
+          tabsBar.appendChild(tBtn);
+        }
+        listEl.appendChild(tabsBar);
+
+        const items = readyMapsList.filter((m) => (ATLAS_META[m.id]?.group || "cap2") === selectedChapterTab);
+        for (const m of items) {
+          const meta = ATLAS_META[m.id] || {};
+          const btn = document.createElement("button");
+          btn.type = "button";
+          const isActive = m.id === selectedMapId;
+          const isHere = m.id === currentMapId;
+          const unlocked = isMapUnlockedForClient(m.id);
+
+          // Badge de Missão Ativa / Entregar Missão
+          let questBadgeHtml = "";
+          const qProgMap = this.characterQuestProgress || {};
+          const mapMonCodes = new Set((m.monsterDetails || []).map((md) => String(md.code || "").toLowerCase()));
+          for (const q of (this.cachedQuestsList || [])) {
+            const cq = qProgMap[q.id];
+            if (!cq || cq.status !== "active") continue;
+            const isReady = Number(cq.progress || 0) >= Number(cq.target_count || q.target_count || 1);
+            const matchesMap = String(q.map_id || "") === m.id || mapMonCodes.has(String(q.target_type || "").toLowerCase()) || (isReady && m.id === "pomarbranco");
+            if (matchesMap) {
+              questBadgeHtml = isReady
+                ? `<span style="background:#b7791f; color:#fff; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">⭐ Entregar</span>`
+                : `<span style="background:rgba(236,201,75,0.22); color:#f6e05e; border:1px solid #ecc94b; border-radius:3px; padding:1px 5px; font-size:0.64rem; margin-left:4px; white-space:nowrap;">📜 Missão</span>`;
+              if (isReady) break;
+            }
           }
+          const hereBadgeHtml = isHere
+            ? `<span style="background:#2f855a; color:#fff; border-radius:3px; padding:1px 5px; font-size:0.63rem; margin-left:4px; white-space:nowrap;">📍 Você está aqui</span>`
+            : "";
+          const lockBadgeHtml = unlocked
+            ? `<span style="color:#68d391; font-size:0.66rem; margin-right:4px;">🔓</span>`
+            : `<span style="color:#fc8181; font-size:0.66rem; margin-right:4px;" title="${escapeHtml(meta.req || "Bloqueado")}">🔒</span>`;
+
+          btn.style.cssText = `
+            display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left;
+            padding:6px 8px; border-radius:4px; cursor:pointer; font-size:0.78rem; margin-bottom:4px;
+            background:${isActive ? "#3a2816" : "rgba(26,20,14,0.85)"};
+            border:1px solid ${isActive ? "#ecc94b" : (isHere ? "#48bb78" : (questBadgeHtml ? "#d69e2e" : "#4a3828"))};
+            color:${isActive ? "#fff5d6" : (unlocked ? "#e2e8f0" : "#a0aec0")};
+            opacity:${unlocked ? "1" : "0.78"};
+          `;
+          btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${lockBadgeHtml}${escapeHtml(m.name)}${hereBadgeHtml}${questBadgeHtml}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
+          btn.onclick = () => {
+            selectedMapId = m.id;
+            loadAndRenderMaps();
+          };
+          listEl.appendChild(btn);
         }
       }
 

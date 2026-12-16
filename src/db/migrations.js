@@ -745,6 +745,163 @@ const MIGRATIONS = [
     up: async (client) => {
       await client.execute("DROP INDEX IF EXISTS idx_characters_name_nocase").catch(() => {});
     }
+  },
+  {
+    version: "023_vip_florins_skins_boosters",
+    description: "Adiciona colunas de Florins, VIP e Boosters em users, tabelas de VIP/Skins/Heróis VIP e catálogo de skins/boosters.",
+    up: async (client) => {
+      const userInfo = await client.execute("PRAGMA table_info(users)");
+      const userCols = new Set(userInfo.rows.map((r) => String(r.name)));
+      if (!userCols.has("florins")) await client.execute("ALTER TABLE users ADD COLUMN florins INTEGER NOT NULL DEFAULT 0");
+      if (!userCols.has("vip_days_remaining")) await client.execute("ALTER TABLE users ADD COLUMN vip_days_remaining INTEGER NOT NULL DEFAULT 0");
+      if (!userCols.has("vip_active")) await client.execute("ALTER TABLE users ADD COLUMN vip_active INTEGER NOT NULL DEFAULT 0");
+      if (!userCols.has("vip_last_deducted_date")) await client.execute("ALTER TABLE users ADD COLUMN vip_last_deducted_date TEXT");
+      if (!userCols.has("exp_booster_expires_at")) await client.execute("ALTER TABLE users ADD COLUMN exp_booster_expires_at INTEGER NOT NULL DEFAULT 0");
+      if (!userCols.has("gold_booster_expires_at")) await client.execute("ALTER TABLE users ADD COLUMN gold_booster_expires_at INTEGER NOT NULL DEFAULT 0");
+
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS vip_payment_requests (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          player_name TEXT,
+          reference_code TEXT,
+          picpay_payer TEXT,
+          note TEXT,
+          days_requested INTEGER NOT NULL DEFAULT 30,
+          amount_brl REAL NOT NULL DEFAULT 20,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          reviewed_at DATETIME
+        )
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS vip_vouchers (
+          code TEXT PRIMARY KEY,
+          days INTEGER NOT NULL DEFAULT 30,
+          used_by TEXT,
+          used_at DATETIME
+        )
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS skin_catalog (
+          id TEXT PRIMARY KEY,
+          hero_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          sprite_key TEXT NOT NULL,
+          description TEXT,
+          price_florins INTEGER NOT NULL DEFAULT 0,
+          vip_included INTEGER NOT NULL DEFAULT 1,
+          is_active INTEGER NOT NULL DEFAULT 1
+        )
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS player_skins (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          hero_id TEXT NOT NULL,
+          skin_id TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'permanent',
+          equipped INTEGER NOT NULL DEFAULT 0,
+          acquired_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(account_id, hero_id, skin_id)
+        )
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS player_unlocked_vip_heroes (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          hero_id TEXT NOT NULL,
+          unlocked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(account_id, hero_id)
+        )
+      `);
+
+      const skins = [
+        { id: "skin_ciri_01", hero_id: "ciri", name: "Ciri — Traje Alternativo I", sprite_key: "skin_ciri_01", desc: "Visual exclusivo para Ciri.", price: 150 },
+        { id: "skin_geralt_01", hero_id: "geralt", name: "Geralt — Traje Alternativo I", sprite_key: "skin_geralt_01", desc: "Visual exclusivo para Geralt.", price: 150 },
+        { id: "skin_triss_01", hero_id: "triss", name: "Triss — Traje Alternativo I", sprite_key: "skin_triss_01", desc: "Visual exclusivo para Triss.", price: 150 },
+        { id: "skin_yennefer_01", hero_id: "yennefer", name: "Yennefer — Traje Alternativo I", sprite_key: "skin_yennefer_01", desc: "Visual exclusivo para Yennefer.", price: 150 },
+        { id: "skin_lambert_01", hero_id: "lambert", name: "Lambert — Traje Alternativo I", sprite_key: "skin_lambert_01", desc: "Visual exclusivo para Lambert.", price: 150 }
+      ];
+      for (const s of skins) {
+        await client.execute({
+          sql: `INSERT INTO skin_catalog (id, hero_id, name, sprite_key, description, price_florins, vip_included, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 1)
+                ON CONFLICT(id) DO UPDATE SET
+                  hero_id = excluded.hero_id,
+                  name = excluded.name,
+                  sprite_key = excluded.sprite_key,
+                  description = excluded.description,
+                  price_florins = excluded.price_florins`,
+          args: [s.id, s.hero_id, s.name, s.sprite_key, s.desc, s.price]
+        });
+        await client.execute({
+          sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes, status, max_durability, full_sell_value)
+                VALUES (?, ?, ?, 'cosmetic', ?, 0, '{}', ?, 'epic', 'none', NULL, 1, 0, ?, ?, 'active', 0, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                  name = excluded.name,
+                  type = 'cosmetic',
+                  description = excluded.description,
+                  allowed_heroes = excluded.allowed_heroes,
+                  tradeable = 0`,
+          args: [s.id, s.id.toUpperCase(), s.name, s.desc, `/sprites_padronizados/${s.sprite_key}.png`, `/sprites_padronizados/${s.sprite_key}.png`, JSON.stringify([s.hero_id])]
+        });
+      }
+
+      const catalogItems = [
+        {
+          id: "item_florins",
+          code: "ITEM_FLORINS",
+          name: "Florins",
+          type: "currency",
+          description: "Moeda especial de conta usada na Loja do GM para boosters, skins e heróis exclusivos.",
+          value: 0,
+          rarity: "legendary",
+          icon: "/assets/icons/witcher3/icon_tw3_moeda_001.png",
+          use_effect: null,
+          max_stack: 999999
+        },
+        {
+          id: "booster_exp_2h",
+          code: "BOOSTER_EXP_2H",
+          name: "Booster de EXP +50% (2h)",
+          type: "consumable",
+          description: "Concede +50% de Experiência recebida por 2 horas (persiste ao relogar).",
+          value: 5,
+          rarity: "epic",
+          icon: "/assets/icons/witcher3/icon_tw3_pocion_001.png",
+          use_effect: JSON.stringify([{ action: "expBooster", pct: 50, durationMs: 7200000 }]),
+          max_stack: 99
+        },
+        {
+          id: "booster_gold_2h",
+          code: "BOOSTER_GOLD_2H",
+          name: "Booster de Ouro +50% (2h)",
+          type: "consumable",
+          description: "Concede +50% de Ouro obtido por 2 horas (persiste ao relogar).",
+          value: 5,
+          rarity: "epic",
+          icon: "/assets/icons/witcher3/icon_tw3_pocion_003.png",
+          use_effect: JSON.stringify([{ action: "goldBooster", pct: 50, durationMs: 7200000 }]),
+          max_stack: 99
+        }
+      ];
+      for (const it of catalogItems) {
+        await client.execute({
+          sql: `INSERT INTO items (id, code, name, type, description, value, stat_bonus, icon, rarity, equip_slot, use_effect, max_stack, tradeable, icon_url, allowed_heroes, status, max_durability, full_sell_value)
+                VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, 'none', ?, ?, 0, ?, 'all', 'active', 0, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                  name = excluded.name,
+                  type = excluded.type,
+                  description = excluded.description,
+                  value = excluded.value,
+                  rarity = excluded.rarity,
+                  use_effect = excluded.use_effect,
+                  tradeable = 0`,
+          args: [it.id, it.code, it.name, it.type, it.description, it.value, it.icon, it.rarity, it.use_effect, it.max_stack, it.icon]
+        });
+      }
+    }
   }
 ];
 

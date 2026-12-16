@@ -1058,6 +1058,25 @@ export async function runMigrations() {
     console.warn("[Migrations] Aviso ao garantir colunas canon_scale_pct/tier:", err.message);
   }
 
+  try {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS player_bestiary_kills (
+        id TEXT PRIMARY KEY,
+        character_id TEXT NOT NULL,
+        account_id TEXT,
+        monster_code TEXT NOT NULL,
+        kills INTEGER NOT NULL DEFAULT 0,
+        unlocked INTEGER NOT NULL DEFAULT 0,
+        unlocked_at DATETIME,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(character_id, monster_code)
+      )
+    `);
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_pbk_char ON player_bestiary_kills(character_id)");
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao criar player_bestiary_kills:", err.message);
+  }
+
   await db.execute(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,

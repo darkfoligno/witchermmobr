@@ -9,6 +9,7 @@ import { Monster } from "./Monster.js";
 import { SpatialHash } from "./SpatialHash.js";
 import { gameData } from "./GameData.js";
 import { PersistenceManager } from "../db/persistence.js";
+import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
@@ -1962,14 +1963,58 @@ export class GameEngine {
           }
 
           if (monCode) {
+            const monCodeLow = String(monCode).toLowerCase();
             p.flags = p.flags || {};
-            const killKey = `kills_${monCode}`;
-            const wasLocked = Number(p.flags[killKey] || 0) < 1;
-            p.flags[killKey] = Number(p.flags[killKey] || 0) + 1;
+            const killKey = `kills_${monCodeLow}`;
+            const prevKills = Number(p.flags[killKey] || 0);
+            const nextKills = prevKills + 1;
+            const wasLocked = prevKills < 1;
+            p.flags[killKey] = nextKills;
             p.markDirty?.("flags");
+
+            if (!EXCLUDED_BESTIARY_CODES.has(monCodeLow)) {
+              db.execute({
+                sql: `INSERT INTO player_bestiary_kills (id, character_id, account_id, monster_code, kills, unlocked, unlocked_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, CURRENT_TIMESTAMP)
+                      ON CONFLICT(character_id, monster_code) DO UPDATE SET
+                        kills = MAX(player_bestiary_kills.kills, ?) + 1,
+                        unlocked = CASE WHEN MAX(player_bestiary_kills.kills, ?) + 1 >= 20 THEN 1 ELSE player_bestiary_kills.unlocked END,
+                        unlocked_at = CASE WHEN MAX(player_bestiary_kills.kills, ?) + 1 >= 20 AND player_bestiary_kills.unlocked = 0 THEN CURRENT_TIMESTAMP ELSE player_bestiary_kills.unlocked_at END,
+                        updated_at = CURRENT_TIMESTAMP
+                      RETURNING kills, unlocked`,
+                args: [
+                  `pbk_${crypto.randomUUID().slice(0, 12)}`,
+                  p.id,
+                  p.userId || null,
+                  monCodeLow,
+                  nextKills,
+                  nextKills >= 20 ? 1 : 0,
+                  nextKills >= 20 ? 1 : 0,
+                  prevKills,
+                  prevKills,
+                  prevKills
+                ]
+              }).then((pbkRes) => {
+                const pbkRow = pbkRes?.rows?.[0];
+                const dbKills = Number(pbkRow?.kills || nextKills);
+                if (dbKills === 20) {
+                  const mName = monster.template?.name || monCode;
+                  this.io.to(p.socketId).emit("bestiary_unlocked", {
+                    monsterCode: monCodeLow,
+                    monsterName: mName,
+                    kills: dbKills
+                  });
+                  this.io.to(p.socketId).emit("system_event", {
+                    category: "quest",
+                    text: `📖 Nova criatura desbloqueada no Bestiário: ${mName}!`
+                  });
+                }
+              }).catch(() => {});
+            }
+
             this.io.to(p.socketId).emit("bestiary_updated", {
-              monsterCode: monCode,
-              kills: p.flags[killKey],
+              monsterCode: monCodeLow,
+              kills: nextKills,
               flags: p.flags
             });
             if (wasLocked || monster.isBoss || monster.template?.is_boss) {

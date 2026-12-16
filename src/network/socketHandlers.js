@@ -13,6 +13,7 @@ import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
 import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters } from "../game/QuestPools.js";
+import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -5287,6 +5288,95 @@ export function registerSocketHandlers(io, gameEngine) {
       }
       return datePart;
     };
+
+    // === VESEMIR: Missão Progressiva do Bestiário (degraus de 10 em 10 até o total de criaturas) ===
+    const computeVesemirBestiaryState = async (player) => {
+      const mobsRs = await db.execute("SELECT code FROM monsters");
+      const validCodes = new Set();
+      for (const r of mobsRs.rows || []) {
+        const c = String(r.code || "").toLowerCase();
+        if (c && !EXCLUDED_BESTIARY_CODES.has(c)) validCodes.add(c);
+      }
+      const totalCreatures = validCodes.size;
+      const unlockedSet = new Set();
+      const pbkRs = await db.execute({
+        sql: "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
+        args: [player.id]
+      }).catch(() => ({ rows: [] }));
+      for (const r of pbkRs.rows || []) {
+        const c = String(r.monster_code || "").toLowerCase();
+        if (validCodes.has(c) && (Number(r.kills || 0) >= 20 || Number(r.unlocked || 0) === 1)) {
+          unlockedSet.add(c);
+        }
+      }
+      for (const [k, v] of Object.entries(player.flags || {})) {
+        if (k.startsWith("kills_") && Number(v) >= 20) {
+          const c = k.slice(6).toLowerCase();
+          if (validCodes.has(c)) unlockedSet.add(c);
+        }
+      }
+      const unlockedCount = unlockedSet.size;
+      const milestone = Math.max(0, Number(player.flags?.vesemir_bestiary_milestone || 0));
+      const completedAll = milestone >= totalCreatures && totalCreatures > 0;
+      const nextTarget = completedAll ? totalCreatures : Math.min(totalCreatures, milestone + 10);
+      const canTurnIn = !completedAll && unlockedCount >= nextTarget;
+      const rewardGold = 600 + nextTarget * 95;
+      const rewardExp = Math.max(200, Math.round(rpgMakerNextLevelExp(Math.min(149, Number(player.level || 1))) * 0.25));
+      const rewardFlorins = 2 + Math.floor(nextTarget / 30);
+      return { totalCreatures, unlockedCount, milestone, nextTarget, canTurnIn, completedAll, rewardGold, rewardExp, rewardFlorins };
+    };
+
+    socket.on("vesemir_bestiary_status", async () => {
+      if (!currentPlayer) return;
+      try {
+        const st = await computeVesemirBestiaryState(currentPlayer);
+        socket.emit("vesemir_bestiary_status_result", { ok: true, ...st });
+      } catch (err) {
+        socket.emit("vesemir_bestiary_status_result", { ok: false, error: err.message });
+      }
+    });
+
+    socket.on("vesemir_bestiary_turn_in", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const st = await computeVesemirBestiaryState(currentPlayer);
+          if (st.completedAll) {
+            return socket.emit("vesemir_bestiary_turn_in_result", { ok: false, message: "Você já completou todas as metas do Bestiário do Continente!", ...st });
+          }
+          if (!st.canTurnIn) {
+            return socket.emit("vesemir_bestiary_turn_in_result", {
+              ok: false,
+              message: `Complete ${st.nextTarget} criaturas no Bestiário (20 abates cada) para resgatar esta recompensa (${st.unlockedCount}/${st.nextTarget}).`,
+              ...st
+            });
+          }
+          currentPlayer.flags = currentPlayer.flags || {};
+          currentPlayer.flags.vesemir_bestiary_milestone = st.nextTarget;
+          currentPlayer.markDirty?.("flags");
+
+          await PersistenceManager.earnGold(currentPlayer, st.rewardGold, "vesemir_bestiary", { skipLock: true });
+          const flRes = await PersistenceManager.earnFlorins(currentPlayer, st.rewardFlorins, "vesemir_bestiary");
+          currentPlayer.addExp(st.rewardExp, { skipImmediateSave: true });
+          await db.execute({
+            sql: "UPDATE characters SET experience = ?, level = ?, max_hp = ?, max_energy = ?, flags = ? WHERE id = ?",
+            args: [currentPlayer.exp || 0, currentPlayer.level || 1, currentPlayer.maxHp, currentPlayer.maxEnergy, JSON.stringify(currentPlayer.flags), currentPlayer.id]
+          });
+
+          const nextSt = await computeVesemirBestiaryState(currentPlayer);
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("inventory_data", { items: currentPlayer.inventory || [], gold: currentPlayer.gold });
+          socket.emit("florins_gained", { amount: st.rewardFlorins, totalFlorins: flRes?.florins ?? currentPlayer.florins });
+          socket.emit("system_event", {
+            category: "quest",
+            text: `📖 Meta do Bestiário (${st.nextTarget} criaturas) entregue ao Vesemir! +${st.rewardGold} Coroas, +${st.rewardExp} EXP, +${st.rewardFlorins} Florins!`
+          });
+          socket.emit("vesemir_bestiary_turn_in_result", { ok: true, claimedMilestone: st.nextTarget, ...nextSt });
+        } catch (err) {
+          socket.emit("vesemir_bestiary_turn_in_result", { ok: false, message: err.message });
+        }
+      });
+    });
 
     // 1. VERNON ROCHE: Missão Diária (reset 00:01 BRT) conforme bosses já derrotados
     socket.on("roche_daily_interact", async () => {

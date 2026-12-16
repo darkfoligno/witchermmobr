@@ -1797,12 +1797,11 @@
     <!-- 17. MODAL DE BESTIÁRIO ESTILO THE WITCHER 3 (B) -->
     <div id="modal-grimoire" class="witcher-modal hidden">
       <div class="modal-backdrop"></div>
-      <div class="modal-window medieval-panel bestiary-modal-window">
+      <div class="modal-window medieval-panel bestiary-modal-window" style="max-width:1060px; width:95vw; max-height:90vh; display:flex; flex-direction:column;">
         <header class="modal-header bestiary-header">
           <h2 class="modal-title">📖 BESTIÁRIO DO CONTINENTE [B]</h2>
           <div class="tw3-modal-header-stats">
-            <span class="tw3-modal-stat-badge gold" title="Coroas de Ouro">🪙 <span class="val-gold">0</span></span>
-            <span class="tw3-modal-stat-badge slots" title="Capacidade do Alforje">🎒 <span class="val-slots">0/60</span></span>
+            <span class="tw3-modal-stat-badge gold" id="bestiary-global-counter" title="Criaturas Desbloqueadas (20+ abates)">📖 0 / 0</span>
             <span class="tw3-modal-stat-badge level" title="Nível do Personagem & EXP">
               ⚔️ <span class="val-level">Nv. 1</span>
               <div class="tw3-modal-exp-mini-track"><div class="tw3-modal-exp-mini-fill val-exp-fill" style="width: 0%;"></div></div>
@@ -1811,44 +1810,27 @@
           <button class="modal-close-btn" id="btn-close-grimoire">&times;</button>
         </header>
 
-        <div class="modal-body bestiary-3col-layout">
-          <!-- Coluna 1: Lista de Categorias Expansíveis / Recolhíveis com Miniaturas -->
-          <div class="bestiary-categories-col" id="bestiary-categories-container">
-            <!-- Populado via UIManager.js -->
-          </div>
+        <div id="bestiary-toolbar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid rgba(200,155,60,0.28); background:rgba(15,12,9,0.85);">
+          <input type="text" id="bestiary-search-input" placeholder="🔍 Buscar criatura..." style="flex:1; min-width:170px; padding:6px 10px; background:#14100c; border:1px solid #4a3828; border-radius:4px; color:#f0e6d2; font-size:12px;">
+          <select id="bestiary-category-filter" style="padding:6px 10px; background:#14100c; border:1px solid #4a3828; border-radius:4px; color:#f6e05e; font-size:12px;">
+            <option value="ALL">Todas as 12 Categorias</option>
+          </select>
+          <select id="bestiary-sort-select" style="padding:6px 10px; background:#14100c; border:1px solid #4a3828; border-radius:4px; color:#e2d5b5; font-size:12px;">
+            <option value="level_asc">Ordenar: Level (Crescente)</option>
+            <option value="level_desc">Ordenar: Level (Decrescente)</option>
+            <option value="name_asc">Ordenar: Nome (A–Z)</option>
+          </select>
+        </div>
 
-          <!-- Coluna 2: Arte / Sprite Ampliado da Criatura com Vinheta Escura Suave -->
-          <div class="bestiary-showcase-col">
-            <div class="bestiary-vignette-backdrop">
-              <div class="bestiary-creature-art-box" id="bestiary-art-box">
-                <img id="bestiary-creature-sprite" src="/assets/icons/witcher3/icon_tw3_monstruoso_001.png" alt="Criatura" class="bestiary-big-art" />
-              </div>
-              <div class="bestiary-creature-pedestal"></div>
-              <div class="bestiary-creature-danger-tag" id="bestiary-creature-danger">AMEAÇA MODERADA • ESPADA DE PRATA</div>
-            </div>
-          </div>
+        <div id="bestiary-book-body" style="flex:1; overflow-y:auto; padding:14px; background:radial-gradient(circle at top, rgba(44,32,20,0.45), rgba(12,10,8,0.96));">
+          <div id="bestiary-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px;"></div>
+          <div id="bestiary-detail-view" class="hidden"></div>
+        </div>
 
-          <!-- Coluna 3: Nome em Dourado, Citação em Itálico, Lore e Seção VULNERÁVEL CONTRA -->
-          <div class="bestiary-lore-col" id="bestiary-lore-container">
-            <div class="bestiary-lore-header">
-              <span class="bestiary-type-sub" id="bestiary-creature-category">NECRÓFAGO</span>
-              <h3 class="bestiary-creature-name" id="bestiary-creature-name">Afogador</h3>
-            </div>
-            <div class="bestiary-lore-divider"></div>
-            <blockquote class="bestiary-quote" id="bestiary-creature-quote">
-              "À beira d'água, todo cuidado é pouco. Onde há carniça e lodo, haverá afogadores famintos."
-            </blockquote>
-            <p class="bestiary-description" id="bestiary-creature-desc">
-              Criaturas imundas nascidas de corpos lançados aos pântanos e rios. Atacam em bandos ferozes e costumam arrastar suas vítimas para o fundo lodoso. Seus ataques são ágeis e desferem garras venenosas.
-            </p>
-            
-            <div class="bestiary-weakness-section">
-              <h4 class="bestiary-weakness-title">VULNERÁVEL CONTRA:</h4>
-              <div class="bestiary-weakness-icons-grid" id="bestiary-weakness-icons">
-                <!-- Ícones quadrados com legendas (óleo, bombas, sinais) -->
-              </div>
-            </div>
-          </div>
+        <div id="bestiary-pagination" style="display:flex; justify-content:space-between; align-items:center; padding:8px 16px; border-top:1px solid rgba(200,155,60,0.28); background:rgba(15,12,9,0.92);">
+          <button type="button" id="bestiary-prev-page" class="btn-secondary" style="padding:5px 12px; font-size:12px;">◀ Anterior</button>
+          <span id="bestiary-page-label" style="font-size:12px; color:#f6e05e; font-weight:bold;">Página 1 de 1</span>
+          <button type="button" id="bestiary-next-page" class="btn-secondary" style="padding:5px 12px; font-size:12px;">Próxima ▶</button>
         </div>
       </div>
     </div>

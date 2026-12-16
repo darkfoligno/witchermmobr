@@ -3472,6 +3472,16 @@ export class GameScene extends Phaser.Scene {
           });
         }
       }
+      // Injeta opção permanente "📖 Missão do Bestiário" no diálogo introdutório do Vesemir
+      if (String(npcId || "").toLowerCase() === "vesemir" && (page.id === "page_intro" || !page.id)) {
+        if (!resolvedOptions.some((o) => o.action === "vesemir_bestiary_quest")) {
+          resolvedOptions.push({
+            text: "📖 Missão do Bestiário",
+            action: "vesemir_bestiary_quest"
+          });
+        }
+      }
+
       // Injeta opção "🧪 Laboratório Alquímico" no diálogo introdutório do Arminho
       if (String(npcId || "").toLowerCase() === "arminho" && (page.id === "page_intro" || !page.id)) {
         if (!resolvedOptions.some((o) => o.action === "open_arminho_lab")) {
@@ -3646,6 +3656,42 @@ export class GameScene extends Phaser.Scene {
                 }
               });
               this.socket?.emit("avallach_wild_hunt_tier", { bossKey: opt.bossKey });
+            } else if (act === "vesemir_bestiary_quest") {
+              const showVesemirBestiaryPage = (st) => {
+                const msg = st.completedAll
+                  ? `Incrível, bruxo! Você já desbloqueou e resgatou todas as ${st.totalCreatures} criaturas do Bestiário do Continente.`
+                  : (st.canTurnIn
+                    ? `Excelente caçada! Você já domina ${st.unlockedCount}/${st.nextTarget} criaturas no Bestiário (20 abates cada). Recompensa pronta: ${st.rewardGold} Coroas + ${st.rewardExp} EXP + ${st.rewardFlorins} Florins!`
+                    : `Meta atual do Bestiário: Complete ${st.nextTarget} criaturas (20 abates cada). Progresso: ${st.unlockedCount}/${st.nextTarget} (Recompensa: ${st.rewardGold} Coroas, ${st.rewardExp} EXP e ${st.rewardFlorins} Florins).`);
+                const opts = [];
+                if (st.canTurnIn) {
+                  opts.push({ text: `🎁 Resgatar Meta (${st.unlockedCount}/${st.nextTarget})`, action: "vesemir_bestiary_claim" });
+                }
+                opts.push({ text: "Voltar", action: "goto_page", target: "page_intro" });
+                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                  detail: {
+                    speaker: npcData.name,
+                    title: "Estudo do Bestiário",
+                    text: msg,
+                    avatar: defaultAvatar,
+                    options: opts,
+                    onSelectOption: (subOpt) => {
+                      if (subOpt.action === "vesemir_bestiary_claim") {
+                        this.socket?.once("vesemir_bestiary_turn_in_result", (res) => {
+                          if (res) showVesemirBestiaryPage(res);
+                        });
+                        this.socket?.emit("vesemir_bestiary_turn_in");
+                      } else {
+                        showPage("page_intro");
+                      }
+                    }
+                  }
+                }));
+              };
+              this.socket?.once("vesemir_bestiary_status_result", (st) => {
+                if (st?.ok) showVesemirBestiaryPage(st);
+              });
+              this.socket?.emit("vesemir_bestiary_status");
             } else if (act === "loan_request") {
               const loanText = opt.loanEnabled
                 ? `Posso liberar um empréstimo de até ${opt.loanMaxAmount || 500} Coroas com juros anões moderados.`

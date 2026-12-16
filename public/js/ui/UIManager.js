@@ -481,9 +481,26 @@ export class UIManager {
       if (payload.flags && this.localPlayerState) {
         this.localPlayerState.flags = { ...(this.localPlayerState.flags || {}), ...payload.flags };
       }
-      const bestModal = document.getElementById("modal-bestiary");
-      if (bestModal && !bestModal.classList.contains("hidden") && typeof this.loadBestiary === "function") {
-        this.loadBestiary();
+      if (payload.monsterCode && Array.isArray(this.bestiaryData)) {
+        const mc = String(payload.monsterCode).toLowerCase();
+        const item = this.bestiaryData.find((c) => String(c.code || c.id).toLowerCase() === mc);
+        if (item && Number.isFinite(Number(payload.kills))) {
+          item.kills = Number(payload.kills);
+          item.unlocked = item.kills >= 20;
+        }
+      }
+      const bestModal = document.getElementById("modal-grimoire");
+      if (bestModal && !bestModal.classList.contains("hidden")) {
+        this.renderBestiaryCategories?.();
+      }
+    });
+
+    this.socket.on("bestiary_unlocked", (payload = {}) => {
+      const mName = payload.monsterName || payload.monsterCode || "Criatura";
+      this.showGameToast?.(`📖 Nova criatura desbloqueada no Bestiário: ${mName}!`, "success");
+      const bestModal = document.getElementById("modal-grimoire");
+      if (bestModal && !bestModal.classList.contains("hidden")) {
+        this.loadBestiary?.();
       }
     });
 
@@ -4977,250 +4994,240 @@ export class UIManager {
     `;
   }
 
-  async initBestiaryModal() {
+  async loadBestiary() {
+    const charId = this.localPlayerState?.id || "";
     try {
-      const res = await fetch("/api/bestiary");
+      const url = charId ? `/api/bestiary?characterId=${encodeURIComponent(charId)}` : "/api/bestiary";
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
           this.bestiaryData = data;
+          const catFilter = document.getElementById("bestiary-category-filter");
+          if (catFilter && catFilter.options.length <= 1) {
+            const cats = data[0]?.categoriesMeta || [
+              "Necrófago", "Constructo", "Relicto", "Vampiro", "Draconídeo",
+              "Insectóide", "Híbrido", "Amaldiçoado", "Ogroide", "Fera", "Espectral", "Outros"
+            ];
+            for (const c of cats) {
+              const opt = document.createElement("option");
+              opt.value = c;
+              opt.textContent = c;
+              catFilter.appendChild(opt);
+            }
+          }
           this.renderBestiaryCategories();
-          this.selectBestiaryCreature(this.bestiaryData[0]);
           return;
         }
       }
     } catch (err) {
-      console.warn("[Bestiary] Falha ao consultar /api/bestiary, usando dados locais:", err);
+      console.warn("[Bestiary] Falha ao consultar /api/bestiary:", err);
     }
+  }
 
-    this.bestiaryData = [
-      {
-        id: "afogador",
-        name: "Afogador",
-        category: "Necrófagos",
-        danger: "AMEAÇA MODERADA • ESPADA DE PRATA",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_001.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_001.png",
-        quote: "À beira d'água, todo cuidado é pouco. Onde há carniça e lodo, haverá afogadores famintos.",
-        lore: "Criaturas imundas nascidas de corpos lançados aos pântanos e rios. Atacam em bandos ferozes e costumam arrastar suas vítimas para o fundo lodoso. Seus ataques são ágeis e desferem garras venenosas.",
-        weaknesses: [
-          { name: "Óleo Necrófago", icon: "/assets/icons/witcher3/icon_tw3_aceite_001.png" },
-          { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
-          { name: "Bomba Samum", icon: "/assets/icons/witcher3/icon_tw3_bomba_002.png" }
-        ]
-      },
-      {
-        id: "ghoul",
-        name: "Ghoul Voraz",
-        category: "Necrófagos",
-        danger: "AMEAÇA ELEVADA • COMBATE EM GRUPO",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_003.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_003.png",
-        quote: "O cheiro de terra revolvida e carne em decomposição anuncia sua aproximação fétida.",
-        lore: "Carniçais que saqueiam campos de batalha e cemitérios esquecidos. Quando feridos, entram em frenesi violento regenerando parte de seu vigor se não forem incendiados pelo sinal Igni.",
-        weaknesses: [
-          { name: "Óleo Necrófago", icon: "/assets/icons/witcher3/icon_tw3_aceite_001.png" },
-          { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
-          { name: "Estrela Dançante", icon: "/assets/icons/witcher3/icon_tw3_bomba_001.png" }
-        ]
-      },
-      {
-        id: "nekker",
-        name: "Bando de Nekkers",
-        category: "Ogroides",
-        danger: "AMEAÇA COLETIVA • EMBOSCADA SUBTERRÂNEA",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_007.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_007.png",
-        quote: "Um nekker sozinho é covarde; dez nekkers cercam um cavalo e o derrubam em segundos.",
-        lore: "Pequenos e ferozes ogroides que constroem tocas subterrâneas intrincadas. Cavam rapidamente sob a terra e atacam saltando em grupo sobre a presa desavisada.",
-        weaknesses: [
-          { name: "Óleo de Ogroide", icon: "/assets/icons/witcher3/icon_tw3_aceite_005.png" },
-          { name: "Vento do Norte", icon: "/assets/icons/witcher3/icon_tw3_bomba_005.png" },
-          { name: "Sinal Aard", icon: "/assets/icons/witcher3/icon_tw3_runa_003.png" }
-        ]
-      },
-      {
-        id: "noonwraith",
-        name: "Dama do Meio-Dia",
-        category: "Espectros",
-        danger: "AMEAÇA INCÓRPOREA • MALDIÇÃO DO SOL",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_012.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_012.png",
-        quote: "Dança nos campos de trigo sob o sol ardente, cegando os incautos com poeira e espelhismo.",
-        lore: "Espectro vingativo nascido de donzelas mortas violentamente antes do dia de seu matrimônio. Fica incorpórea e imune a danos físicos a menos que seja aprisionada no círculo mágico do sinal Yrden ou banhada por Poeira Lunar.",
-        weaknesses: [
-          { name: "Sinal Yrden", icon: "/assets/icons/witcher3/icon_tw3_runa_004.png" },
-          { name: "Poeira Lunar", icon: "/assets/icons/witcher3/icon_tw3_bomba_004.png" },
-          { name: "Óleo de Espectro", icon: "/assets/icons/witcher3/icon_tw3_aceite_002.png" }
-        ]
-      },
-      {
-        id: "griffin",
-        name: "Grifo Real",
-        category: "Relíquias",
-        danger: "AMEAÇA LENDÁRIA • PREDADOR AÉREO",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_015.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_015.png",
-        quote: "Metade leão, metade águia. O rei dos céus de Velen e o terror dos comboios reais.",
-        lore: "Fera majestosa e letal que nidifica em picos rochosos e desce em mergulho rasante para dilacerar alvos com suas garras pontiagudas. Pode ser forçado a pousar com virotes de besta ou pelo sinal Aard.",
-        weaknesses: [
-          { name: "Óleo Híbrido", icon: "/assets/icons/witcher3/icon_tw3_aceite_008.png" },
-          { name: "Sinal Aard", icon: "/assets/icons/witcher3/icon_tw3_runa_003.png" },
-          { name: "Bomba Samum", icon: "/assets/icons/witcher3/icon_tw3_bomba_002.png" }
-        ]
-      },
-      {
-        id: "werewolf",
-        name: "Lobisomem de Velen",
-        category: "Feras",
-        danger: "ALTA REGENERAÇÃO • AMALDIÇOADO",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_020.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_020.png",
-        quote: "O lobo dentro do homem é voraz; a besta amaldiçoada nunca dorme nem se sacia.",
-        lore: "Homens aprisionados sob a maldição da licantropia. Possuem força descomunal e capacidade de regeneração acelerada que pode ser bloqueada com bombas de Dimetrio ou prata ardente.",
-        weaknesses: [
-          { name: "Óleo Amaldiçoado", icon: "/assets/icons/witcher3/icon_tw3_aceite_004.png" },
-          { name: "Bomba Dimetrio", icon: "/assets/icons/witcher3/icon_tw3_bomba_003.png" },
-          { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" }
-        ]
-      },
-      {
-        id: "rat",
-        name: "Rato Gigante",
-        category: "Feras",
-        danger: "PRAGA DE ESGOTO • VETOR DE DOENÇAS",
-        icon: "/assets/icons/witcher3/icon_tw3_monstruoso_025.png",
-        sprite: "/assets/icons/witcher3/icon_tw3_monstruoso_025.png",
-        quote: "Roedores mutados por resíduos alquímicos que infestam as galerias de esgoto de Vizima.",
-        lore: "Criaturas mutadas pelo lixo de esgotos arcanos. Embora frágeis isoladamente, atacam em enxames vorazes mordendo pernas e calcanhares.",
-        weaknesses: [
-          { name: "Óleo de Fera", icon: "/assets/icons/witcher3/icon_tw3_aceite_006.png" },
-          { name: "Sinal Igni", icon: "/assets/icons/witcher3/icon_tw3_runa_001.png" },
-          { name: "Espada de Aço", icon: "/assets/icons/witcher3/icon_tw3_arma_001.png" }
-        ]
-      }
-    ];
-
-    this.renderBestiaryCategories();
-    this.selectBestiaryCreature(this.bestiaryData[0]);
+  async initBestiaryModal() {
+    this._bestiaryPage = 1;
+    this._bestiaryPageSize = 8;
+    if (!this._bestiaryControlsBound) {
+      this._bestiaryControlsBound = true;
+      document.getElementById("bestiary-search-input")?.addEventListener("input", () => {
+        this._bestiaryPage = 1;
+        this._bestiaryDetailId = null;
+        this.renderBestiaryCategories();
+      });
+      document.getElementById("bestiary-category-filter")?.addEventListener("change", () => {
+        this._bestiaryPage = 1;
+        this._bestiaryDetailId = null;
+        this.renderBestiaryCategories();
+      });
+      document.getElementById("bestiary-sort-select")?.addEventListener("change", () => {
+        this._bestiaryPage = 1;
+        this._bestiaryDetailId = null;
+        this.renderBestiaryCategories();
+      });
+      document.getElementById("bestiary-prev-page")?.addEventListener("click", () => {
+        if ((this._bestiaryPage || 1) > 1) {
+          this._bestiaryPage -= 1;
+          this.renderBestiaryCategories();
+        }
+      });
+      document.getElementById("bestiary-next-page")?.addEventListener("click", () => {
+        this._bestiaryPage = (this._bestiaryPage || 1) + 1;
+        this.renderBestiaryCategories();
+      });
+    }
+    await this.loadBestiary();
   }
 
   renderBestiaryCategories() {
-    const container = document.getElementById("bestiary-categories-container");
-    if (!container) return;
+    const gridEl = document.getElementById("bestiary-grid");
+    const detailEl = document.getElementById("bestiary-detail-view");
+    const counterEl = document.getElementById("bestiary-global-counter");
+    const pageLabelEl = document.getElementById("bestiary-page-label");
+    const prevBtn = document.getElementById("bestiary-prev-page");
+    const nextBtn = document.getElementById("bestiary-next-page");
+    const pagBar = document.getElementById("bestiary-pagination");
+    if (!gridEl) return;
 
-    container.innerHTML = "";
+    const list = Array.isArray(this.bestiaryData) ? this.bestiaryData : [];
+    const playerFlags = this.localPlayerState?.flags || {};
+    const enriched = list.map((c) => {
+      const code = String(c.code || c.id).toLowerCase();
+      const kills = Math.max(Number(c.kills || 0), Number(playerFlags[`kills_${code}`] || 0));
+      const unlocked = kills >= 20 || Boolean(c.unlocked);
+      return { ...c, code, kills, unlocked };
+    });
 
-    // Agrupa por categoria
-    const grouped = {};
-    for (const c of this.bestiaryData) {
-      if (!grouped[c.category]) grouped[c.category] = [];
-      grouped[c.category].push(c);
+    const totalUnlocked = enriched.filter((c) => c.unlocked).length;
+    if (counterEl) {
+      counterEl.textContent = `Desbloqueados: ${totalUnlocked} / ${enriched.length}`;
     }
 
-    for (const [catName, creatures] of Object.entries(grouped)) {
-      const groupDiv = document.createElement("div");
-      groupDiv.className = "bestiary-cat-group";
+    if (this._bestiaryDetailId) {
+      const found = enriched.find((c) => c.code === this._bestiaryDetailId);
+      if (found && found.unlocked && detailEl) {
+        gridEl.classList.add("hidden");
+        detailEl.classList.remove("hidden");
+        if (pagBar) pagBar.style.display = "none";
+        this.selectBestiaryCreature(found);
+        return;
+      }
+      this._bestiaryDetailId = null;
+    }
 
-      const titleEl = document.createElement("div");
-      titleEl.className = "bestiary-cat-title";
-      titleEl.innerHTML = `<span>◆ ${escapeHtml(catName.toUpperCase())}</span> <span style="font-size: 0.65rem;">(${creatures.length})</span>`;
+    gridEl.classList.remove("hidden");
+    detailEl?.classList.add("hidden");
+    if (pagBar) pagBar.style.display = "flex";
 
-      const listDiv = document.createElement("div");
-      listDiv.className = "bestiary-cat-list";
+    const q = String(document.getElementById("bestiary-search-input")?.value || "").trim().toLowerCase();
+    const catFilter = String(document.getElementById("bestiary-category-filter")?.value || "ALL");
+    const sortBy = String(document.getElementById("bestiary-sort-select")?.value || "level_asc");
 
-      const playerFlags = this.localPlayerState?.flags || {};
+    const filtered = enriched.filter((c) => {
+      if (catFilter !== "ALL" && c.category !== catFilter) return false;
+      if (q && !String(c.name || "").toLowerCase().includes(q) && !c.code.includes(q)) return false;
+      return true;
+    });
 
-      creatures.forEach((creature, idx) => {
-        const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
-        const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
-        const encountered = Boolean(playerFlags[`encountered_${creature.id}`]);
-        const unlocked = kills >= 1 || deaths >= 1 || encountered;
-        const itemEl = document.createElement("div");
-        itemEl.className = `bestiary-entry-item ${creature.id === (this.activeBestiaryCreature?.id || "afogador") ? "active" : ""}`;
-        itemEl.dataset.creatureId = creature.id;
-        itemEl.innerHTML = `
-          <img src="${escapeHtml(creature.icon)}" alt="${escapeHtml(unlocked ? creature.name : "???")}" class="bestiary-entry-icon" style="${unlocked ? "" : "filter: brightness(0.15) contrast(1.4); opacity: 0.7;"}" />
-          <span>${escapeHtml(unlocked ? creature.name : "???")}</span>
-        `;
+    filtered.sort((a, b) => {
+      if (sortBy === "level_desc") return (b.level - a.level) || String(a.name).localeCompare(String(b.name), "pt-BR");
+      if (sortBy === "name_asc") return String(a.name).localeCompare(String(b.name), "pt-BR");
+      return (a.level - b.level) || String(a.name).localeCompare(String(b.name), "pt-BR");
+    });
 
-        itemEl.addEventListener("click", () => {
-          document.querySelectorAll(".bestiary-entry-item").forEach(el => el.classList.remove("active"));
-          itemEl.classList.add("active");
-          this.selectBestiaryCreature(creature);
+    const pageSize = this._bestiaryPageSize || 8;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    this._bestiaryPage = Math.max(1, Math.min(totalPages, this._bestiaryPage || 1));
+    const startIdx = (this._bestiaryPage - 1) * pageSize;
+    const pageItems = filtered.slice(startIdx, startIdx + pageSize);
+
+    if (pageLabelEl) pageLabelEl.textContent = `Página ${this._bestiaryPage} de ${totalPages} (${filtered.length} criaturas)`;
+    if (prevBtn) prevBtn.disabled = this._bestiaryPage <= 1;
+    if (nextBtn) nextBtn.disabled = this._bestiaryPage >= totalPages;
+
+    const TIER_LABEL = { normal: "Normal", miniboss: "Mini-Boss", boss: "Boss", world_boss: "World Boss" };
+    gridEl.innerHTML = "";
+
+    if (pageItems.length === 0) {
+      gridEl.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:32px; color:#a89b82;">Nenhuma criatura encontrada com os filtros atuais.</div>`;
+      return;
+    }
+
+    for (const c of pageItems) {
+      const card = document.createElement("div");
+      const pct = Math.min(100, Math.round((c.kills / 20) * 100));
+      const bgStyle = c.pattern === "1x1"
+        ? `background-image:url('${escapeHtml(c.sprite)}'); background-size:contain; background-position:center; background-repeat:no-repeat;`
+        : `background-image:url('${escapeHtml(c.sprite)}'); background-size:400% 400%; background-position:33.333% 0%; background-repeat:no-repeat;`;
+      const silFilter = c.unlocked ? "" : "filter: brightness(0) contrast(1.2); opacity: 0.85;";
+
+      card.style.cssText = `
+        background:rgba(20,16,12,0.92);
+        border:1px solid ${c.unlocked ? "#c89b3c" : "#3a2d20"};
+        border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px;
+        cursor:${c.unlocked ? "pointer" : "default"}; transition:transform 0.15s ease;
+      `;
+      card.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px;">
+          <span style="color:#ecc94b; font-weight:bold; text-transform:uppercase;">${escapeHtml(c.category)}</span>
+          <span style="background:rgba(200,155,60,0.18); color:#f0e6d2; padding:1px 6px; border-radius:3px;">Nv. ${c.level} · ${escapeHtml(TIER_LABEL[c.tier] || "Normal")}</span>
+        </div>
+        <div style="height:86px; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle, rgba(200,155,60,0.12), transparent 70%); border-radius:6px;">
+          <div style="width:78px; height:78px; ${bgStyle} ${silFilter}"></div>
+        </div>
+        <div style="font-family:'Cinzel',Georgia,serif; font-size:13px; font-weight:bold; color:${c.unlocked ? "#f6e05e" : "#a0aec0"}; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+          ${escapeHtml(c.unlocked ? c.name : "??? (Silhueta)")}
+        </div>
+        ${c.unlocked
+          ? `<div style="font-size:10px; color:#9ae6b4; text-align:center;">✅ Desbloqueado (${c.kills} abates) · Clique para ler</div>`
+          : `<div>
+               <div style="display:flex; justify-content:space-between; font-size:10px; color:#cbd5e0; margin-bottom:3px;">
+                 <span>Abates</span><span>${Math.min(20, c.kills)} / 20</span>
+               </div>
+               <div style="height:6px; background:#2d241b; border-radius:3px; overflow:hidden;">
+                 <div style="width:${pct}%; height:100%; background:linear-gradient(90deg,#b7791f,#ecc94b);"></div>
+               </div>
+             </div>`
+        }
+      `;
+      if (c.unlocked) {
+        card.addEventListener("click", () => {
+          this._bestiaryDetailId = c.code;
+          this.renderBestiaryCategories();
         });
-
-        listDiv.appendChild(itemEl);
-      });
-
-      // Alterna expansão
-      titleEl.addEventListener("click", () => {
-        listDiv.style.display = listDiv.style.display === "none" ? "block" : "none";
-      });
-
-      groupDiv.appendChild(titleEl);
-      groupDiv.appendChild(listDiv);
-      container.appendChild(groupDiv);
+      }
+      gridEl.appendChild(card);
     }
   }
 
   selectBestiaryCreature(creature) {
-    if (!creature) return;
+    const detailEl = document.getElementById("bestiary-detail-view");
+    if (!creature || !detailEl) return;
     this.activeBestiaryCreature = creature;
+    const TIER_LABEL = { normal: "Monstro Normal", miniboss: "Mini-Boss", boss: "Boss", world_boss: "World Boss" };
+    const bgStyle = creature.pattern === "1x1"
+      ? `background-image:url('${escapeHtml(creature.sprite)}'); background-size:contain; background-position:center; background-repeat:no-repeat;`
+      : `background-image:url('${escapeHtml(creature.sprite)}'); background-size:400% 400%; background-position:33.333% 0%; background-repeat:no-repeat;`;
 
-    const playerFlags = this.localPlayerState?.flags || {};
-    const kills = Number(playerFlags[`kills_${creature.id}`] || 0);
-    const deaths = Number(playerFlags[`deaths_by_${creature.id}`] ?? playerFlags.deaths_by_monster?.[creature.name] ?? 0);
-    const encountered = Boolean(playerFlags[`encountered_${creature.id}`]);
-    const unlocked = kills >= 1 || deaths >= 1 || encountered;
+    const habitatHtml = (creature.habitat || []).map((h) => `<span style="background:rgba(72,187,120,0.16); border:1px solid #48bb78; color:#9ae6b4; padding:2px 7px; border-radius:4px; font-size:11px;">🗺️ ${escapeHtml(h)}</span>`).join(" ");
+    const resHtml = (creature.resistances && creature.resistances.length > 0)
+      ? creature.resistances.map((r) => `<span style="background:rgba(246,173,85,0.16); border:1px solid #ed8936; color:#fbd38d; padding:2px 7px; border-radius:4px; font-size:11px;">🛡️ ${escapeHtml(r)}</span>`).join(" ")
+      : `<span style="color:#a0aec0; font-size:11px;">Sem resistências especiais</span>`;
+    const skillsHtml = (creature.skills && creature.skills.length > 0)
+      ? creature.skills.map((s) => `<span style="background:rgba(159,122,234,0.16); border:1px solid #9f7aea; color:#d6bcfa; padding:2px 7px; border-radius:4px; font-size:11px;">⚡ ${escapeHtml(s.name)}</span>`).join(" ")
+      : `<span style="color:#a0aec0; font-size:11px;">Ataques físicos básicos</span>`;
+    const dropsHtml = (creature.drops && creature.drops.length > 0)
+      ? creature.drops.map((d) => `<span style="background:rgba(200,155,60,0.16); border:1px solid #c89b3c; color:#f6e05e; padding:2px 7px; border-radius:4px; font-size:11px;">💎 ${escapeHtml(d.name)} (${d.chancePct}%)</span>`).join(" ")
+      : `<span style="color:#a0aec0; font-size:11px;">Sem drops cadastrados</span>`;
 
-    const spriteEl = document.getElementById("bestiary-creature-sprite");
-    const dangerEl = document.getElementById("bestiary-creature-danger");
-    const catEl = document.getElementById("bestiary-creature-category");
-    const nameEl = document.getElementById("bestiary-creature-name");
-    const quoteEl = document.getElementById("bestiary-creature-quote");
-    const descEl = document.getElementById("bestiary-creature-desc");
-    const weakListEl = document.getElementById("bestiary-weakness-icons");
-
-    if (spriteEl) {
-      spriteEl.src = creature.sprite || creature.icon;
-      spriteEl.alt = unlocked ? creature.name : "???";
-      spriteEl.style.filter = unlocked ? "" : "brightness(0.12) contrast(1.4)";
-    }
-    if (dangerEl) {
-      dangerEl.textContent = unlocked
-        ? `${creature.danger} · ⚔️ Abates: ${kills} · 💀 Derrotas: ${deaths}`
-        : `DESCONHECIDO · ⚔️ Abates: 0 · 💀 Derrotas: ${deaths}`;
-    }
-    if (catEl) catEl.textContent = creature.category.toUpperCase();
-    if (nameEl) nameEl.textContent = unlocked ? creature.name : "???";
-    if (quoteEl) quoteEl.textContent = unlocked ? `"${creature.quote}"` : `"??? (Enfrente esta criatura para desbloquear)"`;
-    if (descEl) descEl.textContent = unlocked ? creature.lore : "Registro bloqueado. Enfrente esta criatura ao menos uma vez com este personagem para revelar sua história, fraquezas e espólios.";
-
-    if (weakListEl) {
-      if (!unlocked) {
-        weakListEl.innerHTML = `<div style="font-size:0.78rem; color:#9e8d70; font-style:italic;">??? (Enfrente esta criatura para desbloquear fraquezas e drops)</div>`;
-      } else {
-        const weakHtml = (creature.weaknesses || []).map(w => `
-          <div class="weakness-item-card" title="${escapeHtml(w.name)}">
-            <div class="weakness-icon-box">
-              <img src="${escapeHtml(w.icon)}" alt="${escapeHtml(w.name)}" onerror="this.src='/assets/icons/sk_sword.png'" />
-            </div>
-            <span class="weakness-label">${escapeHtml(w.name)}</span>
+    detailEl.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <button type="button" id="bestiary-back-grid" class="btn-secondary" style="padding:5px 12px; font-size:12px;">◀ Voltar para Páginas</button>
+        <span style="font-size:12px; color:#9ae6b4; font-weight:bold;">⚔️ Total de Abates: ${creature.kills}</span>
+      </div>
+      <div style="display:grid; grid-template-columns:220px 1fr; gap:16px; background:rgba(18,14,10,0.92); border:1px solid #c89b3c; border-radius:8px; padding:16px;">
+        <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; background:radial-gradient(circle, rgba(200,155,60,0.15), rgba(10,8,6,0.9)); border:1px solid #3a2d20; border-radius:8px; padding:14px;">
+          <div style="width:140px; height:140px; ${bgStyle}"></div>
+          <div style="margin-top:8px; font-size:11px; color:#f6e05e; font-weight:bold;">${escapeHtml(TIER_LABEL[creature.tier] || "Monstro")} · Nv. ${creature.level}</div>
+          <div style="font-size:11px; color:#cbd5e0; margin-top:4px;">HP: ${creature.stats?.hp || 0} | ATK: ${creature.stats?.atk || 0} | DEF: ${creature.stats?.def || 0}</div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <span style="font-size:11px; color:#ecc94b; text-transform:uppercase; font-weight:bold;">${escapeHtml(creature.category)}</span>
+            <h3 style="margin:2px 0 0 0; font-family:'Cinzel',Georgia,serif; font-size:20px; color:#f6e05e;">${escapeHtml(creature.name)}</h3>
           </div>
-        `).join('');
-        const drops = Array.isArray(creature.drops) ? creature.drops : [];
-        const dropsHtml = drops.length > 0
-          ? `<div style="width:100%;margin-top:10px;padding-top:8px;border-top:1px solid rgba(212,175,55,0.25);">
-              <div style="font-size:0.74rem;font-weight:800;color:#d4af37;margin-bottom:5px;">ESPÓLIOS (DROPS REAIS):</div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                ${drops.map(d => `<span style="font-size:0.72rem;padding:3px 7px;border-radius:4px;background:rgba(20,16,12,0.88);border:1px solid #4a3828;color:#f5ebd6;">${escapeHtml(d.name)} <b style="color:#68d391;">(${d.chancePct}%)</b></span>`).join("")}
-              </div>
-            </div>`
-          : `<div style="width:100%;margin-top:8px;font-size:0.72rem;color:#9e8d70;">Nenhum espólio cadastrado na tabela de loot.</div>`;
-        weakListEl.innerHTML = weakHtml + dropsHtml;
-      }
-    }
+          <p style="margin:0; font-size:13px; line-height:1.5; color:#e2d5b5;">${escapeHtml(creature.lore || "")}</p>
+          <div><strong style="font-size:11px; color:#a89b82;">HABITAT:</strong><div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;">${habitatHtml}</div></div>
+          <div><strong style="font-size:11px; color:#a89b82;">RESISTÊNCIAS & IMUNIDADES:</strong><div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;">${resHtml}</div></div>
+          <div><strong style="font-size:11px; color:#a89b82;">HABILIDADES CONHECIDAS:</strong><div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;">${skillsHtml}</div></div>
+          <div><strong style="font-size:11px; color:#a89b82;">ESPÓLIOS:</strong><div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;">${dropsHtml}</div></div>
+        </div>
+      </div>
+    `;
+    document.getElementById("bestiary-back-grid")?.addEventListener("click", () => {
+      this._bestiaryDetailId = null;
+      this.renderBestiaryCategories();
+    });
   }
 
   initPartySystem() {
@@ -6877,6 +6884,10 @@ export class UIManager {
       }
       if (modalId === "modal-map" && typeof this.loadAndRenderWorldMapFastTravel === "function") {
         this.loadAndRenderWorldMapFastTravel();
+      }
+      if (modalId === "modal-grimoire" && typeof this.loadBestiary === "function") {
+        this._bestiaryDetailId = null;
+        this.loadBestiary();
       }
       if (modalId === "modal-quests" && typeof this.renderQuestsList === "function") {
         this.renderQuestsList();

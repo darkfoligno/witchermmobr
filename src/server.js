@@ -508,17 +508,57 @@ app.get("/api/quests", async (req, res) => {
   }
 });
 
-// Bestiário Oficial do Continente (Carregado do Banco Turso)
+// Bestiário Oficial do Continente (Carregado do Banco Turso + Catálogo 12 Categorias)
 app.get("/api/bestiary", async (req, res) => {
   try {
     const { db } = await import("./db/client.js");
-    const rs = await db.execute("SELECT * FROM bestiary ORDER BY category ASC, name ASC");
-    const lootRs = await db.execute(`
-      SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
-      FROM loot_tables lt
-      LEFT JOIN items i ON i.id = lt.item_id
-      ORDER BY lt.drop_chance_percent DESC
-    `).catch(() => ({ rows: [] }));
+    const { BESTIARY_CATEGORIES, EXCLUDED_BESTIARY_CODES, resolveBestiaryCategory, resolveBestiaryLore } = await import("./data/bestiaryLore.js");
+    const [mobsRs, legacyBestRs, lootRs, mapsRs, wbRs] = await Promise.all([
+      db.execute("SELECT id, code, name, type, level, max_hp, attack_power, magic_attack, defense, magic_defense, is_boss, tier, sprite_key, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
+      db.execute("SELECT * FROM bestiary").catch(() => ({ rows: [] })),
+      db.execute(`
+        SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+        FROM loot_tables lt
+        LEFT JOIN items i ON i.id = lt.item_id
+        ORDER BY lt.drop_chance_percent DESC
+      `).catch(() => ({ rows: [] })),
+      db.execute("SELECT id, name, published_data, draft_data FROM maps").catch(() => ({ rows: [] })),
+      db.execute("SELECT monster_id, map_id FROM world_bosses").catch(() => ({ rows: [] }))
+    ]);
+
+    const charId = String(req.query.characterId || "").trim();
+    const killsByCode = new Map();
+    if (charId) {
+      const pbk = await db.execute({
+        sql: "SELECT monster_code, kills, unlocked FROM player_bestiary_kills WHERE character_id = ?",
+        args: [charId]
+      }).catch(() => ({ rows: [] }));
+      for (const r of pbk.rows || []) {
+        killsByCode.set(String(r.monster_code).toLowerCase(), { kills: Number(r.kills || 0), unlocked: Number(r.unlocked || 0) === 1 });
+      }
+      const chRes = await db.execute({ sql: "SELECT flags FROM characters WHERE id = ? LIMIT 1", args: [charId] }).catch(() => ({ rows: [] }));
+      if (chRes.rows?.[0]?.flags) {
+        try {
+          const fl = JSON.parse(chRes.rows[0].flags || "{}");
+          for (const [k, v] of Object.entries(fl)) {
+            if (k.startsWith("kills_") && Number(v) > 0) {
+              const mc = k.slice(6).toLowerCase();
+              const prev = killsByCode.get(mc)?.kills || 0;
+              const best = Math.max(prev, Number(v));
+              killsByCode.set(mc, { kills: best, unlocked: best >= 20 });
+            }
+          }
+        } catch {}
+      }
+    }
+
+    let spritesManifest = {};
+    try {
+      const manPath = path.join(process.cwd(), "public", "sprites_padronizados", "sprites_manifest.json");
+      if (fs.existsSync(manPath)) spritesManifest = JSON.parse(fs.readFileSync(manPath, "utf8"));
+    } catch {}
+
+    const legacyMap = new Map((legacyBestRs.rows || []).map((r) => [String(r.id).toLowerCase(), r]));
     const dropsByMonster = new Map();
     for (const lr of (lootRs.rows || [])) {
       const mid = String(lr.monster_id || "").toLowerCase();
@@ -531,18 +571,100 @@ app.get("/api/bestiary", async (req, res) => {
         rarity: lr.rarity || "common"
       });
     }
-    const list = rs.rows.map(r => {
-      const ws = typeof r.weaknesses === "string" ? JSON.parse(r.weaknesses || "[]") : (r.weaknesses || []);
-      const fixedWs = ws.map(w => ({
+
+    const habitatByCode = new Map();
+    for (const mp of (mapsRs.rows || [])) {
+      let d = {};
+      try { d = JSON.parse(mp.published_data || mp.draft_data || "{}"); } catch {}
+      const spList = [...(d.monsterSpawns || []), ...(d.spawns || [])];
+      for (const sp of spList) {
+        if (sp.type === "npc" || sp.npcId) continue;
+        const c = String(sp.templateId || sp.monsterId || sp.code || "").toLowerCase();
+        if (!c) continue;
+        if (!habitatByCode.has(c)) habitatByCode.set(c, new Set());
+        habitatByCode.get(c).add(mp.name || mp.id);
+      }
+    }
+    const mapNameMap = new Map((mapsRs.rows || []).map((m) => [m.id, m.name || m.id]));
+    for (const wb of (wbRs.rows || [])) {
+      const c = String(wb.monster_id || "").toLowerCase();
+      if (!habitatByCode.has(c)) habitatByCode.set(c, new Set());
+      habitatByCode.get(c).add(mapNameMap.get(wb.map_id) || wb.map_id);
+    }
+
+    const list = [];
+    for (const m of mobsRs.rows || []) {
+      const code = String(m.code || m.id).toLowerCase();
+      if (EXCLUDED_BESTIARY_CODES.has(code)) continue;
+      const category = resolveBestiaryCategory(m);
+      const loreText = resolveBestiaryLore(m, category);
+      const leg = legacyMap.get(code) || {};
+      let sb = {};
+      try { sb = typeof m.special_behaviors === "string" ? JSON.parse(m.special_behaviors || "{}") : (m.special_behaviors || {}); } catch {}
+      if (sb.homeMapId) {
+        if (!habitatByCode.has(code)) habitatByCode.set(code, new Set());
+        habitatByCode.get(code).add(mapNameMap.get(sb.homeMapId) || sb.homeMapId);
+      }
+      const habitats = habitatByCode.has(code) ? [...habitatByCode.get(code)] : ["Continente / Instância Especial"];
+
+      let skillsObj = {};
+      try { skillsObj = typeof m.skills === "string" ? JSON.parse(m.skills || "{}") : (m.skills || {}); } catch {}
+      const skillsList = Object.values(skillsObj).filter((s) => s && typeof s === "object" && s.name).map((s) => ({
+        name: s.name,
+        status: s.status || "none"
+      }));
+
+      const resistances = [];
+      if (sb.physDmgReductionPct > 0) resistances.push(`-${sb.physDmgReductionPct}% Dano Físico`);
+      if (sb.magicDmgReductionPct > 0) resistances.push(`-${sb.magicDmgReductionPct}% Dano Mágico`);
+      if (sb.physBlockChance > 0) resistances.push(`${sb.physBlockChance}% Bloqueio Físico`);
+      if (sb.physDodgeChance > 0) resistances.push(`${sb.physDodgeChance}% Esquiva`);
+      if (Array.isArray(sb.immunities) && sb.immunities.length > 0) resistances.push(`Imune: ${sb.immunities.join(", ")}`);
+
+      const sk = String(m.sprite_key || code);
+      const manMeta = spritesManifest[sk] || {};
+      const isBq = ["skeleton", "goblin", "ogre", "deathknight"].includes(sk.toLowerCase());
+      const spriteUrl = isBq ? `/assets/sprites/browserquest/${sk}.png` : (manMeta.url || `/sprites_padronizados/${sk}.png`);
+      const pattern = isBq ? "4x4" : (manMeta.pattern || "4x4");
+
+      const ws = typeof leg.weaknesses === "string" ? JSON.parse(leg.weaknesses || "[]") : (leg.weaknesses || []);
+      const fixedWs = ws.map((w) => ({
         ...w,
         icon: String(w.icon || "").includes("icon_tw3_espada_002") ? "/assets/icons/sk_sword.png" : w.icon
       }));
-      return {
-        ...r,
+      const kInfo = killsByCode.get(code) || { kills: 0, unlocked: false };
+
+      list.push({
+        id: code,
+        code,
+        name: m.name,
+        level: Number(m.level || 1),
+        tier: String(m.tier || (m.is_boss ? "boss" : "normal")),
+        category,
+        danger: leg.danger || (m.is_boss ? "AMEAÇA CRÍTICA • ESPADA DE PRATA" : "AMEAÇA DE CAÇA"),
+        sprite: spriteUrl,
+        icon: spriteUrl,
+        pattern,
+        quote: leg.quote || "",
+        lore: loreText,
+        habitat: habitats,
+        stats: {
+          hp: Number(m.max_hp || 0),
+          atk: Number(m.attack_power || 0),
+          matk: Number(m.magic_attack || 0),
+          def: Number(m.defense || 0),
+          mdef: Number(m.magic_defense || 0)
+        },
+        resistances,
+        skills: skillsList,
         weaknesses: fixedWs,
-        drops: dropsByMonster.get(String(r.id || "").toLowerCase()) || []
-      };
-    });
+        drops: (dropsByMonster.get(code) || []).slice(0, 8),
+        kills: kInfo.kills,
+        unlocked: kInfo.kills >= 20 || kInfo.unlocked,
+        requiredKills: 20,
+        categoriesMeta: BESTIARY_CATEGORIES
+      });
+    }
     res.json(list);
   } catch (err) {
     console.error("[API Bestiary Error]", err);

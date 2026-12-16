@@ -65,7 +65,7 @@ const PLAYER_DEBUFF_KEYS = new Set([
   "armor_shred", "magic_shred", "def_down", "atk_down", "weakness", "curse", "exhaustion",
   "blind", "fear", "silence", "root", "stun", "freeze", "knockdown",
   "antiheal", "necro_antiheal", "sleep", "paralyze", "confusion", "confusion_slow", "disorientation",
-  "hypnosis", "slippery", "cursed_pact", "fracture", "manticore_poison", "time_stop",
+  "hypnosis", "slippery", "cursed_pact", "fracture", "manticore_poison", "time_stop", "perchta_mark", "incurable_cut",
   "charm_ally_attack"
 ]);
 
@@ -655,7 +655,8 @@ export class Player {
     const stanceHpRegenMult = Number(stanceMods.hpRegenMult) || 1;
     const stanceEnRegenMult = Number(stanceMods.energyRegenMult) || 1;
 
-    this.maxHp = Math.round((baseStats.hp + bonusHp) * nwHpMult * auraHpMult * hpMult);
+    const incurableMult = this._incurableCutPct > 0 ? Math.max(0.75, 1 - Math.min(25, this._incurableCutPct) / 100) : 1;
+    this.maxHp = Math.round((baseStats.hp + bonusHp) * nwHpMult * auraHpMult * hpMult * incurableMult);
     this.hp = Math.min(Number.isFinite(this.hp) ? this.hp : this.maxHp, this.maxHp);
     this.maxEnergy = Math.round((baseStats.energy + bonusEnergy) * auraEnMult);
     this.energy = Math.min(Number.isFinite(this.energy) ? this.energy : this.maxEnergy, this.maxEnergy);
@@ -1506,6 +1507,7 @@ export class Player {
   canHeal(isItem = false) {
     if (this.isDead) return false;
     if (this._gaunterNoHealUntil && Date.now() < this._gaunterNoHealUntil) return false;
+    if (this._noHealDecreeUntil && Date.now() < this._noHealDecreeUntil) return false;
     if (this.buffs.has("necro_antiheal")) return false;
     if (isItem && this.getEquippedPassives()?.blocksHealItems) return false;
     return true;

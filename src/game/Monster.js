@@ -117,6 +117,10 @@ export class Monster {
     this._seismicWatch = null;
     this._adaptMode = null;
     this._adaptHitCount = 0;
+    this._clairvoyanceVulnerableUntil = 0;
+    this._split50Triggered = false;
+    this.isPacified = false;
+    this._lastDynamicLevel = 0;
     this.atkStackPct = 10;
     this.totalPhaseBars = Math.max(1, Math.min(3, Number(this.specialBehaviors.phaseBars) || 1));
     this.currentPhaseBar = 1;
@@ -340,8 +344,63 @@ export class Monster {
    * Atualização a cada tick da máquina de estados do monstro.
    * Fase 5 (5.1 & 5.3): aceita spatial hashes (playerHash, monsterHash) para aggro O(1) e separação suave entre monstros.
    */
+  applyDynamicLevelScaling(effectiveLevel) {
+    const L = Math.min(165, Math.max(50, Math.floor(Number(effectiveLevel) || 50)));
+    if (this._lastDynamicLevel === L) return;
+    const prevMax = Math.max(1, this.maxHp);
+    const hpRatio = Math.max(0, Math.min(1, this.hp / prevMax));
+    const isBoss = Boolean(this.isBoss || this.template?.is_boss);
+    const isMini = isBoss && String(this.template?.name || this.name || "").includes("Mini-Boss");
+    let baseHp, baseAtk, baseDef, baseExp;
+    if (!isBoss) {
+      baseHp = Math.round(3200 + (L - 50) * 325);
+      baseAtk = Math.round(280 + (L - 50) * 19.5);
+      baseDef = Math.round(115 + (L - 50) * 4.2);
+      baseExp = Math.round(1800 + (L - 50) * 235);
+    } else if (isMini) {
+      baseHp = Math.round(12500 + (L - 50) * 1280);
+      baseAtk = Math.round(390 + (L - 50) * 26.5);
+      baseDef = Math.round(135 + (L - 50) * 4.8);
+      baseExp = Math.round(5200 + (L - 50) * 560);
+    } else {
+      baseHp = Math.round(22000 + (L - 50) * 2100);
+      baseAtk = Math.round(480 + (L - 50) * 29.0);
+      baseDef = Math.round(150 + (L - 50) * 5.2);
+      baseExp = Math.round(10500 + (L - 50) * 1420);
+    }
+    const sb = this.specialBehaviors || {};
+    this.level = L;
+    this.maxHp = Math.round(baseHp * (Number(sb.dynHpMult) || 1));
+    this.hp = this._lastDynamicLevel === 0 ? this.maxHp : Math.max(1, Math.round(this.maxHp * hpRatio));
+    this.attack = Math.round(baseAtk * (Number(sb.dynAtkMult) || 1));
+    this.magicAtk = Math.round(baseAtk * (Number(sb.dynMatkMult) || 1));
+    this.defense = Math.round(baseDef * (Number(sb.dynDefMult) || 1));
+    this.magicDef = Math.round(baseDef * (Number(sb.dynMdefMult) || 1));
+    this.expReward = baseExp;
+    this._lastDynamicLevel = L;
+  }
+
   update(dt, playersMap, onMonsterAttack, spatialCtx = null) {
     const now = Date.now();
+
+    if (this.specialBehaviors?.isDynamicScaling && this.state !== "DEAD" && playersMap) {
+      let maxPlv = 50;
+      for (const p of playersMap.values()) {
+        if (p && p.mapId === this.mapId && !p.isDead && Number(p.level || 1) > maxPlv) {
+          maxPlv = Number(p.level);
+        }
+      }
+      const off = Number(this.specialBehaviors.dynamicLevelOffset || 0);
+      const effLv = Math.min(165, Math.max(50, maxPlv + off));
+      if (this.state === "IDLE" || this._lastDynamicLevel === 0 || effLv > this._lastDynamicLevel) {
+        this.applyDynamicLevelScaling(effLv);
+      }
+    }
+    if (this.isPacified) {
+      this.state = "IDLE";
+      this.isMoving = false;
+      return;
+    }
 
     // 1. Estado MORTO: contagem regressiva para respawn anti-macro (World Boss não renasce sozinho)
     if (this.state === "DEAD") {
@@ -1379,6 +1438,25 @@ export class Monster {
         return { damageTaken: 0, isDead: false, reflected: 0, deflected: true };
       }
     }
+    if (this.specialBehaviors?.clairvoyanceDodgePct > 0 && !options.isDot && Date.now() >= (this._clairvoyanceVulnerableUntil || 0)) {
+      if (Math.random() * 100 < Number(this.specialBehaviors.clairvoyanceDodgePct)) {
+        if (attackerPlayer && this.specialBehaviors.counterSlashOnDodge) {
+          const eng = this.gameEngine;
+          const cntDmg = Math.max(20, Math.round((this.attack || 400) * 0.65));
+          eng?.damagePlayer ? eng.damagePlayer(attackerPlayer, cntDmg, {}, `${this.name} (Contra-Corte)`) : attackerPlayer.takeDamage(cntDmg);
+        }
+        return { damageTaken: 0, isDead: false, reflected: 0, dodged: true };
+      }
+    }
+    if (this.specialBehaviors?.phalanxAllyBonus && !options.isDot && this.gameEngine?.monsters) {
+      let nearAllies = 0;
+      for (const m of this.gameEngine.monsters.values()) {
+        if (m && m.instanceId !== this.instanceId && m.mapId === this.mapId && m.state !== "DEAD" && m.code === this.code && Math.hypot(m.x - this.x, m.y - this.y) <= 160) {
+          nearAllies++;
+        }
+      }
+      if (nearAllies > 0) netDamage = Math.max(1, Math.round(netDamage * 0.70));
+    }
     if (options.isBasicAttack && !options.isDot && this.specialBehaviors?.basicAttackDodgePct > 0) {
       if (Math.random() * 100 < Number(this.specialBehaviors.basicAttackDodgePct)) {
         return { damageTaken: 0, isDead: false, reflected: 0, dodged: true };
@@ -1615,6 +1693,21 @@ export class Monster {
       }
     }
 
+    if (this.specialBehaviors?.splitAtHpPct > 0 && !this._split50Triggered && this.hp > 0 && (this.hp / Math.max(1, this.maxHp)) * 100 <= Number(this.specialBehaviors.splitAtHpPct)) {
+      this._split50Triggered = true;
+      this.gameEngine?.spawnTemporarySummon?.(this, { templateId: this.code, count: 1, hpScale: 0.50, durationSec: 60 });
+    }
+    if (this.specialBehaviors?.pacifyAtHpPct > 0 && !this.isPacified && this.hp > 0 && (this.hp / Math.max(1, this.maxHp)) * 100 <= Number(this.specialBehaviors.pacifyAtHpPct)) {
+      this.isPacified = true;
+      this.state = "IDLE";
+      this.targetPlayerId = null;
+      this.hp = Math.max(1, this.hp);
+      return { damageTaken: netDamage, isDead: false, reflected: reflectedDamage, pacified: true };
+    }
+    if (this.specialBehaviors?.mirrorPlayerSkill && !options.isDot && !options.isBasicAttack && attackerPlayer) {
+      const mDmg = Math.max(15, Math.round(netDamage * 0.35));
+      this.gameEngine?.damagePlayer ? this.gameEngine.damagePlayer(attackerPlayer, mDmg, { isMagic: true }, `${this.name} (Espelho)`) : attackerPlayer.takeDamage(mDmg, true);
+    }
     if (this.hp <= 0) {
       // Múltiplas Barras de Fase (ex.: Fetulho 3 fases)
       if (this.currentPhaseBar < this.totalPhaseBars) {
@@ -2107,6 +2200,34 @@ export class Monster {
           }
           break;
         }
+        case "royal_decree": {
+          const eng = context?.engine || this.gameEngine;
+          const isNoHeal = Math.random() < 0.5;
+          const msg = isNoHeal
+            ? "👑 DECRETO DA RAINHA BRANCA: NÃO CURE por 5 segundos!"
+            : "👑 DECRETO DA RAINHA BRANCA: NÃO PARE DE SE MOVER!";
+          eng?.io?.to(this.mapId).emit("system_event", { category: "combat", text: msg });
+          if (isNoHeal && playersMap) {
+            for (const p of playersMap.values()) {
+              if (p.mapId === this.mapId && !p.isDead) p._noHealDecreeUntil = now + 5000;
+            }
+          }
+          break;
+        }
+        case "incurable_cut": {
+          const tgt = player || this.resolveTargetPlayer(playersMap);
+          if (tgt && !tgt.isDead) {
+            tgt._incurableCutPct = Math.min(25, (tgt._incurableCutPct || 0) + 5);
+            tgt.applyCC?.("incurable_cut", 12000);
+            tgt.recalculateStats?.();
+            if (tgt.socketId) (context?.engine || this.gameEngine)?.io?.to(tgt.socketId).emit("self_stats", tgt.toSelfStats());
+          }
+          break;
+        }
+        case "clairvoyance_window": {
+          this._clairvoyanceVulnerableUntil = now + (Number(act.durationMs) || 2500);
+          break;
+        }
       }
     }
   }
@@ -2276,6 +2397,10 @@ export class Monster {
     this._seismicWatch = null;
     this._adaptMode = null;
     this._adaptHitCount = 0;
+    this._clairvoyanceVulnerableUntil = 0;
+    this._split50Triggered = false;
+    this.isPacified = false;
+    this._lastDynamicLevel = 0;
     this.currentPhaseBar = 1;
     this.secretPhaseChecked = false;
     this.critCheckNextAt = 0;

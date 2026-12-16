@@ -984,6 +984,11 @@ export function registerSocketHandlers(io, gameEngine) {
         return;
       }
       if (!isAdmin && !bypassUnlockCheck) {
+        const isDlcMap = targetMap.data?.chapter === 6 || String(targetMapId).startsWith("dlc_");
+        if (isDlcMap && Number(currentPlayer?.level || 1) < 50) {
+          socket.emit("fast_travel_error", "🔒 O Capítulo 6 (Mapa Extra DLC) requer no mínimo Nível 50!");
+          return;
+        }
         const baseOpen = new Set(["pomarbranco", "encruzilhadadopomar"]);
         const unlocked = new Set(Array.isArray(currentPlayer?.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
         if (targetMapId === "dlc_daevon_kaedwen" && Number(currentPlayer?.level || 1) >= 50) {

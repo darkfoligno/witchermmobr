@@ -932,6 +932,9 @@ export class GameEngine {
     if (sb.defenseScaling > 0) {
       effectiveAtk += Math.round((player.defense || 0) * sb.defenseScaling);
     }
+    if (sb.witcherBonusDmgMult > 1 && ["geralt", "letho", "lambert", "eskel"].includes(String(player.heroId || "").toLowerCase())) {
+      effectiveAtk = Math.round(effectiveAtk * Number(sb.witcherBonusDmgMult));
+    }
     if (sb.speedScaling > 0) {
       effectiveAtk += Math.round((player.moveSpeed || 120) * sb.speedScaling);
     }

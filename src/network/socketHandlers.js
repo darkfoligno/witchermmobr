@@ -986,8 +986,14 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!isAdmin && !bypassUnlockCheck) {
         const baseOpen = new Set(["pomarbranco", "encruzilhadadopomar"]);
         const unlocked = new Set(Array.isArray(currentPlayer?.flags?.unlocked_maps) ? currentPlayer.flags.unlocked_maps : []);
+        if (targetMapId === "dlc_daevon_kaedwen" && Number(currentPlayer?.level || 1) >= 50) {
+          unlocked.add("dlc_daevon_kaedwen");
+        }
         if (!baseOpen.has(targetMapId) && !unlocked.has(targetMapId)) {
-          socket.emit("fast_travel_error", "🔒 Mapa bloqueado! Derrote o Boss anterior, entregue o contrato ao Vesemir e fale com Avallac'h em Pomar Branco.");
+          const lockMsg = String(targetMapId).startsWith("dlc_")
+            ? "🔒 Mapa DLC bloqueado! Requisito mínimo Lv 50 e conclusão da missão do mapa anterior."
+            : "🔒 Mapa bloqueado! Derrote o Boss anterior, entregue o contrato ao Vesemir e fale com Avallac'h em Pomar Branco.";
+          socket.emit("fast_travel_error", lockMsg);
           return;
         }
       }
@@ -4446,6 +4452,18 @@ export function registerSocketHandlers(io, gameEngine) {
         if (hasWbQuest && !portalsMap.has("kaermorhen")) {
           const km = gameEngine.mapManager.getMap("kaermorhen");
           if (km) portalsMap.set(km.id, { mapId: km.id, name: km.name, questTitle: "World Boss: Kaer Morhen", status: "active" });
+        }
+        // Libera entrada do Capítulo 6 (Mapa Extra DLC) para jogadores Lv >= 50
+        if (Number(currentPlayer.level || 1) >= 50 && !portalsMap.has("dlc_daevon_kaedwen")) {
+          const dlc1 = gameEngine.mapManager.getMap("dlc_daevon_kaedwen");
+          if (dlc1) {
+            portalsMap.set(dlc1.id, {
+              mapId: dlc1.id,
+              name: dlc1.name,
+              questTitle: "Cap. 6 — Mapa Extra DLC (Lv 50+)",
+              status: "unlocked"
+            });
+          }
         }
         socket.emit("avallach_portal_list_data", { portals: Array.from(portalsMap.values()) });
       } catch (err) {

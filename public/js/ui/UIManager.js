@@ -7312,7 +7312,17 @@ export class UIManager {
       poleirodocorvo: { group: "velen", order: 19, lvl: "Nv. 56–60", boss: "Fetulho" },
       undvik: { group: "endgame", order: 30, lvl: "Nv. 50–60 (End-Game)", boss: "Nithral (Caçada Selvagem)" },
       kaermorhen: { group: "endgame", order: 31, lvl: "World Boss", boss: "World Boss Ativo" },
-      drakkar: { group: "endgame", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige" }
+      drakkar: { group: "endgame", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige" },
+      dlc_daevon_kaedwen: { group: "dlc", order: 60, lvl: "Nv. 50+ (Escala J+0)", boss: "DLC Cap. 6" },
+      dlc_vattweir: { group: "dlc", order: 61, lvl: "Nv. 50+ (Escala J+2)", boss: "DLC Cap. 6" },
+      dlc_tauren_sodden: { group: "dlc", order: 62, lvl: "Nv. 50+ (Escala J+3)", boss: "DLC Cap. 6" },
+      dlc_callejan: { group: "dlc", order: 63, lvl: "Nv. 50+ (Escala J+4)", boss: "DLC Cap. 6" },
+      dlc_casa_das_lagrimas: { group: "dlc", order: 64, lvl: "Nv. 50+ (Escala J+5)", boss: "DLC Cap. 6" },
+      dlc_kaer_levr: { group: "dlc", order: 65, lvl: "Nv. 50+ (Escala J+6)", boss: "DLC Cap. 6" },
+      dlc_castelo_rhys: { group: "dlc", order: 66, lvl: "Nv. 50+ (Escala J+7)", boss: "DLC Cap. 6" },
+      dlc_caed_myrkvid: { group: "dlc", order: 67, lvl: "Nv. 50+ (Escala J+8)", boss: "DLC Cap. 6" },
+      dlc_gruta_do_diabo: { group: "dlc", order: 68, lvl: "Nv. 50+ (Escala J+9)", boss: "DLC Cap. 6" },
+      dlc_fortaleza_primordial: { group: "dlc", order: 69, lvl: "Nv. 50+ (Escala J+10)", boss: "DLC Cap. 6" }
     };
 
     const doFastTravel = (mapId) => {
@@ -7443,7 +7453,8 @@ export class UIManager {
         const groups = [
           { key: "hub", label: "🏰 Cidade Hub" },
           { key: "velen", label: "⚔️ Arco 1 — Velen (Por Nível)" },
-          { key: "endgame", label: "❄️ Especial / End-Game" }
+          { key: "endgame", label: "❄️ Especial / End-Game" },
+          { key: "dlc", label: "🗝️ Cap. 6 — Mapa Extra DLC (Lv 50+)" }
         ];
         listEl.innerHTML = "";
         for (const g of groups) {

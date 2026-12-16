@@ -791,6 +791,12 @@ const autoBackupInterval = setInterval(() => {
     .then((b) => console.log(`[Backup Automático] ${b.filename} (${b.tableCount} tabelas) salvo.`))
     .catch((err) => console.error("[Backup Automático] Falha:", err.message));
 }, 6 * 60 * 60 * 1000);
+const vipDailyInterval = setInterval(() => {
+  gameEngine.processDailyVipDeduction().catch(() => {});
+}, 60_000);
+setTimeout(() => {
+  gameEngine.processDailyVipDeduction().catch(() => {});
+}, 5_000);
 
 // Fase 2 / 3.5 (Item 2.2 & L): Shutdown gracioso para SIGTERM, SIGINT e uncaughtException (timeout 3s)
 let isShuttingDown = false;

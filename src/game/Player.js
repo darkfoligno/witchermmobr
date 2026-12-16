@@ -95,6 +95,14 @@ export class Player {
     this.exp = exp || 0;
     this.gold = Number.isFinite(Number(gold)) ? Number(gold) : 50;
     this.flags = typeof flags === "string" ? JSON.parse(flags || "{}") : (flags || {});
+    this.florins = 0;
+    this.vipActive = false;
+    this.vipDaysRemaining = 0;
+    this.expBoosterExpiresAt = 0;
+    this.goldBoosterExpiresAt = 0;
+    this.activeSkinId = null;
+    this.activeSkinSprite = null;
+    this.activeSkinSource = null;
 
     this.maxHp = this.hero.hp;
     this.hp = hp !== undefined && hp !== null ? Number(hp) : this.maxHp;
@@ -1674,7 +1682,7 @@ export class Player {
       title: this.hero?.title || "",
       archetype: this.hero?.archetype || "Herói de Teméria",
       description: this.hero?.description || "Personagem explorando os reinos do Continente.",
-      sprite: this.transformedSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
+      sprite: this.transformedSprite || this.activeSkinSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
       isTransformed: !!this.transformedSprite,
       transformedSprite: this.transformedSprite,
       x: Math.round(this.x),
@@ -1768,7 +1776,14 @@ export class Player {
       activeStance: this.activeStance || "mode_a",
       isTransformed: !!this.transformedSprite,
       transformSpriteKey: this.transformedSprite || null,
-      sprite: this.transformedSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
+      sprite: this.transformedSprite || this.activeSkinSprite || this.hero?.sprite_key || this.hero?.sprite || "geralt",
+      activeSkinId: this.activeSkinId || null,
+      activeSkinSprite: this.activeSkinSprite || null,
+      florins: Number(this.florins || 0),
+      vipActive: Boolean(this.vipActive),
+      vipDaysRemaining: Number(this.vipDaysRemaining || 0),
+      expBoosterExpiresAt: Number(this.expBoosterExpiresAt || 0),
+      goldBoosterExpiresAt: Number(this.goldBoosterExpiresAt || 0),
       buffs: buffsArr,
       activeEffects: buffsArr,
       activeDebuffs: buffsArr.filter((b) => b.isDebuff),

@@ -1813,7 +1813,8 @@ export class GameEngine {
             playerExpRatio = Math.max(0.10, 1.0 - (underLvlDiff - 14) * 0.10);
           }
           const eqPassives = p.getEquippedPassives ? p.getEquippedPassives() : {};
-          const splitExp = Math.max(1, Math.round(baseSplitExp * playerExpRatio));
+          const expBoostMult = Number(p.expBoosterExpiresAt || 0) > Date.now() ? 1.5 : 1.0;
+          const splitExp = Math.max(1, Math.round(baseSplitExp * playerExpRatio * expBoostMult));
           const expRes = p.addExp(splitExp);
           if (expRes?.leveledUp) {
             PersistenceManager.savePlayer(p, { force: true }).catch(() => {});
@@ -1891,6 +1892,9 @@ export class GameEngine {
           const drops = await this.rollWeightedMonsterDrops(monster, recipient);
           for (const drop of drops) {
             if (drop.itemId === "item_gold") {
+              if (Number(recipient.goldBoosterExpiresAt || 0) > Date.now()) {
+                drop.quantity = Math.max(1, Math.round(Number(drop.quantity || 0) * 1.5));
+              }
               if (!drop.goldPaid) {
                 await PersistenceManager.earnGold(recipient, drop.quantity, "monster_drop");
               }
@@ -3462,5 +3466,89 @@ export class GameEngine {
         facing: player.facing
       });
     } catch {}
+  }
+
+  async processDailyVipDeduction() {
+    try {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).formatToParts(now);
+      const getPart = (t) => parts.find((p) => p.type === t)?.value || "00";
+      const todayBrt = `${getPart("year")}-${getPart("month")}-${getPart("day")}`;
+      const hour = Number(getPart("hour"));
+      const minute = Number(getPart("minute"));
+      if (hour === 0 && minute < 1) return { checked: false, reason: "before_00_01_brt" };
+
+      const dueRes = await db.execute({
+        sql: `SELECT id, vip_days_remaining, vip_last_deducted_date
+              FROM users
+              WHERE vip_active = 1 AND vip_days_remaining > 0
+                AND (vip_last_deducted_date IS NULL OR vip_last_deducted_date != ?)`,
+        args: [todayBrt]
+      });
+      if (!dueRes.rows?.length) return { checked: true, updated: 0, date: todayBrt };
+
+      let updated = 0;
+      for (const u of dueRes.rows) {
+        const newDays = Math.max(0, Number(u.vip_days_remaining || 0) - 1);
+        const newActive = newDays > 0 ? 1 : 0;
+        await db.execute({
+          sql: "UPDATE users SET vip_days_remaining = ?, vip_active = ?, vip_last_deducted_date = ? WHERE id = ?",
+          args: [newDays, newActive, todayBrt, u.id]
+        });
+        updated++;
+
+        if (newActive === 0) {
+          await db.execute({
+            sql: "UPDATE player_skins SET equipped = 0 WHERE account_id = ? AND source = 'vip'",
+            args: [u.id]
+          }).catch(() => {});
+        }
+
+        for (const p of this.players.values()) {
+          if (String(p.userId) !== String(u.id)) continue;
+          p.vipDaysRemaining = newDays;
+          p.vipActive = newActive === 1;
+          if (newActive === 0) {
+            if (p.activeSkinSource === "vip") {
+              p.activeSkinId = null;
+              p.activeSkinSprite = null;
+              p.activeSkinSource = null;
+            }
+            const sock = this.io?.sockets?.sockets?.get(p.socketId);
+            if (sock) {
+              sock.emit("system_event", { category: "system", text: "👑 Seu plano VIP expirou! As skins exclusivas de VIP voltaram ao padrão (nenhum progresso foi apagado)." });
+              sock.emit("self_stats", p.toSelfStats());
+              const curH = String(p.heroId || "").toLowerCase();
+              if (["saskia", "iorveth", "vivienne"].includes(curH) && !p.isAdmin) {
+                const unlRes = await db.execute({
+                  sql: "SELECT 1 FROM player_unlocked_vip_heroes WHERE account_id = ? AND hero_id = ? LIMIT 1",
+                  args: [u.id, curH]
+                });
+                if (!unlRes.rows?.length) {
+                  sock.emit("vip_hero_expired_switch", { fallbackHeroId: "geralt" });
+                }
+              }
+            }
+          } else {
+            this.io?.to(p.socketId).emit("self_stats", p.toSelfStats());
+          }
+        }
+      }
+      if (updated > 0) {
+        console.log(`[VIP Cron BRT] Desconto diário (${todayBrt}) aplicado em ${updated} conta(s).`);
+      }
+      return { checked: true, updated, date: todayBrt };
+    } catch (err) {
+      console.error("[VIP Cron BRT] Erro:", err.message);
+      return { checked: false, error: err.message };
+    }
   }
 }

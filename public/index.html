@@ -1097,6 +1097,16 @@
               <h3 id="char-sheet-name">Geralt de Rívia</h3>
               <p id="char-sheet-title" class="char-archetype">Bruxo Combatente • Escola do Lobo</p>
               <div class="char-level-badge-large"><span id="char-sheet-badge-level">NÍVEL 1</span></div>
+              <div id="char-skin-selector-box" style="margin-top:8px; padding:8px; background:rgba(15,10,6,0.75); border:1px solid rgba(212,175,55,0.35); border-radius:6px; text-align:left;">
+                <label for="char-skin-select" style="display:block; font-size:11px; color:#f6e05e; font-weight:700; margin-bottom:4px;">🎭 Aparência / Skin</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <select id="char-skin-select" style="flex:1; background:#140e0a; color:#f4e4c1; border:1px solid #5a4228; border-radius:4px; padding:4px 6px; font-size:11px;">
+                    <option value="default">Padrão (Original)</option>
+                  </select>
+                  <button type="button" id="btn-apply-hero-skin" style="background:#744210; color:#fefcbf; border:1px solid #d69e2e; border-radius:4px; padding:4px 8px; font-size:11px; cursor:pointer; font-weight:700;">Aplicar</button>
+                </div>
+                <div id="char-skin-status-label" style="font-size:10px; color:#cbd5e0; margin-top:4px;">Carregando skins...</div>
+              </div>
             </div>
             <div class="char-lore-block">
               <h4 class="lore-title">História & Biografia</h4>
@@ -1843,17 +1853,41 @@
       </div>
     </div>
 
+    <!-- Modal Loja de Florins & Plano VIP (NPC Dev GM) -->
+    <div id="modal-dev-gm-shop" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-window medieval-panel" style="max-width:740px; width:94vw; max-height:88vh; display:flex; flex-direction:column;">
+        <div class="modal-header">
+          <h2 class="modal-title">👑 LOJA DE FLORINS &amp; PLANO VIP — DEV (GM)</h2>
+          <div class="tw3-modal-header-stats">
+            <span class="tw3-modal-stat-badge gold" title="Saldo de Florins">💠 <span id="dev-gm-florins-bal">0</span> Florins</span>
+            <span class="tw3-modal-stat-badge level" id="dev-gm-vip-badge">VIP: Inativo</span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-dev-gm-shop">&times;</button>
+        </div>
+        <div style="display:flex; gap:6px; padding:10px 16px; border-bottom:1px solid rgba(212,175,55,0.25); flex-wrap:wrap;">
+          <button type="button" class="btn-secondary dev-gm-tab-btn active" data-devtab="skins">🎭 Skins (50 Florins)</button>
+          <button type="button" class="btn-secondary dev-gm-tab-btn" data-devtab="boosters">⚡ Boosters (5 Florins)</button>
+          <button type="button" class="btn-secondary dev-gm-tab-btn" data-devtab="heroes">⚔️ Heróis VIP (500 Florins)</button>
+          <button type="button" class="btn-secondary dev-gm-tab-btn" data-devtab="vip">💳 Assinar VIP (PicPay)</button>
+        </div>
+        <div class="modal-body" id="dev-gm-shop-body" style="padding:14px 16px; overflow-y:auto; flex:1;">
+          <p style="color:#cbd5e0;">Carregando...</p>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Tooltip Tradicional Flutuante Estilo The Witcher 3 -->
   <div id="tw3-floating-tooltip" class="tw3-floating-tooltip"></div>
 
   <!-- Bibliotecas Frontend -->
-  <script src="/js/lib/phaser.min.js?v=20261211_switch1"></script>
-  <script src="/socket.io/socket.io.js?v=20261211_switch1"></script>
+  <script src="/js/lib/phaser.min.js?v=20261216_vip1"></script>
+  <script src="/socket.io/socket.io.js?v=20261216_vip1"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script type="module" src="/js/main.js?v=20261211_switch1"></script>
+  <script type="module" src="/js/main.js?v=20261216_vip1"></script>
 
 </body>
 </html>

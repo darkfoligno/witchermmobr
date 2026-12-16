@@ -36,7 +36,10 @@ import {
   MapUpdatePayloadSchema,
   GameSettingPayloadSchema,
   MapUploadHdSchema,
-  MapPatchImageSchema
+  MapPatchImageSchema,
+  VipPicpayReviewSchema,
+  VipAccountAdjustSchema,
+  VipVoucherCreateSchema
 } from "../../security/schemas.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -179,6 +182,9 @@ export function createAdminValidationAndAuditMiddleware() {
 
   const ADMIN_MUTATION_SCHEMAS = [
     { method: "POST", re: /^\/simulate-combat$/, schema: SimulateCombatPayloadSchema },
+    { method: "POST", re: /^\/vip\/picpay-review$/, schema: VipPicpayReviewSchema },
+    { method: "POST", re: /^\/vip\/account-adjust$/, schema: VipAccountAdjustSchema },
+    { method: "POST", re: /^\/vip\/vouchers$/, schema: VipVoucherCreateSchema },
     { method: "POST", re: /^\/npcs$/, schema: NpcPayloadSchema },
     { method: "POST", re: /^\/monsters$/, schema: MonsterPayloadSchema },
     { method: "POST", re: /^\/items$/, schema: ItemPayloadSchema },

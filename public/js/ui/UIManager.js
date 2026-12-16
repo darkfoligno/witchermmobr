@@ -365,6 +365,25 @@ export class UIManager {
       window.dispatchEvent(new CustomEvent("local_player_effects_updated", {
         detail: { effects: stats?.activeEffects || stats?.buffs || [] }
       }));
+      const nowMs = Date.now();
+      const expRem = Math.max(0, Number(stats?.expBoosterExpiresAt || 0) - nowMs);
+      const goldRem = Math.max(0, Number(stats?.goldBoosterExpiresAt || 0) - nowMs);
+      let bEl = document.getElementById("hud-active-boosters");
+      if (expRem > 0 || goldRem > 0) {
+        if (!bEl) {
+          bEl = document.createElement("div");
+          bEl.id = "hud-active-boosters";
+          bEl.style.cssText = "position:fixed;bottom:10px;right:12px;z-index:8800;display:flex;gap:6px;pointer-events:none;";
+          document.body.appendChild(bEl);
+        }
+        const fmtB = (ms) => { const m = Math.ceil(ms / 60000); return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`; };
+        bEl.innerHTML = [
+          expRem > 0 ? `<span style="background:rgba(15,10,6,0.88);border:1px solid #ecc94b;color:#fefcbf;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;">⚡ EXP +50% (${fmtB(expRem)})</span>` : "",
+          goldRem > 0 ? `<span style="background:rgba(15,10,6,0.88);border:1px solid #d69e2e;color:#f6e05e;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;">🪙 Ouro +50% (${fmtB(goldRem)})</span>` : ""
+        ].join("");
+      } else if (bEl) {
+        bEl.remove();
+      }
     });
 
     // 0.1 Troca Rápida de Herói In-Game com Cooldown de 10s
@@ -5783,6 +5802,185 @@ export class UIManager {
       this._baltazarTimerInterval = setInterval(updateTimer, 500);
     });
 
+    this.socket.off("vip_hero_expired_switch");
+    this.socket.on("vip_hero_expired_switch", ({ fallbackHeroId = "geralt" } = {}) => {
+      this.socket?.emit("switch_hero", { heroId: fallbackHeroId });
+    });
+
+    this.socket.off("hero_skins_data");
+    this.socket.on("hero_skins_data", ({ heroId, options = [], vipActive, vipDaysRemaining } = {}) => {
+      const sel = document.getElementById("char-skin-select");
+      const lbl = document.getElementById("char-skin-status-label");
+      const btn = document.getElementById("btn-apply-hero-skin");
+      if (!sel || !lbl) return;
+      sel.innerHTML = options.map((o) => {
+        const tag = o.source === "default" ? "" : (o.source === "permanent" ? " [Permanente]" : (o.source === "vip" ? ` [VIP — ${vipDaysRemaining || 0}d]` : " [Bloqueada]"));
+        return `<option value="${o.id}" ${o.equipped ? "selected" : ""} ${!o.unlocked ? "disabled" : ""}>${o.name}${tag}</option>`;
+      }).join("");
+      const hasAnySkin = options.some((o) => o.id !== "default");
+      if (!hasAnySkin) {
+        lbl.textContent = "Este herói ainda não possui skins alternativas.";
+      } else if (vipActive) {
+        lbl.textContent = `👑 VIP ativo (${vipDaysRemaining} dias restantes): todas as skins liberadas!`;
+      } else {
+        lbl.textContent = "Compre por 50 Florins no Dev (GM) ou ative o Plano VIP.";
+      }
+      if (btn && !btn._boundSkinEvt) {
+        btn._boundSkinEvt = true;
+        btn.addEventListener("click", () => {
+          const picked = document.getElementById("char-skin-select")?.value || "default";
+          this.socket?.emit("equip_hero_skin", { heroId: this.localPlayerState?.heroId, skinId: picked });
+        });
+      }
+    });
+
+    this.socket.off("hero_skin_updated");
+    this.socket.on("hero_skin_updated", ({ heroId } = {}) => {
+      this.socket?.emit("get_hero_skins", { heroId });
+    });
+
+    const renderDevGmShop = (data) => {
+      this._devGmShopData = data;
+      const florinsEl = document.getElementById("dev-gm-florins-bal");
+      const vipBadge = document.getElementById("dev-gm-vip-badge");
+      const body = document.getElementById("dev-gm-shop-body");
+      if (!body) return;
+      if (florinsEl) florinsEl.textContent = String(Number(data?.florins || 0));
+      if (vipBadge) {
+        vipBadge.textContent = data?.vipActive ? `👑 VIP (${data.vipDaysRemaining}d)` : "VIP: Inativo";
+      }
+      const tab = this._devGmActiveTab || "skins";
+      document.querySelectorAll(".dev-gm-tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.devtab === tab);
+      });
+
+      if (tab === "skins") {
+        const skins = data?.skins || [];
+        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px;">
+          ${skins.map((s) => `
+            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px;">
+              <div style="font-weight:700; color:#f6e05e; font-size:13px;">${s.name}</div>
+              <div style="font-size:11px; color:#cbd5e0;">Herói exclusivo: <b>${s.heroId.toUpperCase()}</b></div>
+              <div style="font-size:11px; color:#a0aec0;">${s.ownedPermanent ? "✅ Comprada (Permanente)" : (s.vipUnlocked ? "👑 Liberada pelo VIP" : "💠 50 Florins (Permanente)")}</div>
+              <button type="button" class="btn-primary btn-buy-florins-skin" data-skin="${s.id}" ${s.ownedPermanent ? "disabled" : ""} style="margin-top:auto; padding:6px; font-size:12px;">
+                ${s.ownedPermanent ? "Já Possui" : "Comprar (50 Florins)"}
+              </button>
+            </div>
+          `).join("")}
+        </div>`;
+        body.querySelectorAll(".btn-buy-florins-skin").forEach((btn) => {
+          btn.addEventListener("click", () => this.socket?.emit("buy_florins_skin", { skinId: btn.dataset.skin }));
+        });
+      } else if (tab === "boosters") {
+        const now = Date.now();
+        const fmtRem = (ms) => {
+          const diff = Math.max(0, Number(ms || 0) - now);
+          if (diff <= 0) return "Inativo";
+          const m = Math.ceil(diff / 60000);
+          return `Ativo (${Math.floor(m / 60)}h ${m % 60}m)`;
+        };
+        body.innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
+            <h4 style="color:#f6e05e; margin:0 0 6px;">⚡ Booster de EXP +50% (2h)</h4>
+            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
+            <div style="font-size:11px; color:#68d391; margin-bottom:8px;">Status: ${fmtRem(data?.expBoosterExpiresAt)}</div>
+            <button type="button" class="btn-primary btn-buy-booster" data-item="booster_exp_2h" style="width:100%; padding:7px;">Comprar &amp; Ativar (5 Florins)</button>
+          </div>
+          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
+            <h4 style="color:#f6e05e; margin:0 0 6px;">🪙 Booster de Ouro +50% (2h)</h4>
+            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
+            <div style="font-size:11px; color:#68d391; margin-bottom:8px;">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</div>
+            <button type="button" class="btn-primary btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:7px;">Comprar &amp; Ativar (5 Florins)</button>
+          </div>
+        </div>`;
+        body.querySelectorAll(".btn-buy-booster").forEach((btn) => {
+          btn.addEventListener("click", () => this.socket?.emit("buy_florins_booster", { itemId: btn.dataset.item }));
+        });
+      } else if (tab === "heroes") {
+        const owned = new Set(data?.unlockedVipHeroes || []);
+        const vipHeroes = [
+          { id: "saskia", name: "Saskia, a Matadora de Dragões" },
+          { id: "iorveth", name: "Iorveth, Comandante Scoia'tael" },
+          { id: "vivienne", name: "Vivienne de Tabris" }
+        ];
+        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
+          ${vipHeroes.map((h) => `
+            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+              <div style="font-weight:700; color:#f6e05e;">${h.name}</div>
+              <div style="font-size:11px; color:#cbd5e0;">${owned.has(h.id) ? "✅ Desbloqueado Permanentemente" : "Liberado durante VIP ou compra permanente."}</div>
+              <button type="button" class="btn-primary btn-buy-vip-hero" data-hero="${h.id}" ${owned.has(h.id) ? "disabled" : ""} style="margin-top:auto; padding:7px;">
+                ${owned.has(h.id) ? "Já Desbloqueado" : "Desbloquear (500 Florins)"}
+              </button>
+            </div>
+          `).join("")}
+        </div>`;
+        body.querySelectorAll(".btn-buy-vip-hero").forEach((btn) => {
+          btn.addEventListener("click", () => this.socket?.emit("buy_florins_vip_hero", { heroId: btn.dataset.hero }));
+        });
+      } else if (tab === "vip") {
+        const nick = String(data?.username || "JOGADOR").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 8) || "USER";
+        const refCode = data?.pendingPicpayRequest?.reference_code || `VIP-${nick}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+        const picpayUrl = "https://link.picpay.com/p/e97cb105-61ed-4597-bca1-bae6abc1efbe";
+        body.innerHTML = `
+          <div style="background:#16100b; border:1px solid #d4af37; border-radius:8px; padding:12px; margin-bottom:10px;">
+            <p style="margin:0 0 8px; color:#f4e4c1; font-size:12px;">
+              "Que excelente notícia! Toda ajuda é bem-vinda para manter o servidor, irei redirecionar você para a página de pagamento:"
+            </p>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+              <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-decoration:none; padding:7px 12px; display:inline-block;">💳 Abrir Link do PicPay (R$ 20,00)</a>
+              <span style="font-size:12px; color:#f6e05e;">Código de Referência: <b id="vip-ref-code">${refCode}</b></span>
+            </div>
+            <div style="font-size:11px; color:#a0aec0;">Coloque esse Código de Referência na mensagem do PicPay e envie abaixo após pagar.</div>
+          </div>
+          ${data?.pendingPicpayRequest ? `<div style="padding:8px; background:rgba(236,201,75,0.15); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:10px;">⏳ Pedido pendente em análise: <b>${data.pendingPicpayRequest.reference_code}</b></div>` : ""}
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px;">
+              <h4 style="margin:0 0 6px; color:#f6e05e; font-size:12px;">📨 Já Paguei — Enviar para Aprovação</h4>
+              <input type="text" id="vip-picpay-payer" placeholder="Seu nome ou @ no PicPay" style="width:100%; margin-bottom:6px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
+              <input type="text" id="vip-picpay-note" placeholder="Observação / ID opcional" style="width:100%; margin-bottom:8px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
+              <button type="button" id="btn-submit-picpay-vip" class="btn-primary" style="width:100%; padding:7px;">Enviar para Aprovação</button>
+            </div>
+            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px;">
+              <h4 style="margin:0 0 6px; color:#f6e05e; font-size:12px;">🎟️ Resgatar Código VIP (Voucher)</h4>
+              <input type="text" id="vip-voucher-input" placeholder="Ex: VIP30-XXXX-XXXX" style="width:100%; margin-bottom:8px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
+              <button type="button" id="btn-redeem-vip-voucher" class="btn-secondary" style="width:100%; padding:7px;">Resgatar Voucher</button>
+            </div>
+          </div>
+        `;
+        document.getElementById("btn-submit-picpay-vip")?.addEventListener("click", () => {
+          this.socket?.emit("submit_vip_picpay_request", {
+            referenceCode: document.getElementById("vip-ref-code")?.textContent || refCode,
+            picpayPayer: document.getElementById("vip-picpay-payer")?.value || "",
+            note: document.getElementById("vip-picpay-note")?.value || ""
+          });
+        });
+        document.getElementById("btn-redeem-vip-voucher")?.addEventListener("click", () => {
+          this.socket?.emit("redeem_vip_voucher", { code: document.getElementById("vip-voucher-input")?.value || "" });
+        });
+      }
+    };
+
+    this.socket.off("dev_gm_shop_data");
+    this.socket.on("dev_gm_shop_data", (data) => renderDevGmShop(data));
+
+    if (!window._boundDevGmModalEvt) {
+      window._boundDevGmModalEvt = true;
+      window.addEventListener("open_dev_gm_shop_modal", (e) => {
+        this._devGmActiveTab = e?.detail?.tab || "skins";
+        document.getElementById("modal-dev-gm-shop")?.classList.remove("hidden");
+        this.socket?.emit("get_dev_gm_shop_data");
+      });
+      document.getElementById("btn-close-dev-gm-shop")?.addEventListener("click", () => {
+        document.getElementById("modal-dev-gm-shop")?.classList.add("hidden");
+      });
+      document.querySelectorAll(".dev-gm-tab-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          this._devGmActiveTab = b.dataset.devtab || "skins";
+          if (this._devGmShopData) renderDevGmShop(this._devGmShopData);
+        });
+      });
+    }
+
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
       this.playMissionConfirmSfx?.();
@@ -6635,6 +6833,7 @@ export class UIManager {
       }
       if (modalId === "modal-character") {
         this.updateCharacterSheet(this.localPlayerState);
+        this.socket?.emit("get_hero_skins", { heroId: this.localPlayerState?.heroId });
       }
       if (modalId === "modal-market") {
         el.querySelector("#ah-btn-close")?.addEventListener("click", () => this.closeModal("modal-market"));

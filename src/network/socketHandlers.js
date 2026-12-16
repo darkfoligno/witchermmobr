@@ -50,6 +50,47 @@ async function getUnlockedGwentHeroesForUser(userId) {
   return unlocked;
 }
 
+const VIP_HERO_IDS = new Set(["saskia", "iorveth", "vivienne"]);
+
+async function syncPlayerVipAndSkins(player) {
+  if (!player || !player.userId) return;
+  try {
+    const uRes = await db.execute({
+      sql: "SELECT florins, vip_active, vip_days_remaining, exp_booster_expires_at, gold_booster_expires_at FROM users WHERE id = ? LIMIT 1",
+      args: [player.userId]
+    });
+    const u = uRes.rows?.[0];
+    if (u) {
+      player.florins = Number(u.florins || 0);
+      player.vipDaysRemaining = Number(u.vip_days_remaining || 0);
+      player.vipActive = Boolean(u.vip_active) && player.vipDaysRemaining > 0;
+      player.expBoosterExpiresAt = Number(u.exp_booster_expires_at || 0);
+      player.goldBoosterExpiresAt = Number(u.gold_booster_expires_at || 0);
+    }
+    const hid = String(player.heroId || "").toLowerCase();
+    const skRes = await db.execute({
+      sql: `SELECT ps.skin_id, ps.source, sc.sprite_key
+            FROM player_skins ps
+            JOIN skin_catalog sc ON sc.id = ps.skin_id
+            WHERE ps.account_id = ? AND ps.hero_id = ? AND ps.equipped = 1
+            LIMIT 1`,
+      args: [player.userId, hid]
+    });
+    const eq = skRes.rows?.[0];
+    if (eq && (eq.source === "permanent" || player.vipActive)) {
+      player.activeSkinId = eq.skin_id;
+      player.activeSkinSprite = eq.sprite_key;
+      player.activeSkinSource = eq.source;
+    } else {
+      player.activeSkinId = null;
+      player.activeSkinSprite = null;
+      player.activeSkinSource = null;
+    }
+  } catch (err) {
+    console.warn("[VIP/Skins] Falha ao sincronizar VIP/Skins:", err.message);
+  }
+}
+
 function computeHeroLv1Stats(h) {
   let curves = {};
   try {
@@ -734,6 +775,7 @@ export function registerSocketHandlers(io, gameEngine) {
         player.gameEngine = gameEngine;
         player.isAdmin = !!authPayload.isAdmin;
         player.spawnProtectionUntil = Date.now() + 5000;
+        await syncPlayerVipAndSkins(player);
         // A9: Garante que nenhum jogador entre preso com HP <= 0
         if (!Number.isFinite(player.hp) || player.hp <= 0) {
           const safeSpawn = resolveSafeSpawn(gameEngine.mapManager, activeMapInfo, null, {
@@ -1303,6 +1345,7 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer.switchHero(heroId, charRow);
           currentPlayer.inventory = newInventory;
           currentPlayer.invalidatePassivesCache?.();
+          await syncPlayerVipAndSkins(currentPlayer);
           currentPlayer.recalculateStats();
           db.execute({
             sql: "UPDATE characters SET pos_x = ?, pos_y = ?, map_id = ? WHERE id = ?",
@@ -2297,7 +2340,7 @@ export function registerSocketHandlers(io, gameEngine) {
             const obj = typeof rawUseEff === "string" ? JSON.parse(rawUseEff) : rawUseEff;
             if (Array.isArray(obj)) parsedArr = obj;
           } catch {}
-          const VALID_ACTIONS = new Set(["healHp", "healHpPct", "healEnergy", "healEnergyPct", "healOverTime", "applyBuff", "setSwitch", "addVar"]);
+          const VALID_ACTIONS = new Set(["healHp", "healHpPct", "healEnergy", "healEnergyPct", "healOverTime", "applyBuff", "setSwitch", "addVar", "expBooster", "goldBooster"]);
           const validActs = Array.isArray(parsedArr) ? parsedArr.filter((a) => a && VALID_ACTIONS.has(a.action)) : [];
           if (validActs.length > 0) {
             const hasHealAction = validActs.some((a) => ["healHp", "healHpPct", "healOverTime"].includes(a.action));
@@ -2346,6 +2389,18 @@ export function registerSocketHandlers(io, gameEngine) {
                   });
                 }
                 notes.push("Gatilho ativado");
+              } else if (act.action === "expBooster" && currentPlayer.userId) {
+                const dur = Math.max(60_000, Number(act.durationMs || 7200000));
+                const nextExpAt = Math.max(Date.now(), Number(currentPlayer.expBoosterExpiresAt || 0)) + dur;
+                currentPlayer.expBoosterExpiresAt = nextExpAt;
+                await db.execute({ sql: "UPDATE users SET exp_booster_expires_at = ? WHERE id = ?", args: [nextExpAt, currentPlayer.userId] });
+                notes.push("+50% EXP (2h)");
+              } else if (act.action === "goldBooster" && currentPlayer.userId) {
+                const dur = Math.max(60_000, Number(act.durationMs || 7200000));
+                const nextGoldAt = Math.max(Date.now(), Number(currentPlayer.goldBoosterExpiresAt || 0)) + dur;
+                currentPlayer.goldBoosterExpiresAt = nextGoldAt;
+                await db.execute({ sql: "UPDATE users SET gold_booster_expires_at = ? WHERE id = ?", args: [nextGoldAt, currentPlayer.userId] });
+                notes.push("+50% Ouro (2h)");
               } else if (act.action === "addVar") {
                 if (act.scope === "global") {
                   await db.execute({ sql: "UPDATE game_variables SET value = value + ? WHERE id = ?", args: [act.delta, act.variableId] });
@@ -4452,6 +4507,266 @@ export function registerSocketHandlers(io, gameEngine) {
         }
       }
       await doFastTravel(targetMapId, { bypassUnlockCheck: true });
+    });
+
+    // === NPC DEV (GM): Loja de Florins, Skins, Boosters, Heróis VIP e PicPay VIP ===
+    async function emitDevGmShopData() {
+      if (!currentPlayer?.userId) return;
+      await syncPlayerVipAndSkins(currentPlayer);
+      const [skinsCat, ownedSkins, unlockedVip, pendingReq] = await Promise.all([
+        db.execute("SELECT id, hero_id, name, sprite_key, description, price_florins FROM skin_catalog WHERE is_active = 1 ORDER BY hero_id ASC"),
+        db.execute({ sql: "SELECT skin_id, source, equipped FROM player_skins WHERE account_id = ?", args: [currentPlayer.userId] }),
+        db.execute({ sql: "SELECT hero_id FROM player_unlocked_vip_heroes WHERE account_id = ?", args: [currentPlayer.userId] }),
+        db.execute({ sql: "SELECT id, reference_code, status, created_at FROM vip_payment_requests WHERE account_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1", args: [currentPlayer.userId] })
+      ]);
+      const ownedMap = new Map(ownedSkins.rows.map((r) => [r.skin_id, r]));
+      const skins = skinsCat.rows.map((s) => {
+        const own = ownedMap.get(s.id);
+        return {
+          id: s.id,
+          heroId: s.hero_id,
+          name: s.name,
+          spriteKey: s.sprite_key,
+          description: s.description,
+          priceFlorins: 50,
+          ownedPermanent: own?.source === "permanent",
+          vipUnlocked: Boolean(currentPlayer.vipActive),
+          equipped: Boolean(own?.equipped) && (own?.source === "permanent" || currentPlayer.vipActive)
+        };
+      });
+      socket.emit("dev_gm_shop_data", {
+        florins: Number(currentPlayer.florins || 0),
+        vipActive: Boolean(currentPlayer.vipActive),
+        vipDaysRemaining: Number(currentPlayer.vipDaysRemaining || 0),
+        expBoosterExpiresAt: Number(currentPlayer.expBoosterExpiresAt || 0),
+        goldBoosterExpiresAt: Number(currentPlayer.goldBoosterExpiresAt || 0),
+        skins,
+        unlockedVipHeroes: unlockedVip.rows.map((r) => String(r.hero_id).toLowerCase()),
+        pendingPicpayRequest: pendingReq.rows?.[0] || null,
+        username: currentPlayer.username || currentPlayer.name
+      });
+    }
+
+    socket.on("get_dev_gm_shop_data", async () => {
+      if (!currentPlayer) return;
+      await emitDevGmShopData();
+    });
+
+    socket.on("buy_florins_skin", async ({ skinId } = {}) => {
+      if (!currentPlayer?.userId || !skinId) return;
+      try {
+        const catRes = await db.execute({ sql: "SELECT id, hero_id, name, sprite_key FROM skin_catalog WHERE id = ? AND is_active = 1 LIMIT 1", args: [String(skinId)] });
+        const skin = catRes.rows?.[0];
+        if (!skin) return socket.emit("system_event", { category: "system", text: "Skin não encontrada." });
+
+        const ownRes = await db.execute({
+          sql: "SELECT source FROM player_skins WHERE account_id = ? AND skin_id = ? LIMIT 1",
+          args: [currentPlayer.userId, skin.id]
+        });
+        if (ownRes.rows?.[0]?.source === "permanent") {
+          return socket.emit("system_event", { category: "system", text: `Você já possui "${skin.name}" permanentemente!` });
+        }
+
+        const debRes = await db.execute({
+          sql: "UPDATE users SET florins = florins - 50 WHERE id = ? AND florins >= 50",
+          args: [currentPlayer.userId]
+        });
+        if (Number(debRes.rowsAffected || 0) !== 1) {
+          return socket.emit("system_event", { category: "system", text: "Florins insuficientes! São necessários 50 Florins." });
+        }
+
+        await db.execute({
+          sql: "UPDATE player_skins SET equipped = 0 WHERE account_id = ? AND hero_id = ?",
+          args: [currentPlayer.userId, skin.hero_id]
+        });
+        await db.execute({
+          sql: `INSERT INTO player_skins (id, account_id, hero_id, skin_id, source, equipped)
+                VALUES (?, ?, ?, ?, 'permanent', 1)
+                ON CONFLICT(account_id, hero_id, skin_id) DO UPDATE SET source = 'permanent', equipped = 1`,
+          args: [`ps_${currentPlayer.userId}_${skin.id}`, currentPlayer.userId, skin.hero_id, skin.id]
+        });
+        await syncPlayerVipAndSkins(currentPlayer);
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("system_event", { category: "system", text: `✨ Skin "${skin.name}" adquirida permanentemente por 50 Florins!` });
+        await emitDevGmShopData();
+      } catch (err) {
+        socket.emit("system_event", { category: "system", text: `Erro ao comprar skin: ${err.message}` });
+      }
+    });
+
+    socket.on("buy_florins_booster", async ({ itemId } = {}) => {
+      if (!currentPlayer?.userId) return;
+      if (itemId !== "booster_exp_2h" && itemId !== "booster_gold_2h") return;
+      try {
+        const debRes = await db.execute({
+          sql: "UPDATE users SET florins = florins - 5 WHERE id = ? AND florins >= 5",
+          args: [currentPlayer.userId]
+        });
+        if (Number(debRes.rowsAffected || 0) !== 1) {
+          return socket.emit("system_event", { category: "system", text: "Florins insuficientes! São necessários 5 Florins." });
+        }
+        await syncPlayerVipAndSkins(currentPlayer);
+        const now = Date.now();
+        const addMs = 2 * 60 * 60 * 1000;
+        if (itemId === "booster_exp_2h") {
+          const nextExp = Math.max(now, Number(currentPlayer.expBoosterExpiresAt || 0)) + addMs;
+          await db.execute({ sql: "UPDATE users SET exp_booster_expires_at = ? WHERE id = ?", args: [nextExp, currentPlayer.userId] });
+          currentPlayer.expBoosterExpiresAt = nextExp;
+          socket.emit("system_event", { category: "system", text: "⚡ Booster de EXP +50% ativado/estendido por +2 horas!" });
+        } else {
+          const nextGold = Math.max(now, Number(currentPlayer.goldBoosterExpiresAt || 0)) + addMs;
+          await db.execute({ sql: "UPDATE users SET gold_booster_expires_at = ? WHERE id = ?", args: [nextGold, currentPlayer.userId] });
+          currentPlayer.goldBoosterExpiresAt = nextGold;
+          socket.emit("system_event", { category: "system", text: "🪙 Booster de Ouro +50% ativado/estendido por +2 horas!" });
+        }
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        await emitDevGmShopData();
+      } catch (err) {
+        socket.emit("system_event", { category: "system", text: `Erro ao ativar booster: ${err.message}` });
+      }
+    });
+
+    socket.on("buy_florins_vip_hero", async ({ heroId } = {}) => {
+      if (!currentPlayer?.userId || !heroId) return;
+      const hid = String(heroId).toLowerCase();
+      if (!VIP_HERO_IDS.has(hid)) return;
+      try {
+        const hasRes = await db.execute({
+          sql: "SELECT 1 FROM player_unlocked_vip_heroes WHERE account_id = ? AND hero_id = ? LIMIT 1",
+          args: [currentPlayer.userId, hid]
+        });
+        if (hasRes.rows?.length) {
+          return socket.emit("system_event", { category: "system", text: `Você já desbloqueou ${hid} permanentemente!` });
+        }
+        const debRes = await db.execute({
+          sql: "UPDATE users SET florins = florins - 500 WHERE id = ? AND florins >= 500",
+          args: [currentPlayer.userId]
+        });
+        if (Number(debRes.rowsAffected || 0) !== 1) {
+          return socket.emit("system_event", { category: "system", text: "Florins insuficientes! São necessários 500 Florins." });
+        }
+        await db.execute({
+          sql: "INSERT OR IGNORE INTO player_unlocked_vip_heroes (id, account_id, hero_id) VALUES (?, ?, ?)",
+          args: [`puh_${currentPlayer.userId}_${hid}`, currentPlayer.userId, hid]
+        });
+        await syncPlayerVipAndSkins(currentPlayer);
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("system_event", { category: "system", text: `👑 Herói ${hid.toUpperCase()} desbloqueado PERMANENTEMENTE!` });
+        await emitDevGmShopData();
+      } catch (err) {
+        socket.emit("system_event", { category: "system", text: `Erro ao desbloquear herói: ${err.message}` });
+      }
+    });
+
+    socket.on("get_hero_skins", async ({ heroId } = {}) => {
+      if (!currentPlayer?.userId) return;
+      const hid = String(heroId || currentPlayer.heroId || "").toLowerCase();
+      await syncPlayerVipAndSkins(currentPlayer);
+      const [catRes, ownRes] = await Promise.all([
+        db.execute({ sql: "SELECT id, hero_id, name, sprite_key, description FROM skin_catalog WHERE hero_id = ? AND is_active = 1", args: [hid] }),
+        db.execute({ sql: "SELECT skin_id, source, equipped FROM player_skins WHERE account_id = ? AND hero_id = ?", args: [currentPlayer.userId, hid] })
+      ]);
+      const ownMap = new Map(ownRes.rows.map((r) => [r.skin_id, r]));
+      const options = [
+        {
+          id: "default",
+          name: "Padrão (Original)",
+          spriteKey: hid,
+          unlocked: true,
+          source: "default",
+          equipped: !currentPlayer.activeSkinId
+        },
+        ...catRes.rows.map((s) => {
+          const own = ownMap.get(s.id);
+          const perm = own?.source === "permanent";
+          const unlocked = perm || Boolean(currentPlayer.vipActive);
+          return {
+            id: s.id,
+            name: s.name,
+            spriteKey: s.sprite_key,
+            unlocked,
+            source: perm ? "permanent" : (currentPlayer.vipActive ? "vip" : "locked"),
+            vipDaysRemaining: Number(currentPlayer.vipDaysRemaining || 0),
+            equipped: currentPlayer.activeSkinId === s.id
+          };
+        })
+      ];
+      socket.emit("hero_skins_data", { heroId: hid, options, vipActive: Boolean(currentPlayer.vipActive), vipDaysRemaining: Number(currentPlayer.vipDaysRemaining || 0) });
+    });
+
+    socket.on("equip_hero_skin", async ({ heroId, skinId } = {}) => {
+      if (!currentPlayer?.userId) return;
+      const hid = String(heroId || currentPlayer.heroId || "").toLowerCase();
+      await syncPlayerVipAndSkins(currentPlayer);
+      if (!skinId || skinId === "default") {
+        await db.execute({ sql: "UPDATE player_skins SET equipped = 0 WHERE account_id = ? AND hero_id = ?", args: [currentPlayer.userId, hid] });
+        await syncPlayerVipAndSkins(currentPlayer);
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("system_event", { category: "system", text: "🎭 Aparência restaurada para o visual Padrão." });
+        return socket.emit("hero_skin_updated", { heroId: hid, skinId: "default" });
+      }
+      const catRes = await db.execute({ sql: "SELECT id, hero_id, name, sprite_key FROM skin_catalog WHERE id = ? AND hero_id = ? AND is_active = 1 LIMIT 1", args: [String(skinId), hid] });
+      const skin = catRes.rows?.[0];
+      if (!skin) return socket.emit("system_event", { category: "system", text: "Skin inválida para este herói." });
+
+      const ownRes = await db.execute({ sql: "SELECT source FROM player_skins WHERE account_id = ? AND skin_id = ? LIMIT 1", args: [currentPlayer.userId, skin.id] });
+      const isPerm = ownRes.rows?.[0]?.source === "permanent";
+      if (!isPerm && !currentPlayer.vipActive) {
+        return socket.emit("system_event", { category: "system", text: "🔒 Skin bloqueada! Compre por 50 Florins ou ative o Plano VIP." });
+      }
+      await db.execute({ sql: "UPDATE player_skins SET equipped = 0 WHERE account_id = ? AND hero_id = ?", args: [currentPlayer.userId, hid] });
+      await db.execute({
+        sql: `INSERT INTO player_skins (id, account_id, hero_id, skin_id, source, equipped)
+              VALUES (?, ?, ?, ?, ?, 1)
+              ON CONFLICT(account_id, hero_id, skin_id) DO UPDATE SET equipped = 1`,
+        args: [`ps_${currentPlayer.userId}_${skin.id}`, currentPlayer.userId, hid, skin.id, isPerm ? "permanent" : "vip"]
+      });
+      await syncPlayerVipAndSkins(currentPlayer);
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("system_event", { category: "system", text: `✨ Aparência alterada para "${skin.name}"!` });
+      socket.emit("hero_skin_updated", { heroId: hid, skinId: skin.id });
+    });
+
+    socket.on("submit_vip_picpay_request", async ({ referenceCode, picpayPayer, note } = {}) => {
+      if (!currentPlayer?.userId) return;
+      const payer = String(picpayPayer || "").trim();
+      if (!payer) return socket.emit("system_event", { category: "system", text: "Informe seu nome ou @ do PicPay." });
+      const reqId = `vreq_${crypto.randomUUID()}`;
+      const ref = String(referenceCode || `VIP-${(currentPlayer.username || currentPlayer.name || "USER").slice(0, 10)}`).trim();
+      await db.execute({
+        sql: `INSERT INTO vip_payment_requests (id, account_id, player_name, reference_code, picpay_payer, note, days_requested, amount_brl, status)
+              VALUES (?, ?, ?, ?, ?, ?, 30, 20, 'pending')`,
+        args: [reqId, currentPlayer.userId, currentPlayer.username || currentPlayer.name, ref, payer, String(note || "").slice(0, 200)]
+      });
+      socket.emit("system_event", { category: "system", text: `📨 Pedido VIP enviado para aprovação! Código: ${ref}` });
+      await emitDevGmShopData();
+    });
+
+    socket.on("redeem_vip_voucher", async ({ code } = {}) => {
+      if (!currentPlayer?.userId) return;
+      const cleanCode = String(code || "").trim().toUpperCase();
+      if (!cleanCode) return socket.emit("system_event", { category: "system", text: "Informe o código do voucher VIP." });
+      try {
+        const vRes = await db.execute({ sql: "SELECT code, days FROM vip_vouchers WHERE UPPER(code) = ? AND used_by IS NULL LIMIT 1", args: [cleanCode] });
+        const v = vRes.rows?.[0];
+        if (!v) return socket.emit("system_event", { category: "system", text: "❌ Voucher inválido ou já utilizado." });
+        const upd = await db.execute({
+          sql: "UPDATE vip_vouchers SET used_by = ?, used_at = CURRENT_TIMESTAMP WHERE code = ? AND used_by IS NULL",
+          args: [currentPlayer.userId, v.code]
+        });
+        if (Number(upd.rowsAffected || 0) !== 1) return socket.emit("system_event", { category: "system", text: "❌ Voucher já utilizado." });
+        const addDays = Math.max(1, Number(v.days || 30));
+        await db.execute({
+          sql: "UPDATE users SET vip_days_remaining = COALESCE(vip_days_remaining, 0) + ?, vip_active = 1 WHERE id = ?",
+          args: [addDays, currentPlayer.userId]
+        });
+        await syncPlayerVipAndSkins(currentPlayer);
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("system_event", { category: "system", text: `👑 Voucher resgatado! +${addDays} dias de VIP ativados.` });
+        await emitDevGmShopData();
+      } catch (err) {
+        socket.emit("system_event", { category: "system", text: `Erro ao resgatar voucher: ${err.message}` });
+      }
     });
 
     // Amuleto de Ursulla: encanta o monstro mais próximo por 30s (cooldown longo de 120s)

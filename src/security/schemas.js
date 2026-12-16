@@ -820,3 +820,22 @@ export const MapUploadHdSchema = z.object({
 export const MapPatchImageSchema = z.object({
   base64Data: z.string().min(32).max(28_000_000)
 }).strict();
+
+export const VipPicpayReviewSchema = z.object({
+  requestId: z.string().trim().min(1).max(120),
+  action: z.enum(["approve", "reject"]),
+  days: z.coerce.number().int().min(1).max(365).optional()
+}).passthrough();
+
+export const VipAccountAdjustSchema = z.object({
+  accountId: z.string().trim().min(1).max(120),
+  addVipDays: z.coerce.number().int().min(0).max(3650).optional(),
+  removeVipDays: z.coerce.number().int().min(0).max(3650).optional(),
+  clearVip: z.boolean().optional(),
+  addFlorins: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  removeFlorins: z.coerce.number().int().min(0).max(1_000_000).optional()
+}).passthrough();
+
+export const VipVoucherCreateSchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).optional()
+}).passthrough();

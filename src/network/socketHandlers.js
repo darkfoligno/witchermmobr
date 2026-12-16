@@ -1135,7 +1135,7 @@ export function registerSocketHandlers(io, gameEngine) {
       currentPlayer.buffs?.delete("necro_antiheal");
 
       socket.leave(oldMapId);
-      io.to(oldMapId).emit("player_left", currentPlayer.id);
+      io.to(oldMapId).emit("player_left", { id: currentPlayer.id });
 
       currentPlayer.mapId = targetMap.id;
       currentPlayer.x = spawnX;

@@ -2417,7 +2417,7 @@ export class GameEngine {
       }
 
       if (pDeltas.length > 0 || mDeltas.length > 0 || rp.length > 0 || rm.length > 0 || fullReset) {
-        const pkt = { t: now, d: 1 };
+        const pkt = { t: now, d: 1, mapId: viewer.mapId };
         if (fullReset) pkt.fr = 1;
         if (pDeltas.length > 0) pkt.p = pDeltas;
         if (mDeltas.length > 0) pkt.m = mDeltas;

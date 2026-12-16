@@ -1290,6 +1290,18 @@ export class GameScene extends Phaser.Scene {
     });
     this.monsters.clear();
 
+    if (this.npcSprites && this.npcSprites.size > 0) {
+      for (const npc of this.npcSprites.values()) {
+        if (npc.iconTween) npc.iconTween.stop?.();
+        if (npc.sprite) npc.sprite.destroy();
+        if (npc.shadow) npc.shadow.destroy();
+        if (npc.nameTag) npc.nameTag.destroy();
+        if (npc.titleTag) npc.titleTag.destroy();
+        if (npc.icon) npc.icon.destroy();
+      }
+      this.npcSprites.clear();
+    }
+
     if (this.chestSprites && this.chestSprites.size > 0) {
       this.chestSprites.forEach((entry) => entry?.container?.destroy?.(true));
       this.chestSprites.clear();
@@ -2328,6 +2340,18 @@ export class GameScene extends Phaser.Scene {
         if (mon.statusText) mon.statusText.destroy();
       }
       this.monsters.clear();
+
+    if (this.npcSprites && this.npcSprites.size > 0) {
+      for (const npc of this.npcSprites.values()) {
+        if (npc.iconTween) npc.iconTween.stop?.();
+        if (npc.sprite) npc.sprite.destroy();
+        if (npc.shadow) npc.shadow.destroy();
+        if (npc.nameTag) npc.nameTag.destroy();
+        if (npc.titleTag) npc.titleTag.destroy();
+        if (npc.icon) npc.icon.destroy();
+      }
+      this.npcSprites.clear();
+    }
     }
     this.mapEvents = liveMapObj.events;
     if (Array.isArray(this.eventMarks)) {
@@ -3026,10 +3050,11 @@ export class GameScene extends Phaser.Scene {
         if (meta && meta.url && this.load) {
           const fw = meta.frameWidth || (meta.cols === 3 ? 48 : 32);
           const fh = meta.frameHeight || 48;
+          const expectedMapId = map.id;
           this.load.spritesheet(spriteKey, `${meta.url}?v=${this._assetVer(meta)}`, { frameWidth: fw, frameHeight: fh });
           this.load.once(`filecomplete-spritesheet-${spriteKey}`, () => {
             this._repairSpriteSheetIfNeeded(spriteKey, meta);
-            if (!spr || !spr.active || !spr.scene) return;
+            if (this.currentMapId !== expectedMapId || !spr || !spr.active || !spr.scene) return;
             const nf = this.getNeutralFrame(spriteKey, n.facing || "down");
             spr.setTexture(spriteKey, nf);
             spr.setScale(this.getNormalizedHumanScale(spriteKey));
@@ -5231,6 +5256,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   handleWorldUpdate(rawData) {
+    if (rawData?.mapId && this.currentMapId && rawData.mapId !== this.currentMapId) {
+      return;
+    }
     let data = rawData;
     // Fase 5 (5.2): Decodificador de delta compacto (AOI) para manter compatibilidade total com o renderer
     if (rawData && rawData.d === 1) {
@@ -5678,7 +5706,7 @@ export class GameScene extends Phaser.Scene {
               mSprite.setAlpha(1);
             }
           });
-        } else if (m.isMoving) {
+        } else if (m.isMoving || cleanMKey === "dlc_corvino") {
           mSprite._lastMoveTime = Date.now();
           const mFacing = m.facing || 'down';
           const animCandidates = [

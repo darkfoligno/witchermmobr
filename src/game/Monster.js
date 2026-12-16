@@ -48,6 +48,8 @@ export class Monster {
     // MMO Padrão de Ouro: 'passive' por padrão (só ataca se atacado) ou 'aggressive' (detecta no raio)
     this.behavior = spawnOpts?.behavior || this.template.behavior || "passive";
     this.isBoss = !!this.template.is_boss;
+    this.tier = String(this.template.tier || (this.isBoss ? "boss" : "normal"));
+    this.canonScalePct = Number(this.template.canon_scale_pct || 0) || null;
     this.scale = (this.template.scale !== undefined && this.template.scale !== null && Number(this.template.scale) > 0)
       ? Number(this.template.scale)
       : (this.isBoss ? 0.48 : 0.34);
@@ -2555,6 +2557,8 @@ export class Monster {
       frameW: this.frameW,
       frameH: this.frameH,
       scale: this.scale,
+      canonScalePct: this.canonScalePct,
+      tier: this.tier,
       isBoss: this.isBoss,
       level: this.level,
       x: Math.round(this.x),

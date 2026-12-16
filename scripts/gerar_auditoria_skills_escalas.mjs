@@ -92,7 +92,7 @@ async function main() {
 
   const [heroesRes, monstersRes, wbRes, mapsRes, manifestRes, animsRes] = await Promise.all([
     db.execute("SELECT id, name, title, archetype, sprite_key FROM hero_classes ORDER BY id"),
-    db.execute("SELECT id, code, name, type, level, is_boss, sprite_key, frame_w, frame_h, scale, attack_range, aggro_radius, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
+    db.execute("SELECT id, code, name, type, level, is_boss, tier, canon_scale_pct, sprite_key, frame_w, frame_h, scale, attack_range, aggro_radius, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
     db.execute("SELECT id, monster_id, map_id, duration_min, fixed_time_brt FROM world_bosses"),
     db.execute("SELECT id, name, published_data, draft_data FROM maps"),
     db.execute("SELECT key, category, url, width, height, frame_width, frame_height, status FROM media_manifest"),
@@ -382,10 +382,18 @@ print(json.dumps(out))
   // ============================================================
   // BUILD FILE 2: docs/AUDITORIA_ESCALAS_E_PROPORCOES.md
   // ============================================================
+  const HERO_CANON_SCALE = {
+    zoltan: 0.80,
+    shani: 0.91, priscilla: 0.91, ciri: 0.92, triss: 0.93, cerys: 0.93, vivienne: 0.93,
+    keira: 0.94, fringilla: 0.95, yennefer: 0.95, filippa: 0.95, syanna: 0.95, saskia: 0.97,
+    dandelion: 0.98, iorveth: 0.98, regis: 0.99, vlodimir: 0.99,
+    geralt: 1.00, lambert: 1.00, eskel: 1.01, olgierd: 1.02,
+    dettlaff: 1.06, hjalmar: 1.07, dijkstra: 1.09, letho: 1.10, morkvarg: 1.12
+  };
   const TARGET_GERALT_PX = 60;
   let md2 = `# Auditoria de Escalas, Dimensões e Proporções Atuais\n\n`;
   md2 += `> Referência base no \`GameScene.js\`: \`TARGET_GERALT_PX = 60\` (Geralt = **100%**).  \n`;
-  md2 += `> Nota técnica: Heróis usam \`getNormalizedHumanScale\` (escala pela altura opaca do frame 0). Monstros usam \`applyMonsterScale\` (escala pela altura total \`frame_h\` do frame, com teto absoluto de \`120px\` = \`200%\` do Geralt, ignorando \`monsters.scale\` do banco).\n\n`;
+  md2 += `> Nota técnica: Heróis usam \`getNormalizedHumanScale\` com \`HERO_CANON_SCALE\`. Monstros usam \`applyMonsterScale\` com \`canon_scale_pct\` (teto absoluto \`168px\` = \`280%\` do Geralt).\n\n`;
 
   md2 += `## 1. Todos os Heróis Jogáveis (${heroesRes.rows.length} heróis)\n\n`;
   md2 += `| ID | Nome | Raça / Porte | Resolução do Frame (px) | \`scale\` Atual | Tamanho Renderizado Final (LxA px) | Hitbox Atual |\n`;
@@ -399,7 +407,7 @@ print(json.dumps(out))
     const fw = metric.imgW > 0 ? Math.floor(metric.imgW / 4) : Number(mRow?.frame_width || 256);
     const fh = metric.imgH > 0 ? Math.floor(metric.imgH / 4) : Number(mRow?.frame_height || 256);
     const contentH = metric.frame0ContentH >= 12 ? metric.frame0ContentH : (Number(mRow?.frame_height || fh || 205));
-    const targetPx = id.toLowerCase() === "zoltan" ? Math.round(TARGET_GERALT_PX * 0.80) : TARGET_GERALT_PX;
+    const targetPx = Math.round(TARGET_GERALT_PX * (HERO_CANON_SCALE[id.toLowerCase()] ?? 1.0));
     const scale = Number((targetPx / Math.max(1, contentH)).toFixed(4));
     const renderW = Math.round(fw * scale);
     const renderH = Math.round(fh * scale);
@@ -433,26 +441,21 @@ print(json.dumps(out))
 
     const nameStr = String(mob.name || "");
     const descStr = String(sb.description || "");
-    const isWorldBoss = worldBossMap.has(codeLow);
-    const isMiniBoss = !isWorldBoss && !mob.is_boss && (
+    const dbTier = String(mob.tier || "").toLowerCase();
+    const isWorldBoss = dbTier === "world_boss" || worldBossMap.has(codeLow);
+    const isMiniBoss = !isWorldBoss && (dbTier === "miniboss" || (!mob.is_boss && (
       /mini[\s-]?boss/i.test(nameStr) ||
       /mini[\s-]?boss/i.test(descStr) ||
       Boolean(sb.isMiniBoss)
-    );
+    )));
     const tier = isWorldBoss
       ? "World Boss"
-      : (mob.is_boss ? "Boss" : (isMiniBoss ? "Mini-Boss" : "Monstro Normal"));
+      : (isMiniBoss ? "Mini-Boss" : (mob.is_boss ? "Boss" : "Monstro Normal"));
 
     // Exact GameScene.js applyMonsterScale logic
-    const isSmall = ["rato", "ovelha", "porco", "vaca", "nekker"].some((k) => codeLow.includes(k) || sk.toLowerCase().includes(k));
-    const isLargeHardcoded = ["urso", "golem", "gargula", "aracnaquintinosa", "aracnavenenosa", "arachnavenenosa", "lugubre"].some((k) => codeLow.includes(k) || sk.toLowerCase().includes(k));
-    const isBossRuntime = Boolean(mob.is_boss === 1);
-    let targetPx = TARGET_GERALT_PX * 1.10;
-    if (isBossRuntime) targetPx = TARGET_GERALT_PX * 1.75;
-    else if (isLargeHardcoded) targetPx = TARGET_GERALT_PX * 1.45;
-    else if (isSmall) targetPx = TARGET_GERALT_PX * 0.80;
-    const maxPx = TARGET_GERALT_PX * 2.0;
-    targetPx = Math.min(targetPx, maxPx);
+    const canonPct = Number(mob.canon_scale_pct || 0) || (isWorldBoss ? 235 : (tier === "Boss" ? 170 : (isMiniBoss ? 138 : 112)));
+    const maxPx = TARGET_GERALT_PX * 2.8;
+    const targetPx = Math.min(maxPx, TARGET_GERALT_PX * (canonPct / 100));
     let runtimeScale = targetPx / Math.max(1, fh);
     if (fh * runtimeScale > maxPx) runtimeScale = maxPx / Math.max(1, fh);
     runtimeScale = Number(runtimeScale.toFixed(4));

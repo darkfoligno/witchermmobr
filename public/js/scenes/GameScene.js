@@ -19,6 +19,63 @@ export class GameScene extends Phaser.Scene {
     "pvfx:earth/stone-spikes": "pvfx:impacts/ground-slam"
   };
 
+  static HERO_CANON_SCALE = {
+    zoltan: 0.80,
+    shani: 0.91, priscilla: 0.91, ciri: 0.92, triss: 0.93, cerys: 0.93, vivienne: 0.93,
+    keira: 0.94, fringilla: 0.95, yennefer: 0.95, filippa: 0.95, syanna: 0.95, saskia: 0.97,
+    dandelion: 0.98, iorveth: 0.98, regis: 0.99, vlodimir: 0.99,
+    geralt: 1.00, lambert: 1.00, eskel: 1.01, olgierd: 1.02,
+    dettlaff: 1.06, hjalmar: 1.07, dijkstra: 1.09, letho: 1.10, morkvarg: 1.12,
+    arminho: 1.18
+  };
+
+  static MONSTER_CANON_PCT = {
+    // Faixa 1 (65% - 85%)
+    rato: 65, dlc_grigori: 75, dlc_corvino: 75, ovelha: 75, porco: 78, nekker: 80, knocker: 82, barbegazi: 85,
+    // Faixa 2 (100% - 118%)
+    lobo: 102, vaca: 105, javali_selvagem: 105, javali_de_toussaint: 105, assassino_da_salamandra: 105,
+    dlc_alex_tauren: 105, sereia: 105, rusalka: 105, silfide_arcana: 105, warg: 106, sucubo: 106, moola: 106,
+    pantera: 108, erinia: 108, harpia: 108, tordo: 108, cavaleiro_amaldicoado: 110, geels_reflexo: 110,
+    afogador: 110, carnical: 110, barghest: 110, vibora_de_zerrikania: 110,
+    guerreiro_vodyanoi: 112, barroso: 112, devoradora: 112, perfuroso: 112, aparicao: 112, plumard: 112,
+    endriuga: 112, kikimore: 112, tatterwing: 112, afogador_mortal: 114, rotfiend: 114, nevoloso: 114,
+    aracnomorfo: 114, verme: 114, caranguejo_das_dunas: 114, dlc_obake: 114, carnical_atroz: 115,
+    aparicaonoturna: 115, hirikka: 115, miasma: 115, dlc_jagruma: 115, necroso: 116, dlc_chortor: 116, vigilosaur: 118,
+    // Faixa 3 (120% - 140%)
+    verdum: 120, bruxaquatica: 124, nekker_warrior: 124, cerberus_cacada: 125, lugubre: 125,
+    fantasma_da_cinderela: 125, endriuga_macho: 126, equinope: 126, lobo_mau: 126, ulfhedinn: 128,
+    dlc_mabel: 128, dlc_soldados_ordem: 128, guerreiroendriuga: 130, dlc_asper: 130, bloedzuiger: 130,
+    mago_de_ofieri: 130, dlc_denvis: 130, dlc_matinta_pereira: 130, urso: 132, gargula: 132,
+    basilisco: 132, centopeia_gigante: 132, lamia: 132, bruxa_lamuriosa: 132, beannshie: 132,
+    ignis_fatuus: 132, pryskirniks: 132, harpia_celaeno: 132, fugas: 134, abaya: 134,
+    mosca_da_zerrikania: 134, dlc_thalorien: 134, dlc_prestcha: 134, royal_wyvern: 135, elemental_do_fogo: 135,
+    armored_hound: 135, nocnica: 135, bes: 136, dlc_aspidochelone: 136, dlc_karkan: 136,
+    penitente: 136, tumulir: 136, garkain: 136, berserker: 138, anfisbena: 138, dlc_etereo_darko: 138,
+    dlc_schatten: 138, dlc_venfayla: 138, golem: 140, troll_do_gelo: 140, dlc_bassalto: 140, dlc_sussurrador: 140,
+    // Faixa 4 (145% - 168%)
+    lobisomem_ch2: 146, arquespora: 146, sylvano: 148, jackapace: 148, protego: 148,
+    aracnaquintinosa: 150, arachna: 150, bullvore: 152, lagaz: 152, opinicus: 152, peryton: 152,
+    esfinge: 155, elemental_da_terra: 158, koshchey: 158, troll_de_pedra: 158, elemental_de_gelo: 158,
+    gigaescorpiao: 158, aranha_gigante_da_zerrikania: 158, dao: 160, yghern: 160, ciclope: 165, kraken: 168,
+    // Faixa 5 (155% - 178%)
+    damadapeste: 155, jenny_dos_bosques: 155, bruxasepulcral: 158, katakan: 158, striga: 158,
+    orianna: 158, bruxa_ma: 158, gaunter_odimm_boss: 158, sibilante: 158, tecela: 158,
+    etereo: 160, ekkimu: 160, alquimista: 160, boss_morkvarg: 162, dlc_shaw_okami: 162,
+    liche: 164, hym: 164, ekhnidea: 164, dlc_boss_darko: 164, boss_geels: 164,
+    liche_anciao: 166, melusine: 166, protofleder: 166, ifrit: 166, dlc_boss_lugubre: 166,
+    dlc_rainha_branca: 166, dlc_helel: 166, boss_caranthir: 166, nithral: 168,
+    boss_eredin: 170, dlc_nightfall: 170, dlc_boss_lysandro: 170, boss_imlerith: 176, dlc_boss_nargor: 178,
+    // Faixa 6 (185% - 208%)
+    cocatriz: 185, fetulho: 185, o_fantasma_apiario: 185, grifo: 188, harrisi: 188,
+    rainha_endriuga: 188, sapo_principe: 188, korrigan: 188, draugir: 192, shaelmaar: 192,
+    gruteiro: 192, basilisco_de_prata: 194, aeschna: 194, armadilha_solar: 194, djinn: 195,
+    arquegrifo: 198, kernun: 198, chernobog: 198, manticora: 200, dlc_escuridao_templo: 200, dlc_boss_verdum: 200,
+    // Faixa 7 (215% - 260%)
+    fiend: 218, frightener: 218, zeugl: 218, morvudd: 222, golyat: 225, caseiro: 225,
+    chorabash: 228, kayran: 235, therazane: 235, verme_de_areia: 238, gigante_de_gelo: 238,
+    volet_meir: 238, dagon: 245, ruehin: 252, dragao_vermelho: 260
+  };
+
   constructor() {
     super({ key: "GameScene" });
     this.socket = null;
@@ -1395,22 +1452,29 @@ export class GameScene extends Phaser.Scene {
     const fh = sprite.frame?.realHeight || sprite.frame?.height || sprite.height || 64;
     const rawKey = String(monsterData.templateId || monsterData.code || monsterData.sprite || sprite.monsterCode || sprite.texture?.key || "").toLowerCase();
     const isBoss = Boolean(monsterData.isBoss || monsterData.is_boss === 1 || sprite._isBoss);
-    const isSmall = ["rato", "ovelha", "porco", "vaca", "nekker"].some((k) => rawKey.includes(k));
-    const isLarge = Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss) || ["urso", "golem", "gargula", "aracnaquintinosa", "aracnavenenosa", "arachnavenenosa", "lugubre"].some((k) => rawKey.includes(k));
+    const tierStr = String(monsterData.tier || "").toLowerCase();
+    const isMini = tierStr === "miniboss" || Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss);
 
-    let targetPx = TARGET_GERALT_PX * 1.10;
-    if (isBoss) targetPx = TARGET_GERALT_PX * 1.75;
-    else if (isLarge) targetPx = TARGET_GERALT_PX * 1.45;
-    else if (isSmall) targetPx = TARGET_GERALT_PX * 0.80;
+    const dbPct = Number(monsterData.canonScalePct || monsterData.canon_scale_pct || 0);
+    const mapPct = GameScene.MONSTER_CANON_PCT[rawKey] || 0;
+    let canonPct = dbPct > 0 ? dbPct : mapPct;
+    if (!canonPct || canonPct <= 0) {
+      if (isBoss && !isMini) canonPct = 170;
+      else if (isMini) canonPct = 138;
+      else canonPct = 112;
+    }
 
-    // Trava absoluta: nenhum monstro pode renderizar acima de 2.0x a altura do Geralt
-    const maxPx = TARGET_GERALT_PX * 2.0;
-    targetPx = Math.min(targetPx, maxPx);
+    // Novo teto absoluto: 168px (280% do Geralt) para Colossos e World Bosses
+    const maxPx = TARGET_GERALT_PX * 2.8;
+    const targetPx = Math.min(maxPx, TARGET_GERALT_PX * (canonPct / 100));
     let scale = targetPx / Math.max(1, fh);
     if (fh * scale > maxPx) {
       scale = maxPx / Math.max(1, fh);
     }
     sprite.setScale(scale);
+    if (sprite.input?.hitArea?.setSize) {
+      sprite.input.hitArea.setSize(sprite.width, sprite.height);
+    }
     sprite._appliedMonsterScaleKey = sprite.texture?.key || rawKey;
     return scale;
   }
@@ -1445,9 +1509,8 @@ export class GameScene extends Phaser.Scene {
   getNormalizedHumanScale(spriteKey, resolvedTexKey = null) {
     const cleanKey = String(spriteKey || "geralt").replace(/^hero_/, "").toLowerCase();
     const TARGET_GERALT_PX = 60;
-    const targetPx = cleanKey === "zoltan"
-      ? Math.round(TARGET_GERALT_PX * 0.80)
-      : (cleanKey === "arminho" ? Math.round(TARGET_GERALT_PX * 1.18) : TARGET_GERALT_PX);
+    const canonMult = GameScene.HERO_CANON_SCALE[cleanKey] ?? 1.0;
+    const targetPx = Math.round(TARGET_GERALT_PX * canonMult);
 
     let texKey = resolvedTexKey;
     if (!texKey || !this.textures.exists(texKey)) {

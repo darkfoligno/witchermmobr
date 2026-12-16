@@ -1045,6 +1045,19 @@ export async function runMigrations() {
     console.warn("[Migrations] Aviso ao garantir itens de pesca/mineração:", err.message);
   }
 
+  try {
+    const monCols = await db.execute("PRAGMA table_info(monsters)");
+    const colSet = new Set(monCols.rows.map((r) => String(r.name)));
+    if (!colSet.has("canon_scale_pct")) {
+      await db.execute("ALTER TABLE monsters ADD COLUMN canon_scale_pct REAL");
+    }
+    if (!colSet.has("tier")) {
+      await db.execute("ALTER TABLE monsters ADD COLUMN tier TEXT DEFAULT 'normal'");
+    }
+  } catch (err) {
+    console.warn("[Migrations] Aviso ao garantir colunas canon_scale_pct/tier:", err.message);
+  }
+
   await db.execute(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,

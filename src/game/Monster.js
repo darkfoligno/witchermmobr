@@ -401,6 +401,15 @@ export class Monster {
       this.isMoving = false;
       return;
     }
+    if (this.code === "dlc_boss_darko" && (!this.damageContributors || this.damageContributors.size === 0) && playersMap) {
+      for (const p of playersMap.values()) {
+        if (p && p.mapId === this.mapId && !p.isDead && p.flags?.sylvanna_dlc_active && !p.flags?.diedToCorvinoInRhys) {
+          this.state = "IDLE";
+          this.isMoving = false;
+          return;
+        }
+      }
+    }
 
     // 1. Estado MORTO: contagem regressiva para respawn anti-macro (World Boss não renasce sozinho)
     if (this.state === "DEAD") {
@@ -1439,7 +1448,11 @@ export class Monster {
       }
     }
     if (this.specialBehaviors?.clairvoyanceDodgePct > 0 && !options.isDot && Date.now() >= (this._clairvoyanceVulnerableUntil || 0)) {
-      if (Math.random() * 100 < Number(this.specialBehaviors.clairvoyanceDodgePct)) {
+      let dodgePct = Number(this.specialBehaviors.clairvoyanceDodgePct);
+      if (this.code === "dlc_boss_lysandro" && attackerPlayer?.flags?.kaen_glahel_completed) {
+        dodgePct = Math.max(0, dodgePct - 15);
+      }
+      if (Math.random() * 100 < dodgePct) {
         if (attackerPlayer && this.specialBehaviors.counterSlashOnDodge) {
           const eng = this.gameEngine;
           const cntDmg = Math.max(20, Math.round((this.attack || 400) * 0.65));

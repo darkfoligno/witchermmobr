@@ -1256,6 +1256,10 @@ export class Player {
       effectiveDefense = Math.round(effectiveDefense * 1.30) + bonus;
     }
 
+    if (options?.armorPenPct > 0) {
+      effectiveDefense = Math.max(0, Math.round(effectiveDefense * (1 - Math.min(1, Number(options.armorPenPct) / 100))));
+    }
+
     const reduction = effectiveDefense / (effectiveDefense + 100);
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 

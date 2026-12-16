@@ -955,10 +955,19 @@ export class GameEngine {
     const maxMonsterAtkCap = Math.max(50, Math.round(baseAtkValue * 5));
     effectiveAtk = Math.min(maxMonsterAtkCap, effectiveAtk);
 
+    if ((monster.template?.code || monster.code) === "dlc_boss_lysandro" && player?.flags?.kaen_glahel_completed) {
+      effectiveAtk = Math.round(effectiveAtk * 0.85);
+    }
+
     const mitigatedAtk = WitcherItemEffects.onTakeDamage(player, monster, effectiveAtk);
     const ignoreDodge = Boolean(sb.ignoreDodge || chosenSkill?.ignoreDodge);
     const ignoreArmorFinal = Boolean(chosenSkill?.ignoreArmor || sb.trueDamageMelee);
-    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: ignoreArmorFinal, killerMonster: monster }, monster.template?.name || "Inimigo");
+    const armorPenPct = Number(sb.armorPenPct || 0);
+    if (sb.bypassPlayerShields && (player.shield > 0 || player.buffs?.has?.("shield"))) {
+      player.shield = 0;
+      player.buffs?.delete?.("shield");
+    }
+    const res = this.damagePlayer(player, mitigatedAtk, { isMagic: isMagicAttack, ignoreDodge, ignoreArmor: ignoreArmorFinal, armorPenPct, killerMonster: monster }, monster.template?.name || "Inimigo");
 
     if (chosenSkill?.status && chosenSkill.status !== "none" && !res.absorbed && !res.dodged && res.damageTaken > 0 && !res.isDead) {
       player.applyCC?.(chosenSkill.status, 3500);
@@ -1149,6 +1158,10 @@ export class GameEngine {
       const deathKey = `deaths_by_${killerMonCode}`;
       player.flags[deathKey] = Number(player.flags[deathKey] || 0) + 1;
       player.flags[`encountered_${killerMonCode}`] = true;
+      if (killerMonCode === "dlc_corvino" && player.mapId === "dlc_castelo_rhys") {
+        player.flags.diedToCorvinoInRhys = true;
+        player.markDirty?.("flags");
+      }
       this.io.to(player.socketId).emit("bestiary_updated", { code: killerMonCode, deaths: player.flags[deathKey] });
     }
     player.markDirty?.("flags");

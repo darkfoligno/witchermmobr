@@ -52,6 +52,31 @@ async function getUnlockedGwentHeroesForUser(userId) {
 
 const VIP_HERO_IDS = new Set(["saskia", "iorveth", "vivienne"]);
 
+async function getUnlockedVipHeroesForUser(userId) {
+  const unlocked = new Set();
+  if (!userId) return unlocked;
+  try {
+    const uRes = await db.execute({
+      sql: "SELECT vip_active, vip_days_remaining FROM users WHERE id = ? LIMIT 1",
+      args: [userId]
+    });
+    const u = uRes.rows?.[0];
+    if (u && Boolean(u.vip_active) && Number(u.vip_days_remaining || 0) > 0) {
+      for (const h of VIP_HERO_IDS) unlocked.add(h);
+      return unlocked;
+    }
+    const permRes = await db.execute({
+      sql: "SELECT hero_id FROM player_unlocked_vip_heroes WHERE account_id = ?",
+      args: [userId]
+    });
+    for (const r of permRes.rows || []) {
+      const hid = String(r.hero_id || "").toLowerCase();
+      if (VIP_HERO_IDS.has(hid)) unlocked.add(hid);
+    }
+  } catch {}
+  return unlocked;
+}
+
 async function syncPlayerVipAndSkins(player) {
   if (!player || !player.userId) return;
   try {
@@ -301,6 +326,7 @@ export function registerSocketHandlers(io, gameEngine) {
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
       const uid = authenticatedUser?.userId || currentPlayer?.userId || null;
       const unlockedSet = (!isAdmin && uid) ? await getUnlockedGwentHeroesForUser(uid) : new Set();
+      const unlockedVipSet = (!isAdmin && uid) ? await getUnlockedVipHeroesForUser(uid) : new Set();
 
       const charByHero = new Map();
       if (uid) {
@@ -327,7 +353,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
       const heroesList = Array.from(gameData.heroes.values()).map((h) => {
         const hid = String(h.id || "").toLowerCase();
-        const isLocked = !isAdmin && LOCKED_GWENT_HEROES.has(hid) && !unlockedSet.has(hid);
+        const isGwentLocked = !isAdmin && LOCKED_GWENT_HEROES.has(hid) && !unlockedSet.has(hid);
+        const isVipLocked = !isAdmin && VIP_HERO_IDS.has(hid) && !unlockedVipSet.has(hid);
+        const isLocked = isGwentLocked || isVipLocked;
         const charInfo = charByHero.get(hid) || null;
         return {
           ...h,
@@ -336,7 +364,9 @@ export function registerSocketHandlers(io, gameEngine) {
           charLevel: charInfo ? charInfo.level : null,
           lastPlayedAt: charInfo ? charInfo.updatedAt : null,
           charOrder: charInfo ? charInfo.order : 999999,
-          unlockSource: LOCKED_GWENT_HEROES.has(hid) ? "Gaunter O'Dimm (Cartas de Gwent)" : null,
+          unlockSource: VIP_HERO_IDS.has(hid)
+            ? "Requer VIP ativo ou Desbloqueio Permanente na Loja de Florins"
+            : (LOCKED_GWENT_HEROES.has(hid) ? "Gaunter O'Dimm (Cartas de Gwent)" : null),
           lv1Stats: computeHeroLv1Stats(h),
           skills: gameData.getSkillsForHero(h.id)
         };
@@ -482,6 +512,12 @@ export function registerSocketHandlers(io, gameEngine) {
           const unlockedSet = await getUnlockedGwentHeroesForUser(finalUserId);
           if (!unlockedSet.has(normHeroId)) {
             return socket.emit("join_error", `🔒 ${hero.name} está bloqueado! Desbloqueie trocando cartas de Gwent com Gaunter O'Dimm.`);
+          }
+        }
+        if (!authPayload.isAdmin && VIP_HERO_IDS.has(normHeroId)) {
+          const unlockedVip = await getUnlockedVipHeroesForUser(finalUserId);
+          if (!unlockedVip.has(normHeroId)) {
+            return socket.emit("join_error", `🔒 ${hero.name} requer VIP ativo ou Desbloqueio Permanente na Loja de Florins! Seu progresso está preservado.`);
           }
         }
         const charId = `char_${finalUserId}_${heroId}`;
@@ -1198,6 +1234,7 @@ export function registerSocketHandlers(io, gameEngine) {
 
         const isAdminUser = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
         const unlockedGwent = isAdminUser ? null : await getUnlockedGwentHeroesForUser(uid);
+        const unlockedVip = isAdminUser ? null : await getUnlockedVipHeroesForUser(uid);
 
         const characters = charsRes.rows
           .map(row => {
@@ -1219,6 +1256,9 @@ export function registerSocketHandlers(io, gameEngine) {
           .filter(ch => {
             if (isAdminUser) return true;
             const norm = String(ch.heroId || "").toLowerCase();
+            if (VIP_HERO_IDS.has(norm)) {
+              return unlockedVip && unlockedVip.has(norm);
+            }
             if (!LOCKED_GWENT_HEROES.has(norm)) return true;
             return ch.isActive || (unlockedGwent && unlockedGwent.has(norm));
           });
@@ -1289,6 +1329,12 @@ export function registerSocketHandlers(io, gameEngine) {
             const unlockedSet = await getUnlockedGwentHeroesForUser(currentPlayer.userId);
             if (!unlockedSet.has(normSwitchHero)) {
               return socket.emit("switch_hero_error", `🔒 ${hero.name} está bloqueado! Troque cartas de Gwent com Gaunter O'Dimm para desbloqueá-lo.`);
+            }
+          }
+          if (!isAdminSwitch && VIP_HERO_IDS.has(normSwitchHero)) {
+            const unlockedVip = await getUnlockedVipHeroesForUser(currentPlayer.userId);
+            if (!unlockedVip.has(normSwitchHero)) {
+              return socket.emit("switch_hero_error", `🔒 ${hero.name} requer VIP ativo ou Desbloqueio Permanente na Loja de Florins! Seu progresso está preservado.`);
             }
           }
 

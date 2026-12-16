@@ -30,7 +30,10 @@ export const HERO_EXP_PROFILES = {
   filippa: { base: 31, extra: 19, accA: 30, accB: 30 },
   fringilla: { base: 31, extra: 19, accA: 30, accB: 30 },
   regis: { base: 31, extra: 19, accA: 30, accB: 30 },
-  dettlaff: { base: 32, extra: 19, accA: 31, accB: 30 }
+  dettlaff: { base: 32, extra: 19, accA: 31, accB: 30 },
+  saskia: { base: 38, extra: 25, accA: 30, accB: 30 },
+  vivienne: { base: 30, extra: 20, accA: 30, accB: 30 },
+  iorveth: { base: 27, extra: 18, accA: 30, accB: 30 }
 };
 
 const expCurveCache = new Map();

@@ -741,6 +741,84 @@ export const HERO_STANCES = {
         poltergeistFearAoe: true, vsFearDmgMult: 1.25
       }
     }
+  },
+  saskia: {
+    mode_a: {
+      key: "mode_a",
+      shortLabel: "VANGUARDA",
+      icon: "🛡️",
+      name: "Vanguarda de Aedirn",
+      pro: "Escama Firme: Defesa física e resistência elemental elevadas para segurar a linha de frente.",
+      contra: "Habilidades possuem recarga dobrada (2x CD) e movimento pesado.",
+      desc: "PRÓ: Alta defesa e resistências | CONTRA: Recarga dobrada nas habilidades e baixa velocidade.",
+      color: "#d69e2e",
+      tint: 0xd69e2e,
+      mods: { physDefMult: 1.10, dmgMult: 1.0 }
+    },
+    mode_b: {
+      key: "mode_b",
+      shortLabel: "DRAGÃO",
+      icon: "🐉",
+      name: "Forma Dracônica",
+      pro: "Forma Dracônica (25s): Aura dourada, +20% HP máximo, dano elemental bônus nos golpes e maior alcance no Sopro Flamejante.",
+      contra: "Recarga longa de postura (180s).",
+      desc: "PRÓ: +20% HP máx, dano elemental bônus e mobilidade | CONTRA: Recarga longa (180s).",
+      color: "#dd6b20",
+      tint: 0xdd6b20,
+      mods: { hpMult: 1.20, speedMult: 1.15, physAtkMult: 1.15, magicAtkMult: 1.20 }
+    }
+  },
+  vivienne: {
+    mode_a: {
+      key: "mode_a",
+      shortLabel: "BRISA",
+      icon: "🌬️",
+      name: "Dama de Toussaint",
+      pro: "Controle dos Ventos: Conjuração fluida, alta energia máxima e Marcas de Oriol.",
+      contra: "Baixa defesa física e vulnerável a ataques corpo a corpo.",
+      desc: "PRÓ: Alto MATK e energia | CONTRA: Baixa defesa física.",
+      color: "#ecc94b",
+      tint: 0xecc94b,
+      mods: { magicAtkMult: 1.05, speedMult: 1.05 }
+    },
+    mode_b: {
+      key: "mode_b",
+      shortLabel: "ORIOL",
+      icon: "🕊️",
+      name: "Manifestação do Oriol",
+      pro: "Manifestação do Oriol (20s): Aura dourada, +15% velocidade, +15% esquiva e aplica Marcas de Oriol em dobro.",
+      contra: "Consumo de energia aumentado em +15%.",
+      desc: "PRÓ: +15% velocidade, +15% esquiva e Marcas em dobro | CONTRA: +15% custo de energia.",
+      color: "#f6e05e",
+      tint: 0xf6e05e,
+      mods: { speedMult: 1.15, dodgeChance: 0.15, magicAtkMult: 1.15, energyCostMult: 1.15 }
+    }
+  },
+  iorveth: {
+    mode_a: {
+      key: "mode_a",
+      shortLabel: "ATIRADOR",
+      icon: "🏹",
+      name: "Patrulheiro Scoia'tael",
+      pro: "Precisão de Elite: Disparos rápidos à distância e acúmulo de chance crítica no mesmo alvo.",
+      contra: "Baixa resistência física se encurralado.",
+      desc: "PRÓ: Alta velocidade e crítico à distância | CONTRA: Baixa defesa física.",
+      color: "#48bb78",
+      tint: 0x48bb78,
+      mods: { critChanceBonus: 5, speedMult: 1.05 }
+    },
+    mode_b: {
+      key: "mode_b",
+      shortLabel: "GUERRILHA",
+      icon: "🍃",
+      name: "Tática de Guerrilha",
+      pro: "Tática de Guerrilha (30s): Aumenta velocidade de ataque, +15% esquiva e dano bônus em alvos marcados.",
+      contra: "Reduz a própria defesa física em -25%.",
+      desc: "PRÓ: +Velocidade de ataque, +15% esquiva e dano em marcados | CONTRA: -25% defesa física.",
+      color: "#38a169",
+      tint: 0x38a169,
+      mods: { attackSpeedMult: 0.85, dodgeChance: 0.15, physAtkMult: 1.18, physDefMult: 0.75 }
+    }
   }
 };
 
@@ -836,6 +914,18 @@ const STANCE_SHORT_SUMMARIES = {
   vlodimir: {
     mode_a: ["Esquiva alta e imune a lentidão", "pouco dano"],
     mode_b: ["Dano em área e medo", "recebe mais dano"]
+  },
+  saskia: {
+    mode_a: ["Tanque físico e elemental", "habilidades com 2x CD"],
+    mode_b: ["+20% HP e dano dracônico", "recarga longa (180s)"]
+  },
+  vivienne: {
+    mode_a: ["Alto MATK e mobilidade", "pouca defesa física"],
+    mode_b: ["+15% esquiva e Marcas em dobro", "+15% custo de energia"]
+  },
+  iorveth: {
+    mode_a: ["Altíssima velocidade e crítico", "pouca defesa"],
+    mode_b: ["Mais ataque e esquiva", "-25% defesa física"]
   }
 };
 

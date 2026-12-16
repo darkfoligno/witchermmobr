@@ -6,7 +6,7 @@ import { rpgMakerNextLevelExp, calculateHeroBaseStats, HERO_EXP_PROFILES } from 
 
 const ENERGY_ROLE_MAP = {
   tank: {
-    heroes: new Set(["eskel", "letho", "zoltan", "cerys"]),
+    heroes: new Set(["eskel", "letho", "zoltan", "cerys", "saskia"]),
     combatRegenPct: 0.04,
     onHitTakenPct: 0.015,
     onHitTakenCapPctPerSec: 0.04,
@@ -15,7 +15,7 @@ const ENERGY_ROLE_MAP = {
     healShieldCostMult: 1.0
   },
   dps_melee: {
-    heroes: new Set(["geralt", "olgierd", "hjalmar", "ciri", "dettlaff", "syanna", "morkvarg", "lambert", "vlodimir", "dijkstra"]),
+    heroes: new Set(["geralt", "olgierd", "hjalmar", "ciri", "dettlaff", "syanna", "morkvarg", "lambert", "vlodimir", "dijkstra", "iorveth"]),
     combatRegenPct: 0.03,
     onHitTakenPct: 0,
     onHitTakenCapPctPerSec: 0,
@@ -24,7 +24,7 @@ const ENERGY_ROLE_MAP = {
     healShieldCostMult: 1.0
   },
   mage: {
-    heroes: new Set(["filippa", "fringilla", "yennefer", "keira", "triss"]),
+    heroes: new Set(["filippa", "fringilla", "yennefer", "keira", "triss", "vivienne"]),
     combatRegenPct: 0.05,
     onHitTakenPct: 0,
     onHitTakenCapPctPerSec: 0,
@@ -57,7 +57,8 @@ export const HERO_BASE_DODGE = {
   dandelion: 10, priscilla: 10, regis: 10,
   geralt: 8, lambert: 8, olgierd: 8, morkvarg: 7, cerys: 6, shani: 6,
   keira: 5, triss: 5, fringilla: 5, filippa: 4, yennefer: 4, dijkstra: 4,
-  eskel: 3, hjalmar: 3, zoltan: 2, letho: 0
+  eskel: 3, hjalmar: 3, zoltan: 2, letho: 0,
+  saskia: 6, vivienne: 18, iorveth: 20
 };
 
 const PLAYER_DEBUFF_KEYS = new Set([
@@ -1272,7 +1273,12 @@ export class Player {
     let netDamage = Math.max(1, Math.round(amount * (1 - reduction)));
 
     // Redução percentual real por Resistência Física ou Elemental (16 atributos)
-    const dmgTypeRes = Math.min(75, Math.max(0, Number(isMagic ? (this.elemResistance || 0) : (this.physResistance || 0))));
+    let dmgTypeRes = Math.min(75, Math.max(0, Number(isMagic ? (this.elemResistance || 0) : (this.physResistance || 0))));
+    if (String(this.heroId || "").toLowerCase() === "saskia" && !isMagic) {
+      const missingPct = Math.max(0, (1 - (this.hp / Math.max(1, this.maxHp))) * 100);
+      const stacks = Math.min(5, Math.floor(missingPct / 10));
+      dmgTypeRes = Math.min(75, dmgTypeRes + stacks * 2);
+    }
     if (dmgTypeRes > 0) {
       netDamage = Math.max(1, Math.round(netDamage * (1 - dmgTypeRes / 100)));
     }

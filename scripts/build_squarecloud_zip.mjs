@@ -18,16 +18,40 @@ const IGNORE_TOP_DIRS = new Set([
   "tests", "test-results", "dist", ".agent"
 ]);
 
-function shouldIgnore(relPath, isDir) {
+// Carrega exatamente os áudios referenciados em AudioManager.js
+const usedAudioRel = new Set();
+try {
+  const amSrc = fs.readFileSync(path.join(rootDir, "public", "js", "audio", "AudioManager.js"), "utf8");
+  for (const m of amSrc.matchAll(/"\/assets\/audio\/([^"]+)"/g)) {
+    usedAudioRel.add(m[1].replace(/\\/g, "/"));
+  }
+} catch {}
+
+function shouldIgnore(relPath, isDir, absPath) {
   const norm = relPath.replace(/\\/g, "/");
   const base = path.basename(norm);
   const ext = path.extname(base).toLowerCase();
 
   if (isDir && IGNORE_TOP_DIRS.has(norm.split("/")[0])) return true;
   if (norm === "database/backups" || norm.startsWith("database/backups/")) return true;
+  if (norm === "public/assets/icons_raw" || norm.startsWith("public/assets/icons_raw/")) return true;
+  if (norm === "public/assets/tilesets/rpgmaker" || norm.startsWith("public/assets/tilesets/rpgmaker/")) return true;
   if (norm === ".env" || ext === ".log" || ext === ".bak") return true;
   if (norm.startsWith("public/assets/maps/") && ext === ".jpeg") return true;
-  if (norm.startsWith("public/assets/sprites/") && (ext === ".jpeg" || ext === ".jfif" || ext === ".jpg")) return true;
+  if (norm.startsWith("public/assets/sprites/")) {
+    const sub = norm.slice("public/assets/sprites/".length);
+    if (!sub.startsWith("browserquest/") && sub !== "browserquest" && sub !== "gaunter.png") {
+      return true;
+    }
+  }
+  if (!isDir && ext === ".png" && (norm.startsWith("public/assets/maps/") || norm.startsWith("public/sprites_padronizados/") || norm.startsWith("public/assets/animations/"))) {
+    const webpSibling = absPath.slice(0, -4) + ".webp";
+    if (fs.existsSync(webpSibling)) return true;
+  }
+  if (!isDir && norm.startsWith("public/assets/audio/") && ext === ".wav") {
+    const relAudio = norm.slice("public/assets/audio/".length);
+    if (!usedAudioRel.has(relAudio)) return true;
+  }
   if (norm.startsWith("database/") && (base.endsWith(".db-wal") || base.endsWith(".db-shm"))) return true;
   if (withoutDb && norm.startsWith("database/") && base.endsWith(".db")) return true;
   return false;
@@ -44,7 +68,7 @@ function copyTree(srcDir, relBase = "") {
   for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
     const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
     const srcPath = path.join(srcDir, ent.name);
-    if (shouldIgnore(rel, ent.isDirectory())) continue;
+    if (shouldIgnore(rel, ent.isDirectory(), srcPath)) continue;
     const dstPath = path.join(stagingDir, rel);
     if (ent.isDirectory()) {
       fs.mkdirSync(dstPath, { recursive: true });
@@ -77,6 +101,6 @@ fs.rmSync(stagingDir, { recursive: true, force: true });
 const zipMb = +(fs.statSync(outZip).size / 1048576).toFixed(2);
 console.log(`[SquareCloud] Pacote gerado: ${outZip} (${zipMb} MB)`);
 if (zipMb > 100) {
-  console.warn(`⚠️ [SquareCloud] ALERTA: O pacote (${zipMb} MB) ultrapassou 100 MB! Considere servir mapas apenas em .webp (economiza ~107 MB) ou usar --without-db.`);
+  console.warn(`⚠️ [SquareCloud] ALERTA: O pacote (${zipMb} MB) ultrapassou 100 MB!`);
 }
 process.exit(0);

@@ -6179,7 +6179,7 @@ export class UIManager {
 
       if (tab === "skins") {
         const skins = data?.skins || [];
-        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px;">
+        body.innerHTML = `<div class="dev-gm-grid">
           ${skins.map((s) => {
             const sprUrl = `/sprites_padronizados/${encodeURIComponent(s.spriteKey || s.id)}.png`;
             const statusTag = s.ownedPermanent
@@ -6187,13 +6187,15 @@ export class UIManager {
               : (s.vipUnlocked ? `<span class="dev-gm-tag emerald">👑 Grátis c/ VIP</span>` : `<span class="dev-gm-tag">💠 Permanente</span>`);
             return `
             <div class="dev-gm-card">
-              <div class="dev-gm-skin-preview" style="background-image:url('${sprUrl}');"></div>
-              <div style="font-weight:700; color:#f6e05e; font-size:13px; text-align:center;">${escapeHtml(s.name)}</div>
-              <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap;">
-                <span class="dev-gm-tag">${escapeHtml(String(s.heroId || "").toUpperCase())}</span>
-                ${statusTag}
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <div class="dev-gm-skin-preview" style="background-image:url('${sprUrl}');"></div>
+                <div style="font-weight:700; color:#f6e05e; font-size:13px; text-align:center;">${escapeHtml(s.name)}</div>
+                <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap;">
+                  <span class="dev-gm-tag">${escapeHtml(String(s.heroId || "").toUpperCase())}</span>
+                  ${statusTag}
+                </div>
               </div>
-              <button type="button" class="witcher-btn primary-btn btn-buy-florins-skin" data-skin="${escapeHtml(s.id)}" ${s.ownedPermanent ? "disabled" : ""} style="margin-top:auto; width:100%; padding:7px; font-size:12px;">
+              <button type="button" class="witcher-btn primary-btn btn-buy-florins-skin" data-skin="${escapeHtml(s.id)}" ${s.ownedPermanent ? "disabled" : ""} style="width:100%; padding:7px; font-size:12px;">
                 ${s.ownedPermanent ? "✅ Já Adquirida" : "Comprar • 50 Florins"}
               </button>
             </div>`;
@@ -6213,39 +6215,36 @@ export class UIManager {
           const m = Math.ceil(diff / 60000);
           return `Ativo (${Math.floor(m / 60)}h ${m % 60}m)`;
         };
-        body.innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        const svgExp = `<svg width="44" height="44" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M26 10h12v8l12 24a8 8 0 0 1-7 12H21a8 8 0 0 1-7-12l12-24v-8z" fill="#2b6cb0" stroke="#90cdf4" stroke-width="3"/><path d="M20 40h24l4 8a5 5 0 0 1-4 6H20a5 5 0 0 1-4-6l4-8z" fill="#4299e1"/><path d="M34 22l-8 14h7l-2 10 9-14h-7l1-10z" fill="#fefcbf"/></svg>`;
+        const svgGold = `<svg width="44" height="44" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><circle cx="32" cy="34" r="20" fill="#b7791f" stroke="#f6e05e" stroke-width="3"/><circle cx="32" cy="34" r="14" fill="#d69e2e"/><path d="M32 23v22M26 28c0-3 12-3 12 1s-12 3-12 7 12 4 12 1" fill="none" stroke="#fefcbf" stroke-width="3" stroke-linecap="round"/></svg>`;
+        const svgScroll = `<svg width="44" height="44" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect x="16" y="12" width="32" height="40" rx="5" fill="#553c9a" stroke="#d6bcfa" stroke-width="3"/><circle cx="32" cy="32" r="10" fill="none" stroke="#f6e05e" stroke-width="2.5"/><circle cx="32" cy="32" r="4" fill="#e9d8fd"/><path d="M12 16h8M12 48h8M44 16h8M44 48h8" stroke="#d6bcfa" stroke-width="3" stroke-linecap="round"/></svg>`;
+        body.innerHTML = `<div class="dev-gm-grid">
           <div class="dev-gm-card">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <span style="font-size:28px;">⚡</span>
-              <div>
-                <h4 style="color:#f6e05e; margin:0;">Booster de EXP +50% (2h)</h4>
-                <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.expBoosterExpiresAt)}</span>
-              </div>
+            <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
+              <div class="dev-gm-item-art">${svgExp}</div>
+              <h4 style="color:#f6e05e; margin:0; font-size:13.5px;">Booster de EXP +50% (2h)</h4>
+              <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.expBoosterExpiresAt)}</span>
+              <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
             </div>
-            <p style="font-size:12px; color:#cbd5e0; margin:0;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
-            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_exp_2h" style="margin-top:auto; width:100%; padding:8px;">Comprar &amp; Ativar • 5 Florins</button>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_exp_2h" style="width:100%; padding:8px; font-size:12px;">Comprar &amp; Ativar • 5 Florins</button>
           </div>
           <div class="dev-gm-card">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <span style="font-size:28px;">🪙</span>
-              <div>
-                <h4 style="color:#f6e05e; margin:0;">Booster de Ouro +50% (2h)</h4>
-                <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</span>
-              </div>
+            <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
+              <div class="dev-gm-item-art">${svgGold}</div>
+              <h4 style="color:#f6e05e; margin:0; font-size:13.5px;">Booster de Ouro +50% (2h)</h4>
+              <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</span>
+              <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
             </div>
-            <p style="font-size:12px; color:#cbd5e0; margin:0;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
-            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_gold_2h" style="margin-top:auto; width:100%; padding:8px;">Comprar &amp; Ativar • 5 Florins</button>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:8px; font-size:12px;">Comprar &amp; Ativar • 5 Florins</button>
           </div>
-          <div class="dev-gm-card legendary" style="grid-column:1 / -1;">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <span style="font-size:30px;">🌀</span>
-              <div>
-                <h4 style="color:#e9d8fd; margin:0;">Pergaminho de Conjunção de Esferas</h4>
-                <span class="dev-gm-tag">Instância Privada • Grupo 3+ • Drops 50%</span>
-              </div>
+          <div class="dev-gm-card legendary">
+            <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
+              <div class="dev-gm-item-art">${svgScroll}</div>
+              <h4 style="color:#e9d8fd; margin:0; font-size:13.5px;">Pergaminho de Conjunção de Esferas</h4>
+              <span class="dev-gm-tag">Instância 3+ • Boss Lv+15 • Drops 50%</span>
+              <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo com TODOS os drops elevados para 50%!</p>
             </div>
-            <p style="font-size:12px; color:#cbd5e0; margin:0;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo (3+ jogadores): conjura um Boss aleatório Lv+15 em instância privada com TODOS os drops elevados para 50%!</p>
-            <button type="button" id="btn-buy-conjunction-scroll" class="witcher-btn primary-btn" style="width:100%; padding:9px;">Comprar Pergaminho • 10 Florins</button>
+            <button type="button" id="btn-buy-conjunction-scroll" class="witcher-btn primary-btn" style="width:100%; padding:8px; font-size:12px;">Comprar Pergaminho • 10 Florins</button>
           </div>
         </div>`;
         body.querySelectorAll(".btn-buy-booster").forEach((btn) => {
@@ -6261,20 +6260,22 @@ export class UIManager {
       } else if (tab === "heroes") {
         const owned = new Set(data?.unlockedVipHeroes || []);
         const vipHeroes = [
-          { id: "saskia", name: "Saskia", title: "Guerreira • Dragão", desc: "Espadachim dracônica com sopro flamejante e alta resistência." },
-          { id: "iorveth", name: "Iorveth", title: "Arqueiro • Scoia'tael", desc: "Comandante élfico ágil com ataques à distância e armadilhas." },
-          { id: "vivienne", name: "Vivienne", title: "Suporte • Feitiço", desc: "Maldição da Oriole com curas, bênçãos e magia arcana." }
+          { id: "saskia", name: "Saskia", title: "GUERREIRA • DRAGÃO", desc: "Espadachim dracônica com sopro flamejante e alta resistência." },
+          { id: "iorveth", name: "Iorveth", title: "PATRULHEIRO • SCOIA'TAEL", desc: "Comandante élfico ágil com ataques à distância e armadilhas." },
+          { id: "vivienne", name: "Vivienne", title: "ENCANTADORA • VENTO", desc: "Maga elemental ágil dos ventos, plumas cortantes, encanto ofensivo e Maldição do Oriol." }
         ];
-        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:12px;">
+        body.innerHTML = `<div class="dev-gm-grid">
           ${vipHeroes.map((h) => {
             const isOwned = owned.has(h.id);
             return `
             <div class="dev-gm-card legendary">
-              <img src="/assets/portraits/${h.id}_bust.png" alt="${escapeHtml(h.name)}" class="dev-gm-hero-bust" />
-              <div style="font-weight:800; color:#f6e05e; font-size:14px;">${escapeHtml(h.name)}</div>
-              <span class="dev-gm-tag ${isOwned ? "emerald" : ""}">${escapeHtml(h.title)}</span>
-              <p style="font-size:11px; color:#cbd5e0; margin:0; line-height:1.35;">${escapeHtml(h.desc)}</p>
-              <button type="button" class="witcher-btn primary-btn btn-buy-vip-hero" data-hero="${h.id}" ${isOwned ? "disabled" : ""} style="margin-top:auto; width:100%; padding:8px; font-size:11.5px;">
+              <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
+                <div class="dev-gm-skin-preview" style="background-image:url('/sprites_padronizados/${h.id}.png');"></div>
+                <div style="font-weight:800; color:#f6e05e; font-size:14px;">${escapeHtml(h.name)}</div>
+                <span class="dev-gm-tag ${isOwned ? "emerald" : ""}">${escapeHtml(h.title)}</span>
+                <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">${escapeHtml(h.desc)}</p>
+              </div>
+              <button type="button" class="witcher-btn primary-btn btn-buy-vip-hero" data-hero="${h.id}" ${isOwned ? "disabled" : ""} style="width:100%; padding:8px; font-size:11.5px;">
                 ${isOwned ? "✅ Desbloqueado" : "Desbloquear Permanente • 500 Florins"}
               </button>
             </div>`;
@@ -6307,7 +6308,7 @@ export class UIManager {
             <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay e envie o comprovante abaixo após concluir o pagamento.</div>
           </div>
           ${data?.pendingPicpayRequest ? `<div style="padding:8px 12px; background:rgba(236,201,75,0.14); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:12px;">⏳ Pedido pendente em análise: <b>${escapeHtml(data.pendingPicpayRequest.reference_code)}</b></div>` : ""}
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div class="dev-gm-grid">
             <div class="dev-gm-card">
               <h4 style="margin:0; color:#f6e05e; font-size:13px;">📨 Já Paguei — Enviar para Aprovação</h4>
               <input type="text" id="vip-picpay-payer" class="dev-gm-input" placeholder="Seu nome ou @ no PicPay">

@@ -3,7 +3,7 @@ import { PersistenceManager } from "../db/persistence.js";
 import { withPlayerLock } from "./playerLock.js";
 import { gameData } from "./GameData.js";
 
-const FISHING_DURATION_MS = 20000;
+const FISHING_DURATION_MS = 12000;
 const MINING_DURATION_MS = 10000;
 const MAX_GATHER_RANGE_PX = 145;
 
@@ -12,7 +12,7 @@ const MINING_TIER2 = ["mat_lingote_meteorito", "mat_eter", "mat_vermillion"];
 const MINING_TIER3 = ["mat_lingote_dimeritio", "item_fragmento_elfico"];
 
 /**
- * Sistema server-side autoritativo de Pesca (20s) e Mineração (10s).
+ * Sistema server-side autoritativo de Pesca (12s) e Mineração (10s).
  * Gerencia validação de proximidade, consumo de durabilidade (10 usos),
  * cancelamento por movimento/ataque/dano e sorteio de recompensas.
  */

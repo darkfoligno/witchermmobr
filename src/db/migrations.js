@@ -1036,6 +1036,79 @@ const MIGRATIONS = [
       await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC)");
       await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_action ON admin_audit_logs(action)");
     }
+  },
+  {
+    version: "020_rebalance_economy_and_fishing",
+    description: "Rebalanceia drops de moedas (item_gold) por capítulo/tier e valoriza Pesca (Pérola 120g, Pérola Negra 280g).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 020] Backup aviso:", e.message));
+
+      // 1. Valoriza Pérola (120g) e Pérola Negra (280g)
+      await client.execute("UPDATE items SET value = 120, full_sell_value = 1 WHERE id = 'perola'");
+      await client.execute("UPDATE items SET value = 280, full_sell_value = 1 WHERE id = 'perola_negra'");
+
+      // 2. Rebalanceia item_gold em loot_tables mantendo proporção suave por level e tier
+      const monRes = await client.execute("SELECT id, level, is_boss, tier FROM monsters");
+      const monMap = new Map(monRes.rows.map((m) => [m.id, m]));
+      const goldRes = await client.execute("SELECT rowid AS rid, monster_id FROM loot_tables WHERE item_id = 'item_gold'");
+
+      const lerp = (a, b, t) => Math.round(a + (b - a) * Math.max(0, Math.min(1, t)));
+      let updatedGoldRows = 0;
+
+      for (const gr of goldRes.rows) {
+        const m = monMap.get(gr.monster_id);
+        if (!m) continue;
+        const lv = Math.max(1, Number(m.level || 1));
+        const tierRaw = String(m.tier || "").toLowerCase();
+        const isWorldBoss = tierRaw === "world_boss" || lv >= 156;
+        const isBoss = !isWorldBoss && (tierRaw === "boss" || (Number(m.is_boss) === 1 && tierRaw !== "miniboss"));
+        const isMiniBoss = !isWorldBoss && !isBoss && tierRaw === "miniboss";
+
+        let minQ = 15, maxQ = 35, chance = 20;
+        if (isWorldBoss) {
+          minQ = 1500; maxQ = 2800; chance = 100;
+        } else {
+          let t = 0;
+          let cap = 1;
+          if (lv <= 59) { cap = 1; t = (lv - 1) / 58; }
+          else if (lv <= 79) { cap = 2; t = (lv - 60) / 19; }
+          else if (lv <= 95) { cap = 3; t = (lv - 80) / 15; }
+          else if (lv <= 101) { cap = 4; t = (lv - 96) / 5; }
+          else { cap = 5; t = (lv - 102) / 53; }
+
+          if (isBoss) {
+            chance = 40;
+            if (cap === 1) { minQ = lerp(150, 210, t); maxQ = lerp(290, 390, t); }
+            else if (cap === 2) { minQ = lerp(260, 340, t); maxQ = lerp(480, 620, t); }
+            else if (cap === 3) { minQ = lerp(380, 480, t); maxQ = lerp(700, 880, t); }
+            else if (cap === 4) { minQ = lerp(500, 600, t); maxQ = lerp(920, 1100, t); }
+            else { minQ = lerp(680, 920, t); maxQ = lerp(1280, 1720, t); }
+          } else if (isMiniBoss) {
+            chance = 25;
+            if (cap === 1) { minQ = lerp(85, 115, t); maxQ = lerp(170, 230, t); }
+            else if (cap === 2) { minQ = lerp(140, 180, t); maxQ = lerp(270, 350, t); }
+            else if (cap === 3) { minQ = lerp(200, 250, t); maxQ = lerp(380, 480, t); }
+            else if (cap === 4) { minQ = lerp(250, 290, t); maxQ = lerp(480, 560, t); }
+            else { minQ = lerp(310, 390, t); maxQ = lerp(580, 720, t); }
+          } else {
+            chance = 20;
+            if (cap === 1) { minQ = lerp(12, 20, t); maxQ = lerp(26, 40, t); }
+            else if (cap === 2) { minQ = lerp(30, 40, t); maxQ = lerp(60, 80, t); }
+            else if (cap === 3) { minQ = lerp(48, 62, t); maxQ = lerp(95, 125, t); }
+            else if (cap === 4) { minQ = lerp(64, 76, t); maxQ = lerp(128, 152, t); }
+            else { minQ = lerp(80, 110, t); maxQ = lerp(160, 220, t); }
+          }
+        }
+
+        await client.execute({
+          sql: "UPDATE loot_tables SET min_quantity = ?, max_quantity = ?, drop_chance_percent = ? WHERE rowid = ?",
+          args: [minQ, maxQ, chance, gr.rid]
+        });
+        updatedGoldRows++;
+      }
+
+      console.log(`[Migration 020] Economia rebalanceada: ${updatedGoldRows} regras de moedas (item_gold) + Pérola (120g) e Pérola Negra (280g).`);
+    }
   }
 ];
 
@@ -1134,8 +1207,8 @@ export async function runMigrations() {
       { id: "pergaminho_viagem_rapida", name: "Pergaminho de Viagem Rápida", type: "consumable", desc: "Permite teleportar instantaneamente para qualquer mapa já desbloqueado sem precisar retornar ao Pomar Branco.", value: 300, rarity: "uncommon", icon: "📜", use_effect: "fast_travel_scroll", max_stack: 99, max_durability: 0, full_sell_value: 0 },
       { id: "holograma_kaen_glahel", name: "Holograma de Kaen Glahel", type: "key_item", desc: "Artefato arcano Aen Elle entregue após cumprir todos os contratos do Pomar Branco. Concede acesso ao Capítulo 6 — DLC Autoral (Daevon — Kaedwen, Lv 50+).", value: 0, rarity: "legendary", icon: "/assets/items/holograma_kaen_glahel.svg", use_effect: "kaen_hologram", max_stack: 1, max_durability: 0, full_sell_value: 0, tradeable: 0 },
       { id: "peixe", name: "Peixe", type: "consumable", desc: "Peixe fresco assado na brasa. Recupera 15% de HP e 15% de Energia.", value: 6, rarity: "common", icon: "/assets/icons/witcher3/icon_tw3_consumivel_001.png", use_effect: JSON.stringify([{ action: "healHpPct", pct: 15 }, { action: "healEnergyPct", pct: 15 }]), max_stack: 99, max_durability: 0, full_sell_value: 0 },
-      { id: "perola", name: "Pérola", type: "material", desc: "Pérola luminosa encontrada ao pescar. Comerciantes pagam 100% do valor.", value: 80, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_gema_010.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
-      { id: "perola_negra", name: "Pérola Negra", type: "material", desc: "Raríssima pérola negra abissal. Vale 100% na venda ou pode ser trocada por Gwent com o Rei Pescador.", value: 150, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_gema_012.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
+      { id: "perola", name: "Pérola", type: "material", desc: "Pérola luminosa encontrada ao pescar. Comerciantes pagam 100% do valor.", value: 120, rarity: "rare", icon: "/assets/icons/witcher3/icon_tw3_gema_010.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
+      { id: "perola_negra", name: "Pérola Negra", type: "material", desc: "Raríssima pérola negra abissal. Vale 100% na venda ou pode ser trocada por Gwent com o Rei Pescador.", value: 280, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_gema_012.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 1 },
       { id: "mat_lingote_dimeritio", name: "Lingote de Dimerítio", type: "material", desc: "Liga metálica rara capaz de conter energia mágica.", value: 1100, rarity: "epic", icon: "/assets/icons/witcher3/icon_tw3_pocion_002.png", use_effect: null, max_stack: 99, max_durability: 0, full_sell_value: 0 }
     ];
     await db.execute("DELETE FROM items WHERE id = 'mat_vermilion'");

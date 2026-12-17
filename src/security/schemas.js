@@ -104,10 +104,15 @@ export const UseEffectSchema = z.array(UseEffectActionSchema).min(1).max(8);
 // 1.2: Schema para special_behaviors de monstros (apenas ações e imunidades com handler real em Monster.js)
 const MonsterActionSchema = z.object({
   type: z.enum([
-    "teleport", "invisibility", "intangible", "retreat_grids", "flee", "healPercent", "shout", "applyEffect",
-    "explode", "buff_speed", "buff_defense",
+    "teleport", "teleport_center", "invisibility", "intangible", "retreat_grids", "flee", "healPercent", "shout", "applyEffect",
+    "apply_status", "apply_random_debuff", "applyEffectArea", "force_field",
+    "explode", "buff_speed", "buff_defense", "damage_shield", "deflect_projectiles",
     "increase_cooldown", "force_hero_switch", "charm_ally_attack",
-    "necro_antiheal", "pull", "knockback", "lifesteal_rng", "summon", "clone"
+    "necro_antiheal", "pull", "knockback", "lifesteal_rng", "summon", "clone",
+    "drain_energy", "mana_drain", "slippery_floor", "stack_atk", "heal_sisters",
+    "submerge", "cataclysm_breath", "sweeping_cone", "manticore_poison",
+    "time_stop", "cursed_pact", "reverse_clock", "royal_decree",
+    "incurable_cut", "clairvoyance_window"
   ]),
   durationMs: z.number().finite().min(0).max(120000).optional(),
   durationSec: z.number().finite().min(0).max(300).optional(),
@@ -123,9 +128,10 @@ const MonsterActionSchema = z.object({
     "slow", "stun", "root", "freeze", "burn", "poison", "acid_poison", "bleed", "deep_bleed",
     "blind", "sleep", "paralyze", "confusion_slow", "confusion", "disorientation",
     "necro_antiheal", "antiheal", "fear", "silence", "knockdown", "corrosion",
-    "weaken", "vulnerability", "armor_shred", "magic_shred", "def_down", "atk_down",
+    "weaken", "vulnerability", "armor_break", "armor_shred", "magic_shred", "def_down", "atk_down",
     "weakness", "curse", "exhaustion", "hypnosis", "slippery", "cursed_pact",
-    "fracture", "manticore_poison", "time_stop", "perchta_mark", "incurable_cut"
+    "fracture", "manticore_poison", "time_stop", "perchta_mark", "incurable_cut",
+    "mana_drain", "mark", "petrify"
   ]).optional(),
   radius: z.number().finite().min(10).max(600).optional(),
   damage: z.number().finite().min(0).max(50000).optional(),
@@ -138,10 +144,11 @@ const MonsterActionSchema = z.object({
 }).passthrough();
 
 const MonsterRuleSchema = z.object({
-  trigger: z.enum(["onTimer", "onHpBelow", "onHit", "onAttack", "onTargetDistance", "onDeath"]),
+  trigger: z.enum(["onTimer", "onHpBelow", "onHit", "onAttack", "onAggro", "onTargetDistance", "onDeath"]),
   once: z.boolean().optional(),
   phaseBar: z.number().int().min(1).max(3).optional(),
   threshold: z.number().finite().min(1).max(100).optional(),
+  cooldownMs: z.number().finite().min(0).max(300000).optional(),
   intervalMs: z.number().finite().min(500).max(300000).optional(),
   chance: z.number().finite().min(0).max(1).optional(),
   condition: z.object({

@@ -1,4 +1,18 @@
-import { db, enableForeignKeys } from "./client.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { db, enableForeignKeys, runLocalSqliteBackup } from "./client.js";
+import { enforceWalkabilityAndBfs } from "../utils/smartCollisionDetector.js";
+
+const __migDir = path.dirname(fileURLToPath(import.meta.url));
+
+function cleanMonsterName(rawName) {
+  let name = String(rawName || "").trim();
+  if (!name) return name;
+  name = name.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, " ");
+  name = name.replace(/\s*(?:[—–\/]|,\s*|\s+-\s+).*$/u, "");
+  return name.replace(/\s{2,}/g, " ").trim();
+}
 
 /**
  * Migrações versionadas centralizadas (Fase 1 -> Fase 2).
@@ -901,6 +915,93 @@ const MIGRATIONS = [
           args: [it.id, it.code, it.name, it.type, it.description, it.value, it.icon, it.rarity, it.use_effect, it.max_stack, it.icon]
         });
       }
+    }
+  },
+  {
+    version: "018_clean_monster_names_and_smart_collisions",
+    description: "Limpa nomes de criaturas (remove (Boss)/(Mini-Boss)/alcunhas sem alterar tier/is_boss/code) e aplica Auto-Colisão Inteligente MMO apenas nos mapas dos Capítulos 2–6.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 018] Backup aviso:", e.message));
+
+      // 1. Limpar nomes em monsters (NUNCA altera is_boss, tier nem code)
+      const monRes = await client.execute("SELECT id, code, name FROM monsters");
+      let renamedCount = 0;
+      for (const m of monRes.rows) {
+        const cleaned = cleanMonsterName(m.name);
+        if (cleaned && cleaned !== m.name) {
+          await client.execute({
+            sql: "UPDATE monsters SET name = ? WHERE id = ?",
+            args: [cleaned, m.id]
+          });
+          renamedCount++;
+        }
+      }
+
+      // Limpa também tabela bestiary legada se houver linhas
+      const bstRes = await client.execute("SELECT id, name FROM bestiary").catch(() => ({ rows: [] }));
+      for (const b of bstRes.rows) {
+        const cleaned = cleanMonsterName(b.name);
+        if (cleaned && cleaned !== b.name) {
+          await client.execute({
+            sql: "UPDATE bestiary SET name = ? WHERE id = ?",
+            args: [cleaned, b.id]
+          }).catch(() => {});
+        }
+      }
+
+      // 2. Aplicar Auto-Colisão Inteligente apenas nos Capítulos 2–6 (Cap 1 intacto!)
+      const CHAPTER_1_IDS = new Set([
+        "ilhatarrafa", "pomarbranco", "encruzilhadadopomar", "pantanoretorcido",
+        "poleirodocorvo", "ruinascarbonizadas", "undvik", "byways",
+        "carvalhoancestral", "drakkar", "kaermorhen", "lindenvale",
+        "minadoirmao", "midcopse"
+      ]);
+
+      const gridPath = path.join(__migDir, "cap2_6_smart_collisions.json");
+      let updatedMaps = 0;
+      let totalFreePct = 0;
+      if (fs.existsSync(gridPath)) {
+        const precomputed = JSON.parse(fs.readFileSync(gridPath, "utf8"));
+        const mapsRes = await client.execute("SELECT id, width, height, spawn_x, spawn_y, published_data, draft_data FROM maps");
+        for (const row of mapsRes.rows) {
+          if (CHAPTER_1_IDS.has(row.id)) continue;
+          const entry = precomputed[row.id];
+          if (!entry || !entry.bits) continue;
+
+          const baseGrid = Uint8Array.from(entry.bits, (ch) => (ch === "1" ? 1 : 0));
+          const refRaw = row.published_data || row.draft_data;
+          let refData = {};
+          try { refData = refRaw ? JSON.parse(refRaw) : {}; } catch {}
+
+          const bfsResult = enforceWalkabilityAndBfs(baseGrid, entry.w, entry.h, refData, 32, {
+            x: Number(row.spawn_x ?? 5),
+            y: Number(row.spawn_y ?? 7)
+          });
+
+          const applyToJson = (raw) => {
+            if (!raw) return raw;
+            try {
+              const obj = JSON.parse(raw);
+              obj.collisions = bfsResult.rects;
+              return JSON.stringify(obj);
+            } catch {
+              return raw;
+            }
+          };
+
+          const newPub = applyToJson(row.published_data);
+          const newDraft = applyToJson(row.draft_data);
+          await client.execute({
+            sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [newPub, newDraft, row.id]
+          });
+          updatedMaps++;
+          totalFreePct += bfsResult.stats.freePct;
+        }
+      }
+
+      const avgFree = updatedMaps > 0 ? (totalFreePct / updatedMaps).toFixed(1) : "0.0";
+      console.log(`[Migration 018] Criaturas renomeadas: ${renamedCount} | Mapas Caps 2–6 atualizados: ${updatedMaps} (0 do Cap 1) | Área livre média: ${avgFree}%`);
     }
   }
 ];

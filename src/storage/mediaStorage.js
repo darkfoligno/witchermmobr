@@ -221,7 +221,9 @@ const LEGACY_RPGM_PREFIXES = ["!$", "!door", "!gate", "!chest", "!crystal"];
 function isLegacyRpgMakerAsset(value) {
   const base = path.basename(String(value || "").trim()).toLowerCase();
   if (!base) return false;
-  return LEGACY_RPGM_PREFIXES.some((prefix) => base.startsWith(prefix));
+  if (LEGACY_RPGM_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
+  if (/^animal_(?:[0-9]|1[0-2])(?:\.[^.]+)?$/i.test(base)) return true;
+  return false;
 }
 
 function mediaFileExistsOnDisk(relUrl) {

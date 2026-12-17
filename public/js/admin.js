@@ -18,6 +18,7 @@ import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js";
 import { createSpriteManagerModule } from "./admin/spriteManagerTab.js";
 import { createAnimationsModule } from "./admin/animationsTab.js";
 import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js";
+import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261217_smartcol1";
 import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js";
 import { createNpcsModule } from "./admin/npcsTab.js";
 import { createGmModule } from "./admin/gmTab.js";
@@ -2632,63 +2633,16 @@ function initAdminApp() {
       customAlert("Não foi possível ler pixels da imagem HD: " + err.message);
       return;
     }
-    const data = imgData.data;
-    const grid = new Uint8Array(w * h);
-
-    for (let ty = 0; ty < h; ty++) {
-      for (let tx = 0; tx < w; tx++) {
-        let rSum = 0, gSum = 0, bSum = 0;
-        let edgeCount = 0;
-        let sampleCount = 0;
-
-        for (let py = 4; py < 28; py += 4) {
-          for (let px = 4; px < 28; px += 4) {
-            const pixelX = tx * 32 + px;
-            const pixelY = ty * 32 + py;
-            const pIdx = (pixelY * wPx + pixelX) * 4;
-            const r = data[pIdx], g = data[pIdx + 1], b = data[pIdx + 2], a = data[pIdx + 3];
-            if (a < 20) continue;
-            rSum += r; gSum += g; bSum += b;
-            sampleCount++;
-            const nextIdx = (pixelY * wPx + Math.min(wPx - 1, pixelX + 2)) * 4;
-            const diff = Math.abs(r - data[nextIdx]) + Math.abs(g - data[nextIdx + 1]) + Math.abs(b - data[nextIdx + 2]);
-            if (diff > 55) edgeCount++;
-          }
-        }
-        if (sampleCount === 0) continue;
-        const avgR = rSum / sampleCount, avgG = gSum / sampleCount, avgB = bSum / sampleCount;
-        // Detecta em imagem HD: água profunda (azul dominante), telhados escuros/terracota e muros/penhascos com alto contraste de borda
-        const isWater = (avgB > avgR + 25 && avgB > avgG + 10 && avgB > 70);
-        const isRoofBlue = (avgB > 75 && avgR < 70 && avgG < 80);
-        const isRoofRed = (avgR > 130 && avgG < 80 && avgB < 70);
-        const isWallOrCliff = (edgeCount >= 10 && (avgR + avgG + avgB) / 3 < 100);
-        if (isWater || isRoofBlue || isRoofRed || isWallOrCliff) {
-          grid[ty * w + tx] = 1;
-        }
-      }
-    }
-
-    // Mescla células contíguas em retângulos HD (algoritmo guloso horizontal -> vertical)
-    const visited = new Uint8Array(w * h);
-    const proposed = [];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (!grid[y * w + x] || visited[y * w + x]) continue;
-        let rw = 1;
-        while (x + rw < w && grid[y * w + (x + rw)] && !visited[y * w + (x + rw)]) rw++;
-        let rh = 1;
-        outer: while (y + rh < h) {
-          for (let dx = 0; dx < rw; dx++) {
-            if (!grid[(y + rh) * w + (x + dx)] || visited[(y + rh) * w + (x + dx)]) break outer;
-          }
-          rh++;
-        }
-        for (let dy = 0; dy < rh; dy++) {
-          for (let dx = 0; dx < rw; dx++) visited[(y + dy) * w + (x + dx)] = 1;
-        }
-        proposed.push({ x: x * 32, y: y * 32, w: rw * 32, h: rh * 32, type: "auto_detected_rect" });
-      }
-    }
+    const result = detectSmartCollisionsFromRgba({
+      data: imgData.data,
+      widthPx: wPx,
+      heightPx: hPx,
+      tileSize: 32,
+      mapData: currentMap.data || {},
+      fallbackSpawn: { x: Number(currentMap.spawn_x ?? 5), y: Number(currentMap.spawn_y ?? 7) }
+    });
+    const proposed = result.rects;
+    const stats = result.stats;
 
     pendingAutoCollisionRects = proposed;
     setEditorMode("collision");
@@ -2698,11 +2652,12 @@ function initAdminApp() {
     const txt = document.getElementById("auto-collision-proposal-text");
     if (proposed.length === 0) {
       if (bar) bar.classList.add("hidden");
-      showToast("Auto-Colisão: nenhum obstáculo óbvio detectado nesta imagem HD.", "info");
+      showToast(`Auto-Colisão: nenhum obstáculo grande detectado (${stats.freePct}% livre, ${stats.entitiesChecked} spawns conectados via BFS).`, "info");
     } else {
-      if (txt) txt.textContent = `Proposta: ${proposed.length} retângulos detectados (água, telhados, muros) — nada foi sobrescrito.`;
+      const msg = `${proposed.length} blocos criados | ${stats.freePct}% do mapa livre | ${stats.entitiesChecked} spawns/NPCs conectados via BFS${stats.carvedPaths > 0 ? ` (${stats.carvedPaths} corredor(es) abertos)` : ""}.`;
+      if (txt) txt.textContent = `Proposta: ${msg}`;
       if (bar) bar.classList.remove("hidden");
-      showToast(`✨ ${proposed.length} retângulos propostos em amarelo. Clique em Aprovar para adicionar ou Descartar.`, "info");
+      showToast(`✨ Auto-Colisão: ${msg} Clique em Aprovar ou Descartar.`, "info");
     }
   }
 

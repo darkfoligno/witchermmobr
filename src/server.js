@@ -312,6 +312,12 @@ app.use((req, res, next) => {
   next();
 });
 
+app.get("/js/smartCollisionDetector.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, must-revalidate");
+  res.sendFile(path.join(rootDir, "src", "utils", "smartCollisionDetector.js"));
+});
+
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
 // Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para auto-relogin
 app.use(express.static(path.join(rootDir, "public"), {

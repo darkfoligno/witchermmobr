@@ -537,6 +537,7 @@ export function registerSocketHandlers(io, gameEngine) {
         return await withPlayerLock(finalUserId, async () => {
         const buildJoinSuccess = (p, mInfo, { reconnected = false } = {}) => ({
           ...(reconnected ? { reconnected: true } : {}),
+          mapEpoch: Number(p.mapEpoch || 1),
           player: p.toSnapshot(),
           movementConfig: {
             baseSpeedScale: Number(gameData.settings?.get("base_speed_scale")) || CONFIG.MOVEMENT?.BASE_SPEED_SCALE || 1.1,
@@ -580,8 +581,18 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           restored.isCombatLogging = false;
           gameEngine.players.delete(existingCombatLogEntry.oldSid);
+          gameEngine.resetPlayerAoi(existingCombatLogEntry.oldSid);
+          const oldCombatSock = io.sockets.sockets.get(existingCombatLogEntry.oldSid);
+          if (oldCombatSock && oldCombatSock.id !== socket.id) {
+            try {
+              for (const r of Array.from(oldCombatSock.rooms || [])) {
+                if (r !== oldCombatSock.id) oldCombatSock.leave(r);
+              }
+            } catch {}
+          }
           restored.socketId = socket.id;
           restored.isAdmin = !!authPayload.isAdmin;
+          restored.mapEpoch = Number(restored.mapEpoch || 1) + 1;
           if (socket.disconnected) {
             await PersistenceManager.setCharacterOnline(charId, false).catch(() => {});
             return;
@@ -590,7 +601,10 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer = restored;
           socket.join(restored.mapId);
           const restoredMap = gameEngine.mapManager.getMapStrict(restored.mapId) || gameEngine.mapManager.getDefaultMap();
-          return socket.emit("join_success", buildJoinSuccess(restored, restoredMap, { reconnected: true }));
+          socket.emit("join_success", buildJoinSuccess(restored, restoredMap, { reconnected: true }));
+          const restoredReady = gameEngine.buildMapReadyPayload(restored.mapId, restored);
+          if (restoredReady) socket.emit("map_ready_payload", restoredReady);
+          return;
         }
 
         // B5: Limpa sessão anterior no mesmo socket ANTES de carregar do banco (evita rollback de progresso)
@@ -614,6 +628,11 @@ export function registerSocketHandlers(io, gameEngine) {
             } catch {}
             const oldSock = io.sockets.sockets.get(oldSid);
             if (oldSock) {
+              try {
+                for (const r of Array.from(oldSock.rooms || [])) {
+                  if (r !== oldSock.id) oldSock.leave(r);
+                }
+              } catch {}
               const dupMsg = "Sua conta foi conectada em outra aba/dispositivo.";
               oldSock.emit("kicked", dupMsg);
               oldSock.emit("auth_error", dupMsg);
@@ -622,6 +641,7 @@ export function registerSocketHandlers(io, gameEngine) {
               oldSock.emit("session_replaced", { reason: dupMsg });
               oldSock.disconnect(true);
             }
+            gameEngine.resetPlayerAoi(oldSid);
             await gameEngine.removePlayer(oldSid);
           }
         }
@@ -1216,6 +1236,7 @@ export function registerSocketHandlers(io, gameEngine) {
       io.to(oldMapId).emit("player_left", { id: currentPlayer.id });
 
       currentPlayer.mapId = targetMap.id;
+      currentPlayer.mapEpoch = Number(currentPlayer.mapEpoch || 1) + 1;
       currentPlayer.x = spawnX;
       currentPlayer.y = spawnY;
       currentPlayer.spawnProtectionUntil = Date.now() + 5000;
@@ -1240,6 +1261,7 @@ export function registerSocketHandlers(io, gameEngine) {
       }
 
       socket.emit("fast_travel_success", {
+        mapEpoch: Number(currentPlayer.mapEpoch || 1),
         player: currentPlayer.toSnapshot(),
         map: {
           id: targetMap.id,

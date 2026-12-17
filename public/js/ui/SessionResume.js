@@ -5,6 +5,24 @@ export function initSessionResume({ socket, uiManager }) {
   let inGame = false;
   let pendingAutoResume = false;
   let lastHeroId = null;
+  let disconnectGraceTimer = null;
+  let pendingVisibilityGrace = false;
+
+  const clearGraceTimers = () => {
+    if (disconnectGraceTimer) {
+      clearTimeout(disconnectGraceTimer);
+      disconnectGraceTimer = null;
+    }
+    pendingVisibilityGrace = false;
+  };
+
+  const emitJoinOnce = (payload) => {
+    if (window.__isJoiningGame) return false;
+    window.__isJoiningGame = true;
+    setTimeout(() => { window.__isJoiningGame = false; }, 10000);
+    socket.emit("join_game", payload);
+    return true;
+  };
 
   const ensureBanner = () => {
     let el = document.getElementById("witcher-restart-banner");
@@ -50,10 +68,16 @@ export function initSessionResume({ socket, uiManager }) {
   });
 
   socket.on("join_success", (data) => {
+    window.__isJoiningGame = false;
     inGame = true;
     pendingAutoResume = false;
+    clearGraceTimers();
     if (data?.player?.heroId) lastHeroId = data.player.heroId;
     hideBanner();
+  });
+
+  socket.on("join_error", () => {
+    window.__isJoiningGame = false;
   });
 
   socket.on("switch_hero_success", (data) => {
@@ -89,15 +113,14 @@ export function initSessionResume({ socket, uiManager }) {
     consecutiveHealthFails = 0;
   };
 
-  socket.on("disconnect", () => {
-    if (!inGame && !uiManager?.localPlayerState) return;
-    pendingAutoResume = true;
+  const startDisconnectedUi = () => {
     const banner = ensureBanner();
     banner.textContent = "🔄 Conexão oscilou — reconectando automaticamente...";
     banner.style.display = "block";
     if (!healthProbeTimer) {
       consecutiveHealthFails = 0;
       healthProbeTimer = setInterval(async () => {
+        if (document.hidden) return;
         try {
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), 4000);
@@ -118,6 +141,40 @@ export function initSessionResume({ socket, uiManager }) {
         }
       }, 5000);
     }
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pendingVisibilityGrace) {
+      pendingVisibilityGrace = false;
+      if (socket.connected) {
+        pendingAutoResume = false;
+        hideBanner();
+        return;
+      }
+      if (disconnectGraceTimer) clearTimeout(disconnectGraceTimer);
+      disconnectGraceTimer = setTimeout(() => {
+        disconnectGraceTimer = null;
+        if (!socket.connected && pendingAutoResume) {
+          startDisconnectedUi();
+        }
+      }, 5000);
+    }
+  });
+
+  socket.on("disconnect", () => {
+    if (!inGame && !uiManager?.localPlayerState) return;
+    pendingAutoResume = true;
+    if (document.hidden) {
+      pendingVisibilityGrace = true;
+      return;
+    }
+    if (disconnectGraceTimer) clearTimeout(disconnectGraceTimer);
+    disconnectGraceTimer = setTimeout(() => {
+      disconnectGraceTimer = null;
+      if (!socket.connected && pendingAutoResume) {
+        startDisconnectedUi();
+      }
+    }, 1500);
   });
 
   const tryResumeFromStorage = () => {
@@ -134,7 +191,7 @@ export function initSessionResume({ socket, uiManager }) {
         subtitle: "Entrando automaticamente no Continente...",
         failsafeMs: 30000
       });
-      socket.emit("join_game", { token: parsed.token, heroId: parsed.heroId });
+      emitJoinOnce({ token: parsed.token, heroId: parsed.heroId });
       return true;
     } catch {
       return false;
@@ -143,6 +200,12 @@ export function initSessionResume({ socket, uiManager }) {
 
   socket.on("connect", async () => {
     stopHealthProbe();
+    clearGraceTimers();
+    if (socket.recovered) {
+      pendingAutoResume = false;
+      hideBanner();
+      return;
+    }
     if (tryResumeFromStorage()) return;
 
     const nextBuild = await fetchBuildId();
@@ -164,7 +227,7 @@ export function initSessionResume({ socket, uiManager }) {
       hideBanner();
       const { token, heroId } = getResumeCreds();
       if (token && heroId) {
-        socket.emit("join_game", { token, heroId });
+        emitJoinOnce({ token, heroId });
       }
     }
   });

@@ -32,12 +32,14 @@ export class LoadingScreen {
       .loading-screen-overlay {
         position: fixed;
         inset: 0;
+        width: 100vw;
+        height: 100vh;
         z-index: 9999999;
         display: flex;
         align-items: center;
         justify-content: center;
-        background: radial-gradient(circle at center, #1c1510 0%, #0a0806 100%);
-        transition: opacity 0.4s ease-out;
+        background: #090807 radial-gradient(circle at center, #1c1510 0%, #090807 100%);
+        transition: opacity 0.25s ease-out;
         opacity: 1;
       }
       .loading-screen-overlay.hidden {

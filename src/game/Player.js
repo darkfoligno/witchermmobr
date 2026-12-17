@@ -86,6 +86,7 @@ export class Player {
     this.gameEngine = gameEngine || null;
 
     this.mapId = mapId || "pomarbranco";
+    this.mapEpoch = 1;
     this.x = Number(x) || 680;
     this.y = Number(y) || 400;
     this.facing = "down";
@@ -1699,6 +1700,7 @@ export class Player {
       heroName: this.hero?.name || this.name,
       heroId: this.heroId,
       mapId: this.mapId,
+      mapEpoch: Number(this.mapEpoch || 1),
       title: this.hero?.title || "",
       archetype: this.hero?.archetype || "Herói de Teméria",
       description: this.hero?.description || "Personagem explorando os reinos do Continente.",

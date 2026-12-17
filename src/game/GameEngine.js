@@ -2993,6 +2993,7 @@ export class GameEngine {
 
     return {
       mapId,
+      mapEpoch: Number(viewerPlayer?.mapEpoch || 1),
       chests: this.getChestsForMap(mapId),
       npcs,
       monsters,
@@ -3161,7 +3162,7 @@ export class GameEngine {
       }
 
       if (pDeltas.length > 0 || mDeltas.length > 0 || rp.length > 0 || rm.length > 0 || fullReset) {
-        const pkt = { t: now, d: 1, mapId: viewer.mapId };
+        const pkt = { t: now, d: 1, mapId: viewer.mapId, mapEpoch: Number(viewer.mapEpoch || 1) };
         if (fullReset) pkt.fr = 1;
         if (pDeltas.length > 0) pkt.p = pDeltas;
         if (mDeltas.length > 0) pkt.m = mDeltas;

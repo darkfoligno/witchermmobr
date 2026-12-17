@@ -441,6 +441,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.socket = socket;
     this.localPlayer = localPlayerData;
+    this.currentMapEpoch = Number(localPlayerData?.mapEpoch || 1);
+    this.isMapTransitioning = true;
 
     // 1. Constrói o Mapa e AGUARDA 100% do carregamento real antes de liberar a tela
     if (window.WitcherLoading) {
@@ -475,11 +477,6 @@ export class GameScene extends Phaser.Scene {
       this.syncMapChests?.(initialChests);
     }
     document.getElementById("hud-overlay")?.classList.remove("hidden");
-    await new Promise((r) => requestAnimationFrame(r));
-    if (window.WitcherLoading) {
-      window.WitcherLoading.progress(100);
-      window.WitcherLoading.hide();
-    }
 
     // 2. Limpa sprite anterior se estiver trocando de herói
     if (this.localPlayerSprite) {
@@ -519,6 +516,7 @@ export class GameScene extends Phaser.Scene {
     this.localPlayerSprite.setDepth(initLocalDepth);
     if (this.cameras?.main) {
       this.cameras.main.startFollow(this.localPlayerSprite, true, 0.12, 0.12);
+      this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
     }
 
     this.localPlayerNameText = this.add.text(localPlayerData.x, localPlayerData.y - this.localPlayerSprite.displayHeight - 6, localPlayerData.username || localPlayerData.name, {
@@ -530,6 +528,13 @@ export class GameScene extends Phaser.Scene {
       strokeThickness: 3,
       resolution: 3
     }).setOrigin(0.5).setDepth(initLocalDepth + 1);
+
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    this.isMapTransitioning = false;
+    if (window.WitcherLoading) {
+      window.WitcherLoading.progress(100);
+      window.WitcherLoading.hide();
+    }
 
     // 2.1 Câmera Dinâmica Cinematográfica com Interpolação Suave
     this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
@@ -582,6 +587,9 @@ export class GameScene extends Phaser.Scene {
     onSock("world_update", (data) => this.handleWorldUpdate(data));
     onSock("map_ready_payload", (payload) => {
       if (!payload || !payload.mapId) return;
+      if (Number.isFinite(Number(payload.mapEpoch)) && this.currentMapEpoch > 0 && Number(payload.mapEpoch) < this.currentMapEpoch) {
+        return;
+      }
       this._lastMapReadyPayload = payload;
       if (this._pendingMapReadyResolve && payload.mapId === this._pendingTransitionMapId) {
         const resFn = this._pendingMapReadyResolve;
@@ -1306,12 +1314,21 @@ export class GameScene extends Phaser.Scene {
 
   async transitionToMap(data) {
     if (!data?.map) return;
+    if (this._transitionInFlight) {
+      this._queuedTransitionData = data;
+      return;
+    }
+    this._transitionInFlight = true;
     const seq = (this._mapTransitionSeq = (this._mapTransitionSeq || 0) + 1);
     const isStale = () => seq !== this._mapTransitionSeq;
     const tStart = Date.now();
     this.isMapTransitioning = true;
     this._isLoadingMapAssets = true;
     this._pendingTransitionMapId = data.map.id;
+    const incomingEpoch = Number(data.mapEpoch ?? data.player?.mapEpoch ?? 0);
+    if (incomingEpoch > 0) {
+      this.currentMapEpoch = Math.max(Number(this.currentMapEpoch || 0), incomingEpoch);
+    }
     const L = window.WitcherLoading;
     const loadingToken = L ? L.show({
       title: `Viajando para: ${data.map.name || data.map.id}`,
@@ -1323,10 +1340,7 @@ export class GameScene extends Phaser.Scene {
       // ETAPA 1 (0% -> 15%): Limpeza e Verificação Residual
       L?.progress?.(5);
       L?.setSubtitle?.("Limpando mapa anterior...");
-      this.purgePreviousMapEntities();
-      if (this.npcSprites?.size > 0 || this.monsters?.size > 0 || this.otherPlayers?.size > 0 || this.chestSprites?.size > 0) {
-        this.clearOtherEntities();
-      }
+      this.purgeAllWorldEntities();
       if (isStale()) return;
       L?.progress?.(15);
 
@@ -1408,6 +1422,7 @@ export class GameScene extends Phaser.Scene {
           }
           this.handleWorldUpdate({
             mapId: data.map.id,
+            mapEpoch: readyPayload.mapEpoch ?? this.currentMapEpoch,
             monsters: readyPayload.monsters || [],
             players: readyPayload.otherPlayers || []
           });
@@ -1458,6 +1473,13 @@ export class GameScene extends Phaser.Scene {
       this._pendingTransitionResolve = null;
       this._pendingMapReadyResolve = null;
       this._pendingTransitionMapId = null;
+      this._transitionInFlight = false;
+      const queuedNext = this._queuedTransitionData;
+      this._queuedTransitionData = null;
+      if (queuedNext) {
+        queueMicrotask(() => this.transitionToMap(queuedNext));
+        return;
+      }
       if (!isStale()) {
         this.isMapTransitioning = false;
         this._isLoadingMapAssets = false;
@@ -1549,6 +1571,19 @@ export class GameScene extends Phaser.Scene {
     // Limpa caches delta AOI para NUNCA carregar lobos/monstros de um mapa para outro (ex.: Encruzilhada -> Pomar Branco)
     if (this._worldMonstersCache) this._worldMonstersCache.clear();
     if (this._worldPlayersCache) this._worldPlayersCache.clear();
+  }
+
+  purgeAllWorldEntities() {
+    this.purgePreviousMapEntities();
+    this.clearOtherEntities();
+    this.tweens?.killAll?.();
+    if (this.children?.list) {
+      for (const child of [...this.children.list]) {
+        if (child && child._isWorldEntity) {
+          child.destroy?.(true);
+        }
+      }
+    }
   }
 
   syncPlayerAuraVisual(sprite, activeAura) {
@@ -3189,7 +3224,8 @@ export class GameScene extends Phaser.Scene {
       if (sp.type !== "npc" && !sp.npcId) return false;
       const nid = String(sp.npcId || sp.id || "").toLowerCase();
       const spr = String(sp.sprite || "").toLowerCase();
-      if ((nid === "trevor" || spr === "trevor" || String(sp.name || "").toLowerCase() === "trevor") && map.id !== "pomarbranco") return false;
+      const nm = String(sp.name || "").toLowerCase();
+      if ((nid.includes("trevor") || spr.includes("trevor") || nm.includes("trevor")) && map.id !== "pomarbranco") return false;
       return true;
     });
 
@@ -3208,6 +3244,7 @@ export class GameScene extends Phaser.Scene {
       // Sprite do NPC com âncora exata nos pés + lazy-load automático se o sprite não veio no BootScene (evita NPC invisível e hitbox 1x1!)
       const npcTexReady = this.isSlicedSpriteReady(spriteKey);
       const spr = this.add.sprite(nx, ny, npcTexReady ? spriteKey : "__placeholder_sprite", 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
+      spr._isWorldEntity = true;
       if (npcTexReady) {
         const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
         spr.setFrame(neutralFrame);
@@ -3225,6 +3262,7 @@ export class GameScene extends Phaser.Scene {
       const shadowW = Math.round(Math.max(22, initW * 0.48));
       const shadowH = Math.round(Math.max(8, shadowW * 0.34));
       const shadow = this.add.ellipse(nx, ny, shadowW, shadowH, 0x000000, 0.35).setDepth(depth - 1);
+      shadow._isWorldEntity = true;
 
       // Placa de Nome
       const nameTag = this.add.text(nx, ny - initH - 16, n.name || "NPC", {
@@ -3236,6 +3274,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 3,
         resolution: 3
       }).setOrigin(0.5).setDepth(depth + 1);
+      nameTag._isWorldEntity = true;
 
       // Subtítulo dourado
       let titleTag = null;
@@ -3249,12 +3288,14 @@ export class GameScene extends Phaser.Scene {
           strokeThickness: 2,
           resolution: 3
         }).setOrigin(0.5).setDepth(depth + 1);
+        titleTag._isWorldEntity = true;
       }
 
       // Ícone animado "💬" sobre a cabeça
       const icon = this.add.text(nx, ny - initH - (n.title ? 28 : 26), "💬", {
         fontSize: "14px"
       }).setOrigin(0.5).setDepth(depth + 2);
+      icon._isWorldEntity = true;
 
       const iconTween = this.tweens.add({
         targets: icon,
@@ -5604,7 +5645,10 @@ export class GameScene extends Phaser.Scene {
     if (rawData?.mapId && this.currentMapId && rawData.mapId !== this.currentMapId) {
       return;
     }
-    if (this.isMapTransitioning && rawData?.mapId && this._pendingTransitionMapId && rawData.mapId !== this._pendingTransitionMapId) {
+    if (Number.isFinite(Number(rawData?.mapEpoch)) && this.currentMapEpoch > 0 && Number(rawData.mapEpoch) < this.currentMapEpoch) {
+      return;
+    }
+    if (this.isMapTransitioning && (!rawData?.mapId || (this._pendingTransitionMapId && rawData.mapId !== this._pendingTransitionMapId))) {
       return;
     }
     if (this._pendingTransitionResolve && (!rawData?.mapId || rawData.mapId === this._pendingTransitionMapId)) {

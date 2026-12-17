@@ -77,8 +77,12 @@ const io = new Server(server, {
   transports: ["websocket", "polling"],
   allowEIO3: true,
   perMessageDeflate: false,
-  pingInterval: 15000,
-  pingTimeout: 45000,
+  pingInterval: 25000,
+  pingTimeout: 90000,
+  connectionStateRecovery: {
+    maxDisconnectionDuration: 120000,
+    skipMiddlewares: true
+  },
   maxHttpBufferSize: 1e5 // 100 KB
 });
 
@@ -241,8 +245,12 @@ app.use(express.static(path.join(rootDir, "public"), {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
-    } else if (!norm.includes("/lib/") && (norm.endsWith(".html") || norm.endsWith(".js") || norm.endsWith(".css"))) {
-      res.setHeader("Cache-Control", "no-cache");
+    } else if (norm.endsWith(".html")) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+    } else if (!norm.includes("/lib/") && (norm.endsWith(".js") || norm.endsWith(".css"))) {
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
       if (norm.endsWith(".js")) {
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
       }

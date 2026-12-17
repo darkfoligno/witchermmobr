@@ -163,10 +163,18 @@ window.addEventListener("orientationchange", handleViewportResize);
 
 // Quando o jogador entra no mundo com sucesso
 socket.on("join_success", (data) => {
+  window.__isJoiningGame = false;
   if (uiManager._joinTimeout) {
     clearTimeout(uiManager._joinTimeout);
     uiManager._joinTimeout = null;
   }
+  const joinSig = `${data?.player?.id || ""}:${data?.map?.id || ""}:${Number(data?.mapEpoch ?? data?.player?.mapEpoch ?? 1)}`;
+  const nowJoin = Date.now();
+  if (window.__lastJoinSig === joinSig && nowJoin - Number(window.__lastJoinAt || 0) < 1200) {
+    return;
+  }
+  window.__lastJoinSig = joinSig;
+  window.__lastJoinAt = nowJoin;
   console.log(`[MMO] Entrada confirmada como ${data.player.name} (${data.player.heroId}).`);
 
   // Atualiza o nome da região no minimapa

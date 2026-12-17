@@ -647,6 +647,7 @@ export class UIManager {
     }
     if (!this._pingInterval) {
       const updatePing = async () => {
+        if (document.hidden) return;
         const pingEl = document.getElementById("hud-ping-ms");
         if (!pingEl) return;
         const t0 = performance.now();
@@ -1827,7 +1828,12 @@ export class UIManager {
           testMap: testMapParam
         };
 
-        const emitJoin = () => this.socket.emit("join_game", payload);
+        const emitJoin = () => {
+          if (window.__isJoiningGame) return;
+          window.__isJoiningGame = true;
+          setTimeout(() => { window.__isJoiningGame = false; }, 10000);
+          this.socket.emit("join_game", payload);
+        };
         if (this.socket.connected) {
           emitJoin();
         } else {

@@ -510,7 +510,7 @@ export const SkillPayloadSchema = z.object({
   animation_id: z.string().max(100).nullable().optional(),
   animation_key: z.string().max(100).nullable().optional(),
   icon_url: z.string().max(300).nullable().optional(),
-  required_level: intRange(1, 99).optional(),
+  required_level: intRange(1, 300).optional(),
   range: numNonNeg(2000).optional(),
   range_px: numNonNeg(2000).optional(),
   aoe_radius: numNonNeg(2000).optional(),
@@ -530,8 +530,8 @@ export const LootTablePayloadSchema = z.object({
   monster_id: z.string().min(1).max(100),
   item_id: z.string().min(1).max(100),
   drop_chance_percent: z.coerce.number().finite().min(0).max(100),
-  min_quantity: intRange(1, 999).optional(),
-  max_quantity: intRange(1, 999).optional()
+  min_quantity: intRange(1, 1000000).optional(),
+  max_quantity: intRange(1, 1000000).optional()
 });
 
 export const WorldBossPayloadSchema = z.object({

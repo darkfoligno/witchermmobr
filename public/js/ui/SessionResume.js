@@ -7,6 +7,13 @@ export function initSessionResume({ socket, uiManager }) {
   let lastHeroId = null;
   let disconnectGraceTimer = null;
   let pendingVisibilityGrace = false;
+  let lastServerPacketAt = Date.now();
+
+  if (typeof socket.onAny === "function") {
+    socket.onAny(() => {
+      lastServerPacketAt = Date.now();
+    });
+  }
 
   const clearGraceTimers = () => {
     if (disconnectGraceTimer) {
@@ -114,6 +121,11 @@ export function initSessionResume({ socket, uiManager }) {
   };
 
   const startDisconnectedUi = () => {
+    if (socket.connected && (Date.now() - lastServerPacketAt) < 15000) {
+      pendingAutoResume = false;
+      hideBanner();
+      return;
+    }
     const banner = ensureBanner();
     banner.textContent = "🔄 Conexão oscilou — reconectando automaticamente...";
     banner.style.display = "block";

@@ -269,6 +269,9 @@ export function registerSocketHandlers(io, gameEngine) {
           sockBucket.tokens = Math.min(100, sockBucket.tokens + elapsedSec * 60);
           sockBucket.lastRefill = nowTs;
           if (sockBucket.tokens < 1) {
+            if (eventName === "player_move_input") {
+              return;
+            }
             sockBucket.overflows += 1;
             if (sockBucket.overflows >= 30) {
               console.warn(`[RateLimit] Socket ${socket.id} (${clientIp}) excedeu 30 estouros; desconectando.`);

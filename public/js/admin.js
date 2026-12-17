@@ -5743,7 +5743,13 @@ function initAdminApp() {
 
   document.getElementById("monster-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const saveBtns = Array.from(document.querySelectorAll('button[type="submit"][form="monster-form"], #monster-form button[type="submit"]'));
+    saveBtns.forEach(b => { b._origText = b.textContent; b.disabled = true; b.textContent = "⏳ Salvando..."; });
     try {
+      const parseNum = (v, fb = 0) => {
+        const n = parseFloat(String(v ?? "").replace(",", "."));
+        return Number.isFinite(n) ? n : fb;
+      };
       const rawName = (document.getElementById("m-name")?.value || "").trim();
       if (!rawName) {
         showToast("❌ Erro ao salvar: Informe o nome do monstro.", "error");
@@ -5753,7 +5759,7 @@ function initAdminApp() {
       const rawId = (document.getElementById("m-id")?.value || "").trim() || `m_${slugCode}`;
       const rawCode = (document.getElementById("m-code")?.value || "").trim() || rawId;
       const rawType = (document.getElementById("m-type")?.value || "").trim() || "Feras";
-      const rawScale = parseFloat(document.getElementById("m-scale")?.value);
+      const rawScale = parseNum(document.getElementById("m-scale")?.value, NaN);
       const safeScale = Number.isFinite(rawScale) && rawScale >= 0.05 ? rawScale : 0.34;
       const prevMon = (monstersCache || []).find((x) => x.id === rawId);
       const computedBoss = (safeScale >= 0.48 || document.getElementById("m-behavior")?.value === "world_boss_phases" || prevMon?.is_boss) ? 1 : 0;
@@ -5825,9 +5831,10 @@ function initAdminApp() {
           method: "POST",
           headers: getHeaders(),
           body: JSON.stringify({
+            ...(d.id ? { id: String(d.id) } : {}),
             monster_id: data.id || payload.id,
             item_id: d.item_id,
-            drop_chance_percent: Math.max(0, Math.min(100, Number(d.drop_chance_percent) || 10)),
+            drop_chance_percent: Math.max(0, Math.min(100, parseFloat(String(d.drop_chance_percent ?? 10).replace(",", ".")) || 10)),
             min_quantity: minQ,
             max_quantity: maxQ
           })
@@ -5837,10 +5844,12 @@ function initAdminApp() {
           showToast(`⚠️ Monstro salvo, mas erro no drop ${d.item_id}: ${dropErr.error || dropRes.status}`, "warning");
         }
       }
-      showToast("✅ Salvo com sucesso!", "success");
+      showToast("✅ Alterações salvas no banco e aplicadas ao servidor!", "success");
       await loadMonsters();
     } catch (err) {
       showToast("❌ Erro ao salvar: " + (err?.message || err), "error");
+    } finally {
+      saveBtns.forEach(b => { b.disabled = false; if (b._origText) b.textContent = b._origText; });
     }
   });
 

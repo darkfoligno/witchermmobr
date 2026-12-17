@@ -5436,8 +5436,11 @@ export class GameScene extends Phaser.Scene {
 
       const now = Date.now();
       window.WitcherAudio?.playSfx("step", 360);
-      if (now - this.lastInputTime > 45) {
+      const movedEnough = Math.abs(targetX - (this._lastSentMoveX ?? -9999)) > 0.5 || Math.abs(targetY - (this._lastSentMoveY ?? -9999)) > 0.5;
+      if (movedEnough && (now - (this.lastInputTime || 0)) >= 55) {
         this.lastInputTime = now;
+        this._lastSentMoveX = targetX;
+        this._lastSentMoveY = targetY;
         this.socket.emit("player_move_input", { x: targetX, y: targetY });
       }
 

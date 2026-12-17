@@ -30,7 +30,7 @@ export const CONFIG = {
 
   // Proteções Anti-Cheat & Rate Limits
   ANTI_CHEAT: {
-    MAX_MOVE_PACKETS_PER_SEC: 30, // Máximo de pacotes de movimento permitidos por segundo
+    MAX_MOVE_PACKETS_PER_SEC: 45, // Máximo de pacotes de movimento permitidos por segundo
     MAX_SKILL_PACKETS_PER_SEC: 10, // Máximo de requisições de skill por segundo
     SPEED_TOLERANCE: 1.45,        // Tolerância de 45% para jitter / latência de rede e monitores de alta taxa (Hz)
     TELEPORT_THRESHOLD: 180,       // Distância máxima permitida em 1 tick (exceto blink de Ciri)

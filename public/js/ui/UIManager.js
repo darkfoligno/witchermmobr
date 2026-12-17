@@ -6149,29 +6149,61 @@ export class UIManager {
       if (!body) return;
       if (florinsEl) florinsEl.textContent = String(Number(data?.florins || 0));
       if (vipBadge) {
-        vipBadge.textContent = data?.vipActive ? `👑 VIP (${data.vipDaysRemaining}d)` : "VIP: Inativo";
+        if (data?.vipActive) {
+          vipBadge.textContent = `👑 VIP: Ativo — ${data.vipDaysRemaining}d`;
+          vipBadge.classList.remove("vip-off");
+          vipBadge.classList.add("vip-on");
+        } else {
+          vipBadge.textContent = "👑 VIP: Inativo";
+          vipBadge.classList.remove("vip-on");
+          vipBadge.classList.add("vip-off");
+        }
       }
       const tab = this._devGmActiveTab || "skins";
       document.querySelectorAll(".dev-gm-tab-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.devtab === tab);
       });
 
+      const lockBtnLoading = (btn, label = "Processando...") => {
+        if (!btn) return;
+        btn.disabled = true;
+        btn.dataset.origText = btn.textContent;
+        btn.textContent = label;
+        setTimeout(() => {
+          if (btn.isConnected && btn.textContent === label) {
+            btn.disabled = false;
+            btn.textContent = btn.dataset.origText || btn.textContent;
+          }
+        }, 5000);
+      };
+
       if (tab === "skins") {
         const skins = data?.skins || [];
-        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px;">
-          ${skins.map((s) => `
-            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px;">
-              <div style="font-weight:700; color:#f6e05e; font-size:13px;">${s.name}</div>
-              <div style="font-size:11px; color:#cbd5e0;">Herói exclusivo: <b>${s.heroId.toUpperCase()}</b></div>
-              <div style="font-size:11px; color:#a0aec0;">${s.ownedPermanent ? "✅ Comprada (Permanente)" : (s.vipUnlocked ? "👑 Liberada pelo VIP" : "💠 50 Florins (Permanente)")}</div>
-              <button type="button" class="btn-primary btn-buy-florins-skin" data-skin="${s.id}" ${s.ownedPermanent ? "disabled" : ""} style="margin-top:auto; padding:6px; font-size:12px;">
-                ${s.ownedPermanent ? "Já Possui" : "Comprar (50 Florins)"}
+        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px;">
+          ${skins.map((s) => {
+            const sprUrl = `/sprites_padronizados/${encodeURIComponent(s.spriteKey || s.id)}.png`;
+            const statusTag = s.ownedPermanent
+              ? `<span class="dev-gm-tag emerald">✅ Permanente</span>`
+              : (s.vipUnlocked ? `<span class="dev-gm-tag emerald">👑 Grátis c/ VIP</span>` : `<span class="dev-gm-tag">💠 Permanente</span>`);
+            return `
+            <div class="dev-gm-card">
+              <div class="dev-gm-skin-preview" style="background-image:url('${sprUrl}');"></div>
+              <div style="font-weight:700; color:#f6e05e; font-size:13px; text-align:center;">${escapeHtml(s.name)}</div>
+              <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap;">
+                <span class="dev-gm-tag">${escapeHtml(String(s.heroId || "").toUpperCase())}</span>
+                ${statusTag}
+              </div>
+              <button type="button" class="witcher-btn primary-btn btn-buy-florins-skin" data-skin="${escapeHtml(s.id)}" ${s.ownedPermanent ? "disabled" : ""} style="margin-top:auto; width:100%; padding:7px; font-size:12px;">
+                ${s.ownedPermanent ? "✅ Já Adquirida" : "Comprar • 50 Florins"}
               </button>
-            </div>
-          `).join("")}
+            </div>`;
+          }).join("")}
         </div>`;
         body.querySelectorAll(".btn-buy-florins-skin").forEach((btn) => {
-          btn.addEventListener("click", () => this.socket?.emit("buy_florins_skin", { skinId: btn.dataset.skin }));
+          btn.addEventListener("click", () => {
+            lockBtnLoading(btn);
+            this.socket?.emit("buy_florins_skin", { skinId: btn.dataset.skin });
+          });
         });
       } else if (tab === "boosters") {
         const now = Date.now();
@@ -6182,89 +6214,134 @@ export class UIManager {
           return `Ativo (${Math.floor(m / 60)}h ${m % 60}m)`;
         };
         body.innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
-            <h4 style="color:#f6e05e; margin:0 0 6px;">⚡ Booster de EXP +50% (2h)</h4>
-            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
-            <div style="font-size:11px; color:#68d391; margin-bottom:8px;">Status: ${fmtRem(data?.expBoosterExpiresAt)}</div>
-            <button type="button" class="btn-primary btn-buy-booster" data-item="booster_exp_2h" style="width:100%; padding:7px;">Comprar &amp; Ativar (5 Florins)</button>
+          <div class="dev-gm-card">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="font-size:28px;">⚡</span>
+              <div>
+                <h4 style="color:#f6e05e; margin:0;">Booster de EXP +50% (2h)</h4>
+                <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.expBoosterExpiresAt)}</span>
+              </div>
+            </div>
+            <p style="font-size:12px; color:#cbd5e0; margin:0;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_exp_2h" style="margin-top:auto; width:100%; padding:8px;">Comprar &amp; Ativar • 5 Florins</button>
           </div>
-          <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px;">
-            <h4 style="color:#f6e05e; margin:0 0 6px;">🪙 Booster de Ouro +50% (2h)</h4>
-            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
-            <div style="font-size:11px; color:#68d391; margin-bottom:8px;">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</div>
-            <button type="button" class="btn-primary btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:7px;">Comprar &amp; Ativar (5 Florins)</button>
+          <div class="dev-gm-card">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="font-size:28px;">🪙</span>
+              <div>
+                <h4 style="color:#f6e05e; margin:0;">Booster de Ouro +50% (2h)</h4>
+                <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</span>
+              </div>
+            </div>
+            <p style="font-size:12px; color:#cbd5e0; margin:0;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_gold_2h" style="margin-top:auto; width:100%; padding:8px;">Comprar &amp; Ativar • 5 Florins</button>
           </div>
-          <div style="background:#16100b; border:1px solid #b794f4; border-radius:8px; padding:12px; grid-column:1 / -1;">
-            <h4 style="color:#e9d8fd; margin:0 0 6px;">🌀 Pergaminho de Conjunção de Esferas</h4>
-            <p style="font-size:12px; color:#cbd5e0; margin:0 0 8px;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo (3+ jogadores): Boss aleatório Lv+15 em instância privada com TODOS os drops em 50%!</p>
-            <button type="button" id="btn-buy-conjunction-scroll" class="btn-primary" style="width:100%; padding:8px; background:linear-gradient(135deg,#553c9a,#805ad5); border-color:#d6bcfa;">Comprar Pergaminho (10 Florins)</button>
+          <div class="dev-gm-card legendary" style="grid-column:1 / -1;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="font-size:30px;">🌀</span>
+              <div>
+                <h4 style="color:#e9d8fd; margin:0;">Pergaminho de Conjunção de Esferas</h4>
+                <span class="dev-gm-tag">Instância Privada • Grupo 3+ • Drops 50%</span>
+              </div>
+            </div>
+            <p style="font-size:12px; color:#cbd5e0; margin:0;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo (3+ jogadores): conjura um Boss aleatório Lv+15 em instância privada com TODOS os drops elevados para 50%!</p>
+            <button type="button" id="btn-buy-conjunction-scroll" class="witcher-btn primary-btn" style="width:100%; padding:9px;">Comprar Pergaminho • 10 Florins</button>
           </div>
         </div>`;
         body.querySelectorAll(".btn-buy-booster").forEach((btn) => {
-          btn.addEventListener("click", () => this.socket?.emit("buy_florins_booster", { itemId: btn.dataset.item }));
+          btn.addEventListener("click", () => {
+            lockBtnLoading(btn);
+            this.socket?.emit("buy_florins_booster", { itemId: btn.dataset.item });
+          });
         });
-        document.getElementById("btn-buy-conjunction-scroll")?.addEventListener("click", () => {
+        document.getElementById("btn-buy-conjunction-scroll")?.addEventListener("click", (ev) => {
+          lockBtnLoading(ev.currentTarget);
           this.socket?.emit("buy_florins_conjunction_scroll");
         });
       } else if (tab === "heroes") {
         const owned = new Set(data?.unlockedVipHeroes || []);
         const vipHeroes = [
-          { id: "saskia", name: "Saskia, a Matadora de Dragões" },
-          { id: "iorveth", name: "Iorveth, Comandante Scoia'tael" },
-          { id: "vivienne", name: "Vivienne de Tabris" }
+          { id: "saskia", name: "Saskia", title: "Guerreira • Dragão", desc: "Espadachim dracônica com sopro flamejante e alta resistência." },
+          { id: "iorveth", name: "Iorveth", title: "Arqueiro • Scoia'tael", desc: "Comandante élfico ágil com ataques à distância e armadilhas." },
+          { id: "vivienne", name: "Vivienne", title: "Suporte • Feitiço", desc: "Maldição da Oriole com curas, bênçãos e magia arcana." }
         ];
-        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
-          ${vipHeroes.map((h) => `
-            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
-              <div style="font-weight:700; color:#f6e05e;">${h.name}</div>
-              <div style="font-size:11px; color:#cbd5e0;">${owned.has(h.id) ? "✅ Desbloqueado Permanentemente" : "Liberado durante VIP ou compra permanente."}</div>
-              <button type="button" class="btn-primary btn-buy-vip-hero" data-hero="${h.id}" ${owned.has(h.id) ? "disabled" : ""} style="margin-top:auto; padding:7px;">
-                ${owned.has(h.id) ? "Já Desbloqueado" : "Desbloquear (500 Florins)"}
+        body.innerHTML = `<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:12px;">
+          ${vipHeroes.map((h) => {
+            const isOwned = owned.has(h.id);
+            return `
+            <div class="dev-gm-card legendary">
+              <img src="/assets/portraits/${h.id}_bust.png" alt="${escapeHtml(h.name)}" class="dev-gm-hero-bust" />
+              <div style="font-weight:800; color:#f6e05e; font-size:14px;">${escapeHtml(h.name)}</div>
+              <span class="dev-gm-tag ${isOwned ? "emerald" : ""}">${escapeHtml(h.title)}</span>
+              <p style="font-size:11px; color:#cbd5e0; margin:0; line-height:1.35;">${escapeHtml(h.desc)}</p>
+              <button type="button" class="witcher-btn primary-btn btn-buy-vip-hero" data-hero="${h.id}" ${isOwned ? "disabled" : ""} style="margin-top:auto; width:100%; padding:8px; font-size:11.5px;">
+                ${isOwned ? "✅ Desbloqueado" : "Desbloquear Permanente • 500 Florins"}
               </button>
-            </div>
-          `).join("")}
+            </div>`;
+          }).join("")}
         </div>`;
         body.querySelectorAll(".btn-buy-vip-hero").forEach((btn) => {
-          btn.addEventListener("click", () => this.socket?.emit("buy_florins_vip_hero", { heroId: btn.dataset.hero }));
+          btn.addEventListener("click", () => {
+            lockBtnLoading(btn);
+            this.socket?.emit("buy_florins_vip_hero", { heroId: btn.dataset.hero });
+          });
         });
       } else if (tab === "vip") {
         const nick = String(data?.username || "JOGADOR").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 8) || "USER";
         const refCode = data?.pendingPicpayRequest?.reference_code || `VIP-${nick}-${String(Math.floor(1000 + Math.random() * 9000))}`;
         const picpayUrl = "https://link.picpay.com/p/e97cb105-61ed-4597-bca1-bae6abc1efbe";
         body.innerHTML = `
-          <div style="background:#16100b; border:1px solid #d4af37; border-radius:8px; padding:12px; margin-bottom:10px;">
-            <p style="margin:0 0 8px; color:#f4e4c1; font-size:12px;">
-              "Que excelente notícia! Toda ajuda é bem-vinda para manter o servidor, irei redirecionar você para a página de pagamento:"
-            </p>
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
-              <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-decoration:none; padding:7px 12px; display:inline-block;">💳 Abrir Link do PicPay (R$ 20,00)</a>
-              <span style="font-size:12px; color:#f6e05e;">Código de Referência: <b id="vip-ref-code">${refCode}</b></span>
+          <div class="dev-gm-card legendary" style="margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h4 style="margin:0; color:#f6e05e;">👑 Plano VIP Mensal (30 Dias) — R$ 20,00</h4>
+                <span style="font-size:11.5px; color:#cbd5e0;">Libera os 3 Heróis VIP (Saskia, Iorveth e Vivienne) + TODAS as Skins grátis durante 30 dias!</span>
+              </div>
+              <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block;">💳 Abrir Pagamento PicPay (R$ 20,00)</a>
             </div>
-            <div style="font-size:11px; color:#a0aec0;">Coloque esse Código de Referência na mensagem do PicPay e envie abaixo após pagar.</div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(10,7,5,0.85); border:1px solid rgba(212,175,55,0.35); border-radius:6px; padding:8px 10px;">
+              <span style="font-size:12px; color:#cbd5e0;">Código de Referência:</span>
+              <b id="vip-ref-code" style="color:#f6e05e; font-size:13px; letter-spacing:0.6px;">${refCode}</b>
+              <button type="button" id="btn-copy-vip-ref" class="witcher-btn" style="padding:4px 10px; font-size:11px; margin-left:auto;">📋 Copiar</button>
+            </div>
+            <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay e envie o comprovante abaixo após concluir o pagamento.</div>
           </div>
-          ${data?.pendingPicpayRequest ? `<div style="padding:8px; background:rgba(236,201,75,0.15); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:10px;">⏳ Pedido pendente em análise: <b>${data.pendingPicpayRequest.reference_code}</b></div>` : ""}
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px;">
-              <h4 style="margin:0 0 6px; color:#f6e05e; font-size:12px;">📨 Já Paguei — Enviar para Aprovação</h4>
-              <input type="text" id="vip-picpay-payer" placeholder="Seu nome ou @ no PicPay" style="width:100%; margin-bottom:6px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
-              <input type="text" id="vip-picpay-note" placeholder="Observação / ID opcional" style="width:100%; margin-bottom:8px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
-              <button type="button" id="btn-submit-picpay-vip" class="btn-primary" style="width:100%; padding:7px;">Enviar para Aprovação</button>
+          ${data?.pendingPicpayRequest ? `<div style="padding:8px 12px; background:rgba(236,201,75,0.14); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:12px;">⏳ Pedido pendente em análise: <b>${escapeHtml(data.pendingPicpayRequest.reference_code)}</b></div>` : ""}
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="dev-gm-card">
+              <h4 style="margin:0; color:#f6e05e; font-size:13px;">📨 Já Paguei — Enviar para Aprovação</h4>
+              <input type="text" id="vip-picpay-payer" class="dev-gm-input" placeholder="Seu nome ou @ no PicPay">
+              <input type="text" id="vip-picpay-note" class="dev-gm-input" placeholder="Observação / ID opcional">
+              <button type="button" id="btn-submit-picpay-vip" class="witcher-btn primary-btn" style="margin-top:auto; width:100%; padding:8px;">Enviar para Aprovação</button>
             </div>
-            <div style="background:#16100b; border:1px solid #5a4228; border-radius:8px; padding:10px;">
-              <h4 style="margin:0 0 6px; color:#f6e05e; font-size:12px;">🎟️ Resgatar Código VIP (Voucher)</h4>
-              <input type="text" id="vip-voucher-input" placeholder="Ex: VIP30-XXXX-XXXX" style="width:100%; margin-bottom:8px; padding:6px; background:#0e0a07; color:#fff; border:1px solid #5a4228; border-radius:4px;">
-              <button type="button" id="btn-redeem-vip-voucher" class="btn-secondary" style="width:100%; padding:7px;">Resgatar Voucher</button>
+            <div class="dev-gm-card">
+              <h4 style="margin:0; color:#f6e05e; font-size:13px;">🎟️ Resgatar Voucher VIP</h4>
+              <p style="font-size:11px; color:#cbd5e0; margin:0;">Possui um código promocional ou voucher de VIP? Insira abaixo para ativar na hora.</p>
+              <input type="text" id="vip-voucher-input" class="dev-gm-input" placeholder="Ex: VIP30-XXXX-XXXX">
+              <button type="button" id="btn-redeem-vip-voucher" class="witcher-btn" style="margin-top:auto; width:100%; padding:8px;">Resgatar Voucher VIP</button>
             </div>
           </div>
         `;
-        document.getElementById("btn-submit-picpay-vip")?.addEventListener("click", () => {
+        document.getElementById("btn-copy-vip-ref")?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          try {
+            await navigator.clipboard.writeText(refCode);
+            btn.textContent = "✅ Copiado!";
+            setTimeout(() => { if (btn.isConnected) btn.textContent = "📋 Copiar"; }, 1800);
+          } catch {
+            this.showGameToast?.(`Código: ${refCode}`);
+          }
+        });
+        document.getElementById("btn-submit-picpay-vip")?.addEventListener("click", (ev) => {
+          lockBtnLoading(ev.currentTarget, "Enviando...");
           this.socket?.emit("submit_vip_picpay_request", {
             referenceCode: document.getElementById("vip-ref-code")?.textContent || refCode,
             picpayPayer: document.getElementById("vip-picpay-payer")?.value || "",
             note: document.getElementById("vip-picpay-note")?.value || ""
           });
         });
-        document.getElementById("btn-redeem-vip-voucher")?.addEventListener("click", () => {
+        document.getElementById("btn-redeem-vip-voucher")?.addEventListener("click", (ev) => {
+          lockBtnLoading(ev.currentTarget, "Validando...");
           this.socket?.emit("redeem_vip_voucher", { code: document.getElementById("vip-voucher-input")?.value || "" });
         });
       }

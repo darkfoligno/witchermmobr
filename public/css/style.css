@@ -10208,3 +10208,173 @@ body:not(.is-mobile-ui) .btn-toggle-top-menu.collapsed-state {
   left: 50% !important;
   transform: translateX(-50%) !important;
 }
+
+/* === LOJA DE FLORINS & PLANO VIP — DEV (GM) === */
+.dev-gm-window {
+  max-width: 790px;
+  width: 95vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.dev-gm-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: linear-gradient(180deg, rgba(36, 26, 17, 0.96), rgba(20, 14, 9, 0.96));
+  border-bottom: 1px solid rgba(212, 175, 55, 0.38);
+}
+.dev-gm-portrait {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid #d4af37;
+  object-fit: cover;
+  box-shadow: 0 0 12px rgba(212, 175, 55, 0.4);
+  background: #140e09;
+  flex-shrink: 0;
+}
+.dev-gm-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dev-gm-title {
+  margin: 0;
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 1rem;
+  color: #f6e05e;
+  letter-spacing: 0.6px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+.dev-gm-subtitle {
+  font-size: 0.72rem;
+  color: #cbd5e0;
+}
+.dev-gm-pills {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dev-gm-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  background: rgba(12, 9, 6, 0.88);
+  color: #f6e05e;
+  white-space: nowrap;
+}
+.dev-gm-pill.vip-on {
+  border-color: #48bb78;
+  color: #9ae6b4;
+  background: rgba(20, 56, 36, 0.7);
+}
+.dev-gm-pill.vip-off {
+  border-color: #718096;
+  color: #cbd5e0;
+}
+.dev-gm-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  background: rgba(14, 10, 7, 0.92);
+  border-bottom: 1px solid rgba(212, 175, 55, 0.25);
+  flex-wrap: wrap;
+}
+.dev-gm-tab-btn {
+  padding: 7px 13px;
+  font-size: 0.78rem;
+  font-family: "Cinzel", Georgia, serif;
+  font-weight: 700;
+  background: linear-gradient(180deg, #251b12, #17100a);
+  border: 1px solid #5a4228;
+  color: #e2e8f0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.dev-gm-tab-btn:hover {
+  border-color: #d4af37;
+  color: #fefcbf;
+}
+.dev-gm-tab-btn.active {
+  background: linear-gradient(180deg, #b7791f, #744210);
+  border-color: #f6e05e;
+  color: #fffaf0;
+  box-shadow: 0 0 12px rgba(236, 201, 75, 0.35);
+}
+.dev-gm-card {
+  background: linear-gradient(180deg, rgba(28, 20, 14, 0.96), rgba(16, 11, 8, 0.98));
+  border: 1px solid #5a4228;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+.dev-gm-card:hover {
+  border-color: #d4af37;
+}
+.dev-gm-card.legendary {
+  border-color: #d69e2e;
+  box-shadow: 0 4px 18px rgba(214, 158, 46, 0.18);
+}
+.dev-gm-skin-preview {
+  width: 76px;
+  height: 76px;
+  margin: 0 auto;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  background-color: rgba(10, 7, 5, 0.9);
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+  background-position: 0% 0%;
+  image-rendering: auto;
+}
+.dev-gm-hero-bust {
+  width: 100%;
+  height: 128px;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 158, 46, 0.45);
+  background: #100b07;
+}
+.dev-gm-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background: rgba(212, 175, 55, 0.12);
+  color: #f6e05e;
+  width: fit-content;
+}
+.dev-gm-tag.emerald {
+  border-color: #48bb78;
+  background: rgba(72, 187, 120, 0.14);
+  color: #9ae6b4;
+}
+.dev-gm-input {
+  width: 100%;
+  padding: 8px 10px;
+  background: #0d0906;
+  color: #f7fafc;
+  border: 1px solid #5a4228;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  box-sizing: border-box;
+}
+.dev-gm-input:focus {
+  outline: none;
+  border-color: #d4af37;
+}

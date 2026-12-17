@@ -287,10 +287,14 @@ export class LoadingScreen {
     }, ms);
   }
 
-  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 4000 } = {}) {
+  setSubtitle(text) {
+    if (this.subtitleEl && text) this.subtitleEl.innerText = text;
+  }
+
+  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 10000 } = {}) {
     this._showToken = (this._showToken || 0) + 1;
     const token = this._showToken;
-    this._failsafeMs = Math.min(4000, Math.max(1500, Number(failsafeMs) || 4000));
+    this._failsafeMs = Math.min(10000, Math.max(1500, Number(failsafeMs) || 10000));
     if (this._hideTimer) {
       clearTimeout(this._hideTimer);
       this._hideTimer = null;

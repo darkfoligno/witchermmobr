@@ -1119,83 +1119,7 @@ export class GameScene extends Phaser.Scene {
     window.addEventListener("local_player_hero_switched", this._boundOnLocalHeroSwitched);
 
     const handleMapTransition = async (data) => {
-      if (!data?.map) return;
-      const seq = (this._mapTransitionSeq = (this._mapTransitionSeq || 0) + 1);
-      const isStale = () => seq !== this._mapTransitionSeq;
-      this._isLoadingMapAssets = true;
-      const L = window.WitcherLoading;
-      const loadingToken = L ? L.show({
-        title: `Viajando para: ${data.map.name || data.map.id}`,
-        subtitle: "Carregando mapa e sprites..."
-      }) : undefined;
-
-      try {
-        this.mobileMove = { normX: 0, normY: 0 };
-        this.autoWalkTarget = null;
-        this.followTargetId = null;
-        this.isLocalMoving = false;
-        this._worldPlayersCache?.clear();
-        this._worldMonstersCache?.clear();
-        this._pendingWorldData = null;
-        this.syncMapChests([]);
-
-        // Limpeza completa do estado de combate, VFX, alvo travado e entidades do mapa anterior
-        this.selectedTargetId = null;
-        if (this.targetSelectionSprite) this.targetSelectionSprite.setVisible(false);
-        document.getElementById("target-hud")?.classList.add("hidden");
-        this._lastInSafeZone = null;
-        this.clearOtherEntities();
-
-        // Até 3 tentativas de carregamento completo do mapa antes de liberar entidades
-        let loadedOk = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          if (isStale()) return;
-          loadedOk = await this.loadAndRenderMap(data.map, { keepLoadingOpen: true });
-          if (loadedOk || isStale()) break;
-          if (attempt < 3) await new Promise((r) => setTimeout(r, 350 * attempt));
-        }
-        if (!loadedOk || isStale()) return;
-
-        this.renderSafeZonesOverlay();
-
-        // Posiciona o jogador local no novo mapa e centraliza a câmera imediatamente
-        if (this.localPlayerSprite && data.player) {
-          this.localPlayerSprite.x = data.player.x;
-          this.localPlayerSprite.y = data.player.y;
-          const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
-          const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
-          this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
-          const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
-          const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
-          this.scale?.resize?.(vw, vh);
-          this.cameras.main.setViewport(0, 0, vw, vh);
-          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
-          this.cameras.main.setFollowOffset(0, -35);
-          this.cameras.main.setDeadzone(30, 24);
-          this.cameras.main.centerOn(data.player.x, data.player.y);
-          this.updateSafeZoneHud(data.player.x, data.player.y);
-          this.showRespawnProtectionEffect(this.localPlayerSprite, 5);
-        }
-
-        const regionEl = document.getElementById("minimap-region");
-        if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
-
-        await new Promise((r) => requestAnimationFrame(r));
-        if (isStale()) return;
-        if (this.localPlayerSprite && data.player) {
-          this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
-        }
-        this.socket?.emit("request_map_chests");
-        this.socket?.emit("request_world_sync");
-      } finally {
-        if (!isStale()) {
-          this._isLoadingMapAssets = false;
-          if (L) {
-            L.progress(100);
-            L.hide(false, loadingToken);
-          }
-        }
-      }
+      await this.transitionToMap(data);
     };
 
     onSock("fast_travel_success", handleMapTransition);
@@ -1333,6 +1257,135 @@ export class GameScene extends Phaser.Scene {
     aura.setDepth((sprite.depth || 100) - 1);
     aura.setVisible(sprite.visible);
     sprite.setTint(color);
+  }
+
+  purgePreviousMapEntities() {
+    this._mapTransitionToken = (this._mapTransitionToken || 0) + 1;
+    this.mobileMove = { normX: 0, normY: 0 };
+    this.autoWalkTarget = null;
+    this.followTargetId = null;
+    this.isLocalMoving = false;
+    this._worldPlayersCache?.clear();
+    this._worldMonstersCache?.clear();
+    this._pendingWorldData = null;
+    this.syncMapChests([]);
+    this._lastInSafeZone = null;
+    document.getElementById("target-hud")?.classList.add("hidden");
+    this.clearOtherEntities();
+
+    if (Array.isArray(this.mapTileLayers)) {
+      for (const t of this.mapTileLayers) t?.destroy?.();
+      this.mapTileLayers = [];
+    }
+    if (Array.isArray(this.eventMarks)) {
+      for (const m of this.eventMarks) m?.destroy?.();
+      this.eventMarks = [];
+    }
+    if (Array.isArray(this.windowGlows)) {
+      for (const g of this.windowGlows) g?.destroy?.();
+      this.windowGlows = [];
+    }
+    if (this._activeWeaponOverlays) {
+      for (const w of this._activeWeaponOverlays) w?.destroy?.();
+      this._activeWeaponOverlays.clear();
+    }
+    if (this.safeZoneOverlay) {
+      this.safeZoneOverlay.destroy?.();
+      this.safeZoneOverlay = null;
+    }
+  }
+
+  async transitionToMap(data) {
+    if (!data?.map) return;
+    const seq = (this._mapTransitionSeq = (this._mapTransitionSeq || 0) + 1);
+    const isStale = () => seq !== this._mapTransitionSeq;
+    this.isMapTransitioning = true;
+    this._isLoadingMapAssets = true;
+    this._pendingTransitionMapId = data.map.id;
+    const L = window.WitcherLoading;
+    const loadingToken = L ? L.show({
+      title: `Preparando viagem: ${data.map.name || data.map.id}`,
+      subtitle: "Limpando mapa anterior...",
+      failsafeMs: 10000
+    }) : undefined;
+
+    try {
+      this.purgePreviousMapEntities();
+      if (isStale()) return;
+
+      L?.progress?.(25);
+      L?.setSubtitle?.("Carregando cenário...");
+
+      const loadPipeline = (async () => {
+        let loadedOk = false;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          if (isStale()) return false;
+          loadedOk = await this.loadAndRenderMap(data.map, { keepLoadingOpen: true });
+          if (loadedOk || isStale()) break;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 300 * attempt));
+        }
+        if (!loadedOk || isStale()) return false;
+
+        this.renderSafeZonesOverlay();
+        if (this.localPlayerSprite && data.player) {
+          this.localPlayerSprite.x = data.player.x;
+          this.localPlayerSprite.y = data.player.y;
+          const targetWPx = (data.map.width && data.map.width > 200) ? data.map.width : ((data.map.width || 43) * 32);
+          const targetHPx = (data.map.height && data.map.height > 200) ? data.map.height : ((data.map.height || 24) * 32);
+          this.updateMapBounds(this.mapWidthPx || targetWPx, this.mapHeightPx || targetHPx);
+          const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 844);
+          const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
+          this.scale?.resize?.(vw, vh);
+          this.cameras.main.setViewport(0, 0, vw, vh);
+          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
+          this.cameras.main.setFollowOffset(0, -35);
+          this.cameras.main.setDeadzone(30, 24);
+          this.cameras.main.centerOn(data.player.x, data.player.y);
+          this.updateSafeZoneHud(data.player.x, data.player.y);
+        }
+
+        const regionEl = document.getElementById("minimap-region");
+        if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
+
+        L?.progress?.(70);
+        L?.setSubtitle?.("Carregando NPCs e Chefes...");
+
+        const waitSnapshot = new Promise((resolve) => {
+          this._pendingTransitionResolve = resolve;
+          setTimeout(resolve, 2500);
+        });
+        this.socket?.emit("request_map_chests");
+        this.socket?.emit("request_world_sync");
+        await waitSnapshot;
+        return true;
+      })();
+
+      await Promise.race([
+        loadPipeline,
+        new Promise((resolve) => setTimeout(resolve, 10000))
+      ]);
+      if (isStale()) return;
+
+      L?.progress?.(95);
+      L?.setSubtitle?.("Pronto!");
+      await new Promise((r) => requestAnimationFrame(r));
+      if (isStale()) return;
+      if (this.localPlayerSprite && data.player) {
+        this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
+      }
+    } finally {
+      this._pendingTransitionResolve = null;
+      this._pendingTransitionMapId = null;
+      if (!isStale()) {
+        this.isMapTransitioning = false;
+        this._isLoadingMapAssets = false;
+        if (this.localPlayerSprite) this.localPlayerSprite.setVisible(true);
+        if (L) {
+          L.progress(100);
+          L.hide(false, loadingToken);
+        }
+      }
+    }
   }
 
   clearOtherEntities() {
@@ -5028,7 +5081,7 @@ export class GameScene extends Phaser.Scene {
     this.updateAmbientAtmosphere(time, delta);
     this.updateTargetSelectionIndicator(time);
     this.updateActiveWeaponOverlays();
-    if (this._isLoadingMapAssets) return;
+    if (this._isLoadingMapAssets || this.isMapTransitioning) return;
     if (!this.localPlayerSprite || !this.socket) return;
     if (this.isDead) return;
     // Não processa movimento se estiver digitando em chat ou formulários
@@ -5468,6 +5521,14 @@ export class GameScene extends Phaser.Scene {
   handleWorldUpdate(rawData) {
     if (rawData?.mapId && this.currentMapId && rawData.mapId !== this.currentMapId) {
       return;
+    }
+    if (this.isMapTransitioning && rawData?.mapId && this._pendingTransitionMapId && rawData.mapId !== this._pendingTransitionMapId) {
+      return;
+    }
+    if (this._pendingTransitionResolve && (!rawData?.mapId || rawData.mapId === this._pendingTransitionMapId)) {
+      const resFn = this._pendingTransitionResolve;
+      this._pendingTransitionResolve = null;
+      queueMicrotask(() => resFn());
     }
     let data = rawData;
     // Fase 5 (5.2): Decodificador de delta compacto (AOI) para manter compatibilidade total com o renderer
@@ -6010,7 +6071,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   handleWorldClick(worldX, worldY, screenX, screenY) {
-    if (this._isLoadingMapAssets) return;
+    if (this._isLoadingMapAssets || this.isMapTransitioning) return;
     if (this._hasOpenHtmlModal()) return;
     // -1. Modo de mira de bomba: clique/toque arremessa a bomba exatamente em (worldX, worldY)
     if (this._bombAimItem) {
@@ -6435,7 +6496,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   castSkill(slot, targetSkillSlot = null) {
-    if (!this.socket || this.isDead) return;
+    if (!this.socket || this.isDead || this.isMapTransitioning || this._isLoadingMapAssets) return;
     if (slot === 10 || slot === 0) {
       window.dispatchEvent(new CustomEvent("toggle_inventory_intent"));
       return;

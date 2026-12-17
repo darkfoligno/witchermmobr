@@ -8348,6 +8348,7 @@ export class UIManager {
     };
 
     const loadAndRenderMaps = async (forceRefresh = false) => {
+      if (!this.localPlayerState) return;
       const now = Date.now();
       if (!forceRefresh && Array.isArray(this._cachedReadyMaps) && this._cachedReadyMaps.length > 0 && (now - this._cachedReadyMapsAt) < 60000) {
         readyMapsList = this._cachedReadyMaps;
@@ -8381,7 +8382,6 @@ export class UIManager {
     });
 
     this.loadAndRenderWorldMapFastTravel = loadAndRenderMaps;
-    loadAndRenderMaps();
   }
 
   initMobileControls() {

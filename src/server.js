@@ -9,9 +9,11 @@ import path from "path";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { CONFIG } from "./config/config.js";
+import { createClient } from "@libsql/client";
 import { db } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
 import { PersistenceManager } from "./db/persistence.js";
+import { gameData } from "./game/GameData.js";
 import { GameEngine } from "./game/GameEngine.js";
 import { executeGracefulShutdown } from "./game/shutdown.js";
 import { setRestartPerformer } from "./game/restartCoordinator.js";
@@ -732,43 +734,101 @@ app.get("/api/maps/ready", async (req, res) => {
   try {
     const now = Date.now();
     if (!mapsReadyStaticCache || (now - mapsReadyCacheAt) >= MAPS_READY_CACHE_TTL_MS) {
-      const result = await db.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
-      const monstersRes = await db.execute("SELECT id, code, name, level, respawn_sec, is_boss FROM monsters").catch(() => ({ rows: [] }));
-      const lootRes = await db.execute(`
-        SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
-        FROM loot_tables lt
-        LEFT JOIN items i ON i.id = lt.item_id
-        ORDER BY lt.drop_chance_percent DESC
-      `).catch(() => ({ rows: [] }));
-
-      const monsterByKey = new Map();
-      for (const mon of monstersRes.rows) {
-        monsterByKey.set(mon.id, mon);
-        if (mon.code) monsterByKey.set(mon.code, mon);
-      }
-
-      const dropsByMonsterKey = new Map();
-      for (const lr of lootRes.rows) {
-        const mRec = monsterByKey.get(lr.monster_id);
-        const keys = new Set([lr.monster_id]);
-        if (mRec?.id) keys.add(mRec.id);
-        if (mRec?.code) keys.add(mRec.code);
-        const dropObj = {
-          itemId: lr.item_id,
-          name: lr.item_name || lr.item_id,
-          chance: Math.round(Number(lr.drop_chance_percent || 0) * 10) / 10,
-          rarity: lr.rarity || "common"
-        };
-        for (const k of keys) {
-          if (!dropsByMonsterKey.has(k)) dropsByMonsterKey.set(k, []);
-          const arr = dropsByMonsterKey.get(k);
-          if (!arr.some((d) => d.itemId === dropObj.itemId)) arr.push(dropObj);
+      let activeReadDb = db;
+      let result = null;
+      try {
+        result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
+      } catch (dbErr) {
+        console.warn("[GET /api/maps/ready] Falha ao consultar DB principal (tentando local.db/memória):", dbErr?.message || dbErr);
+        try {
+          activeReadDb = createClient({ url: "file:database/local.db" });
+          result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
+        } catch (localErr) {
+          console.warn("[GET /api/maps/ready] Fallback local.db indisponível:", localErr?.message || localErr);
         }
       }
+      if (result && Array.isArray(result.rows) && result.rows.length > 0) {
+        const monstersRes = await activeReadDb.execute("SELECT id, code, name, level, respawn_sec, is_boss FROM monsters").catch(() => ({ rows: [] }));
+        const lootRes = await activeReadDb.execute(`
+          SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+          FROM loot_tables lt
+          LEFT JOIN items i ON i.id = lt.item_id
+          ORDER BY lt.drop_chance_percent DESC
+        `).catch(() => ({ rows: [] }));
 
-      const bossesRes = await db.execute("SELECT map_id, monster_id, interval_min FROM world_bosses WHERE enabled = 1").catch(() => ({ rows: [] }));
-      mapsReadyStaticCache = { maps: result.rows, monsterByKey, dropsByMonsterKey, bosses: bossesRes.rows || [] };
-      mapsReadyCacheAt = now;
+        const monsterByKey = new Map();
+        for (const mon of (monstersRes.rows || [])) {
+          monsterByKey.set(mon.id, mon);
+          if (mon.code) monsterByKey.set(mon.code, mon);
+        }
+
+        const dropsByMonsterKey = new Map();
+        for (const lr of (lootRes.rows || [])) {
+          const mRec = monsterByKey.get(lr.monster_id);
+          const keys = new Set([lr.monster_id]);
+          if (mRec?.id) keys.add(mRec.id);
+          if (mRec?.code) keys.add(mRec.code);
+          const dropObj = {
+            itemId: lr.item_id,
+            name: lr.item_name || lr.item_id,
+            chance: Math.round(Number(lr.drop_chance_percent || 0) * 10) / 10,
+            rarity: lr.rarity || "common"
+          };
+          for (const k of keys) {
+            if (!dropsByMonsterKey.has(k)) dropsByMonsterKey.set(k, []);
+            const arr = dropsByMonsterKey.get(k);
+            if (!arr.some((d) => d.itemId === dropObj.itemId)) arr.push(dropObj);
+          }
+        }
+
+        const bossesRes = await activeReadDb.execute("SELECT map_id, monster_id, interval_min FROM world_bosses WHERE enabled = 1").catch(() => ({ rows: [] }));
+        mapsReadyStaticCache = { maps: result.rows, monsterByKey, dropsByMonsterKey, bosses: bossesRes.rows || [] };
+        mapsReadyCacheAt = now;
+      } else if (!mapsReadyStaticCache) {
+        // Fallback 100% em memória (MapManager + GameData + LootSystem) caso Turso e local.db estejam indisponíveis
+        const memMaps = [];
+        for (const mp of (gameEngine?.mapManager?.maps?.values?.() || [])) {
+          memMaps.push({
+            id: mp.id,
+            name: mp.name,
+            width: mp.width,
+            height: mp.height,
+            ambient_theme: mp.ambientTheme || "temeria_forest",
+            published_data: JSON.stringify(mp.data || {}),
+            is_default_spawn: mp.isDefaultSpawn ? 1 : 0,
+            map_scale: mp.mapScale || 1.0
+          });
+        }
+        const monsterByKey = new Map();
+        for (const mon of (gameData?.monsters?.values?.() || [])) {
+          monsterByKey.set(mon.id, mon);
+          if (mon.code) monsterByKey.set(mon.code, mon);
+        }
+        const dropsByMonsterKey = new Map();
+        const itemsCache = gameEngine?.loot?.itemsCache || new Map();
+        for (const [monId, rows] of (gameEngine?.loot?.lootTables?.entries?.() || [])) {
+          const mRec = monsterByKey.get(monId);
+          const keys = new Set([monId]);
+          if (mRec?.id) keys.add(mRec.id);
+          if (mRec?.code) keys.add(mRec.code);
+          for (const lr of (rows || [])) {
+            const it = itemsCache.get(lr.item_id);
+            const dropObj = {
+              itemId: lr.item_id,
+              name: it?.name || lr.item_id,
+              chance: Math.round(Number(lr.drop_chance_percent || 0) * 10) / 10,
+              rarity: it?.rarity || "common"
+            };
+            for (const k of keys) {
+              if (!dropsByMonsterKey.has(k)) dropsByMonsterKey.set(k, []);
+              const arr = dropsByMonsterKey.get(k);
+              if (!arr.some((d) => d.itemId === dropObj.itemId)) arr.push(dropObj);
+            }
+          }
+        }
+        mapsReadyStaticCache = { maps: memMaps, monsterByKey, dropsByMonsterKey, bosses: [] };
+        mapsReadyCacheAt = now;
+      }
     }
 
     const { maps: mapRows, monsterByKey, dropsByMonsterKey, bosses } = mapsReadyStaticCache;
@@ -776,68 +836,73 @@ app.get("/api/maps/ready", async (req, res) => {
     const seenNames = new Set();
     const uniqueMaps = [];
 
-    for (const m of mapRows) {
-      const normName = (m.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (seenIds.has(m.id) || seenNames.has(normName)) continue;
-      seenIds.add(m.id);
-      seenNames.add(normName);
+    for (const m of (mapRows || [])) {
+      try {
+        const normName = String(m?.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!m?.id || seenIds.has(m.id) || seenNames.has(normName)) continue;
+        seenIds.add(m.id);
+        seenNames.add(normName);
 
-      let pData = {};
-      try { pData = JSON.parse(m.published_data || "{}"); } catch (e) {}
-      const rawSpawns = Array.isArray(pData.spawns) ? pData.spawns.filter((s) => s.monsterId) : [];
-      const uniqueMonsterKeys = [...new Set(rawSpawns.map((s) => s.monsterId))];
-      const uniqueMonsters = uniqueMonsterKeys.map((k) => monsterByKey.get(k)?.name || k);
+        let pData = {};
+        try { pData = JSON.parse(m.published_data || "{}"); } catch (e) {}
+        const rawSpawns = Array.isArray(pData.spawns) ? pData.spawns.filter((s) => s && s.monsterId) : [];
+        const uniqueMonsterKeys = [...new Set(rawSpawns.map((s) => s.monsterId))];
+        const uniqueMonsters = uniqueMonsterKeys.map((k) => monsterByKey.get(k)?.name || k);
 
-      // Estado ao vivo das instâncias deste mapa no GameEngine (respawn countdown + vivos/total)
-      const liveInMap = [];
-      for (const inst of gameEngine.monsters.values()) {
-        if (inst.mapId === m.id && !inst.isTemporarySummon) liveInMap.push(inst);
-      }
-
-      const monsterDetails = uniqueMonsterKeys.map((k) => {
-        const tpl = monsterByKey.get(k) || { id: k, code: k, name: k, level: 1, respawn_sec: 45, is_boss: 0 };
-        const matching = liveInMap.filter((inst) => inst.templateId === k || inst.template?.code === k || inst.template?.id === tpl.id);
-        const totalCount = matching.length || rawSpawns.filter((s) => s.monsterId === k).reduce((acc, s) => acc + Math.max(1, Number(s.count || 1)), 0);
-        const aliveCount = matching.filter((inst) => inst.state !== "DEAD").length;
-        let nextRespawnInSec = 0;
-        const deadInsts = matching.filter((inst) => inst.state === "DEAD" && inst.respawnAt > now);
-        if (deadInsts.length > 0) {
-          const soonest = Math.min(...deadInsts.map((inst) => inst.respawnAt));
-          nextRespawnInSec = Math.max(1, Math.ceil((soonest - now) / 1000));
+        // Estado ao vivo das instâncias deste mapa no GameEngine (respawn countdown + vivos/total)
+        const liveInMap = [];
+        for (const inst of (gameEngine?.monsters?.values?.() || [])) {
+          if (inst && inst.mapId === m.id && !inst.isTemporarySummon) liveInMap.push(inst);
         }
-        const drops = dropsByMonsterKey.get(tpl.code) || dropsByMonsterKey.get(tpl.id) || dropsByMonsterKey.get(k) || [];
-        return {
-          code: tpl.code || k,
-          name: tpl.name || k,
-          level: Number(tpl.level || 1),
-          isBoss: Boolean(tpl.is_boss),
-          respawnSec: Number(tpl.respawn_sec || 45),
-          aliveCount,
-          totalCount,
-          nextRespawnInSec,
-          drops
-        };
-      }).sort((a, b) => (b.isBoss ? 1 : 0) - (a.isBoss ? 1 : 0) || a.level - b.level);
 
-      const mapBoss = bosses.find((b) => b.map_id === m.id);
+        const monsterDetails = uniqueMonsterKeys.map((k) => {
+          const tpl = monsterByKey.get(k) || { id: k, code: k, name: k, level: 1, respawn_sec: 45, is_boss: 0 };
+          const matching = liveInMap.filter((inst) => inst.templateId === k || inst.template?.code === k || inst.template?.id === tpl.id);
+          const totalCount = matching.length || rawSpawns.filter((s) => s.monsterId === k).reduce((acc, s) => acc + Math.max(1, Number(s.count || 1)), 0);
+          const aliveCount = matching.filter((inst) => inst.state !== "DEAD").length;
+          let nextRespawnInSec = 0;
+          const deadInsts = matching.filter((inst) => inst.state === "DEAD" && inst.respawnAt > now);
+          if (deadInsts.length > 0) {
+            const soonest = Math.min(...deadInsts.map((inst) => inst.respawnAt));
+            nextRespawnInSec = Math.max(1, Math.ceil((soonest - now) / 1000));
+          }
+          const drops = dropsByMonsterKey.get(tpl.code) || dropsByMonsterKey.get(tpl.id) || dropsByMonsterKey.get(k) || [];
+          return {
+            code: tpl.code || k,
+            name: tpl.name || k,
+            level: Number(tpl.level || 1),
+            isBoss: Boolean(tpl.is_boss),
+            respawnSec: Number(tpl.respawn_sec || 45),
+            aliveCount,
+            totalCount,
+            nextRespawnInSec,
+            drops
+          };
+        }).sort((a, b) => (b.isBoss ? 1 : 0) - (a.isBoss ? 1 : 0) || a.level - b.level);
 
-      uniqueMaps.push({
-        id: m.id,
-        name: m.name,
-        width: m.width,
-        height: m.height,
-        ambient_theme: m.ambient_theme || "temeria_forest",
-        is_default_spawn: m.is_default_spawn || 0,
-        map_scale: Number(m.map_scale) || 1.0,
-        bgImage: pData.bgImage || pData.backgroundImage || null,
-        monsters: uniqueMonsters,
-        monsterDetails,
-        boss: mapBoss ? { name: monsterByKey.get(mapBoss.monster_id)?.name || mapBoss.monster_id, respawn_time: `${mapBoss.interval_min || 60}m` } : null
-      });
+        const mapBoss = (bosses || []).find((b) => b.map_id === m.id);
+
+        uniqueMaps.push({
+          id: m.id,
+          name: m.name,
+          width: m.width,
+          height: m.height,
+          ambient_theme: m.ambient_theme || "temeria_forest",
+          is_default_spawn: m.is_default_spawn || 0,
+          map_scale: Number(m.map_scale) || 1.0,
+          bgImage: pData.bgImage || pData.backgroundImage || null,
+          monsters: uniqueMonsters,
+          monsterDetails,
+          boss: mapBoss ? { name: monsterByKey.get(mapBoss.monster_id)?.name || mapBoss.monster_id, respawn_time: `${mapBoss.interval_min || 60}m` } : null
+        });
+      } catch (mapErr) {
+        console.warn("[GET /api/maps/ready] Mapa ignorado por erro de parsing:", m?.id, mapErr?.message);
+      }
     }
     res.json(uniqueMaps);
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error("[GET /api/maps/ready]", err);
+    res.status(500).json({ ok: false, error: err?.message || "Erro interno ao carregar mapas." });
   }
 });
 

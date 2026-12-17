@@ -5697,7 +5697,28 @@ export class GameScene extends Phaser.Scene {
 
       if (!mSprite) {
         const mKey = m.sprite;
-        if (!mKey || !this.isSlicedSpriteReady(mKey)) continue;
+        if (!mKey) continue;
+        if (!this.isSlicedSpriteReady(mKey)) {
+          const mMeta = window.SPRITES_MANIFEST?.[mKey];
+          if (mMeta && mMeta.url && this.load) {
+            this._pendingMonsterLoads = this._pendingMonsterLoads || new Set();
+            if (!this._pendingMonsterLoads.has(mKey)) {
+              this._pendingMonsterLoads.add(mKey);
+              if (this._loadSheetOnce(mKey, mMeta)) {
+                this.load.once(`filecomplete-spritesheet-${mKey}`, () => {
+                  this._pendingMonsterLoads?.delete(mKey);
+                  this._repairSpriteSheetIfNeeded(mKey, mMeta);
+                  if (this.isSlicedSpriteReady(mKey)) {
+                    if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
+                    this.ensureHeroAnimations(mKey);
+                  }
+                });
+                this.load.start();
+              }
+            }
+          }
+          continue;
+        }
         const initialMDepth = 100 + Math.floor(m.y);
         if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
         this.ensureHeroAnimations(mKey);

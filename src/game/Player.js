@@ -87,6 +87,8 @@ export class Player {
 
     this.mapId = mapId || "pomarbranco";
     this.mapEpoch = 1;
+    this.isLoadingMap = false;
+    this.mapLoadStartedAt = 0;
     this.x = Number(x) || 680;
     this.y = Number(y) || 400;
     this.facing = "down";
@@ -836,6 +838,11 @@ export class Player {
   update(dt) {
     const now = Date.now();
 
+    // 1.0 Timeout de segurança (15s) para estado de carregamento de mapa
+    if (this.isLoadingMap && this.mapLoadStartedAt > 0 && (now - this.mapLoadStartedAt) > 15000) {
+      this.isLoadingMap = false;
+    }
+
     // 1. Reset de Rate Limiting por segundo
     if (now >= this.rateLimitResetTime) {
       this.movePacketCount = 0;
@@ -977,6 +984,10 @@ export class Player {
     }
 
     const now = Date.now();
+    if (this.isLoadingMap && this.mapLoadStartedAt > 0 && (now - this.mapLoadStartedAt) <= 15000) {
+      this.isMoving = false;
+      return { valid: false, loading: true, reason: "Mapa carregando." };
+    }
     if (this.spawnProtectionUntil) {
       this.spawnProtectionUntil = 0;
     }
@@ -1214,6 +1225,9 @@ export class Player {
     }
 
     const now = Date.now();
+    if (this.isLoadingMap && this.mapLoadStartedAt > 0 && (now - this.mapLoadStartedAt) <= 15000) {
+      return { damageTaken: 0, absorbed: true, isDead: false, protected: true };
+    }
     if (this.spawnProtectionUntil && now < this.spawnProtectionUntil) {
       return { damageTaken: 0, absorbed: true, isDead: false, protected: true };
     }

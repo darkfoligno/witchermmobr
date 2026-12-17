@@ -827,6 +827,7 @@ export class Monster {
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           if (player.buffs?.has("stealth") || player.getEquippedPassives?.().foxStealth) continue;
           if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
+          if (player.isLoadingMap && player.mapLoadStartedAt > 0 && (now - player.mapLoadStartedAt) <= 15000) continue;
           if (player.aggroIsolationUntil && now < player.aggroIsolationUntil) continue;
           if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
           // Limite específico para lobos em encruzilhadadopomar: máximo 2 lobos atacando/perseguindo o mesmo jogador
@@ -2022,6 +2023,7 @@ export class Monster {
             for (const p of playersMap.values()) {
               if (p.mapId !== this.mapId || p.isDead || p.hp <= 0) continue;
               if (p.spawnProtectionUntil && now < p.spawnProtectionUntil) continue;
+              if (p.isLoadingMap && p.mapLoadStartedAt > 0 && (now - p.mapLoadStartedAt) <= 15000) continue;
               if (this.mapManager?.isInSafeZone(p.mapId, p.x, p.y)) continue;
               if (!this.isPlayerEngagedInFight(p, playersMap)) continue;
               if (Math.hypot(p.x - this.x, p.y - this.y) <= rad) {

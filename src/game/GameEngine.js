@@ -2934,6 +2934,80 @@ export class GameEngine {
     }
   }
 
+  buildMapSyncManifest(mapId, viewerPlayer = null) {
+    const targetMap = this.mapManager?.getMapStrict?.(mapId) || this.mapManager?.getMap?.(mapId);
+    if (!targetMap) return null;
+    const baseReady = this.buildMapReadyPayload(mapId, viewerPlayer);
+    if (!baseReady) return null;
+
+    const normals = [];
+    const miniBosses = [];
+    const bosses = [];
+    for (const m of (baseReady.monsters || [])) {
+      const tierLow = String(m.tier || "").toLowerCase();
+      if (m.isBoss && !m.isMiniBoss && tierLow !== "miniboss") {
+        bosses.push(m);
+      } else if (m.isMiniBoss || tierLow === "miniboss") {
+        miniBosses.push(m);
+      } else {
+        normals.push(m);
+      }
+    }
+
+    const safeZones = Array.isArray(targetMap.safeZones) ? targetMap.safeZones : (targetMap.data?.safeZones || []);
+    const mapEvents = Array.isArray(targetMap.data?.events) ? targetMap.data.events : [];
+    const fishingSpots = targetMap.fishingSpots || [];
+    const miningNodes = targetMap.miningNodes || [];
+    const chests = baseReady.chests || [];
+    const npcs = baseReady.npcs || [];
+
+    return {
+      mapId,
+      mapEpoch: Number(viewerPlayer?.mapEpoch || 1),
+      mapMeta: {
+        id: targetMap.id,
+        name: targetMap.name,
+        imageUrl: targetMap.imageUrl || targetMap.data?.bgImage || `/assets/maps/${targetMap.id}.png`,
+        imageVersion: targetMap.imageVersion || targetMap.version || 1,
+        width: targetMap.width,
+        height: targetMap.height,
+        nativeWidth: targetMap.nativeWidth || targetMap.width,
+        nativeHeight: targetMap.nativeHeight || targetMap.height,
+        mapScale: targetMap.mapScale || 1.0,
+        tileSize: 32,
+        bgMusic: targetMap.bgmUrl || targetMap.data?.bgMusic || null
+      },
+      collisions: targetMap.data?.collisions || [],
+      spawn: {
+        x: Math.round(viewerPlayer?.x ?? targetMap.spawnX ?? 600),
+        y: Math.round(viewerPlayer?.y ?? targetMap.spawnY ?? 400)
+      },
+      safeZones,
+      chests,
+      events: {
+        mapEvents,
+        fishingSpots,
+        miningNodes
+      },
+      npcs,
+      otherPlayers: baseReady.otherPlayers || [],
+      enemies: {
+        normals,
+        miniBosses,
+        bosses
+      },
+      expectedCounts: {
+        npcs: npcs.length,
+        normals: normals.length,
+        miniBosses: miniBosses.length,
+        bosses: bosses.length,
+        chests: chests.length,
+        events: mapEvents.length + fishingSpots.length + miningNodes.length,
+        safeZones: safeZones.length
+      }
+    };
+  }
+
   buildMapReadyPayload(mapId, viewerPlayer = null) {
     const targetMap = this.mapManager?.getMapStrict?.(mapId) || this.mapManager?.getMap?.(mapId);
     if (!targetMap) return null;
@@ -3030,6 +3104,9 @@ export class GameEngine {
     }
 
     for (const [socketId, viewer] of this.players.entries()) {
+      if (viewer.isLoadingMap && viewer.mapLoadStartedAt > 0 && (now - viewer.mapLoadStartedAt) <= 15000) {
+        continue;
+      }
       let prev = this.socketAoiState.get(socketId);
       const fullReset = !prev || prev.mapId !== viewer.mapId;
       if (fullReset) {

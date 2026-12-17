@@ -602,11 +602,15 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           gameEngine.addPlayer(socket.id, restored);
           currentPlayer = restored;
+          restored.isLoadingMap = true;
+          restored.mapLoadStartedAt = Date.now();
           socket.join(restored.mapId);
           const restoredMap = gameEngine.mapManager.getMapStrict(restored.mapId) || gameEngine.mapManager.getDefaultMap();
           socket.emit("join_success", buildJoinSuccess(restored, restoredMap, { reconnected: true }));
           const restoredReady = gameEngine.buildMapReadyPayload(restored.mapId, restored);
           if (restoredReady) socket.emit("map_ready_payload", restoredReady);
+          const restoredManifest = gameEngine.buildMapSyncManifest(restored.mapId, restored);
+          if (restoredManifest) socket.emit("map_sync_manifest", restoredManifest);
           return;
         }
 
@@ -869,6 +873,8 @@ export function registerSocketHandlers(io, gameEngine) {
         player.inventory = preloadedInventory || [];
         player.recalculateStats();
         currentPlayer = player;
+        player.isLoadingMap = true;
+        player.mapLoadStartedAt = Date.now();
         gameEngine.resetPlayerAoi(socket.id);
         gameEngine.addPlayer(socket.id, player);
         socket.join(player.mapId);
@@ -877,6 +883,8 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("join_success", buildJoinSuccess(player, mapInfo));
         const joinReadyPayload = gameEngine.buildMapReadyPayload(player.mapId, player);
         if (joinReadyPayload) socket.emit("map_ready_payload", joinReadyPayload);
+        const joinManifest = gameEngine.buildMapSyncManifest(player.mapId, player);
+        if (joinManifest) socket.emit("map_sync_manifest", joinManifest);
         await checkAndGrantKaenHologram(player, socket).catch(() => {});
         if (gameEngine?.getHuntEventState) {
           const heSt = gameEngine.getHuntEventState();
@@ -905,6 +913,7 @@ export function registerSocketHandlers(io, gameEngine) {
     // 5. Movimentação Autoritativa (Token Bucket + Sliding X/Y + Reconciliação com throttle de 100ms)
     safeOn("player_move_input", (targetPos = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
+      if (currentPlayer.isLoadingMap && currentPlayer.mapLoadStartedAt > 0 && (Date.now() - currentPlayer.mapLoadStartedAt) <= 15000) return;
 
       const { x, y, seq } = targetPos || {};
       const prevX = currentPlayer.x;
@@ -1241,6 +1250,8 @@ export function registerSocketHandlers(io, gameEngine) {
 
       currentPlayer.mapId = targetMap.id;
       currentPlayer.mapEpoch = Number(currentPlayer.mapEpoch || 1) + 1;
+      currentPlayer.isLoadingMap = true;
+      currentPlayer.mapLoadStartedAt = Date.now();
       currentPlayer.x = spawnX;
       currentPlayer.y = spawnY;
       currentPlayer.spawnProtectionUntil = Date.now() + 5000;
@@ -1283,6 +1294,8 @@ export function registerSocketHandlers(io, gameEngine) {
       });
       const readyPayload = gameEngine.buildMapReadyPayload(targetMap.id, currentPlayer);
       if (readyPayload) socket.emit("map_ready_payload", readyPayload);
+      const syncManifest = gameEngine.buildMapSyncManifest(targetMap.id, currentPlayer);
+      if (syncManifest) socket.emit("map_sync_manifest", syncManifest);
 
       // Dispara eventos autoritativos de entrada no mapa (MAP_ENTER)
       if (targetMap.data?.events) {
@@ -2927,6 +2940,23 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer || !currentPlayer.mapId) return;
       const readyPayload = gameEngine.buildMapReadyPayload(currentPlayer.mapId, currentPlayer);
       if (readyPayload) socket.emit("map_ready_payload", readyPayload);
+    });
+
+    socket.on("request_map_sync_manifest", () => {
+      if (!currentPlayer || !currentPlayer.mapId) return;
+      const manifest = gameEngine.buildMapSyncManifest(currentPlayer.mapId, currentPlayer);
+      if (manifest) socket.emit("map_sync_manifest", manifest);
+    });
+
+    socket.on("map_client_ready_ack", ({ mapId, mapEpoch } = {}) => {
+      if (!currentPlayer) return;
+      if (mapId && mapId !== currentPlayer.mapId) return;
+      if (Number.isFinite(Number(mapEpoch)) && Number(mapEpoch) !== Number(currentPlayer.mapEpoch || 1)) return;
+      currentPlayer.isLoadingMap = false;
+      currentPlayer.mapLoadStartedAt = 0;
+      currentPlayer.spawnProtectionUntil = Math.max(Number(currentPlayer.spawnProtectionUntil || 0), Date.now() + 3000);
+      gameEngine.resetPlayerAoi(socket.id);
+      socket.emit("map_ack_confirmed", { mapId: currentPlayer.mapId, mapEpoch: Number(currentPlayer.mapEpoch || 1) });
     });
 
     socket.on("request_map_chests", () => {

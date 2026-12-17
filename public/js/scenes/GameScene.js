@@ -597,6 +597,18 @@ export class GameScene extends Phaser.Scene {
         resFn(payload);
       }
     });
+    onSock("map_sync_manifest", (manifest) => {
+      if (!manifest || !manifest.mapId) return;
+      if (Number.isFinite(Number(manifest.mapEpoch)) && this.currentMapEpoch > 0 && Number(manifest.mapEpoch) < this.currentMapEpoch) {
+        return;
+      }
+      this._lastMapSyncManifest = manifest;
+      if (this._pendingManifestResolve && manifest.mapId === this._pendingTransitionMapId) {
+        const resFn = this._pendingManifestResolve;
+        this._pendingManifestResolve = null;
+        resFn(manifest);
+      }
+    });
     this.chestSprites = this.chestSprites || new Map();
     onSock("map_chests", (data) => this.syncMapChests(data?.chests || []));
     onSock("chest_spawned", (chest) => {
@@ -1312,6 +1324,100 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  async _loadSpritesBatch(spriteKeys = [], label = "Carregando sprites...") {
+    const keys = Array.from(new Set((spriteKeys || []).map(k => String(k || "").trim()).filter(Boolean)));
+    const toQueue = [];
+    for (const key of keys) {
+      if (!this.isSlicedSpriteReady(key)) {
+        const meta = window.SPRITES_MANIFEST?.[key];
+        if (meta && meta.url && this._loadSheetOnce(key, meta)) {
+          toQueue.push({ key, meta });
+        }
+      }
+    }
+    if (toQueue.length > 0) {
+      await this._awaitPhaserLoad(toQueue.length, label);
+      for (const { key, meta } of toQueue) {
+        this._repairSpriteSheetIfNeeded(key, meta);
+        if (this.isSlicedSpriteReady(key)) {
+          if (window.enableHeroMipmap) window.enableHeroMipmap(key);
+          this.ensureHeroAnimations(key);
+        }
+      }
+    }
+    return { queued: toQueue.length, total: keys.length };
+  }
+
+  async validateLoadedMapIntegrity(manifest, data) {
+    const errors = [];
+    const expected = manifest?.expectedCounts || {};
+    const allEnemies = [
+      ...(manifest?.enemies?.normals || []),
+      ...(manifest?.enemies?.miniBosses || []),
+      ...(manifest?.enemies?.bosses || [])
+    ];
+
+    // 1. Auto-recuperação de sprites pendentes
+    const missingSprites = [];
+    for (const m of allEnemies) {
+      if (!m || m.state === "DEAD") continue;
+      const ms = this.monsters?.get(m.instanceId);
+      if (!ms || !ms.visible || !ms.active || !ms.texture || ms.texture.key === "__MISSING" || !m.name || Number(m.level) < 1) {
+        if (m.sprite) missingSprites.push(m.sprite);
+      }
+    }
+    if (missingSprites.length > 0) {
+      await this._loadSpritesBatch(missingSprites, "Recuperando sprites pendentes...");
+      this.handleWorldUpdate({
+        mapId: data.map.id,
+        mapEpoch: manifest?.mapEpoch ?? this.currentMapEpoch,
+        monsters: allEnemies,
+        players: manifest?.otherPlayers || []
+      });
+    }
+
+    // 2. Auditoria final pós-recuperação
+    const finalMissing = [];
+    for (const m of allEnemies) {
+      if (!m || m.state === "DEAD") continue;
+      const ms = this.monsters?.get(m.instanceId);
+      if (!ms || !ms.visible || !ms.active || !ms.texture || ms.texture.key === "__MISSING") {
+        finalMissing.push(`${m.name || m.code || m.instanceId} (${m.sprite || "?"})`);
+      }
+    }
+    if (finalMissing.length > 0) {
+      errors.push(`Entidades pendentes: ${finalMissing.slice(0, 5).join(", ")}`);
+    }
+    if (this.currentMapId !== "pomarbranco" && this.npcSprites) {
+      for (const [npcKey, entry] of Array.from(this.npcSprites.entries())) {
+        const nid = String(entry?.data?.npcId || entry?.data?.id || npcKey || "").toLowerCase();
+        const spr = String(entry?.data?.sprite || "").toLowerCase();
+        if (nid.includes("trevor") || spr.includes("trevor")) {
+          entry?.iconTween?.stop?.();
+          entry?.sprite?.destroy?.();
+          entry?.shadow?.destroy?.();
+          entry?.nameTag?.destroy?.();
+          entry?.titleTag?.destroy?.();
+          entry?.icon?.destroy?.();
+          this.npcSprites.delete(npcKey);
+        }
+      }
+    }
+    if (errors.length > 0) {
+      window.uiManager?.showErrorBox?.("Aviso de Integridade do Mapa", errors.join(" | "));
+    }
+    return {
+      ok: errors.length === 0,
+      errors,
+      actualCounts: {
+        npcs: this.npcSprites?.size || 0,
+        monsters: this.monsters?.size || 0,
+        chests: this.chestSprites?.size || 0
+      },
+      expectedCounts: expected
+    };
+  }
+
   async transitionToMap(data) {
     if (!data?.map) return;
     if (this._transitionInFlight) {
@@ -1332,72 +1438,128 @@ export class GameScene extends Phaser.Scene {
     const L = window.WitcherLoading;
     const loadingToken = L ? L.show({
       title: `Viajando para: ${data.map.name || data.map.id}`,
-      subtitle: "Limpando mapa anterior...",
-      failsafeMs: 12000
+      subtitle: "Etapa 1/10: Sincronizando com o servidor...",
+      failsafeMs: 15000
     }) : undefined;
 
-    try {
-      // ETAPA 1 (10%): Limpeza e Verificação Residual
-      L?.progress?.(5);
-      L?.setSubtitle?.("Limpando entidades do mapa anterior...");
-      this.purgeAllWorldEntities();
-      if (isStale()) return;
-      L?.progress?.(10);
+    const report = { mapId: data.map.id, mapEpoch: this.currentMapEpoch, stages: [] };
+    const runStage = async (num, pctStart, pctEnd, label, fn) => {
+      if (isStale()) return null;
+      L?.progress?.(pctStart);
+      L?.setSubtitle?.(`Etapa ${num}/10: ${label}`);
+      const st0 = performance.now();
+      const res = await fn();
+      report.stages.push({ stage: num, label, ms: Math.round(performance.now() - st0), ok: res !== false });
+      if (!isStale()) L?.progress?.(pctEnd);
+      return res;
+    };
 
-      const loadPipeline = (async () => {
-        // ETAPA 2 (30%): Sincronização com o Servidor (map_ready_payload)
-        L?.setSubtitle?.("Aguardando dados do servidor...");
-        let readyPayload = (this._lastMapReadyPayload && this._lastMapReadyPayload.mapId === data.map.id && Number(this._lastMapReadyPayload.mapEpoch || 0) >= this.currentMapEpoch)
-          ? this._lastMapReadyPayload
+    try {
+      let manifest = null;
+      // Etapa 1: Sincronia Cliente <-> Servidor
+      await runStage(1, 2, 10, "Sincronizando com o servidor...", async () => {
+        this.purgeAllWorldEntities();
+        manifest = (this._lastMapSyncManifest && this._lastMapSyncManifest.mapId === data.map.id && Number(this._lastMapSyncManifest.mapEpoch || 0) >= this.currentMapEpoch)
+          ? this._lastMapSyncManifest
           : null;
-        if (!readyPayload) {
-          readyPayload = await new Promise((resolve) => {
-            this._pendingMapReadyResolve = resolve;
-            this.socket?.emit("request_map_ready_payload");
+        if (!manifest) {
+          manifest = await new Promise((resolve) => {
+            this._pendingManifestResolve = resolve;
+            this.socket?.emit("request_map_sync_manifest");
             setTimeout(() => {
-              if (this._pendingMapReadyResolve === resolve) {
-                this._pendingMapReadyResolve = null;
+              if (this._pendingManifestResolve === resolve) {
+                this._pendingManifestResolve = null;
                 resolve(null);
               }
             }, 4000);
           });
         }
-        if (isStale()) return false;
-        L?.progress?.(30);
+        return Boolean(manifest);
+      });
+      if (isStale()) return;
 
-        // Enriquece requiredSprites com todos os NPCs, monstros, bosses e players do servidor
-        const mergedSprites = new Set(Array.isArray(data.map.requiredSprites) ? data.map.requiredSprites : []);
-        if (data.player?.sprite) mergedSprites.add(String(data.player.sprite).trim());
-        if (readyPayload && readyPayload.mapId === data.map.id) {
-          for (const n of (readyPayload.npcs || [])) {
-            if (n?.sprite) mergedSprites.add(String(n.sprite).trim());
-          }
-          for (const m of (readyPayload.monsters || [])) {
-            if (m?.sprite) mergedSprites.add(String(m.sprite).trim());
-          }
-          for (const op of (readyPayload.otherPlayers || [])) {
-            if (op?.sprite) mergedSprites.add(String(op.sprite).trim());
-          }
-        }
-        data.map.requiredSprites = Array.from(mergedSprites);
-
-        // ETAPA 3 (30% -> 85%): Download Real de TODOS os Assets no Phaser Loader
-        L?.setSubtitle?.("Carregando cenário e criaturas...");
-        let loadedOk = false;
+      // Etapa 2: Carregando Mapa
+      let loadedOk = false;
+      await runStage(2, 12, 25, "Carregando cenário do mapa...", async () => {
         for (let attempt = 1; attempt <= 3; attempt++) {
           if (isStale()) return false;
           loadedOk = await this.loadAndRenderMap(data.map, { keepLoadingOpen: true });
           if (loadedOk || isStale()) break;
           if (attempt < 3) await new Promise((r) => setTimeout(r, 300 * attempt));
         }
-        if (!loadedOk || isStale()) return false;
-        L?.progress?.(85);
+        return loadedOk;
+      });
+      if (!loadedOk || isStale()) return;
 
-        // ETAPA 4 (90%): Instanciação e Validação Real das Entidades na Tela
-        L?.progress?.(90);
-        L?.setSubtitle?.("Instanciando e validando entidades na tela...");
-        this._isLoadingMapAssets = false;
+      // Etapa 3: Carregando Colisões
+      await runStage(3, 26, 35, "Carregando malha de colisões...", async () => {
+        const mScale = Number(data.map.map_scale || data.map.mapScale || 1.0);
+        if (manifest?.collisions) {
+          this.buildMapCollisionGrid({ ...data.map, collisions: manifest.collisions }, mScale);
+        }
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 4: Carregando Safe Zones
+      await runStage(4, 36, 42, "Carregando áreas seguras (Safe Zones)...", async () => {
+        const mScale = Number(data.map.map_scale || data.map.mapScale || 1.0);
+        if (manifest?.safeZones) {
+          this._syncSafeZonesFromMap({ ...data.map, safeZones: manifest.safeZones }, mScale);
+        }
         this.renderSafeZonesOverlay();
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 5: Carregando Spawns de Baús
+      await runStage(5, 43, 50, "Carregando baús e tesouros...", async () => {
+        const chestsList = manifest?.chests || this._lastMapReadyPayload?.chests || [];
+        if (Array.isArray(chestsList)) this.syncMapChests(chestsList);
+        else this.socket?.emit("request_map_chests");
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 6: Carregando Eventos do Mapa
+      await runStage(6, 51, 58, "Carregando eventos, coleta e portais...", async () => {
+        if (manifest?.events && typeof this.syncGatherableNodes === "function") {
+          this.syncGatherableNodes(manifest.events);
+        }
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 7: Carregando NPCs
+      await runStage(7, 59, 68, "Carregando NPCs da região...", async () => {
+        const npcKeys = (manifest?.npcs || []).map(n => n?.sprite).filter(Boolean);
+        await this._loadSpritesBatch(npcKeys, "Carregando NPCs da região...");
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 8: Carregando Inimigos e Mini-Bosses
+      await runStage(8, 69, 78, "Carregando monstros e mini-bosses...", async () => {
+        const mobKeys = [
+          ...(manifest?.enemies?.normals || []),
+          ...(manifest?.enemies?.miniBosses || [])
+        ].map(m => m?.sprite).filter(Boolean);
+        await this._loadSpritesBatch(mobKeys, "Carregando monstros e mini-bosses...");
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 9: Carregando Bosses
+      await runStage(9, 79, 88, "Carregando chefes da região...", async () => {
+        const bossKeys = (manifest?.enemies?.bosses || []).map(m => m?.sprite).filter(Boolean);
+        await this._loadSpritesBatch(bossKeys, "Carregando chefes da região...");
+        return true;
+      });
+      if (isStale()) return;
+
+      // Etapa 10: Preparando e Validando Integridade do Mapa
+      await runStage(10, 89, 98, "Preparando e validando integridade do mapa...", async () => {
+        this._isLoadingMapAssets = false;
         if (this.localPlayerSprite && data.player) {
           this.localPlayerSprite.x = data.player.x;
           this.localPlayerSprite.y = data.player.y;
@@ -1418,82 +1580,50 @@ export class GameScene extends Phaser.Scene {
         const regionEl = document.getElementById("minimap-region");
         if (regionEl) regionEl.innerText = (data.map.name || "CONTINENTE").toUpperCase();
 
-        if (readyPayload && readyPayload.mapId === data.map.id) {
-          if (Array.isArray(readyPayload.chests)) {
-            this.syncMapChests(readyPayload.chests);
-          }
+        const allEnemies = [
+          ...(manifest?.enemies?.normals || []),
+          ...(manifest?.enemies?.miniBosses || []),
+          ...(manifest?.enemies?.bosses || [])
+        ];
+        if (manifest && manifest.mapId === data.map.id) {
           this.handleWorldUpdate({
             mapId: data.map.id,
-            mapEpoch: readyPayload.mapEpoch ?? this.currentMapEpoch,
-            monsters: readyPayload.monsters || [],
-            players: readyPayload.otherPlayers || []
+            mapEpoch: manifest.mapEpoch ?? this.currentMapEpoch,
+            monsters: allEnemies,
+            players: manifest.otherPlayers || []
           });
         } else {
-          this.socket?.emit("request_map_chests");
           this.socket?.emit("request_world_sync");
         }
 
-        // Validação real: cenário, NPCs e todos os monstros do payload devem estar instanciados e visíveis
-        const missingSprites = [];
-        if (Array.isArray(this._lastLoadFailures) && this._lastLoadFailures.length > 0) {
-          missingSprites.push(...this._lastLoadFailures);
-        }
-        if (readyPayload && Array.isArray(readyPayload.monsters)) {
-          for (const rm of readyPayload.monsters) {
-            if (!rm || rm.state === "DEAD") continue;
-            const ms = this.monsters?.get(rm.instanceId);
-            if (!ms || !ms.visible || !ms.texture || ms.texture.key === "__MISSING") {
-              missingSprites.push(`${rm.name || rm.code || rm.instanceId} (${rm.sprite || "?"})`);
-            }
-          }
-        }
-        if (missingSprites.length > 0) {
-          window.uiManager?.showErrorBox?.(
-            "Aviso de Carregamento",
-            `Alguns sprites falharam ao baixar neste mapa: ${missingSprites.slice(0, 5).join(", ")}`
-          );
-        }
-
-        // Checagem de integridade: remove qualquer NPC estrangeiro (ex: Trevor fora de pomarbranco)
-        if (this.currentMapId !== "pomarbranco" && this.npcSprites) {
-          for (const [npcKey, entry] of Array.from(this.npcSprites.entries())) {
-            const nid = String(entry?.data?.npcId || entry?.data?.id || npcKey || "").toLowerCase();
-            const spr = String(entry?.data?.sprite || "").toLowerCase();
-            if (nid.includes("trevor") || spr.includes("trevor")) {
-              entry?.iconTween?.stop?.();
-              entry?.sprite?.destroy?.();
-              entry?.shadow?.destroy?.();
-              entry?.nameTag?.destroy?.();
-              entry?.titleTag?.destroy?.();
-              entry?.icon?.destroy?.();
-              this.npcSprites.delete(npcKey);
-            }
-          }
-        }
-        return true;
-      })();
-
-      await Promise.race([
-        loadPipeline,
-        new Promise((resolve) => setTimeout(resolve, 12000))
-      ]);
+        const audit = await this.validateLoadedMapIntegrity(manifest, data);
+        report.integrity = audit;
+        return audit.ok;
+      });
       if (isStale()) return;
 
-      // ETAPA 5 (95% -> 100%): Liberação Suave (mínimo 450ms + 2 frames reais)
       L?.progress?.(100);
       L?.setSubtitle?.("Pronto!");
       const elapsed = Date.now() - tStart;
-      if (elapsed < 450) {
-        await new Promise((r) => setTimeout(r, 450 - elapsed));
+      if (elapsed < 350) {
+        await new Promise((r) => setTimeout(r, 350 - elapsed));
       }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       if (isStale()) return;
+
+      // Envia ACK real ao servidor liberando world_update e proteção pós-spawn
+      this.socket?.emit("map_client_ready_ack", {
+        mapId: data.map.id,
+        mapEpoch: this.currentMapEpoch,
+        report
+      });
       if (this.localPlayerSprite && data.player) {
         this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
       }
     } finally {
       this._pendingTransitionResolve = null;
       this._pendingMapReadyResolve = null;
+      this._pendingManifestResolve = null;
       this._pendingTransitionMapId = null;
       this._transitionInFlight = false;
       const queuedNext = this._queuedTransitionData;

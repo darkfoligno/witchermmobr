@@ -41,6 +41,15 @@ export function getStorageStatus() {
       warning: null
     };
   }
+  const isLocalDbMode = String(process.env.DB_MODE || "").trim().toLowerCase() === "local";
+  if (isLocalDbMode) {
+    return {
+      mode: "local",
+      persistent: true,
+      publicUrl: null,
+      warning: null
+    };
+  }
   return {
     mode: "local",
     persistent: false,
@@ -56,6 +65,8 @@ export function logStorageBootStatus() {
   const st = getStorageStatus();
   if (st.mode === "r2") {
     console.log(`[MediaStorage] Cloudflare R2 ativo (${st.publicUrl}).`);
+  } else if (st.persistent) {
+    console.log("[MediaStorage] Storage local persistente ativo (DB_MODE=local).");
   } else {
     console.warn("⚠️ [MediaStorage] Cloudflare R2 não configurado (R2_* ausentes): usando disco local — uploads não persistem em produção.");
   }
@@ -205,6 +216,22 @@ export async function uploadBackupToR2(filename, jsonString, maxKeep = 7) {
   return { ...uploaded, retainedCount: kept.length, prunedCount: toDelete.length };
 }
 
+const LEGACY_RPGM_PREFIXES = ["!$", "!door", "!gate", "!chest", "!crystal"];
+
+function isLegacyRpgMakerAsset(value) {
+  const base = path.basename(String(value || "").trim()).toLowerCase();
+  if (!base) return false;
+  return LEGACY_RPGM_PREFIXES.some((prefix) => base.startsWith(prefix));
+}
+
+function mediaFileExistsOnDisk(relUrl) {
+  const rel = String(relUrl || "").replace(/^\/+/, "");
+  if (!rel) return false;
+  if (fs.existsSync(path.join(rootDir, "public", rel))) return true;
+  const webpRel = rel.replace(/\.[^./\\]+$/, ".webp");
+  return webpRel !== rel && fs.existsSync(path.join(rootDir, "public", webpRel));
+}
+
 /**
  * Fase 3.5 (Item I): Reconcilia media_manifest no boot com o disco local/Git,
  * marcando entradas sem arquivo como status='missing' (NUNCA apaga registros).
@@ -216,8 +243,8 @@ export async function reconcileMediaManifest() {
     let markedOk = 0;
     for (const row of res.rows) {
       if (row.storage === "r2") continue;
-      const rel = String(row.url || "").replace(/^\/+/, "");
-      const exists = Boolean(rel && fs.existsSync(path.join(rootDir, "public", rel)));
+      const ignoredLegacy = isLegacyRpgMakerAsset(row.key) || isLegacyRpgMakerAsset(row.url);
+      const exists = ignoredLegacy || mediaFileExistsOnDisk(row.url);
       const nextStatus = exists ? "ok" : "missing";
       if (row.status !== nextStatus) {
         await db.execute({
@@ -240,7 +267,7 @@ export async function reconcileMediaManifest() {
 
 export async function listMissingMediaManifest() {
   const res = await db.execute("SELECT id, key, category, url, storage, status, updated_at FROM media_manifest WHERE status = 'missing' ORDER BY key ASC");
-  return res.rows;
+  return (res.rows || []).filter((row) => !isLegacyRpgMakerAsset(row.key) && !isLegacyRpgMakerAsset(row.url) && !mediaFileExistsOnDisk(row.url));
 }
 
 /**

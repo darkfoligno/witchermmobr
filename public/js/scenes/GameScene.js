@@ -26,7 +26,7 @@ export class GameScene extends Phaser.Scene {
     dandelion: 0.98, iorveth: 0.98, regis: 0.99, vlodimir: 0.99,
     geralt: 1.00, lambert: 1.00, eskel: 1.01, olgierd: 1.02,
     dettlaff: 1.06, hjalmar: 1.07, dijkstra: 1.09, letho: 1.10, morkvarg: 1.12,
-    arminho: 1.18
+    arminho: 1.18, npc_dev_gm: 1.15
   };
 
   static MONSTER_CANON_PCT = {
@@ -2428,6 +2428,7 @@ export class GameScene extends Phaser.Scene {
         if (mon.statusText) mon.statusText.destroy();
       }
       this.monsters.clear();
+    }
 
     if (this.npcSprites && this.npcSprites.size > 0) {
       for (const npc of this.npcSprites.values()) {
@@ -2439,7 +2440,6 @@ export class GameScene extends Phaser.Scene {
         if (npc.icon) npc.icon.destroy();
       }
       this.npcSprites.clear();
-    }
     }
     this.mapEvents = liveMapObj.events;
     if (Array.isArray(this.eventMarks)) {
@@ -3048,8 +3048,15 @@ export class GameScene extends Phaser.Scene {
       this.npcSprites.clear();
     }
 
+    if (!map || (map.id && this.currentMapId && map.id !== this.currentMapId)) return;
     const mapSpawns = map.spawns || map.data?.spawns || [];
-    const npcSpawns = mapSpawns.filter(sp => sp.type === "npc" || sp.npcId);
+    const npcSpawns = mapSpawns.filter((sp) => {
+      if (sp.type !== "npc" && !sp.npcId) return false;
+      const nid = String(sp.npcId || sp.id || "").toLowerCase();
+      const spr = String(sp.sprite || "").toLowerCase();
+      if ((nid === "trevor" || spr === "trevor") && map.id !== "pomarbranco") return false;
+      return true;
+    });
 
     const mapScale = Number(map.map_scale || map.mapScale || map.data?.map_scale) || 1.0;
     for (const n of npcSpawns) {
@@ -3149,6 +3156,7 @@ export class GameScene extends Phaser.Scene {
           this.load.once(`filecomplete-spritesheet-${spriteKey}`, () => {
             this._repairSpriteSheetIfNeeded(spriteKey, meta);
             if (this.currentMapId !== expectedMapId || !spr || !spr.active || !spr.scene) return;
+            this._humanContentHeightCache?.delete(spriteKey);
             const nf = this.getNeutralFrame(spriteKey, n.facing || "down");
             spr.setTexture(spriteKey, nf);
             spr.setScale(this.getNormalizedHumanScale(spriteKey));
@@ -6639,11 +6647,41 @@ export class GameScene extends Phaser.Scene {
           });
         }
       } else if (data.castAnim === "spin") {
+        // Nunca rotaciona o sprite do personagem; faz avanço curto + arco de corte independente na direção do ataque
+        this.localPlayerSprite.angle = 0;
+        this.localPlayerSprite.rotation = 0;
+        const facing = this.localPlayer.facing || "down";
+        const origX = this.localPlayerSprite.x;
+        const origY = this.localPlayerSprite.y;
+        const dx = facing === "left" ? -5 : (facing === "right" ? 5 : 0);
+        const dy = facing === "up" ? -5 : (facing === "down" ? 5 : 0);
         this.tweens.add({
           targets: this.localPlayerSprite,
-          angle: 360,
-          duration: 250,
-          onComplete: () => { this.localPlayerSprite.angle = 0; }
+          x: origX + dx,
+          y: origY + dy,
+          duration: 75,
+          yoyo: true,
+          onComplete: () => {
+            if (this.localPlayerSprite) {
+              this.localPlayerSprite.x = origX;
+              this.localPlayerSprite.y = origY;
+              this.localPlayerSprite.angle = 0;
+            }
+          }
+        });
+        const slashG = this.add.graphics().setDepth(this.localPlayerSprite.depth + 3);
+        const baseDeg = facing === "right" ? 0 : (facing === "down" ? 90 : (facing === "left" ? 180 : 270));
+        slashG.lineStyle(4, 0xf6e05e, 0.9);
+        slashG.beginPath();
+        slashG.arc(origX + dx * 2, origY - 22 + dy * 2, 34, Phaser.Math.DegToRad(baseDeg - 95), Phaser.Math.DegToRad(baseDeg + 95), false);
+        slashG.strokePath();
+        this.tweens.add({
+          targets: slashG,
+          alpha: 0,
+          scaleX: 1.18,
+          scaleY: 1.18,
+          duration: 210,
+          onComplete: () => slashG.destroy()
         });
       } else if (data.castAnim === "cast" || ["keira", "yennefer", "triss", "filippa", "fringilla"].includes(this.localPlayer?.sprite)) {
         // Pulso Arcano suave proporcional ao tamanho real do herói (+6% apenas)

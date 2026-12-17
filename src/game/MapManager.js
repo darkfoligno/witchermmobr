@@ -614,6 +614,10 @@ export class MapManager {
         for (const sp of mapInfo.data.spawns) {
           if (sp.type === "npc" || sp.npcId) {
             const defId = sp.npcId || sp.id;
+            const defIdLow = String(defId || "").toLowerCase();
+            if ((defIdLow === "trevor" || String(sp.sprite || "").toLowerCase() === "trevor") && mapId !== "pomarbranco") {
+              continue;
+            }
             const def = npcDefs.get(defId) || null;
             const spawnId = sp.id || defId || `npc_${npcSeq++}`;
             const entityKey = `${mapId}:${spawnId}`;

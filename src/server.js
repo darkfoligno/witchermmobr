@@ -527,10 +527,10 @@ app.get("/api/quests", async (req, res) => {
   }
 });
 
-// Bestiário Oficial do Continente (Cache estático 60s + abates por conta)
+// Bestiário Oficial do Continente (Cache estático em memória: carregado 1x no boot, invalidado apenas pelo /admin)
 let bestiaryStaticCache = null;
 let bestiaryCacheAt = 0;
-const BESTIARY_CACHE_TTL_MS = 60000;
+const BESTIARY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 app.get("/api/bestiary", async (req, res) => {
   try {
@@ -538,20 +538,53 @@ app.get("/api/bestiary", async (req, res) => {
     const { BESTIARY_CATEGORIES, EXCLUDED_BESTIARY_CODES, resolveBestiaryCategory, resolveBestiaryLore } = await import("./data/bestiaryLore.js");
     const now = Date.now();
     if (!bestiaryStaticCache || (now - bestiaryCacheAt) >= BESTIARY_CACHE_TTL_MS) {
-      const [mobsRs, legacyBestRs, lootRs, mapsRs, wbRs] = await Promise.all([
-        db.execute("SELECT id, code, name, type, level, max_hp, attack_power, magic_attack, defense, magic_defense, is_boss, tier, sprite_key, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
-        db.execute("SELECT * FROM bestiary").catch(() => ({ rows: [] })),
-        db.execute(`
-          SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
-          FROM loot_tables lt
-          LEFT JOIN items i ON i.id = lt.item_id
-          ORDER BY lt.drop_chance_percent DESC
-        `).catch(() => ({ rows: [] })),
-        db.execute("SELECT id, name, published_data, draft_data FROM maps").catch(() => ({ rows: [] })),
-        db.execute("SELECT monster_id, map_id FROM world_bosses").catch(() => ({ rows: [] }))
-      ]);
-      bestiaryStaticCache = { mobsRs, legacyBestRs, lootRs, mapsRs, wbRs };
-      bestiaryCacheAt = now;
+      if (gameData?.monsters?.size > 0 && gameEngine?.mapManager?.maps?.size > 0) {
+        const mobsRows = Array.from(gameData.monsters.values()).sort((a, b) => (Number(a.level || 1) - Number(b.level || 1)) || String(a.name || "").localeCompare(String(b.name || "")));
+        const lootRows = [];
+        const itemsCache = gameEngine?.loot?.itemsCache || new Map();
+        for (const [monId, rows] of (gameEngine?.loot?.lootTables?.entries?.() || [])) {
+          for (const lr of (rows || [])) {
+            const it = itemsCache.get(lr.item_id) || gameData.items?.get(lr.item_id);
+            lootRows.push({
+              monster_id: monId,
+              item_id: lr.item_id,
+              drop_chance_percent: lr.drop_chance_percent,
+              item_name: it?.name || lr.item_id,
+              rarity: it?.rarity || "common"
+            });
+          }
+        }
+        lootRows.sort((a, b) => Number(b.drop_chance_percent || 0) - Number(a.drop_chance_percent || 0));
+        const mapsRows = Array.from(gameEngine.mapManager.maps.values()).map((mp) => ({
+          id: mp.id,
+          name: mp.name,
+          published_data: JSON.stringify(mp.data || {}),
+          draft_data: null
+        }));
+        bestiaryStaticCache = {
+          mobsRs: { rows: mobsRows },
+          legacyBestRs: { rows: [] },
+          lootRs: { rows: lootRows },
+          mapsRs: { rows: mapsRows },
+          wbRs: { rows: [] }
+        };
+        bestiaryCacheAt = now;
+      } else {
+        const [mobsRs, legacyBestRs, lootRs, mapsRs, wbRs] = await Promise.all([
+          db.execute("SELECT id, code, name, type, level, max_hp, attack_power, magic_attack, defense, magic_defense, is_boss, tier, sprite_key, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
+          db.execute("SELECT * FROM bestiary").catch(() => ({ rows: [] })),
+          db.execute(`
+            SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+            FROM loot_tables lt
+            LEFT JOIN items i ON i.id = lt.item_id
+            ORDER BY lt.drop_chance_percent DESC
+          `).catch(() => ({ rows: [] })),
+          db.execute("SELECT id, name, published_data, draft_data FROM maps").catch(() => ({ rows: [] })),
+          db.execute("SELECT monster_id, map_id FROM world_bosses").catch(() => ({ rows: [] }))
+        ]);
+        bestiaryStaticCache = { mobsRs, legacyBestRs, lootRs, mapsRs, wbRs };
+        bestiaryCacheAt = now;
+      }
     }
     const { mobsRs, legacyBestRs, lootRs, mapsRs, wbRs } = bestiaryStaticCache;
 
@@ -722,7 +755,7 @@ app.get("/api/patch-notes", async (req, res) => {
 // Mapas Prontos e Jogáveis para Atlas [M] (cache estático em memória + respawn ao vivo)
 let mapsReadyStaticCache = null;
 let mapsReadyCacheAt = 0;
-const MAPS_READY_CACHE_TTL_MS = 60000;
+const MAPS_READY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 function invalidateMapsReadyCache() {
   mapsReadyStaticCache = null;
   mapsReadyCacheAt = 0;
@@ -734,6 +767,50 @@ app.get("/api/maps/ready", async (req, res) => {
   try {
     const now = Date.now();
     if (!mapsReadyStaticCache || (now - mapsReadyCacheAt) >= MAPS_READY_CACHE_TTL_MS) {
+      if (gameEngine?.mapManager?.maps?.size > 0 && gameData?.monsters?.size > 0) {
+        const memMaps = [];
+        for (const mp of gameEngine.mapManager.maps.values()) {
+          memMaps.push({
+            id: mp.id,
+            name: mp.name,
+            width: mp.width,
+            height: mp.height,
+            ambient_theme: mp.ambientTheme || "temeria_forest",
+            published_data: JSON.stringify(mp.data || {}),
+            is_default_spawn: mp.isDefaultSpawn ? 1 : 0,
+            map_scale: mp.mapScale || 1.0
+          });
+        }
+        const monsterByKey = new Map();
+        for (const mon of gameData.monsters.values()) {
+          monsterByKey.set(mon.id, mon);
+          if (mon.code) monsterByKey.set(mon.code, mon);
+        }
+        const dropsByMonsterKey = new Map();
+        const itemsCache = gameEngine?.loot?.itemsCache || new Map();
+        for (const [monId, rows] of (gameEngine?.loot?.lootTables?.entries?.() || [])) {
+          const mRec = monsterByKey.get(monId);
+          const keys = new Set([monId]);
+          if (mRec?.id) keys.add(mRec.id);
+          if (mRec?.code) keys.add(mRec.code);
+          for (const lr of (rows || [])) {
+            const it = itemsCache.get(lr.item_id) || gameData.items?.get(lr.item_id);
+            const dropObj = {
+              itemId: lr.item_id,
+              name: it?.name || lr.item_id,
+              chance: Math.round(Number(lr.drop_chance_percent || 0) * 10) / 10,
+              rarity: it?.rarity || "common"
+            };
+            for (const k of keys) {
+              if (!dropsByMonsterKey.has(k)) dropsByMonsterKey.set(k, []);
+              const arr = dropsByMonsterKey.get(k);
+              if (!arr.some((d) => d.itemId === dropObj.itemId)) arr.push(dropObj);
+            }
+          }
+        }
+        mapsReadyStaticCache = { maps: memMaps, monsterByKey, dropsByMonsterKey, bosses: [] };
+        mapsReadyCacheAt = now;
+      } else {
       let activeReadDb = db;
       let result = null;
       try {
@@ -828,6 +905,7 @@ app.get("/api/maps/ready", async (req, res) => {
         }
         mapsReadyStaticCache = { maps: memMaps, monsterByKey, dropsByMonsterKey, bosses: [] };
         mapsReadyCacheAt = now;
+      }
       }
     }
 

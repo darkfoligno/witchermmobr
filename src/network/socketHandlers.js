@@ -5814,10 +5814,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // === VESEMIR: Missão Progressiva do Bestiário (degraus de 10 em 10 até o total de criaturas) ===
     const computeVesemirBestiaryState = async (player) => {
-      const mobsRs = await db.execute("SELECT code FROM monsters");
       const validCodes = new Set();
-      for (const r of mobsRs.rows || []) {
-        const c = String(r.code || "").toLowerCase();
+      for (const r of (gameData?.monsters?.values?.() || [])) {
+        const c = String(r.code || r.id || "").toLowerCase();
         if (c && !EXCLUDED_BESTIARY_CODES.has(c)) validCodes.add(c);
       }
       const totalCreatures = validCodes.size;

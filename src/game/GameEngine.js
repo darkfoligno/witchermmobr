@@ -82,6 +82,7 @@ export class GameEngine {
       _tickTimer: null
     };
     this.conjunctionInstances = new Map(); // instanceId -> { id, invokerId, invokerName, memberIds, bossInstanceId, bossName, bossLevel, bossDefeated, surrenderVotes, createdAt }
+    this.bestiaryKillsCache = new Map(); // `${accId || charId}:${monCodeLow}` -> maxKills
   }
 
   getConjunctionBossPool() {
@@ -2442,9 +2443,12 @@ export class GameEngine {
 
             if (!EXCLUDED_BESTIARY_CODES.has(monCodeLow)) {
               const accId = p.userId || null;
+              const cacheKey = `${accId || p.id}:${monCodeLow}`;
               (async () => {
-                let accPrev = prevKills;
-                if (accId) {
+                let accPrev = this.bestiaryKillsCache.has(cacheKey)
+                  ? Math.max(prevKills, Number(this.bestiaryKillsCache.get(cacheKey) || 0))
+                  : prevKills;
+                if (accId && !this.bestiaryKillsCache.has(cacheKey)) {
                   const accRes = await db.execute({
                     sql: "SELECT COALESCE(MAX(kills), 0) as max_k FROM player_bestiary_kills WHERE (account_id = ? OR character_id = ?) AND monster_code = ?",
                     args: [accId, p.id, monCodeLow]
@@ -2452,6 +2456,7 @@ export class GameEngine {
                   accPrev = Math.max(prevKills, Number(accRes.rows?.[0]?.max_k || 0));
                 }
                 const nextAccKills = accPrev + 1;
+                this.bestiaryKillsCache.set(cacheKey, nextAccKills);
                 p.flags[killKey] = nextAccKills;
                 const pbkRes = await db.execute({
                   sql: `INSERT INTO player_bestiary_kills (id, character_id, account_id, monster_code, kills, unlocked, unlocked_at, updated_at)

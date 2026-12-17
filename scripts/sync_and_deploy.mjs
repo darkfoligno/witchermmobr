@@ -48,10 +48,19 @@ loadEnvFile(path.join(rootDir, ".env"));
 
 const tursoUrl = String(process.env.TURSO_DATABASE_URL || "").trim();
 const tursoToken = String(process.env.TURSO_AUTH_TOKEN || "").trim();
+let localDbChanged = process.env.FORCE_TURSO_SYNC === "1";
+if (!localDbChanged) {
+  try {
+    const st = execFileSync("git", ["status", "--porcelain", "database/local.db"], { cwd: rootDir, encoding: "utf8" });
+    localDbChanged = Boolean(String(st || "").trim());
+  } catch {}
+}
 
-if (tursoUrl && tursoToken) {
+if (tursoUrl && tursoToken && localDbChanged) {
   runStep(process.execPath, [path.join(rootDir, "scripts", "pull_turso_newer_maps.mjs")], "Preservar Mapas Mais Novos do Turso");
   runStep(process.execPath, [path.join(rootDir, "scripts", "push_local_to_turso.mjs")], "Sync Turso");
+} else if (!localDbChanged) {
+  console.log("[Deploy] Modo econômico: database/local.db sem alterações locais — pulando sync completo do Turso.");
 } else {
   console.log("[Deploy] TURSO_DATABASE_URL ou TURSO_AUTH_TOKEN ausentes no .env — pulando sync Turso.");
 }

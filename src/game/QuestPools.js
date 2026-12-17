@@ -181,15 +181,20 @@ export async function collectEligiblePoolForPlayer(player, gameEngine) {
   return { unlockedMaps, commons, miniBosses, bosses };
 }
 
-export async function pickValidDropForMonsters(entries) {
+export async function pickValidDropForMonsters(entries, lootSystem = null) {
   if (!Array.isArray(entries) || entries.length === 0) return null;
   const shuffled = [...entries].sort(() => Math.random() - 0.5);
   for (const entry of shuffled.slice(0, 8)) {
-    const lootRes = await db.execute({
-      sql: "SELECT item_id FROM loot_tables WHERE monster_id = ? AND item_id NOT IN ('item_gold', 'item_florins', 'florins', 'moeda_antiga')",
-      args: [entry.id]
-    }).catch(() => ({ rows: [] }));
-    const validDrops = (lootRes.rows || [])
+    let lootRows = lootSystem?.lootTables?.get(entry.id) || null;
+    if (!lootRows) {
+      const lootRes = await db.execute({
+        sql: "SELECT item_id FROM loot_tables WHERE monster_id = ? AND item_id NOT IN ('item_gold', 'item_florins', 'florins', 'moeda_antiga')",
+        args: [entry.id]
+      }).catch(() => ({ rows: [] }));
+      lootRows = lootRes.rows || [];
+    }
+    const validDrops = lootRows
+      .filter((r) => !["item_gold", "item_florins", "florins", "moeda_antiga"].includes(String(r.item_id)))
       .map((r) => gameData.items.get(String(r.item_id)))
       .filter((it) => it && it.type !== "currency" && it.type !== "quest");
     if (validDrops.length > 0) {

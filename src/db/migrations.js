@@ -1074,6 +1074,16 @@ export async function runMigrations() {
       )
     `);
     await db.execute("CREATE INDEX IF NOT EXISTS idx_pbk_char ON player_bestiary_kills(character_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_pbk_account_monster ON player_bestiary_kills(account_id, monster_code)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_pbk_char_monster ON player_bestiary_kills(character_id, monster_code)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_loot_tables_monster ON loot_tables(monster_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_loot_tables_item ON loot_tables(item_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_characters_user ON characters(user_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_inventory_char ON inventory(character_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_skills_hero ON skills(hero_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_bestiary_char_monster ON bestiary(character_id, monster_code)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_player_skins_user ON player_skins(user_id)");
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_player_vip_heroes_user ON player_unlocked_vip_heroes(user_id)");
   } catch (err) {
     console.warn("[Migrations] Aviso ao criar player_bestiary_kills:", err.message);
   }

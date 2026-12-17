@@ -2,10 +2,15 @@ node_modules/
 .git/
 .venv/
 .env
+__pycache__/
+*.pyc
 docs/
+scripts/
+!scripts/backup_json.mjs
 database/backups/
 database/*.db-wal
 database/*.db-shm
+public/assets/maps/backups/
 public/assets/maps/*.jpeg
 public/assets/maps/*.png
 public/sprites_padronizados/*.png
@@ -16,6 +21,7 @@ public/assets/sprites/*.jpg
 public/assets/sprites/*.png
 !public/assets/sprites/gaunter.png
 public/assets/icons_raw/
+public/assets/uploads/
 public/assets/tilesets/rpgmaker/
 qa_screenshots/
 scratch/

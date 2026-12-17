@@ -238,16 +238,17 @@ const requireAdminPageAuth = async (req, res, next) => {
 app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
 app.get("/adm", (_req, res) => res.redirect("/admin"));
 
-// Fallback automático .png -> .webp quando deploy empacotado apenas com .webp (Square Cloud)
+// Fallback automático .png -> .webp e .wav -> .ogg quando deploy empacotado apenas com .webp/.ogg (Square Cloud)
 app.use((req, res, next) => {
-  if (req.method === "GET" && req.path.endsWith(".png")) {
+  if (req.method === "GET" && (req.path.endsWith(".png") || req.path.endsWith(".wav"))) {
     const cleanRel = req.path.replace(/^\/+/, "");
-    const pngPath = path.join(rootDir, "public", cleanRel);
-    if (!fs.existsSync(pngPath)) {
-      const webpPath = pngPath.slice(0, -4) + ".webp";
-      if (fs.existsSync(webpPath)) {
-        res.type("image/webp");
-        return res.sendFile(webpPath);
+    const origPath = path.join(rootDir, "public", cleanRel);
+    if (!fs.existsSync(origPath)) {
+      const altExt = req.path.endsWith(".png") ? ".webp" : ".ogg";
+      const altPath = origPath.slice(0, -4) + altExt;
+      if (fs.existsSync(altPath)) {
+        res.type(altExt === ".webp" ? "image/webp" : "audio/ogg");
+        return res.sendFile(altPath);
       }
     }
   }

@@ -15,13 +15,7 @@ const outZip = path.join(distDir, withoutDb ? "witchermmo-squarecloud-no-db.zip"
 const IGNORE_TOP_DIRS = new Set([
   "node_modules", ".git", ".venv", "docs", "qa_screenshots", "scratch",
   "screenshots_mobile", "prints_mobile", "auditoria_claude", "temp_inspect",
-  "tests", "test-results", "dist", ".agent"
-]);
-
-const ALLOWED_TILESETS = new Set([
-  "public/assets/tilesets/browserquest/tilesheet_32.png",
-  "public/assets/tilesets/vizima_base.png",
-  "public/assets/tilesets/witcher_base.png"
+  "tests", "test-results", "dist", ".agent", "__pycache__"
 ]);
 
 // Carrega exatamente os áudios referenciados em AudioManager.js
@@ -38,8 +32,14 @@ function shouldIgnore(relPath, isDir, absPath) {
   const base = path.basename(norm);
   const ext = path.extname(base).toLowerCase();
 
+  if (base === "__pycache__" || ext === ".pyc") return true;
   if (isDir && IGNORE_TOP_DIRS.has(norm.split("/")[0])) return true;
+
+  // Exclui scripts/, mantendo apenas scripts/backup_json.mjs (importado por server.js)
+  if (norm.startsWith("scripts/") && norm !== "scripts/backup_json.mjs") return true;
+
   if (norm === "database/backups" || norm.startsWith("database/backups/")) return true;
+  if (norm === "public/assets/maps/backups" || norm.startsWith("public/assets/maps/backups/")) return true;
   if (norm === "public/assets/icons_raw" || norm.startsWith("public/assets/icons_raw/")) return true;
   if (norm === "public/assets/uploads" || norm.startsWith("public/assets/uploads/")) return true;
   if (norm === "src/tools" || norm.startsWith("src/tools/")) return true;
@@ -53,7 +53,10 @@ function shouldIgnore(relPath, isDir, absPath) {
   if (!isDir && norm.startsWith("public/assets/") && (ext === ".jpeg" || ext === ".jpg" || ext === ".jfif" || ext === ".gif")) return true;
 
   // Em tilesets, mantém apenas os 3 usados em runtime
-  if (!isDir && norm.startsWith("public/assets/tilesets/") && !ALLOWED_TILESETS.has(norm)) return true;
+  if (!isDir && norm.startsWith("public/assets/tilesets/") &&
+      norm !== "public/assets/tilesets/browserquest/tilesheet_32.png" &&
+      norm !== "public/assets/tilesets/vizima_base.png" &&
+      norm !== "public/assets/tilesets/witcher_base.png") return true;
 
   if (norm.startsWith("public/assets/sprites/")) {
     const sub = norm.slice("public/assets/sprites/".length);
@@ -61,11 +64,15 @@ function shouldIgnore(relPath, isDir, absPath) {
       return true;
     }
   }
-  if (!isDir && ext === ".png" && (norm.startsWith("public/assets/maps/") || norm.startsWith("public/sprites_padronizados/") || norm.startsWith("public/assets/animations/"))) {
+  // Exclui QUALQUER .png onde já existe .webp correspondente
+  if (!isDir && ext === ".png") {
     const webpSibling = absPath.slice(0, -4) + ".webp";
     if (fs.existsSync(webpSibling)) return true;
   }
+  // Exclui .wav onde já existe .ogg correspondente ou que não seja referenciado
   if (!isDir && norm.startsWith("public/assets/audio/") && ext === ".wav") {
+    const oggSibling = absPath.slice(0, -4) + ".ogg";
+    if (fs.existsSync(oggSibling)) return true;
     const relAudio = norm.slice("public/assets/audio/".length);
     if (!usedAudioRel.has(relAudio)) return true;
   }
@@ -109,6 +116,23 @@ function copyTree(srcDir, relBase = "") {
 console.log(`[SquareCloud] Empacotando projeto (${withoutDb ? "SEM database/local.db" : "COM database/local.db"})...`);
 copyTree(rootDir);
 console.log(`[SquareCloud] ${fileCount} arquivos copiados (${(rawBytes / 1048576).toFixed(2)} MB sem compressão).`);
+
+// Otimiza .wav dentro do staging (stereo/44k -> mono/22k) se .venv Python + scipy existir
+const pyExe = path.join(rootDir, ".venv", "Scripts", "python.exe");
+if (fs.existsSync(pyExe)) {
+  const pyCode = [
+    "import pathlib, numpy as np",
+    "from scipy.io import wavfile",
+    "for p in pathlib.Path(r'" + path.join(stagingDir, "public", "assets", "audio").replace(/\\/g, "\\\\") + "').rglob('*.wav'):",
+    "    try:",
+    "        sr, d = wavfile.read(p)",
+    "        if d.ndim > 1: d = d.mean(axis=1).astype(d.dtype)",
+    "        if sr > 22050: d = d[::max(1, sr // 22050)]; sr = sr // max(1, sr // 22050)",
+    "        wavfile.write(p, sr, d)",
+    "    except Exception: pass"
+  ].join("\n");
+  spawnSync(pyExe, ["-c", pyCode], { stdio: "ignore" });
+}
 console.log("=== TOP 10 PASTAS NO PACOTE ===");
 for (const [k, v] of Object.entries(folderStats).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 10)) {
   console.log(`  ${k.padEnd(36)} ${(v.bytes / 1048576).toFixed(2).padStart(7)} MB  (${v.count} files)`);

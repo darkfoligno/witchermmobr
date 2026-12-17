@@ -50,7 +50,7 @@ export class GameEngine {
     this.tickSamples = new Array(this.maxTickSamples).fill(0);
     this._tickSampleCount = 0;
     this._tickSampleIdx = 0;
-    this.aoiRadius = 950;
+    this.aoiRadius = 2600;
     // Evento de Baús de Tesouro (até 4 baús ativos por mapa a cada 30 min)
     this.chests = new Map(); // chestId -> { id, mapId, x, y, spawnedAt, opening }
     this._chestSeq = 1;
@@ -2969,7 +2969,7 @@ export class GameEngine {
       const pHash = this.playerHashByMap.get(viewer.mapId);
       const mHash = this.monsterHashByMap.get(viewer.mapId);
       const visiblePlayers = pHash ? pHash.queryRadius(viewer.x, viewer.y, this.aoiRadius) : [viewer];
-      const visibleMonsters = mHash ? mHash.queryRadius(viewer.x, viewer.y, this.aoiRadius) : [];
+      const visibleMonsters = mHash ? mHash.queryRadius(viewer.x, viewer.y, Math.max(this.aoiRadius, 2600)) : [];
 
       const pDeltas = [];
       const seenP = new Set();

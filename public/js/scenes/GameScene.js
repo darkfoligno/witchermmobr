@@ -3107,7 +3107,7 @@ export class GameScene extends Phaser.Scene {
       if (sp.type !== "npc" && !sp.npcId) return false;
       const nid = String(sp.npcId || sp.id || "").toLowerCase();
       const spr = String(sp.sprite || "").toLowerCase();
-      if ((nid === "trevor" || spr === "trevor") && map.id !== "pomarbranco") return false;
+      if ((nid === "trevor" || spr === "trevor" || String(sp.name || "").toLowerCase() === "trevor") && map.id !== "pomarbranco") return false;
       return true;
     });
 
@@ -6219,26 +6219,26 @@ export class GameScene extends Phaser.Scene {
 
     const container = this.add.container(chest.x, chest.y).setDepth(Math.max(8, Math.round(chest.y)));
     // Brilho dourado estático super leve (zero partículas pesadas para 60 FPS no mobile)
-    const aura = this.add.circle(0, 3, 18, 0xffd700, 0.24);
-    const ring = this.add.circle(0, 3, 19).setStrokeStyle(1.5, 0xf6e05e, 0.72);
+    const aura = this.add.circle(0, 2, 14, 0xffd700, 0.24);
+    const ring = this.add.circle(0, 2, 15).setStrokeStyle(1.5, 0xf6e05e, 0.72);
     let spriteObj;
     if (this.textures.exists("treasure_chest_sprite")) {
       this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);
-      spriteObj = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(34, 34).setOrigin(0.5);
+      spriteObj = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(30, 30).setOrigin(0.5);
     } else {
       // Fallback caso carregue sob demanda
-      spriteObj = this.add.rectangle(0, 0, 28, 24, 0x8b5a2b).setStrokeStyle(2, 0xf6e05e);
+      spriteObj = this.add.rectangle(0, 0, 26, 22, 0x8b5a2b).setStrokeStyle(2, 0xf6e05e);
       this.load.image("treasure_chest_sprite", "/assets/sprites/browserquest/chest.png");
       this.load.once("filecomplete-image-treasure_chest_sprite", () => {
         if (!container.scene || !container.active) return;
         this.textures.get("treasure_chest_sprite")?.setFilter?.(Phaser.Textures.FilterMode.NEAREST);
-        const img = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(34, 34).setOrigin(0.5);
+        const img = this.add.image(0, 0, "treasure_chest_sprite").setDisplaySize(30, 30).setOrigin(0.5);
         container.replace(spriteObj, img, true);
       });
       this.load.start();
     }
     container.add([aura, ring, spriteObj]);
-    container.setSize(40, 40);
+    container.setSize(36, 36);
     container.setInteractive({ useHandCursor: true });
     container.on("pointerdown", (pointer, localX, localY, event) => {
       if (event?.stopPropagation) event.stopPropagation();

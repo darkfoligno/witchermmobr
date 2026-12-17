@@ -250,7 +250,9 @@ export class MapManager {
     if (!map) return null;
     const npcs = [];
     for (const npc of this.npcs.values()) {
-      if (npc.mapId === map.id) npcs.push(npc);
+      if (npc.mapId !== map.id) continue;
+      if ((String(npc.npcId || "").toLowerCase() === "trevor" || String(npc.sprite || "").toLowerCase() === "trevor") && map.id !== "pomarbranco") continue;
+      npcs.push(npc);
     }
     return {
       mapId: map.id,

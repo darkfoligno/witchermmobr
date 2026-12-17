@@ -192,7 +192,8 @@ socket.on("join_success", (data) => {
   if (window.WitcherLoading) {
     window.WitcherLoading.show({
       title: `Entrando em ${(data.map && data.map.name) ? data.map.name : "Pomar Branco"}...`,
-      subtitle: "Carregando mapa, eventos, NPCs e sprites..."
+      subtitle: "Carregando mapa e criaturas...",
+      failsafeMs: 8000
     });
   }
 

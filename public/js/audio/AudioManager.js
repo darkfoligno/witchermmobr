@@ -142,12 +142,13 @@ class WitcherAudioManager {
       let base = this.sfxCache.get(src);
       if (!base) {
         base = new Audio(src);
+        base.preload = "auto";
         this.sfxCache.set(src, base);
       }
-      const inst = base.cloneNode(true);
-      inst.volume = this.getSfxVolume();
-      inst.muted = this.isMuted();
-      inst.play().catch(() => {});
+      base.volume = this.getSfxVolume();
+      base.muted = this.isMuted();
+      try { base.currentTime = 0; } catch {}
+      base.play().catch(() => {});
     } catch {}
   }
 }
@@ -165,7 +166,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("click", (e) => {
     const btn = e.target?.closest?.("button, .menu-btn, .tw3-tab-btn");
     if (btn && !btn.disabled) {
-      witcherAudio.playSfx("ui_click", 70);
+      witcherAudio.playSfx("ui_click", 120);
     }
   }, true);
 }

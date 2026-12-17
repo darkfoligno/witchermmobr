@@ -14,6 +14,25 @@ export class UIManager {
     this.currentChatTab = "general";
     this.selectedMailId = null;
     this.contextPlayer = null;
+    this._errorBoxDedup = new Map();
+    this._paperdollImgCache = new Map();
+    this._lastBoostersHtml = "";
+    this._cachedReadyMaps = null;
+    this._cachedReadyMapsAt = 0;
+
+    if (typeof window !== "undefined" && !window.__witcherGlobalErrorBound) {
+      window.__witcherGlobalErrorBound = true;
+      window.addEventListener("error", (ev) => {
+        if (ev?.target && ev.target !== window && ev.target.tagName) return;
+        const msg = ev?.message || "Erro inesperado de execução no cliente.";
+        this.showErrorBox("Erro no Cliente", msg, ev?.filename ? `${ev.filename}:${ev.lineno || 0}` : "");
+      });
+      window.addEventListener("unhandledrejection", (ev) => {
+        const reason = ev?.reason;
+        const msg = reason?.message || (typeof reason === "string" ? reason : "Falha assíncrona não tratada.");
+        this.showErrorBox("Erro de Rede / Promessa", msg);
+      });
+    }
 
     this.initCustomModalSystem();
     this.initAuthScreen();
@@ -337,6 +356,16 @@ export class UIManager {
       this.showGameToast(d?.text || d?.message || String(d || ""));
     });
 
+    this.socket.off("error");
+    this.socket.on("error", (err) => {
+      const msg = typeof err === "string" ? err : (err?.message || "Erro de comunicação com o servidor.");
+      this.showErrorBox("Erro de Conexão", msg);
+    });
+    this.socket.off("player_characters_error");
+    this.socket.on("player_characters_error", (msg) => {
+      this.showErrorBox("Troca de Herói", String(msg || "Falha ao carregar personagens."));
+    });
+
     const applyStatsSync = (stats) => {
       if (!stats || typeof stats !== "object") return;
       if (this.localPlayerState) {
@@ -377,11 +406,16 @@ export class UIManager {
           document.body.appendChild(bEl);
         }
         const fmtB = (ms) => { const m = Math.ceil(ms / 60000); return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`; };
-        bEl.innerHTML = [
+        const nextBoostersHtml = [
           expRem > 0 ? `<span style="background:rgba(15,10,6,0.88);border:1px solid #ecc94b;color:#fefcbf;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;">⚡ EXP +50% (${fmtB(expRem)})</span>` : "",
           goldRem > 0 ? `<span style="background:rgba(15,10,6,0.88);border:1px solid #d69e2e;color:#f6e05e;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;">🪙 Ouro +50% (${fmtB(goldRem)})</span>` : ""
         ].join("");
+        if (nextBoostersHtml !== this._lastBoostersHtml) {
+          this._lastBoostersHtml = nextBoostersHtml;
+          bEl.innerHTML = nextBoostersHtml;
+        }
       } else if (bEl) {
+        this._lastBoostersHtml = "";
         bEl.remove();
       }
     });
@@ -396,7 +430,6 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
-      if (window.WitcherLoading) window.WitcherLoading.hide();
     });
 
     this.socket.on("map_changed", () => {
@@ -404,7 +437,6 @@ export class UIManager {
         clearTimeout(this._joinTimeout);
         this._joinTimeout = null;
       }
-      if (window.WitcherLoading) window.WitcherLoading.hide();
       if (this._switchHeroTimeout) {
         clearTimeout(this._switchHeroTimeout);
         this._switchHeroTimeout = null;
@@ -7765,7 +7797,39 @@ export class UIManager {
     }
   }
 
+  showErrorBox(titulo = "Erro", mensagem = "Ocorreu um erro inesperado.", detalhes = "") {
+    if (typeof document === "undefined") return;
+    const key = `${titulo}::${mensagem}`;
+    const now = Date.now();
+    const last = this._errorBoxDedup?.get(key) || 0;
+    if (now - last < 5000) return;
+    this._errorBoxDedup?.set(key, now);
+
+    let stack = document.getElementById("witcher-global-error-stack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = "witcher-global-error-stack";
+      stack.style.cssText = "position:fixed;top:14px;right:14px;z-index:10090;display:flex;flex-direction:column;gap:8px;max-width:380px;width:calc(100vw - 28px);pointer-events:none;";
+      document.body.appendChild(stack);
+    }
+    const card = document.createElement("div");
+    card.style.cssText = "pointer-events:auto;background:linear-gradient(145deg,#1a120d,#110c09);border:1.5px solid #c53030;box-shadow:0 8px 28px rgba(0,0,0,0.75), inset 0 0 0 1px rgba(214,158,46,0.35);border-radius:10px;padding:12px 14px;color:#f7fafc;font-size:13px;";
+    card.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+        <span style="font-weight:800;color:#f6e05e;font-family:Cinzel,serif;">⚠️ ${escapeHtml(titulo)}</span>
+        <button type="button" class="btn-close-err-box" style="background:#742a2a;border:1px solid #feb2b2;color:#fff;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;font-weight:700;">Fechar</button>
+      </div>
+      <div style="color:#fed7d7;line-height:1.4;">${escapeHtml(mensagem)}</div>
+      ${detalhes ? `<div style="margin-top:6px;font-size:11px;color:#a0aec0;word-break:break-word;">${escapeHtml(detalhes)}</div>` : ""}
+    `;
+    card.querySelector(".btn-close-err-box")?.addEventListener("click", () => card.remove());
+    stack.appendChild(card);
+    setTimeout(() => { if (card.isConnected) card.remove(); }, 12000);
+  }
+
   renderPaperdollHeroSprite(p) {
+    const modal = document.getElementById("modal-character");
+    if (modal && modal.classList.contains("hidden")) return;
     const canvas = document.getElementById("paperdoll-sprite-canvas");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -7777,9 +7841,7 @@ export class UIManager {
     const meta = window.SPRITES_MANIFEST?.[cleanKey] || window.SPRITES_MANIFEST?.[rawKey] || null;
     const spriteUrl = meta?.url || `/sprites_padronizados/${cleanKey}.png`;
 
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
+    const drawFromImg = (img) => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingEnabled = false;
 
@@ -7797,9 +7859,32 @@ export class UIManager {
       const drawY = Math.round(canvas.height - drawH);
       ctx.drawImage(img, idleCol * fw, idleRow * fh, fw, fh, drawX, drawY, drawW, drawH);
     };
+
+    const cached = this._paperdollImgCache?.get(spriteUrl);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      drawFromImg(cached);
+      return;
+    }
+    if (this._paperdollLoadingUrl === spriteUrl) return;
+    this._paperdollLoadingUrl = spriteUrl;
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      this._paperdollLoadingUrl = null;
+      this._paperdollImgCache?.set(spriteUrl, img);
+      drawFromImg(img);
+    };
     img.onerror = () => {
+      this._paperdollLoadingUrl = null;
+      img.onerror = null;
       if (spriteUrl !== "/sprites_padronizados/geralt.png") {
-        img.src = "/sprites_padronizados/geralt.png";
+        const fbCached = this._paperdollImgCache?.get("/sprites_padronizados/geralt.png");
+        if (fbCached && fbCached.complete && fbCached.naturalWidth > 0) {
+          drawFromImg(fbCached);
+        } else {
+          img.src = "/sprites_padronizados/geralt.png";
+        }
       }
     };
     img.src = spriteUrl;
@@ -8071,14 +8156,9 @@ export class UIManager {
       }, 1000);
     };
 
-    const loadAndRenderMaps = async () => {
-      try {
-        const res = await fetch("/api/maps/ready");
-        readyMapsList = await res.json();
-      } catch (err) {
-        console.warn("[FastTravel] Erro ao carregar mapas:", err);
-      }
+    let isLoadingMaps = false;
 
+    const renderMapsList = () => {
       if (!Array.isArray(readyMapsList) || readyMapsList.length === 0) {
         readyMapsList = [{ id: "pomarbranco", name: "Pomar Branco", is_default_spawn: 1 }];
       }
@@ -8125,7 +8205,7 @@ export class UIManager {
             if (tabMaps.length > 0 && !tabMaps.some((m) => m.id === selectedMapId)) {
               selectedMapId = tabMaps[0].id;
             }
-            loadAndRenderMaps();
+            renderMapsList();
           };
           tabsBar.appendChild(tBtn);
         }
@@ -8174,13 +8254,42 @@ export class UIManager {
           btn.innerHTML = `<span style="font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${lockBadgeHtml}${escapeHtml(m.name)}${hereBadgeHtml}${questBadgeHtml}</span><span style="font-size:0.68rem; color:#cbd5e0; margin-left:6px; white-space:nowrap;">${escapeHtml(meta.lvl || "")}</span>`;
           btn.onclick = () => {
             selectedMapId = m.id;
-            loadAndRenderMaps();
+            renderMapsList();
           };
           listEl.appendChild(btn);
         }
       }
 
       updateIntelCard(selectedMapId);
+    };
+
+    const loadAndRenderMaps = async (forceRefresh = false) => {
+      const now = Date.now();
+      if (!forceRefresh && Array.isArray(this._cachedReadyMaps) && this._cachedReadyMaps.length > 0 && (now - this._cachedReadyMapsAt) < 60000) {
+        readyMapsList = this._cachedReadyMaps;
+        renderMapsList();
+        return;
+      }
+      if (isLoadingMaps) return;
+      isLoadingMaps = true;
+      try {
+        const res = await fetch("/api/maps/ready");
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} ao carregar Atlas de Mapas`);
+        }
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          readyMapsList = data;
+          this._cachedReadyMaps = data;
+          this._cachedReadyMapsAt = Date.now();
+        }
+      } catch (err) {
+        console.warn("[FastTravel] Erro ao carregar mapas:", err);
+        this.showErrorBox("Atlas de Mapas", "Não foi possível carregar a lista de regiões.", err?.message || "");
+      } finally {
+        isLoadingMaps = false;
+      }
+      renderMapsList();
     };
 
     document.getElementById("btn-travel-selected-region")?.addEventListener("click", () => {

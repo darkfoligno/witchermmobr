@@ -1,5 +1,6 @@
 export function initSessionResume({ socket, uiManager }) {
-  if (!socket) return;
+  if (!socket || socket.__sessionResumeBound) return;
+  socket.__sessionResumeBound = true;
 
   let inGame = false;
   let pendingAutoResume = false;
@@ -77,14 +78,46 @@ export function initSessionResume({ socket, uiManager }) {
     banner.style.display = "block";
   });
 
+  let consecutiveHealthFails = 0;
+  let healthProbeTimer = null;
+
+  const stopHealthProbe = () => {
+    if (healthProbeTimer) {
+      clearInterval(healthProbeTimer);
+      healthProbeTimer = null;
+    }
+    consecutiveHealthFails = 0;
+  };
+
   socket.on("disconnect", () => {
     if (!inGame && !uiManager?.localPlayerState) return;
     pendingAutoResume = true;
-    window.WitcherLoading?.show({
-      title: "Servidor atualizando...",
-      subtitle: "Seu progresso foi salvo. Reconectando automaticamente...",
-      failsafeMs: 0
-    });
+    const banner = ensureBanner();
+    banner.textContent = "🔄 Conexão oscilou — reconectando automaticamente...";
+    banner.style.display = "block";
+    if (!healthProbeTimer) {
+      consecutiveHealthFails = 0;
+      healthProbeTimer = setInterval(async () => {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 4000);
+          const res = await fetch("/api/health", { cache: "no-store", signal: ctrl.signal });
+          clearTimeout(t);
+          if (res.ok) {
+            consecutiveHealthFails = 0;
+          } else {
+            consecutiveHealthFails += 1;
+          }
+        } catch {
+          consecutiveHealthFails += 1;
+        }
+        if (consecutiveHealthFails >= 3) {
+          const b = ensureBanner();
+          b.textContent = "⚠️ Servidor reiniciando ou indisponível (3 falhas). Aguarde reconexão automática...";
+          b.style.display = "block";
+        }
+      }, 5000);
+    }
   });
 
   const tryResumeFromStorage = () => {
@@ -109,22 +142,18 @@ export function initSessionResume({ socket, uiManager }) {
   };
 
   socket.on("connect", async () => {
+    stopHealthProbe();
     if (tryResumeFromStorage()) return;
 
     const nextBuild = await fetchBuildId();
     if (nextBuild) {
       if (window.__clientBuild && nextBuild !== window.__clientBuild) {
-        if (pendingAutoResume || inGame) {
-          const { token, heroId } = getResumeCreds();
-          if (token && heroId) {
-            try {
-              sessionStorage.setItem("witcher_resume", JSON.stringify({ token, heroId, ts: Date.now() }));
-            } catch {}
-          }
-          window.location.reload();
-          return;
-        }
         window.__clientBuild = nextBuild;
+        if (inGame) {
+          const b = ensureBanner();
+          b.innerHTML = `✨ Nova versão disponível no servidor. <button type="button" onclick="window.location.reload()" style="margin-left:8px;padding:2px 8px;border-radius:4px;border:1px solid #f6e05e;background:#744210;color:#fff;cursor:pointer;">Atualizar</button>`;
+          b.style.display = "block";
+        }
       } else if (!window.__clientBuild) {
         window.__clientBuild = nextBuild;
       }
@@ -132,11 +161,10 @@ export function initSessionResume({ socket, uiManager }) {
 
     if (pendingAutoResume) {
       pendingAutoResume = false;
+      hideBanner();
       const { token, heroId } = getResumeCreds();
       if (token && heroId) {
         socket.emit("join_game", { token, heroId });
-      } else {
-        window.WitcherLoading?.hide(true);
       }
     }
   });

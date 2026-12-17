@@ -2707,14 +2707,19 @@ export class GameScene extends Phaser.Scene {
     const token = (this._mapLoadToken = (this._mapLoadToken || 0) + 1);
     this._isLoadingMapAssets = true;
     let ok = false;
+    if (this.localPlayerSprite) this.localPlayerSprite.setVisible(false);
     if (window.WitcherLoading) {
       window.WitcherLoading.show({
         title: `Carregando ${mapData.name || "Mapa"}...`,
-        subtitle: "Carregando mapa e sprites..."
+        subtitle: "Carregando mapa e criaturas...",
+        failsafeMs: 8000
       });
     }
     try {
-      const built = await this.buildMapFromData(mapData, token);
+      const built = await Promise.race([
+        this.buildMapFromData(mapData, token),
+        new Promise((resolve) => setTimeout(() => resolve(true), 8000))
+      ]);
       if (!built || token !== this._mapLoadToken) return false;
       if (!keepLoadingOpen) {
         await new Promise((r) => requestAnimationFrame(r));
@@ -2723,6 +2728,7 @@ export class GameScene extends Phaser.Scene {
       ok = true;
       return true;
     } finally {
+      if (this.localPlayerSprite) this.localPlayerSprite.setVisible(true);
       if (token === this._mapLoadToken && (!keepLoadingOpen || !ok)) {
         this._isLoadingMapAssets = false;
         if (window.WitcherLoading) {

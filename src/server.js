@@ -517,23 +517,33 @@ app.get("/api/quests", async (req, res) => {
   }
 });
 
-// Bestiário Oficial do Continente (Carregado do Banco Turso + Catálogo 12 Categorias)
+// Bestiário Oficial do Continente (Cache estático 60s + abates por conta)
+let bestiaryStaticCache = null;
+let bestiaryCacheAt = 0;
+const BESTIARY_CACHE_TTL_MS = 60000;
+
 app.get("/api/bestiary", async (req, res) => {
   try {
     const { db } = await import("./db/client.js");
     const { BESTIARY_CATEGORIES, EXCLUDED_BESTIARY_CODES, resolveBestiaryCategory, resolveBestiaryLore } = await import("./data/bestiaryLore.js");
-    const [mobsRs, legacyBestRs, lootRs, mapsRs, wbRs] = await Promise.all([
-      db.execute("SELECT id, code, name, type, level, max_hp, attack_power, magic_attack, defense, magic_defense, is_boss, tier, sprite_key, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
-      db.execute("SELECT * FROM bestiary").catch(() => ({ rows: [] })),
-      db.execute(`
-        SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
-        FROM loot_tables lt
-        LEFT JOIN items i ON i.id = lt.item_id
-        ORDER BY lt.drop_chance_percent DESC
-      `).catch(() => ({ rows: [] })),
-      db.execute("SELECT id, name, published_data, draft_data FROM maps").catch(() => ({ rows: [] })),
-      db.execute("SELECT monster_id, map_id FROM world_bosses").catch(() => ({ rows: [] }))
-    ]);
+    const now = Date.now();
+    if (!bestiaryStaticCache || (now - bestiaryCacheAt) >= BESTIARY_CACHE_TTL_MS) {
+      const [mobsRs, legacyBestRs, lootRs, mapsRs, wbRs] = await Promise.all([
+        db.execute("SELECT id, code, name, type, level, max_hp, attack_power, magic_attack, defense, magic_defense, is_boss, tier, sprite_key, skills, special_behaviors FROM monsters ORDER BY level ASC, name ASC"),
+        db.execute("SELECT * FROM bestiary").catch(() => ({ rows: [] })),
+        db.execute(`
+          SELECT lt.monster_id, lt.item_id, lt.drop_chance_percent, i.name AS item_name, i.rarity
+          FROM loot_tables lt
+          LEFT JOIN items i ON i.id = lt.item_id
+          ORDER BY lt.drop_chance_percent DESC
+        `).catch(() => ({ rows: [] })),
+        db.execute("SELECT id, name, published_data, draft_data FROM maps").catch(() => ({ rows: [] })),
+        db.execute("SELECT monster_id, map_id FROM world_bosses").catch(() => ({ rows: [] }))
+      ]);
+      bestiaryStaticCache = { mobsRs, legacyBestRs, lootRs, mapsRs, wbRs };
+      bestiaryCacheAt = now;
+    }
+    const { mobsRs, legacyBestRs, lootRs, mapsRs, wbRs } = bestiaryStaticCache;
 
     const charId = String(req.query.characterId || "").trim();
     const killsByCode = new Map();
@@ -702,10 +712,12 @@ app.get("/api/patch-notes", async (req, res) => {
 // Mapas Prontos e Jogáveis para Atlas [M] (cache estático em memória + respawn ao vivo)
 let mapsReadyStaticCache = null;
 let mapsReadyCacheAt = 0;
-const MAPS_READY_CACHE_TTL_MS = 15000;
+const MAPS_READY_CACHE_TTL_MS = 60000;
 function invalidateMapsReadyCache() {
   mapsReadyStaticCache = null;
   mapsReadyCacheAt = 0;
+  bestiaryStaticCache = null;
+  bestiaryCacheAt = 0;
 }
 
 app.get("/api/maps/ready", async (req, res) => {
@@ -892,7 +904,7 @@ app.get(["/api/public/npcs/:mapId", "/api/npcs/map/:mapId"], async (req, res) =>
 
 // Rota e Painel Administrativo estilo RPG Maker (limite 50mb apenas para uploads admin)
 app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
-  if (req.method !== "GET" && req.path.includes("map")) {
+  if (req.method !== "GET") {
     res.on("finish", invalidateMapsReadyCache);
   }
   next();

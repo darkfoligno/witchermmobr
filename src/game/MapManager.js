@@ -621,7 +621,8 @@ export class MapManager {
               continue;
             }
             const def = npcDefs.get(defId) || null;
-            const spawnId = sp.id || defId || `npc_${npcSeq++}`;
+            const rawSpawnId = sp.id || defId || `npc_${npcSeq++}`;
+            const spawnId = defId && !String(rawSpawnId).includes(String(defId)) ? `${rawSpawnId}_${defId}` : rawSpawnId;
             const entityKey = `${mapId}:${spawnId}`;
             const rawSx = Number.isFinite(Number(sp.tileX)) ? (Number(sp.tileX) * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 15) * 32 + 16));
             const rawSy = Number.isFinite(Number(sp.tileY)) ? (Number(sp.tileY) * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 15) * 32 + 16));

@@ -3332,6 +3332,14 @@ export class GameScene extends Phaser.Scene {
           this.load.once(`filecomplete-spritesheet-${spriteKey}`, () => {
             this._repairSpriteSheetIfNeeded(spriteKey, meta);
             if (this.currentMapId !== expectedMapId || !spr || !spr.active || !spr.scene) return;
+            if ((String(n.npcId || n.id || "").toLowerCase().includes("trevor") || String(spriteKey).toLowerCase().includes("trevor")) && this.currentMapId !== "pomarbranco") {
+              spr.destroy();
+              shadow?.destroy?.();
+              nameTag?.destroy?.();
+              titleTag?.destroy?.();
+              icon?.destroy?.();
+              return;
+            }
             this._humanContentHeightCache?.delete(spriteKey);
             const nf = this.getNeutralFrame(spriteKey, n.facing || "down");
             spr.setTexture(spriteKey, nf);

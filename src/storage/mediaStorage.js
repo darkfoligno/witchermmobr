@@ -225,11 +225,30 @@ function isLegacyRpgMakerAsset(value) {
 }
 
 function mediaFileExistsOnDisk(relUrl) {
-  const rel = String(relUrl || "").replace(/^\/+/, "");
+  const rel = String(relUrl || "").replace(/^\/+/, "").split("?")[0];
   if (!rel) return false;
   if (fs.existsSync(path.join(rootDir, "public", rel))) return true;
   const webpRel = rel.replace(/\.[^./\\]+$/, ".webp");
-  return webpRel !== rel && fs.existsSync(path.join(rootDir, "public", webpRel));
+  if (webpRel !== rel && fs.existsSync(path.join(rootDir, "public", webpRel))) return true;
+  if (rel.startsWith("assets/sprites/")) {
+    const base = path.basename(rel).replace(/\.[^./\\]+$/, "");
+    if (
+      fs.existsSync(path.join(rootDir, "public", "sprites_padronizados", `${base}.webp`)) ||
+      fs.existsSync(path.join(rootDir, "public", "sprites_padronizados", `${base}.png`))
+    ) {
+      return true;
+    }
+  }
+  if (rel.startsWith("assets/uploads/")) {
+    const base = path.basename(rel).replace(/\.[^./\\]+$/, "");
+    if (
+      fs.existsSync(path.join(rootDir, "public", "assets", "maps", `${base}.webp`)) ||
+      fs.existsSync(path.join(rootDir, "public", "sprites_padronizados", `${base}.webp`))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

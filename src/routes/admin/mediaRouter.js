@@ -19,6 +19,51 @@ function withManifestLock(fn) {
   return next;
 }
 
+function readImageDimensions(filePath) {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(32);
+    const bytesRead = fs.readSync(fd, buf, 0, 32, 0);
+    fs.closeSync(fd);
+    if (bytesRead >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return { totalW: buf.readUInt32BE(16), totalH: buf.readUInt32BE(20) };
+    }
+    if (bytesRead >= 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+      const chunk = buf.toString("ascii", 12, 16);
+      if (chunk === "VP8X" && bytesRead >= 30) {
+        const w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+        const h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+        return { totalW: w, totalH: h };
+      }
+      if (chunk === "VP8L" && bytesRead >= 25) {
+        const b1 = buf[21], b2 = buf[22], b3 = buf[23], b4 = buf[24];
+        const w = 1 + (((b2 & 0x3f) << 8) | b1);
+        const h = 1 + (((b4 & 0x0f) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6));
+        return { totalW: w, totalH: h };
+      }
+      if (chunk === "VP8 " && bytesRead >= 30) {
+        const w = buf.readUInt16LE(26) & 0x3fff;
+        const h = buf.readUInt16LE(28) & 0x3fff;
+        return { totalW: w, totalH: h };
+      }
+    }
+  } catch (_) {}
+  return { totalW: 128, totalH: 192 };
+}
+
+function dedupeMediaFiles(files) {
+  const byKey = new Map();
+  for (const f of files) {
+    if (!/\.(png|webp)$/i.test(f)) continue;
+    const key = f.replace(/\.(png|webp)$/i, "");
+    const existing = byKey.get(key);
+    if (!existing || f.toLowerCase().endsWith(".webp")) {
+      byKey.set(key, f);
+    }
+  }
+  return Array.from(byKey.entries());
+}
+
 export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
   // Fase 3.5 (Item I): Lista entradas marcadas como 'missing' em media_manifest
   router.get("/media-manifest/missing", checkAdminAuth, async (_req, res) => {
@@ -48,10 +93,10 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
       }
       
       const spriteList = [];
-      const files = fs.existsSync(spritesDir) ? fs.readdirSync(spritesDir).filter(f => f.endsWith(".png")) : [];
+      const rawFiles = fs.existsSync(spritesDir) ? fs.readdirSync(spritesDir) : [];
+      const files = dedupeMediaFiles(rawFiles);
       
-      for (const f of files) {
-        const key = f.replace(".png", "");
+      for (const [key, f] of files) {
         if (manifest[key]) {
           spriteList.push({
             ...manifest[key],
@@ -60,12 +105,7 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
             frame_h: manifest[key].frameHeight
           });
         } else {
-          let totalW = 128, totalH = 192;
-          try {
-            const buf = fs.readFileSync(path.join(spritesDir, f));
-            totalW = buf.readUInt32BE(16);
-            totalH = buf.readUInt32BE(20);
-          } catch(e) {}
+          const { totalW, totalH } = readImageDimensions(path.join(spritesDir, f));
           const cols = (totalW / 3 === totalH / 4) ? 3 : 4;
           const rows = 4;
           const frameWidth = Math.floor(totalW / cols);
@@ -92,13 +132,10 @@ export function registerMediaRoutes(router, { checkAdminAuth, rootDir }) {
       // Adiciona character sheets de RPG Maker de /assets/characters/
       const charsDir = path.join(rootDir, "public", "assets", "characters");
       if (fs.existsSync(charsDir)) {
-        const charFiles = fs.readdirSync(charsDir);
-        charFiles.filter(f => f.endsWith(".png") && !f.startsWith("!")).forEach(f => {
-          const key = f.replace(".png", "");
+        const charFiles = dedupeMediaFiles(fs.readdirSync(charsDir).filter(f => !f.startsWith("!")));
+        charFiles.forEach(([key, f]) => {
           try {
-            const buf = fs.readFileSync(path.join(charsDir, f));
-            const totalW = buf.readUInt32BE(16);
-            const totalH = buf.readUInt32BE(20);
+            const { totalW, totalH } = readImageDimensions(path.join(charsDir, f));
             let frame_w = 48;
             let frame_h = 48;
             let charsCount = 8;

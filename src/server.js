@@ -238,9 +238,9 @@ const requireAdminPageAuth = async (req, res, next) => {
 app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
 app.get("/adm", (_req, res) => res.redirect("/admin"));
 
-// Fallback automático .png -> .webp, .wav -> .ogg e /assets/uploads/* -> maps/sprites_padronizados (Square Cloud)
+// Fallback automático .png/.jpg -> .webp, .wav -> .ogg, /assets/sprites/* -> sprites_padronizados e /assets/uploads/* -> maps/sprites_padronizados
 app.use((req, res, next) => {
-  if (req.method !== "GET") return next();
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
   const cleanRel = req.path.replace(/^\/+/, "");
   if (req.path.startsWith("/assets/uploads/")) {
     const origUpload = path.join(rootDir, "public", cleanRel);
@@ -262,11 +262,47 @@ app.use((req, res, next) => {
       }
     }
   }
-  if (req.path.endsWith(".png") || req.path.endsWith(".wav")) {
+  if (req.path.startsWith("/assets/sprites/")) {
+    const origSprite = path.join(rootDir, "public", cleanRel);
+    if (!fs.existsSync(origSprite)) {
+      const m = req.path.match(/^\/assets\/sprites\/(.+)\.(png|jpe?g|webp)$/i);
+      if (m) {
+        const baseName = m[1];
+        const webpCand = path.join(rootDir, "public", "sprites_padronizados", `${baseName}.webp`);
+        if (fs.existsSync(webpCand)) {
+          res.type("image/webp");
+          return res.sendFile(webpCand);
+        }
+        const pngCand = path.join(rootDir, "public", "sprites_padronizados", `${baseName}.png`);
+        if (fs.existsSync(pngCand)) {
+          res.type("image/png");
+          return res.sendFile(pngCand);
+        }
+      }
+    }
+  }
+  if (req.path.startsWith("/assets/icons/witcher3/")) {
+    const origIcon = path.join(rootDir, "public", cleanRel);
+    if (!fs.existsSync(origIcon)) {
+      const m = req.path.match(/^\/assets\/icons\/witcher3\/icon_tw3_(consumivel|alch|quest|moeda)_(\d+)\.(png|webp)$/i);
+      if (m) {
+        const aliasMap = { consumivel: "comida", alch: "alquimia", quest: "misc", moeda: "joya" };
+        const mappedCat = aliasMap[m[1].toLowerCase()];
+        const num = m[2];
+        const candWebp = path.join(rootDir, "public", "assets", "icons", "witcher3", `icon_tw3_${mappedCat}_${num}.webp`);
+        if (fs.existsSync(candWebp)) {
+          res.type("image/webp");
+          return res.sendFile(candWebp);
+        }
+      }
+    }
+  }
+  if (/\.(png|jpe?g|wav)$/i.test(req.path)) {
     const origPath = path.join(rootDir, "public", cleanRel);
     if (!fs.existsSync(origPath)) {
-      const altExt = req.path.endsWith(".png") ? ".webp" : ".ogg";
-      const altPath = origPath.slice(0, -4) + altExt;
+      const isWav = req.path.toLowerCase().endsWith(".wav");
+      const altExt = isWav ? ".ogg" : ".webp";
+      const altPath = origPath.replace(/\.[^./\\]+$/, altExt);
       if (fs.existsSync(altPath)) {
         res.type(altExt === ".webp" ? "image/webp" : "audio/ogg");
         return res.sendFile(altPath);

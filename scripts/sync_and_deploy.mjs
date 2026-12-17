@@ -64,7 +64,7 @@ if (tursoUrl && tursoToken && forceTursoSync) {
   console.log("[Deploy] Modo Square Cloud: pulando Turso (use FORCE_TURSO_SYNC=1 para sincronizar Turso).");
 }
 
-runStep("git", ["add", "."], "Git Add");
+runStep("git", ["add", "-u"], "Git Add (tracked)");
 
 const statusOut = execFileSync("git", ["status", "--porcelain"], {
   cwd: rootDir,

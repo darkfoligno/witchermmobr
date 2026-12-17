@@ -56,13 +56,12 @@ if (!localDbChanged) {
   } catch {}
 }
 
-if (tursoUrl && tursoToken && localDbChanged) {
+const forceTursoSync = process.env.FORCE_TURSO_SYNC === "1";
+if (tursoUrl && tursoToken && forceTursoSync) {
   runStep(process.execPath, [path.join(rootDir, "scripts", "pull_turso_newer_maps.mjs")], "Preservar Mapas Mais Novos do Turso");
   runStep(process.execPath, [path.join(rootDir, "scripts", "push_local_to_turso.mjs")], "Sync Turso");
-} else if (!localDbChanged) {
-  console.log("[Deploy] Modo econômico: database/local.db sem alterações locais — pulando sync completo do Turso.");
 } else {
-  console.log("[Deploy] TURSO_DATABASE_URL ou TURSO_AUTH_TOKEN ausentes no .env — pulando sync Turso.");
+  console.log("[Deploy] Modo Square Cloud: pulando Turso (use FORCE_TURSO_SYNC=1 para sincronizar Turso).");
 }
 
 runStep("git", ["add", "."], "Git Add");
@@ -74,10 +73,15 @@ const statusOut = execFileSync("git", ["status", "--porcelain"], {
 
 if (!statusOut) {
   console.log("[Deploy] Nenhuma alteração pendente no Git para commit/push.");
-  process.exit(0);
+} else {
+  const commitMsg = process.argv.slice(2).join(" ").trim() || "Atualizacao automatica Witcher MMO";
+  runStep("git", ["commit", "-m", commitMsg], "Git Commit");
+  runStep("git", ["push", "origin", "main"], "Git Push");
 }
 
-const commitMsg = process.argv.slice(2).join(" ").trim() || "Atualizacao automatica Witcher MMO";
-runStep("git", ["commit", "-m", commitMsg], "Git Commit");
-runStep("git", ["push", "origin", "main"], "Git Push");
-console.log("\n[Deploy] Sincronização Turso + Git Push concluídos com sucesso!");
+const sqKey = String(process.env.SQUARECLOUD_API_KEY || "").trim();
+const sqApp = String(process.env.SQUARECLOUD_APP_ID || "").trim();
+if (sqKey && sqApp) {
+  runStep(process.execPath, [path.join(rootDir, "scripts", "deploy_squarecloud.mjs")], "Deploy Automático Square Cloud");
+}
+console.log("\n[Deploy] Git Push + Square Cloud concluídos com sucesso!");

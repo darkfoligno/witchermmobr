@@ -306,27 +306,16 @@ export class LoadingScreen {
       this._progressTimer = null;
     }
     this._shownAt = Date.now();
-    this._currentProgress = 12;
+    this._currentProgress = 5;
     if (this.titleEl) this.titleEl.innerText = title;
     if (this.subtitleEl) this.subtitleEl.innerText = subtitle;
-    this.progress(12);
+    this.progress(5);
     if (this.container) {
       this.container.style.zIndex = "9999999";
       this.container.style.display = "flex";
       this.container.style.pointerEvents = "auto";
       this.container.classList.remove("hidden");
     }
-
-    this._progressTimer = setInterval(() => {
-      if (this._showToken !== token || this._maintenanceActive) {
-        clearInterval(this._progressTimer);
-        this._progressTimer = null;
-        return;
-      }
-      if ((this._currentProgress || 0) < 88) {
-        this.progress(Math.min(88, (this._currentProgress || 12) + 14));
-      }
-    }, 450);
 
     if (this.tipTimer) clearInterval(this.tipTimer);
     this.tipTimer = setInterval(() => {

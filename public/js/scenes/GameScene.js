@@ -1337,17 +1337,17 @@ export class GameScene extends Phaser.Scene {
     }) : undefined;
 
     try {
-      // ETAPA 1 (0% -> 15%): Limpeza e Verificação Residual
+      // ETAPA 1 (10%): Limpeza e Verificação Residual
       L?.progress?.(5);
-      L?.setSubtitle?.("Limpando mapa anterior...");
+      L?.setSubtitle?.("Limpando entidades do mapa anterior...");
       this.purgeAllWorldEntities();
       if (isStale()) return;
-      L?.progress?.(15);
+      L?.progress?.(10);
 
       const loadPipeline = (async () => {
-        // ETAPA 2 (15% -> 35%): Sincronização com o Servidor (map_ready_payload)
-        L?.setSubtitle?.("Sincronizando entidades com o servidor...");
-        let readyPayload = (this._lastMapReadyPayload && this._lastMapReadyPayload.mapId === data.map.id)
+        // ETAPA 2 (30%): Sincronização com o Servidor (map_ready_payload)
+        L?.setSubtitle?.("Aguardando dados do servidor...");
+        let readyPayload = (this._lastMapReadyPayload && this._lastMapReadyPayload.mapId === data.map.id && Number(this._lastMapReadyPayload.mapEpoch || 0) >= this.currentMapEpoch)
           ? this._lastMapReadyPayload
           : null;
         if (!readyPayload) {
@@ -1359,11 +1359,11 @@ export class GameScene extends Phaser.Scene {
                 this._pendingMapReadyResolve = null;
                 resolve(null);
               }
-            }, 3500);
+            }, 4000);
           });
         }
         if (isStale()) return false;
-        L?.progress?.(35);
+        L?.progress?.(30);
 
         // Enriquece requiredSprites com todos os NPCs, monstros, bosses e players do servidor
         const mergedSprites = new Set(Array.isArray(data.map.requiredSprites) ? data.map.requiredSprites : []);
@@ -1381,8 +1381,8 @@ export class GameScene extends Phaser.Scene {
         }
         data.map.requiredSprites = Array.from(mergedSprites);
 
-        // ETAPA 3 (35% -> 80%): Download Real de TODOS os Assets no Phaser Loader
-        L?.setSubtitle?.("Carregando mapa, NPCs e chefes...");
+        // ETAPA 3 (30% -> 85%): Download Real de TODOS os Assets no Phaser Loader
+        L?.setSubtitle?.("Carregando cenário e criaturas...");
         let loadedOk = false;
         for (let attempt = 1; attempt <= 3; attempt++) {
           if (isStale()) return false;
@@ -1391,10 +1391,12 @@ export class GameScene extends Phaser.Scene {
           if (attempt < 3) await new Promise((r) => setTimeout(r, 300 * attempt));
         }
         if (!loadedOk || isStale()) return false;
-        L?.progress?.(80);
+        L?.progress?.(85);
 
-        // ETAPA 4 (80% -> 95%): Instanciação e Checagem de Integridade
-        L?.setSubtitle?.("Validando mapa e criaturas...");
+        // ETAPA 4 (90%): Instanciação e Validação Real das Entidades na Tela
+        L?.progress?.(90);
+        L?.setSubtitle?.("Instanciando e validando entidades na tela...");
+        this._isLoadingMapAssets = false;
         this.renderSafeZonesOverlay();
         if (this.localPlayerSprite && data.player) {
           this.localPlayerSprite.x = data.player.x;
@@ -1431,6 +1433,27 @@ export class GameScene extends Phaser.Scene {
           this.socket?.emit("request_world_sync");
         }
 
+        // Validação real: cenário, NPCs e todos os monstros do payload devem estar instanciados e visíveis
+        const missingSprites = [];
+        if (Array.isArray(this._lastLoadFailures) && this._lastLoadFailures.length > 0) {
+          missingSprites.push(...this._lastLoadFailures);
+        }
+        if (readyPayload && Array.isArray(readyPayload.monsters)) {
+          for (const rm of readyPayload.monsters) {
+            if (!rm || rm.state === "DEAD") continue;
+            const ms = this.monsters?.get(rm.instanceId);
+            if (!ms || !ms.visible || !ms.texture || ms.texture.key === "__MISSING") {
+              missingSprites.push(`${rm.name || rm.code || rm.instanceId} (${rm.sprite || "?"})`);
+            }
+          }
+        }
+        if (missingSprites.length > 0) {
+          window.uiManager?.showErrorBox?.(
+            "Aviso de Carregamento",
+            `Alguns sprites falharam ao baixar neste mapa: ${missingSprites.slice(0, 5).join(", ")}`
+          );
+        }
+
         // Checagem de integridade: remove qualquer NPC estrangeiro (ex: Trevor fora de pomarbranco)
         if (this.currentMapId !== "pomarbranco" && this.npcSprites) {
           for (const [npcKey, entry] of Array.from(this.npcSprites.entries())) {
@@ -1447,7 +1470,6 @@ export class GameScene extends Phaser.Scene {
             }
           }
         }
-        L?.progress?.(95);
         return true;
       })();
 
@@ -2748,27 +2770,34 @@ export class GameScene extends Phaser.Scene {
   }
 
   async _awaitPhaserLoad(totalQueued = 1, label = "Carregando cenário...") {
+    this._lastLoadFailures = [];
     if (totalQueued <= 0 && this.load.list.size === 0) {
-      if (window.WitcherLoading) window.WitcherLoading.progress(100);
+      if (window.WitcherLoading) {
+        window.WitcherLoading.progress(this.isMapTransitioning ? 85 : 100);
+      }
       return;
     }
     const denom = Math.max(1, totalQueued || this.load.list.size || 1);
+    const failedFiles = [];
     await new Promise((resolve) => {
       let finished = false;
       const onProgress = (v) => {
         if (window.WitcherLoading) {
-          const pct = this.isMapTransitioning ? Math.round(35 + v * 45) : Math.round(v * 100);
+          const pct = this.isMapTransitioning ? Math.round(30 + v * 55) : Math.round(v * 100);
           const doneCount = Math.min(denom, Math.round(v * denom));
           window.WitcherLoading.progress(pct);
-          window.WitcherLoading.setText(null, `Carregando mapa, NPCs e chefes (${doneCount}/${denom})...`);
+          window.WitcherLoading.setText(null, `Carregando cenário e criaturas (${doneCount}/${denom} arquivos)...`);
         }
       };
       const onError = (file) => {
-        console.error(`[MapLoader] Erro ao carregar asset (404/rede): ${file?.key || "?"} -> ${file?.src || "?"}`);
+        const key = file?.key || "?";
+        failedFiles.push(key);
+        console.error(`[MapLoader] Erro ao carregar asset (404/rede): ${key} -> ${file?.src || "?"}`);
       };
       const done = () => {
         if (finished) return;
         finished = true;
+        this._lastLoadFailures = failedFiles;
         clearTimeout(safetyTimer);
         this.load.off("progress", onProgress);
         this.load.off("loaderror", onError);

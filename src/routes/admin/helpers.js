@@ -180,7 +180,81 @@ export function createAdminValidationAndAuditMiddleware() {
     equipment: z.union([z.array(z.any()), z.record(z.string(), z.any())]).optional()
   }).passthrough();
 
+  const UserCreateSchema = z.object({
+    username: z.string().trim().min(3).max(40),
+    email: z.string().trim().email().max(120),
+    password: z.string().min(4).max(128),
+    role: z.enum(["player", "gm", "admin"]).optional(),
+    florins: z.coerce.number().int().min(0).optional(),
+    vip_days: z.coerce.number().int().min(0).optional()
+  });
+  const UserUpdateSchema = z.object({
+    username: z.string().trim().min(3).max(40).optional(),
+    email: z.string().trim().email().max(120).optional(),
+    role: z.enum(["player", "gm", "admin"]).optional(),
+    new_password: z.string().min(4).max(128).optional().or(z.literal(""))
+  });
+  const UserFlorinsSchema = z.object({
+    mode: z.enum(["set", "add", "subtract"]),
+    amount: z.coerce.number().int().min(0),
+    reason: z.string().trim().min(1).max(300)
+  });
+  const UserVipSchema = z.object({
+    mode: z.enum(["add_days", "remove_days", "set_days", "set_date"]),
+    days: z.coerce.number().int().min(0).optional(),
+    expires_at: z.string().optional().nullable(),
+    reason: z.string().trim().max(300).optional()
+  });
+  const UserBanSchema = z.object({
+    banned: z.boolean(),
+    reason: z.string().trim().max(300).optional(),
+    duration_hours: z.coerce.number().min(0).optional()
+  });
+  const UserKickSchema = z.object({ reason: z.string().trim().max(300).optional() });
+  const UserWhisperSchema = z.object({ message: z.string().trim().min(1).max(400) });
+  const CharCreateSchema = z.object({
+    name: z.string().trim().min(2).max(40),
+    hero_id: z.string().trim().min(1).max(40),
+    level: z.coerce.number().int().min(1).max(150).optional(),
+    gold: z.coerce.number().int().min(0).optional(),
+    map_id: z.string().trim().min(1).max(80).optional()
+  });
+  const CharUpdateSchema = z.object({
+    name: z.string().trim().min(2).max(40).optional(),
+    hero_id: z.string().trim().min(1).max(40).optional(),
+    level: z.coerce.number().int().min(1).max(150).optional(),
+    experience: z.coerce.number().int().min(0).optional(),
+    gold: z.coerce.number().int().min(0).optional(),
+    attribute_points: z.coerce.number().int().min(0).optional(),
+    talent_points: z.coerce.number().int().min(0).optional(),
+    current_hp: z.coerce.number().int().min(1).optional(),
+    current_energy: z.coerce.number().int().min(0).optional(),
+    map_id: z.string().trim().min(1).max(80).optional(),
+    pos_x: z.coerce.number().min(0).optional(),
+    pos_y: z.coerce.number().min(0).optional(),
+    teleport: z.boolean().optional(),
+    quick_action: z.enum(["heal_full", "unstuck_pomar", "reset_points"]).optional().nullable()
+  });
+  const InvGiveSchema = z.object({
+    item_id: z.string().trim().min(1).max(100),
+    quantity: z.coerce.number().int().min(1).max(9999)
+  });
+  const InvUpdateSchema = z.object({
+    quantity: z.coerce.number().int().min(1).max(9999)
+  });
+
   const ADMIN_MUTATION_SCHEMAS = [
+    { method: "POST", re: /^\/users$/, schema: UserCreateSchema },
+    { method: "PUT",  re: /^\/users\/[^/]+$/, schema: UserUpdateSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/adjust-florins$/, schema: UserFlorinsSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/adjust-vip$/, schema: UserVipSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/ban$/, schema: UserBanSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/kick$/, schema: UserKickSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/whisper$/, schema: UserWhisperSchema },
+    { method: "POST", re: /^\/users\/[^/]+\/characters$/, schema: CharCreateSchema },
+    { method: "PUT",  re: /^\/characters\/[^/]+$/, schema: CharUpdateSchema },
+    { method: "POST", re: /^\/characters\/[^/]+\/inventory\/give$/, schema: InvGiveSchema },
+    { method: "PUT",  re: /^\/characters\/[^/]+\/inventory\/[^/]+$/, schema: InvUpdateSchema },
     { method: "POST", re: /^\/simulate-combat$/, schema: SimulateCombatPayloadSchema },
     { method: "POST", re: /^\/vip\/picpay-review$/, schema: VipPicpayReviewSchema },
     { method: "POST", re: /^\/vip\/account-adjust$/, schema: VipAccountAdjustSchema },

@@ -13,6 +13,7 @@ import { registerEntitiesRoutes } from "./admin/entitiesRouter.js";
 import { registerCatalogRoutes } from "./admin/catalogRouter.js";
 import { registerMediaRoutes } from "./admin/mediaRouter.js";
 import { registerSystemRoutes } from "./admin/systemRouter.js";
+import { registerUsersRoutes } from "./admin/usersRouter.js";
 import { registerGmRoutes } from "./admin/gmRouter.js";
 import { registerAiAssistantRoutes } from "./admin/aiRouter.js";
 
@@ -34,6 +35,7 @@ export function createAdminRouter(gameEngine) {
 
   const ctx = { gameEngine, checkAdminAuth, runHeavyTask, execFileAsync, rootDir };
   registerMediaRoutes(router, ctx);
+  registerUsersRoutes(router, ctx);
   registerSystemRoutes(router, ctx);
   registerEntitiesRoutes(router, ctx);
   registerMapsRoutes(router, ctx);

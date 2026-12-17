@@ -2153,87 +2153,351 @@
          8. ABA LISTA DE EVENTOS DO MAPA (DATABASE F9)
          ========================================================================= -->
     <!-- =========================================================================
-         9. ABA USUÁRIOS & CONTAS DE JOGADORES (USER MANAGEMENT)
+         9. ABA USUÁRIOS & CONTAS DE JOGADORES (PAINEL PROFISSIONAL MMORPG)
          ========================================================================= -->
     <section id="tab-users" class="engine-tab-content">
-      <div class="rpg-data-view" style="padding: 16px; max-width: 1400px; margin: 0 auto;">
+      <div class="rpg-data-view" style="padding: 16px; max-width: 1480px; margin: 0 auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 12px; border-bottom: 2px solid #5a452e; padding-bottom: 12px;">
           <div>
             <h2 style="margin: 0; color: #ecc94b; font-family: 'Cinzel', serif; font-size: 1.35rem; display: flex; align-items: center; gap: 8px;">
-              <span>👥</span> Controle de Usuários & Contas de Jogadores
+              <span>👥</span> Controle de Usuários &amp; Contas de Jogadores
             </h2>
             <p style="margin: 4px 0 0 0; color: #a0aec0; font-size: 0.8rem;">
-              Gerenciamento central de contas, privilégios administrativos, banimentos e inspeção de personagens em tempo real.
+              Painel administrativo completo em tempo real: contas, Florins, VIP, personagens, inventário, teleporte e auditoria.
             </p>
           </div>
-          <!-- Estatísticas Globais -->
-          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-            <div style="background: #18130d; border: 1px solid #705335; border-radius: 4px; padding: 6px 12px; text-align: center;">
-              <span style="font-size: 0.7rem; color: #a0aec0; display: block;">Total de Contas</span>
-              <span id="stat-total-users" style="font-size: 1.1rem; font-weight: bold; color: #ecc94b;">--</span>
-            </div>
-            <div style="background: #18130d; border: 1px solid #2f855a; border-radius: 4px; padding: 6px 12px; text-align: center;">
-              <span style="font-size: 0.7rem; color: #68d391; display: block;">🟢 Online Agora</span>
-              <span id="stat-online-users" style="font-size: 1.1rem; font-weight: bold; color: #68d391;">--</span>
-            </div>
-            <div style="background: #18130d; border: 1px solid #2b6cb0; border-radius: 4px; padding: 6px 12px; text-align: center;">
-              <span style="font-size: 0.7rem; color: #63b3ed; display: block;">🛡️ Administradores</span>
-              <span id="stat-admin-users" style="font-size: 1.1rem; font-weight: bold; color: #63b3ed;">--</span>
-            </div>
-            <div style="background: #18130d; border: 1px solid #9b2c2c; border-radius: 4px; padding: 6px 12px; text-align: center;">
-              <span style="font-size: 0.7rem; color: #fc8181; display: block;">🚫 Banidos</span>
-              <span id="stat-banned-users" style="font-size: 1.1rem; font-weight: bold; color: #fc8181;">--</span>
-            </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <button type="button" id="btn-view-users-list" class="btn-micro active" style="padding: 8px 12px; background: #2d2115; border-color: #ecc94b; color: #ecc94b; font-weight: bold;">👥 Contas &amp; Jogadores</button>
+            <button type="button" id="btn-view-users-audit" class="btn-micro" style="padding: 8px 12px; background: #18130d; border-color: #5a452e; color: #cbd5e0; font-weight: bold;">📋 Log Geral de Auditoria</button>
+            <button type="button" id="btn-open-create-user" class="btn-micro" style="padding: 8px 14px; background: #22543d; border: 1px solid #48bb78; color: #fff; font-weight: bold;">➕ Criar Nova Conta</button>
           </div>
         </div>
 
-        <!-- Barra de Filtros e Busca -->
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; padding: 10px; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px;">
-            <input type="text" id="users-search" placeholder="🔍 Buscar por usuário, e-mail ou ID..." style="flex: 1; padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #ecc94b; border-radius: 4px; font-size: 0.85rem;">
+        <!-- Cards de Resumo -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px;">
+          <div style="background: #18130d; border: 1px solid #705335; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <span style="font-size: 0.72rem; color: #a0aec0; display: block;">Total de Contas</span>
+            <span id="stat-total-users" style="font-size: 1.35rem; font-weight: bold; color: #ecc94b;">--</span>
           </div>
-          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <select id="users-filter-role" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
-              <option value="all">Todos os Papéis</option>
-              <option value="admin">🛡️ Apenas Administradores</option>
-              <option value="user">👤 Jogadores Comuns</option>
+          <div style="background: #18130d; border: 1px solid #2f855a; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <span style="font-size: 0.72rem; color: #68d391; display: block;">🟢 Online Agora</span>
+            <span id="stat-online-users" style="font-size: 1.35rem; font-weight: bold; color: #68d391;">--</span>
+          </div>
+          <div style="background: #18130d; border: 1px solid #d69e2e; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <span style="font-size: 0.72rem; color: #f6e05e; display: block;">👑 Contas VIP Ativas</span>
+            <span id="stat-vip-users" style="font-size: 1.35rem; font-weight: bold; color: #f6e05e;">--</span>
+          </div>
+          <div style="background: #18130d; border: 1px solid #2b6cb0; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <span style="font-size: 0.72rem; color: #63b3ed; display: block;">🛡️ Admins / GMs</span>
+            <span id="stat-admin-users" style="font-size: 1.35rem; font-weight: bold; color: #63b3ed;">--</span>
+          </div>
+          <div style="background: #18130d; border: 1px solid #9b2c2c; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <span style="font-size: 0.72rem; color: #fc8181; display: block;">🚫 Banidos</span>
+            <span id="stat-banned-users" style="font-size: 1.35rem; font-weight: bold; color: #fc8181;">--</span>
+          </div>
+        </div>
+
+        <!-- Sub-visão 1: Lista de Contas -->
+        <div id="users-list-panel">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; padding: 10px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px;">
+              <input type="text" id="users-search" placeholder="🔍 Buscar por ID, usuário, e-mail ou personagem..." style="flex: 1; padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #ecc94b; border-radius: 4px; font-size: 0.85rem;">
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select id="users-filter-role" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
+                <option value="all">Papel: Todos</option>
+                <option value="player">👤 Jogador</option>
+                <option value="gm">🧙 GM</option>
+                <option value="admin">🛡️ Administrador</option>
+              </select>
+              <select id="users-filter-status" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
+                <option value="all">Status: Todos</option>
+                <option value="online">🟢 Online Agora</option>
+                <option value="offline">⚪ Offline</option>
+                <option value="vip">👑 VIP Ativo</option>
+                <option value="banned">🚫 Banido</option>
+              </select>
+              <select id="users-sort-by" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
+                <option value="created_at">Ordenar: Criação</option>
+                <option value="last_login">Último Acesso</option>
+                <option value="level">Maior Nível</option>
+                <option value="gold">Maior Ouro</option>
+                <option value="florins">Maior Florins</option>
+              </select>
+              <button type="button" id="btn-refresh-users" class="btn-micro" style="padding: 7px 12px; background: #221810; border-color: #ecc94b; color: #ecc94b; font-weight: bold;">🔄 Atualizar</button>
+            </div>
+          </div>
+
+          <div class="table-container" style="background: #0f0c09; border: 1px solid #3d2c1c; border-radius: 6px; overflow-x: auto;">
+            <table class="rpg-table" id="users-table" style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: #1a140e; border-bottom: 2px solid #5a452e; color: #ecc94b; text-align: left; font-size: 0.78rem;">
+                  <th style="padding: 10px;">Avatar / ID</th>
+                  <th style="padding: 10px;">Usuário &amp; E-mail</th>
+                  <th style="padding: 10px;">Papel</th>
+                  <th style="padding: 10px;">Status Tempo Real</th>
+                  <th style="padding: 10px;">Florins &amp; VIP</th>
+                  <th style="padding: 10px;">Personagens Vinculados</th>
+                  <th style="padding: 10px;">Cadastro / Último Acesso</th>
+                  <th style="padding: 10px; text-align: center;">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 8px 12px; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; font-size: 0.8rem; color: #a0aec0;">
+            <button type="button" id="btn-users-prev" class="btn-micro" style="padding: 5px 12px;">◀ Anterior</button>
+            <span id="users-page-info">Página 1 de 1 (Total: 0)</span>
+            <button type="button" id="btn-users-next" class="btn-micro" style="padding: 5px 12px;">Próxima ▶</button>
+          </div>
+        </div>
+
+        <!-- Sub-visão 2: Log Geral de Auditoria -->
+        <div id="users-audit-panel" class="hidden">
+          <div style="display: flex; gap: 10px; margin-bottom: 12px; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; padding: 10px; flex-wrap: wrap;">
+            <input type="text" id="audit-search" placeholder="🔍 Filtrar por usuário, ator ou detalhe..." style="flex: 1; min-width: 220px; padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #ecc94b; border-radius: 4px; font-size: 0.85rem;">
+            <select id="audit-filter-action" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
+              <option value="all">Todas as Ações</option>
+              <option value="CREATE_USER">CREATE_USER</option>
+              <option value="UPDATE_USER">UPDATE_USER</option>
+              <option value="DELETE_USER">DELETE_USER</option>
+              <option value="BAN_USER">BAN_USER</option>
+              <option value="UNBAN_USER">UNBAN_USER</option>
+              <option value="KICK_USER">KICK_USER</option>
+              <option value="WHISPER_USER">WHISPER_USER</option>
+              <option value="ADJUST_FLORINS">ADJUST_FLORINS</option>
+              <option value="ADJUST_VIP">ADJUST_VIP</option>
+              <option value="RESET_PASSWORD">RESET_PASSWORD</option>
+              <option value="CREATE_CHARACTER">CREATE_CHARACTER</option>
+              <option value="UPDATE_CHARACTER">UPDATE_CHARACTER</option>
+              <option value="TELEPORT_CHARACTER">TELEPORT_CHARACTER</option>
+              <option value="DELETE_CHARACTER">DELETE_CHARACTER</option>
+              <option value="GIVE_ITEM">GIVE_ITEM</option>
+              <option value="UPDATE_ITEM">UPDATE_ITEM</option>
+              <option value="REMOVE_ITEM">REMOVE_ITEM</option>
             </select>
-            <select id="users-filter-status" style="padding: 7px 10px; background: #0a0805; border: 1px solid #5a452e; color: #cbd5e0; border-radius: 4px; font-size: 0.8rem;">
-              <option value="all">Todos os Status</option>
-              <option value="online">🟢 Apenas Online</option>
-              <option value="active">⚪ Ativos (Não-banidos)</option>
-              <option value="banned">🔴 Apenas Banidos</option>
-            </select>
-            <button id="btn-refresh-users" class="btn-micro" style="padding: 7px 12px; background: #221810; border-color: #ecc94b; color: #ecc94b; font-weight: bold;">🔄 Atualizar</button>
+            <button type="button" id="btn-refresh-audit-logs" class="btn-micro" style="padding: 7px 12px; background: #221810; border-color: #ecc94b; color: #ecc94b;">🔄 Atualizar Logs</button>
           </div>
-        </div>
-
-        <!-- Tabela de Usuários -->
-        <div class="table-container" style="background: #0f0c09; border: 1px solid #3d2c1c; border-radius: 6px; overflow-x: auto;">
-          <table class="rpg-table" id="users-table" style="width: 100%; border-collapse: collapse;">
-            <thead>
-              <tr style="background: #1a140e; border-bottom: 2px solid #5a452e; color: #ecc94b; text-align: left; font-size: 0.8rem;">
-                <th style="padding: 10px;">ID / Avatar</th>
-                <th style="padding: 10px;">Usuário & E-mail</th>
-                <th style="padding: 10px;">Privilégio</th>
-                <th style="padding: 10px;">Status</th>
-                <th style="padding: 10px;">Personagens Vinculados</th>
-                <th style="padding: 10px;">Cadastro / Último Acesso</th>
-                <th style="padding: 10px; text-align: center;">Ações</th>
-              </tr>
-            </thead>
-            <tbody id="users-tbody"></tbody>
-          </table>
-        </div>
-
-        <!-- Paginação da Tabela de Usuários -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 8px 12px; background: #14100c; border: 1px solid #3d2c1c; border-radius: 6px; font-size: 0.8rem; color: #a0aec0;">
-          <button id="btn-users-prev" class="btn-micro" style="padding: 5px 12px;">◀ Anterior</button>
-          <span id="users-page-info">Página 1 de 1 (Total: 0)</span>
-          <button id="btn-users-next" class="btn-micro" style="padding: 5px 12px;">Próxima ▶</button>
+          <div class="table-container" style="background: #0f0c09; border: 1px solid #3d2c1c; border-radius: 6px; overflow-x: auto;">
+            <table class="rpg-table" style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: #1a140e; border-bottom: 2px solid #5a452e; color: #ecc94b; text-align: left; font-size: 0.78rem;">
+                  <th style="padding: 9px;">Data/Hora</th>
+                  <th style="padding: 9px;">Ator Admin</th>
+                  <th style="padding: 9px;">Ação</th>
+                  <th style="padding: 9px;">Alvo</th>
+                  <th style="padding: 9px;">Detalhes</th>
+                </tr>
+              </thead>
+              <tbody id="global-audit-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
+
+    <!-- MODAL: CRIAR NOVA CONTA -->
+    <div id="modal-create-user" class="rpg-modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.82); z-index:9600; display:flex; align-items:center; justify-content:center; padding:16px;">
+      <div style="background:#14100c; border:2px solid #ecc94b; border-radius:8px; width:100%; max-width:480px; padding:18px; color:#edf2f7;">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #4a3822; padding-bottom:10px; margin-bottom:14px;">
+          <h3 style="margin:0; color:#ecc94b; font-family:'Cinzel',serif;">➕ Criar Nova Conta</h3>
+          <button type="button" id="btn-close-create-user" class="btn-micro">✖</button>
+        </div>
+        <div style="display:grid; gap:10px;">
+          <label style="font-size:0.8rem;">Usuário<input type="text" id="cu-username" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></label>
+          <label style="font-size:0.8rem;">E-mail<input type="email" id="cu-email" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+          <label style="font-size:0.8rem;">Senha (mín. 4 caracteres)<input type="password" id="cu-password" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+            <label style="font-size:0.8rem;">Papel
+              <select id="cu-role" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                <option value="player">Jogador</option>
+                <option value="gm">GM</option>
+                <option value="admin">Administrador</option>
+              </select>
+            </label>
+            <label style="font-size:0.8rem;">Florins Iniciais<input type="number" id="cu-florins" value="0" min="0" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#63b3ed; border-radius:4px;"></label>
+            <label style="font-size:0.8rem;">Dias VIP<input type="number" id="cu-vip-days" value="0" min="0" style="width:100%; margin-top:4px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#f6e05e; border-radius:4px;"></label>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+            <button type="button" id="btn-cancel-create-user" class="btn-micro">Cancelar</button>
+            <button type="button" id="btn-submit-create-user" class="btn-micro" style="background:#22543d; border-color:#48bb78; color:#fff; font-weight:bold; padding:7px 14px;">✅ Criar Conta</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL COMPLETO: GERENCIAR CONTA & PERSONAGENS (4 ABAS) -->
+    <div id="modal-manage-user" class="rpg-modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.86); z-index:9650; display:flex; align-items:center; justify-content:center; padding:14px;">
+      <div style="background:#14100c; border:2px solid #ecc94b; border-radius:8px; width:100%; max-width:980px; max-height:90vh; display:flex; flex-direction:column; color:#edf2f7;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid #4a3822; background:#1a140e;">
+          <div>
+            <h3 id="mu-title" style="margin:0; color:#ecc94b; font-family:'Cinzel',serif;">🔍 Gerenciar Conta</h3>
+            <span id="mu-subtitle" style="font-size:0.75rem; color:#a0aec0;"></span>
+          </div>
+          <button type="button" id="btn-close-manage-user" class="btn-micro">✖ Fechar</button>
+        </div>
+
+        <!-- 4 Abas Internas -->
+        <div style="display:flex; gap:6px; padding:10px 18px; background:#0f0c09; border-bottom:1px solid #3d2c1c; flex-wrap:wrap;">
+          <button type="button" class="btn-micro mu-tab-btn active" data-mu-tab="account" style="padding:6px 12px; border-color:#ecc94b; color:#ecc94b;">1. Dados &amp; Privilégios</button>
+          <button type="button" class="btn-micro mu-tab-btn" data-mu-tab="chars" style="padding:6px 12px;">2. Personagens &amp; Teleporte</button>
+          <button type="button" class="btn-micro mu-tab-btn" data-mu-tab="inventory" style="padding:6px 12px;">3. Inventário &amp; Itens</button>
+          <button type="button" class="btn-micro mu-tab-btn" data-mu-tab="audit" style="padding:6px 12px;">4. Auditoria da Conta</button>
+        </div>
+
+        <div style="padding:16px 18px; overflow-y:auto; flex:1;">
+          <!-- ABA 1: DADOS, FLORINS, VIP, BAN, KICK, WHISPER -->
+          <div id="mu-pane-account" class="mu-pane">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px;">
+              <div style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; padding:12px;">
+                <h4 style="margin:0 0 10px 0; color:#ecc94b;">Dados Básicos &amp; Senha</h4>
+                <div style="display:grid; gap:8px;">
+                  <label style="font-size:0.78rem;">Usuário<input type="text" id="mu-username" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></label>
+                  <label style="font-size:0.78rem;">E-mail<input type="email" id="mu-email" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                  <label style="font-size:0.78rem;">Papel
+                    <select id="mu-role" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                      <option value="player">👤 Jogador</option>
+                      <option value="gm">🧙 GM</option>
+                      <option value="admin">🛡️ Administrador</option>
+                    </select>
+                  </label>
+                  <label style="font-size:0.78rem;">Nova Senha (deixe vazio para manter)<input type="password" id="mu-new-password" placeholder="Opcional (mín. 4 chars)" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                  <button type="button" id="btn-mu-save-account" class="btn-micro" style="background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold; padding:7px;">💾 Salvar Dados da Conta</button>
+                </div>
+              </div>
+
+              <div style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; padding:12px;">
+                <h4 style="margin:0 0 10px 0; color:#63b3ed;">💠 Florins &amp; 👑 VIP</h4>
+                <div style="display:grid; gap:8px;">
+                  <div style="font-size:0.8rem; color:#cbd5e0;">Saldo atual: <strong id="mu-florins-current" style="color:#63b3ed;">0</strong> 💠</div>
+                  <div style="display:flex; gap:6px;">
+                    <select id="mu-florins-mode" style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                      <option value="add">Somar (+)</option>
+                      <option value="subtract">Subtrair (-)</option>
+                      <option value="set">Definir (=)</option>
+                    </select>
+                    <input type="number" id="mu-florins-amount" value="0" min="0" style="flex:1; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#63b3ed; border-radius:4px;">
+                  </div>
+                  <input type="text" id="mu-florins-reason" placeholder="Motivo obrigatório (ex: Evento / Reembolso)..." style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                  <button type="button" id="btn-mu-apply-florins" class="btn-micro" style="background:#2c5282; border-color:#63b3ed; color:#fff; font-weight:bold; padding:6px;">💠 Aplicar Florins</button>
+
+                  <hr style="border-color:#2d2115; width:100%; margin:4px 0;">
+                  <div style="font-size:0.8rem; color:#cbd5e0;">VIP atual: <strong id="mu-vip-current" style="color:#f6e05e;">Inativo</strong></div>
+                  <div style="display:flex; gap:6px;">
+                    <select id="mu-vip-mode" style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                      <option value="add_days">Adicionar Dias</option>
+                      <option value="remove_days">Remover Dias</option>
+                      <option value="set_days">Definir Dias</option>
+                    </select>
+                    <input type="number" id="mu-vip-days" value="30" min="0" style="flex:1; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#f6e05e; border-radius:4px;">
+                  </div>
+                  <button type="button" id="btn-mu-apply-vip" class="btn-micro" style="background:#975a16; border-color:#f6e05e; color:#fff; font-weight:bold; padding:6px;">👑 Atualizar VIP</button>
+                </div>
+              </div>
+
+              <div style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; padding:12px;">
+                <h4 style="margin:0 0 10px 0; color:#fc8181;">🚫 Banimento &amp; Ações Ao Vivo</h4>
+                <div style="display:grid; gap:8px;">
+                  <input type="text" id="mu-ban-reason" placeholder="Motivo do banimento..." style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                  <label style="font-size:0.78rem;">Duração em horas (0 = permanente)<input type="number" id="mu-ban-hours" value="0" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" id="btn-mu-ban" class="btn-micro" style="flex:1; background:#9b2c2c; border-color:#fc8181; color:#fff; font-weight:bold; padding:6px;">🚫 Banir</button>
+                    <button type="button" id="btn-mu-unban" class="btn-micro" style="flex:1; background:#22543d; border-color:#48bb78; color:#fff; font-weight:bold; padding:6px;">✅ Desbanir</button>
+                  </div>
+                  <hr style="border-color:#2d2115; width:100%; margin:4px 0;">
+                  <button type="button" id="btn-mu-kick" class="btn-micro" style="background:#744210; border-color:#ecc94b; color:#fff; font-weight:bold; padding:6px;">⚡ Kickar (Desconectar Agora)</button>
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="mu-whisper-msg" placeholder="Mensagem direta (Whisper de Sistema)..." style="flex:1; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                    <button type="button" id="btn-mu-whisper" class="btn-micro" style="background:#2b6cb0; border-color:#63b3ed; color:#fff;">📨 Enviar</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ABA 2: PERSONAGENS & TELEPORTE -->
+          <div id="mu-pane-chars" class="mu-pane hidden">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+              <div style="display:flex; gap:6px; align-items:center; flex:1;">
+                <select id="mu-char-select" style="flex:1; max-width:360px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></select>
+                <button type="button" id="btn-mu-delete-char" class="btn-micro danger">🗑️ Remover Herói</button>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="text" id="mu-new-char-name" placeholder="Nome novo herói..." style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+                <select id="mu-new-char-hero" style="padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></select>
+                <button type="button" id="btn-mu-create-char" class="btn-micro" style="background:#22543d; border-color:#48bb78; color:#fff;">➕ Criar Personagem</button>
+              </div>
+            </div>
+
+            <div id="mu-char-editor" style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; padding:12px;">
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+                <label style="font-size:0.78rem;">Nome<input type="text" id="mc-name" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Classe/Herói<select id="mc-hero" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></select></label>
+                <label style="font-size:0.78rem;">Nível<input type="number" id="mc-level" min="1" max="150" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#68d391; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">EXP<input type="number" id="mc-exp" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Coroas (Ouro)<input type="number" id="mc-gold" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Pts Atributo<input type="number" id="mc-attr-pts" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Pts Talento<input type="number" id="mc-talent-pts" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">HP Atual<input type="number" id="mc-hp" min="1" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fc8181; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Energia Atual<input type="number" id="mc-energy" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#63b3ed; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Mapa Atual<select id="mc-map" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></select></label>
+                <label style="font-size:0.78rem;">Pos X<input type="number" id="mc-x" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+                <label style="font-size:0.78rem;">Pos Y<input type="number" id="mc-y" min="0" style="width:100%; margin-top:3px; padding:6px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;"></label>
+              </div>
+              <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+                <button type="button" id="btn-mc-save" class="btn-micro" style="background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold; padding:7px 14px;">💾 Salvar Alterações</button>
+                <button type="button" id="btn-mc-teleport" class="btn-micro" style="background:#553c9a; border-color:#b794f4; color:#fff; font-weight:bold; padding:7px 14px;">🚀 Teleportar Jogador Agora</button>
+                <button type="button" id="btn-mc-heal" class="btn-micro" style="background:#22543d; border-color:#48bb78; color:#fff;">💚 Curar 100% HP/MP</button>
+                <button type="button" id="btn-mc-unstuck" class="btn-micro" style="background:#744210; border-color:#ecc94b; color:#fff;">🌀 Destravar no Pomar Branco</button>
+                <button type="button" id="btn-mc-reset-pts" class="btn-micro" style="background:#2d3748; border-color:#a0aec0; color:#fff;">🔄 Resetar Pontos/Talentos</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ABA 3: INVENTÁRIO & ITENS -->
+          <div id="mu-pane-inventory" class="mu-pane hidden">
+            <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+              <select id="mu-inv-char-select" style="padding:7px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></select>
+              <input type="text" id="mu-inv-item-search" placeholder="Buscar item..." style="padding:7px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px; width:160px;">
+              <select id="mu-inv-item-select" style="flex:1; min-width:200px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#ecc94b; border-radius:4px;"></select>
+              <input type="number" id="mu-inv-give-qty" value="1" min="1" style="width:75px; padding:7px; background:#0a0805; border:1px solid #5a452e; color:#fff; border-radius:4px;">
+              <button type="button" id="btn-mu-give-item" class="btn-micro" style="background:#22543d; border-color:#48bb78; color:#fff; font-weight:bold; padding:7px 12px;">➕ Adicionar Item</button>
+            </div>
+            <div class="table-container" style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; overflow-x:auto; max-height:360px;">
+              <table class="rpg-table" style="width:100%; border-collapse:collapse;">
+                <thead>
+                  <tr style="background:#1a140e; border-bottom:1px solid #5a452e; color:#ecc94b; text-align:left; font-size:0.76rem;">
+                    <th style="padding:8px;">Item</th>
+                    <th style="padding:8px;">Slot / Status</th>
+                    <th style="padding:8px;">Quantidade</th>
+                    <th style="padding:8px; text-align:right;">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="mu-inv-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ABA 4: AUDITORIA DA CONTA -->
+          <div id="mu-pane-audit" class="mu-pane hidden">
+            <div class="table-container" style="background:#0f0c09; border:1px solid #3d2c1c; border-radius:6px; overflow-x:auto; max-height:400px;">
+              <table class="rpg-table" style="width:100%; border-collapse:collapse;">
+                <thead>
+                  <tr style="background:#1a140e; border-bottom:1px solid #5a452e; color:#ecc94b; text-align:left; font-size:0.76rem;">
+                    <th style="padding:8px;">Data/Hora</th>
+                    <th style="padding:8px;">Admin</th>
+                    <th style="padding:8px;">Ação</th>
+                    <th style="padding:8px;">Detalhes</th>
+                  </tr>
+                </thead>
+                <tbody id="mu-audit-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- =========================================================================
          10. ABA ITENS & ALQUIMIA (DATABASE F9)
@@ -4253,6 +4517,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261217_stability_admin10"></script>
+  <script type="module" src="/js/admin.js?v=20261217_users_panel1"></script>
 </body>
 </html>

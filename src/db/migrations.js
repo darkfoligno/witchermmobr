@@ -1003,6 +1003,39 @@ const MIGRATIONS = [
       const avgFree = updatedMaps > 0 ? (totalFreePct / updatedMaps).toFixed(1) : "0.0";
       console.log(`[Migration 018] Criaturas renomeadas: ${renamedCount} | Mapas Caps 2–6 atualizados: ${updatedMaps} (0 do Cap 1) | Área livre média: ${avgFree}%`);
     }
+  },
+  {
+    version: "019_admin_users_panel_and_audit_logs",
+    description: "Adiciona role/ban_reason/ban_expires_at em users e cria tabela admin_audit_logs com índices.",
+    async up(client) {
+      const uInfo = await client.execute("PRAGMA table_info(users)");
+      const uCols = new Set(uInfo.rows.map((r) => String(r.name)));
+      if (!uCols.has("role")) {
+        await client.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player'");
+        await client.execute("UPDATE users SET role = 'admin' WHERE is_admin = 1");
+      }
+      if (!uCols.has("ban_reason")) {
+        await client.execute("ALTER TABLE users ADD COLUMN ban_reason TEXT");
+      }
+      if (!uCols.has("ban_expires_at")) {
+        await client.execute("ALTER TABLE users ADD COLUMN ban_expires_at DATETIME");
+      }
+
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS admin_audit_logs (
+          id TEXT PRIMARY KEY,
+          admin_actor TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target_user_id TEXT,
+          target_username TEXT,
+          details_json TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_target ON admin_audit_logs(target_user_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC)");
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_action ON admin_audit_logs(action)");
+    }
   }
 ];
 

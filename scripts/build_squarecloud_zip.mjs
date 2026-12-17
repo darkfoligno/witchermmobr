@@ -18,6 +18,12 @@ const IGNORE_TOP_DIRS = new Set([
   "tests", "test-results", "dist", ".agent"
 ]);
 
+const ALLOWED_TILESETS = new Set([
+  "public/assets/tilesets/browserquest/tilesheet_32.png",
+  "public/assets/tilesets/vizima_base.png",
+  "public/assets/tilesets/witcher_base.png"
+]);
+
 // Carrega exatamente os áudios referenciados em AudioManager.js
 const usedAudioRel = new Set();
 try {
@@ -35,9 +41,20 @@ function shouldIgnore(relPath, isDir, absPath) {
   if (isDir && IGNORE_TOP_DIRS.has(norm.split("/")[0])) return true;
   if (norm === "database/backups" || norm.startsWith("database/backups/")) return true;
   if (norm === "public/assets/icons_raw" || norm.startsWith("public/assets/icons_raw/")) return true;
-  if (norm === "public/assets/tilesets/rpgmaker" || norm.startsWith("public/assets/tilesets/rpgmaker/")) return true;
-  if (norm === ".env" || ext === ".log" || ext === ".bak") return true;
-  if (norm.startsWith("public/assets/maps/") && ext === ".jpeg") return true;
+  if (norm === "public/assets/uploads" || norm.startsWith("public/assets/uploads/")) return true;
+  if (norm === "src/tools" || norm.startsWith("src/tools/")) return true;
+  if (norm === ".env" || ext === ".log" || ext === ".bak" || ext === ".md" || ext === ".txt" || ext === ".py") return true;
+
+  // Exclui imagens de debug/rascunho soltas na raiz do projeto ou na raiz de public/
+  if (!isDir && !norm.includes("/") && (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".jfif" || ext === ".gif")) return true;
+  if (!isDir && norm.startsWith("public/") && norm.split("/").length === 2 && (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".jfif" || ext === ".gif")) return true;
+
+  // Exclui quaisquer .jpeg/.jpg/.jfif/.gif brutos dentro de public/assets/
+  if (!isDir && norm.startsWith("public/assets/") && (ext === ".jpeg" || ext === ".jpg" || ext === ".jfif" || ext === ".gif")) return true;
+
+  // Em tilesets, mantém apenas os 3 usados em runtime
+  if (!isDir && norm.startsWith("public/assets/tilesets/") && !ALLOWED_TILESETS.has(norm)) return true;
+
   if (norm.startsWith("public/assets/sprites/")) {
     const sub = norm.slice("public/assets/sprites/".length);
     if (!sub.startsWith("browserquest/") && sub !== "browserquest" && sub !== "gaunter.png") {
@@ -63,6 +80,7 @@ if (fs.existsSync(outZip)) fs.rmSync(outZip, { force: true });
 
 let fileCount = 0;
 let rawBytes = 0;
+const folderStats = {};
 
 function copyTree(srcDir, relBase = "") {
   for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
@@ -76,15 +94,25 @@ function copyTree(srcDir, relBase = "") {
     } else if (ent.isFile()) {
       fs.mkdirSync(path.dirname(dstPath), { recursive: true });
       fs.copyFileSync(srcPath, dstPath);
+      const sz = fs.statSync(srcPath).size;
       fileCount++;
-      rawBytes += fs.statSync(srcPath).size;
+      rawBytes += sz;
+      const parts = rel.split("/");
+      const k = parts.length >= 3 ? parts.slice(0, 3).join("/") : (parts.length === 2 ? parts.slice(0, 2).join("/") : "(root)");
+      if (!folderStats[k]) folderStats[k] = { bytes: 0, count: 0 };
+      folderStats[k].bytes += sz;
+      folderStats[k].count++;
     }
   }
 }
 
 console.log(`[SquareCloud] Empacotando projeto (${withoutDb ? "SEM database/local.db" : "COM database/local.db"})...`);
 copyTree(rootDir);
-console.log(`[SquareCloud] ${fileCount} arquivos copiados (${(rawBytes / 1048576).toFixed(2)} MB sem compressão). Compactando .zip...`);
+console.log(`[SquareCloud] ${fileCount} arquivos copiados (${(rawBytes / 1048576).toFixed(2)} MB sem compressão).`);
+console.log("=== TOP 10 PASTAS NO PACOTE ===");
+for (const [k, v] of Object.entries(folderStats).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 10)) {
+  console.log(`  ${k.padEnd(36)} ${(v.bytes / 1048576).toFixed(2).padStart(7)} MB  (${v.count} files)`);
+}
 
 if (process.platform === "win32") {
   const res = spawnSync("powershell", [

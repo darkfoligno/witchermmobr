@@ -851,6 +851,8 @@ export function registerSocketHandlers(io, gameEngine) {
         PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});
 
         socket.emit("join_success", buildJoinSuccess(player, mapInfo));
+        const joinReadyPayload = gameEngine.buildMapReadyPayload(player.mapId, player);
+        if (joinReadyPayload) socket.emit("map_ready_payload", joinReadyPayload);
         await checkAndGrantKaenHologram(player, socket).catch(() => {});
         if (gameEngine?.getHuntEventState) {
           const heSt = gameEngine.getHuntEventState();

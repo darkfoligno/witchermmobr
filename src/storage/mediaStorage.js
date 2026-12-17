@@ -217,13 +217,68 @@ export async function uploadBackupToR2(filename, jsonString, maxKeep = 7) {
 }
 
 const LEGACY_RPGM_PREFIXES = ["!$", "!door", "!gate", "!chest", "!crystal"];
+const LEGACY_ORPHAN_KEYS = new Set([
+  "enemies",
+  "enemies_removebg_preview",
+  "enemysprite2sheet2_p1",
+  "porcoeoutrosanimais",
+  "rat-charset"
+]);
 
 function isLegacyRpgMakerAsset(value) {
   const base = path.basename(String(value || "").trim()).toLowerCase();
   if (!base) return false;
+  const baseNoExt = base.replace(/\.[^./\\]+$/, "");
+  if (LEGACY_ORPHAN_KEYS.has(baseNoExt)) return true;
   if (LEGACY_RPGM_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
   if (/^animal_(?:[0-9]|1[0-2])(?:\.[^.]+)?$/i.test(base)) return true;
   return false;
+}
+
+async function getReferencedMediaTokens() {
+  const tokens = new Set();
+  const add = (val) => {
+    const s = String(val || "").trim().toLowerCase();
+    if (!s) return;
+    tokens.add(s);
+    const base = path.basename(s.split("?")[0]).replace(/\.[^./\\]+$/, "");
+    if (base) tokens.add(base);
+  };
+  try {
+    const [mRes, nRes, iRes, sRes, hRes, skRes, mapRes] = await Promise.all([
+      db.execute("SELECT sprite_key, icon_url FROM monsters"),
+      db.execute("SELECT sprite, avatar_url FROM npcs"),
+      db.execute("SELECT icon, icon_url FROM items"),
+      db.execute("SELECT icon, icon_url FROM skills"),
+      db.execute("SELECT sprite_key, sprite_url, portrait_url FROM hero_classes"),
+      db.execute("SELECT sprite_key FROM skin_catalog WHERE COALESCE(is_active, 1) = 1").catch(() => ({ rows: [] })),
+      db.execute("SELECT published_data, draft_data FROM maps")
+    ]);
+    for (const r of mRes.rows) { add(r.sprite_key); add(r.icon_url); }
+    for (const r of nRes.rows) { add(r.sprite); add(r.avatar_url); }
+    for (const r of iRes.rows) { add(r.icon); add(r.icon_url); }
+    for (const r of sRes.rows) { add(r.icon); add(r.icon_url); }
+    for (const r of hRes.rows) { add(r.sprite_key); add(r.sprite_url); add(r.portrait_url); }
+    for (const r of skRes.rows) { add(r.sprite_key); }
+    for (const r of mapRes.rows) {
+      const raw = r.published_data || r.draft_data;
+      if (!raw) continue;
+      try {
+        const d = JSON.parse(raw);
+        add(d.bgImage); add(d.imageUrl);
+        if (Array.isArray(d.npcs)) d.npcs.forEach((n) => { add(n?.sprite); add(n?.avatar_url); });
+      } catch {}
+    }
+  } catch (_) {}
+  return tokens;
+}
+
+function isReferencedInDb(row, refTokens) {
+  if (!refTokens || refTokens.size === 0) return true;
+  const k = String(row.key || "").trim().toLowerCase();
+  const u = String(row.url || "").trim().toLowerCase();
+  const baseUrl = path.basename(u.split("?")[0]).replace(/\.[^./\\]+$/, "");
+  return refTokens.has(k) || refTokens.has(u) || (baseUrl && refTokens.has(baseUrl));
 }
 
 function mediaFileExistsOnDisk(relUrl) {
@@ -260,12 +315,15 @@ function mediaFileExistsOnDisk(relUrl) {
 export async function reconcileMediaManifest() {
   try {
     const res = await db.execute("SELECT id, key, url, storage, status FROM media_manifest");
+    const refTokens = await getReferencedMediaTokens();
     let markedMissing = 0;
     let markedOk = 0;
     for (const row of res.rows) {
       if (row.storage === "r2") continue;
       const ignoredLegacy = isLegacyRpgMakerAsset(row.key) || isLegacyRpgMakerAsset(row.url);
-      const exists = ignoredLegacy || mediaFileExistsOnDisk(row.url);
+      const existsOnDisk = mediaFileExistsOnDisk(row.url);
+      const unreferencedOrphan = !existsOnDisk && !isReferencedInDb(row, refTokens);
+      const exists = ignoredLegacy || existsOnDisk || unreferencedOrphan;
       const nextStatus = exists ? "ok" : "missing";
       if (row.status !== nextStatus) {
         await db.execute({
@@ -288,7 +346,15 @@ export async function reconcileMediaManifest() {
 
 export async function listMissingMediaManifest() {
   const res = await db.execute("SELECT id, key, category, url, storage, status, updated_at FROM media_manifest WHERE status = 'missing' ORDER BY key ASC");
-  return (res.rows || []).filter((row) => !isLegacyRpgMakerAsset(row.key) && !isLegacyRpgMakerAsset(row.url) && !mediaFileExistsOnDisk(row.url));
+  const rows = res.rows || [];
+  if (rows.length === 0) return [];
+  const refTokens = await getReferencedMediaTokens();
+  return rows.filter((row) =>
+    !isLegacyRpgMakerAsset(row.key) &&
+    !isLegacyRpgMakerAsset(row.url) &&
+    !mediaFileExistsOnDisk(row.url) &&
+    isReferencedInDb(row, refTokens)
+  );
 }
 
 /**

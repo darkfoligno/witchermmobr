@@ -120,8 +120,12 @@ const MonsterActionSchema = z.object({
   maxPct: z.number().finite().min(0).max(100).optional(),
   text: z.string().max(160).optional(),
   effect: z.enum([
-    "slow", "stun", "root", "freeze", "burn", "poison", "bleed",
-    "blind", "sleep", "paralyze", "confusion_slow", "necro_antiheal"
+    "slow", "stun", "root", "freeze", "burn", "poison", "acid_poison", "bleed", "deep_bleed",
+    "blind", "sleep", "paralyze", "confusion_slow", "confusion", "disorientation",
+    "necro_antiheal", "antiheal", "fear", "silence", "knockdown", "corrosion",
+    "weaken", "vulnerability", "armor_shred", "magic_shred", "def_down", "atk_down",
+    "weakness", "curse", "exhaustion", "hypnosis", "slippery", "cursed_pact",
+    "fracture", "manticore_poison", "time_stop", "perchta_mark", "incurable_cut"
   ]).optional(),
   radius: z.number().finite().min(10).max(600).optional(),
   damage: z.number().finite().min(0).max(50000).optional(),
@@ -445,7 +449,7 @@ export const MonsterPayloadSchema = z.object({
   is_boss: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional(),
   icon_url: z.string().max(300).nullable().optional(),
   skills: z.union([z.string().max(4000), z.array(z.string().max(80)).max(20), z.record(z.string(), z.any())]).nullable().optional(),
-  level: intRange(1, 99).optional(),
+  level: intRange(1, 300).optional(),
   respawn_sec: numNonNeg(86400).optional(),
   debuff_type: z.string().max(60).nullable().optional(),
   debuff_chance: numNonNeg(100).optional(),

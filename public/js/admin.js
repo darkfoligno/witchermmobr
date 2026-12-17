@@ -994,8 +994,9 @@ function initAdminApp() {
     tCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
 
     const baselineY = 138;
-    const heroScale = 0.28;
-    const heroH = Math.round(256 * heroScale); // 72px
+    const TARGET_GERALT_PX = 60;
+    const heroScale = TARGET_GERALT_PX / 256;
+    const heroH = TARGET_GERALT_PX; // 60px (100% Geralt)
     const heroW = heroH;
 
     // 1. Desenha o Herói Geralt no heroCanvas
@@ -1552,7 +1553,13 @@ function initAdminApp() {
         if (!isInGamePreviewMode) return;
         if (ts - lastTick >= 60) {
           lastTick = ts;
-          renderMapEventsOverlay();
+          try {
+            renderMapEventsOverlay();
+          } catch (err) {
+            isInGamePreviewMode = false;
+            inGamePreviewRafId = null;
+            return;
+          }
         }
         inGamePreviewRafId = requestAnimationFrame(tickPreview);
       };
@@ -5113,11 +5120,11 @@ function initAdminApp() {
           ${itemOptions}
         </select>
         <span style="font-size: 0.72rem; color: #a89f91;">Chance:</span>
-        <input type="number" class="drop-chance-inp" value="${d.drop_chance_percent || 50}" min="1" max="100" style="width: 44px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">%
+        <input type="number" class="drop-chance-inp" value="${d.drop_chance_percent || 50}" min="0" max="100" step="0.01" style="width: 56px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">%
         <span style="font-size: 0.72rem; color: #a89f91;">Qtd:</span>
-        <input type="number" class="drop-min-inp" value="${d.min_quantity || 1}" min="1" style="width: 36px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
+        <input type="number" class="drop-min-inp" value="${d.min_quantity || 1}" min="1" style="width: 58px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
         <span>-</span>
-        <input type="number" class="drop-max-inp" value="${d.max_quantity || 1}" min="1" style="width: 36px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
+        <input type="number" class="drop-max-inp" value="${d.max_quantity || 1}" min="1" style="width: 58px; font-size: 0.75rem; background: #221a12; color: #ecc94b; border: 1px solid #705335; border-radius: 4px; padding: 2px;">
         <button type="button" class="btn-micro danger" style="padding: 2px 6px; font-size: 0.7rem;" title="Remover Drop">✕</button>
       `;
 
@@ -5736,89 +5743,104 @@ function initAdminApp() {
 
   document.getElementById("monster-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const rawName = (document.getElementById("m-name")?.value || "").trim();
-    const slugCode = rawName.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "monstro";
-    const rawId = (document.getElementById("m-id")?.value || "").trim() || `m_${slugCode}`;
-    const rawCode = (document.getElementById("m-code")?.value || "").trim() || rawId;
-    const rawType = (document.getElementById("m-type")?.value || "").trim() || "Feras";
-    const rawScale = parseFloat(document.getElementById("m-scale")?.value);
-    const safeScale = Number.isFinite(rawScale) && rawScale >= 0.05 ? rawScale : 0.34;
-    const prevMon = (monstersCache || []).find((x) => x.id === rawId);
-    const computedBoss = (safeScale >= 0.48 || document.getElementById("m-behavior")?.value === "world_boss_phases" || prevMon?.is_boss) ? 1 : 0;
+    try {
+      const rawName = (document.getElementById("m-name")?.value || "").trim();
+      if (!rawName) {
+        showToast("❌ Erro ao salvar: Informe o nome do monstro.", "error");
+        return;
+      }
+      const slugCode = rawName.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "monstro";
+      const rawId = (document.getElementById("m-id")?.value || "").trim() || `m_${slugCode}`;
+      const rawCode = (document.getElementById("m-code")?.value || "").trim() || rawId;
+      const rawType = (document.getElementById("m-type")?.value || "").trim() || "Feras";
+      const rawScale = parseFloat(document.getElementById("m-scale")?.value);
+      const safeScale = Number.isFinite(rawScale) && rawScale >= 0.05 ? rawScale : 0.34;
+      const prevMon = (monstersCache || []).find((x) => x.id === rawId);
+      const computedBoss = (safeScale >= 0.48 || document.getElementById("m-behavior")?.value === "world_boss_phases" || prevMon?.is_boss) ? 1 : 0;
 
-    const payload = {
-      id: rawId,
-      code: rawCode,
-      name: rawName || rawCode,
-      level: Math.max(1, parseInt(document.getElementById("m-level")?.value || "1", 10) || 1),
-      type: rawType,
-      behavior: document.getElementById("m-behavior")?.value || "aggressive",
-      scale: safeScale,
-      is_boss: computedBoss,
-      max_hp: Math.max(1, parseInt(document.getElementById("m-hp")?.value || "100", 10) || 100),
-      attack_power: Math.max(0, parseInt(document.getElementById("m-attack")?.value || "10", 10) || 0),
-      defense: Math.max(0, parseInt(document.getElementById("m-defense")?.value || "5", 10) || 0),
-      magic_attack: Math.max(0, parseInt(document.getElementById("m-magic-attack")?.value || "15", 10) || 0),
-      magic_defense: Math.max(0, parseInt(document.getElementById("m-magic-defense")?.value || "8", 10) || 0),
-      crit_resistance: Math.max(0, parseFloat(document.getElementById("m-crit-resistance")?.value || "5") || 0),
-      debuff_resistance: Math.max(0, parseFloat(document.getElementById("m-debuff-resistance")?.value || "5") || 0),
-      move_speed: Math.max(0, parseInt(document.getElementById("m-speed")?.value || "70", 10) || 70),
-      aggro_radius: Math.max(0, parseInt(document.getElementById("m-aggro")?.value || "200", 10) || 200),
-      attack_range: Math.max(0, parseInt(document.getElementById("m-range")?.value || "55", 10) || 55),
-      attack_cooldown_ms: Math.max(100, parseInt(document.getElementById("m-cooldown")?.value || "1400", 10) || 1400),
-      exp_reward: Math.max(0, parseInt(document.getElementById("m-exp")?.value || "25", 10) || 0),
-      sprite_key: document.getElementById("m-sprite").value,
-      icon_url: document.getElementById("m-icon").value,
-      debuff_type: document.getElementById("m-debuff-type")?.value || "none",
-      debuff_chance: parseInt(document.getElementById("m-debuff-chance")?.value || "0", 10),
-      debuff_duration: parseInt(document.getElementById("m-debuff-duration")?.value || "3", 10),
-      skills: JSON.stringify({
-        skill1: {
-          name: document.getElementById("m-skill1-name")?.value || "Investida Feroz",
-          formula: document.getElementById("m-skill1-formula")?.value || "a.atk * 1.5 - b.def",
-          cooldown_ms: parseInt(document.getElementById("m-skill1-cooldown")?.value || "3000", 10),
-          range: parseInt(document.getElementById("m-skill1-range")?.value || "60", 10),
-          vfx_anim: document.getElementById("m-skill1-vfx")?.value || "slash",
-          status_effect: document.getElementById("m-skill1-status")?.value || "none"
-        },
-        skill2: {
-          name: document.getElementById("m-skill2-name")?.value || "Ataque Pesado",
-          formula: document.getElementById("m-skill2-formula")?.value || "a.atk * 2.2 - b.def * 0.5",
-          cooldown_ms: parseInt(document.getElementById("m-skill2-cooldown")?.value || "8000", 10),
-          range: parseInt(document.getElementById("m-skill2-range")?.value || "120", 10),
-          vfx_anim: document.getElementById("m-skill2-vfx")?.value || "heavy_slash",
-          status_effect: document.getElementById("m-skill2-status")?.value || "none"
-        }
-      }),
-      special_behaviors: document.getElementById("monster-special-behaviors-json")?.value?.trim() || null
-    };
+      const payload = {
+        id: rawId,
+        code: rawCode,
+        name: rawName || rawCode,
+        level: Math.max(1, parseInt(document.getElementById("m-level")?.value || "1", 10) || 1),
+        type: rawType,
+        behavior: document.getElementById("m-behavior")?.value || "passive",
+        scale: safeScale,
+        is_boss: computedBoss,
+        max_hp: Math.max(1, parseInt(document.getElementById("m-hp")?.value || "100", 10) || 100),
+        attack_power: Math.max(0, parseInt(document.getElementById("m-attack")?.value || "10", 10) || 0),
+        defense: Math.max(0, parseInt(document.getElementById("m-defense")?.value || "5", 10) || 0),
+        magic_attack: Math.max(0, parseInt(document.getElementById("m-magic-attack")?.value || "15", 10) || 0),
+        magic_defense: Math.max(0, parseInt(document.getElementById("m-magic-defense")?.value || "8", 10) || 0),
+        crit_resistance: Math.max(0, parseFloat(document.getElementById("m-crit-resistance")?.value || "5") || 0),
+        debuff_resistance: Math.max(0, parseFloat(document.getElementById("m-debuff-resistance")?.value || "5") || 0),
+        move_speed: Math.max(0, parseInt(document.getElementById("m-speed")?.value || "70", 10) || 70),
+        aggro_radius: Math.max(0, parseInt(document.getElementById("m-aggro")?.value || "200", 10) || 200),
+        attack_range: Math.max(0, parseInt(document.getElementById("m-range")?.value || "55", 10) || 55),
+        attack_cooldown_ms: Math.max(100, parseInt(document.getElementById("m-cooldown")?.value || "1400", 10) || 1400),
+        exp_reward: Math.max(0, parseInt(document.getElementById("m-exp")?.value || "25", 10) || 0),
+        sprite_key: document.getElementById("m-sprite")?.value || "",
+        icon_url: document.getElementById("m-icon")?.value || "",
+        debuff_type: document.getElementById("m-debuff-type")?.value || "none",
+        debuff_chance: parseInt(document.getElementById("m-debuff-chance")?.value || "0", 10) || 0,
+        debuff_duration: parseInt(document.getElementById("m-debuff-duration")?.value || "3", 10) || 3,
+        skills: JSON.stringify({
+          skill1: {
+            name: document.getElementById("m-skill1-name")?.value || "Investida Feroz",
+            formula: document.getElementById("m-skill1-formula")?.value || "a.atk * 1.5 - b.def",
+            cooldown_ms: parseInt(document.getElementById("m-skill1-cooldown")?.value || "3000", 10) || 3000,
+            range: parseInt(document.getElementById("m-skill1-range")?.value || "60", 10) || 60,
+            vfx_anim: document.getElementById("m-skill1-vfx")?.value || "slash",
+            status_effect: document.getElementById("m-skill1-status")?.value || "none"
+          },
+          skill2: {
+            name: document.getElementById("m-skill2-name")?.value || "Ataque Pesado",
+            formula: document.getElementById("m-skill2-formula")?.value || "a.atk * 2.2 - b.def * 0.5",
+            cooldown_ms: parseInt(document.getElementById("m-skill2-cooldown")?.value || "8000", 10) || 8000,
+            range: parseInt(document.getElementById("m-skill2-range")?.value || "120", 10) || 120,
+            vfx_anim: document.getElementById("m-skill2-vfx")?.value || "heavy_slash",
+            status_effect: document.getElementById("m-skill2-status")?.value || "none"
+          }
+        }),
+        special_behaviors: document.getElementById("monster-special-behaviors-json")?.value?.trim() || null
+      };
 
-    const res = await fetch("/api/admin/monsters", {
-      method: "POST",
-      headers: getHeaders(),
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (data.ok) {
-      // Salva drops do monstro (ignora slots com "none")
+      const res = await fetch("/api/admin/monsters", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!res.ok || !data.ok) {
+        showToast("❌ Erro ao salvar: " + (data.error || `HTTP ${res.status}`), "error");
+        return;
+      }
+
       for (const d of currentMonsterDrops) {
         if (!d.item_id || d.item_id === "none") continue;
-        await fetch("/api/admin/loot-tables", {
+        let minQ = Math.max(1, parseInt(d.min_quantity || 1, 10) || 1);
+        let maxQ = Math.max(1, parseInt(d.max_quantity || minQ, 10) || 1);
+        if (minQ > maxQ) [minQ, maxQ] = [maxQ, minQ];
+        const dropRes = await fetch("/api/admin/loot-tables", {
           method: "POST",
           headers: getHeaders(),
           body: JSON.stringify({
             monster_id: data.id || payload.id,
             item_id: d.item_id,
             drop_chance_percent: Math.max(0, Math.min(100, Number(d.drop_chance_percent) || 10)),
-            min_quantity: Math.max(1, parseInt(d.min_quantity || 1, 10) || 1),
-            max_quantity: Math.max(1, parseInt(d.max_quantity || d.min_quantity || 1, 10) || 1)
+            min_quantity: minQ,
+            max_quantity: maxQ
           })
         });
+        if (!dropRes.ok) {
+          const dropErr = await dropRes.json().catch(() => ({}));
+          showToast(`⚠️ Monstro salvo, mas erro no drop ${d.item_id}: ${dropErr.error || dropRes.status}`, "warning");
+        }
       }
-      showToast("Monstro e tabela de drops salvos com sucesso!", "success");
+      showToast("✅ Salvo com sucesso!", "success");
       await loadMonsters();
-    } else {
-      showToast("Erro ao salvar monstro: " + data.error, "error");
+    } catch (err) {
+      showToast("❌ Erro ao salvar: " + (err?.message || err), "error");
     }
   });
 

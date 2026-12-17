@@ -866,6 +866,7 @@ export function registerSocketHandlers(io, gameEngine) {
         player.inventory = preloadedInventory || [];
         player.recalculateStats();
         currentPlayer = player;
+        gameEngine.resetPlayerAoi(socket.id);
         gameEngine.addPlayer(socket.id, player);
         socket.join(player.mapId);
         PersistenceManager.setCharacterOnline(player.id, true).catch(() => {});

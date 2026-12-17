@@ -3129,6 +3129,7 @@ export class GameEngine {
             i: mid, c: mon.code || mon.template?.code, n: mon.template?.name || mon.name || mon.code || "Monstro", s: mon.spriteKey || mon.template?.sprite_key || mon.code,
             sc: mon.scale || mon.template?.scale || 0.28, x: rx, y: ry, f: mon.facing || "down",
             mv: mov, h: rhp, mh: mon.maxHp, l: mon.level || mon.template?.level || 1, st: mon.state, ib: mon.isBoss ? 1 : 0,
+            im: mon.isMiniBoss ? 1 : 0, tr: mon.tier || mon.template?.tier || "normal",
             ia: (mon.isAlliedSummon || mon.isArenaNpc) ? 1 : 0,
             pb, it, tm: tmObj
           });

@@ -1626,19 +1626,25 @@ export class GameScene extends Phaser.Scene {
     const tierStr = String(monsterData.tier || "").toLowerCase();
     const isMini = tierStr === "miniboss" || Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss);
 
-    const dbPct = Number(monsterData.canonScalePct || monsterData.canon_scale_pct || 0);
-    const mapPct = GameScene.MONSTER_CANON_PCT[rawKey] || 0;
-    let canonPct = dbPct > 0 ? dbPct : mapPct;
-    if (!canonPct || canonPct <= 0) {
-      if (isBoss && !isMini) canonPct = 170;
-      else if (isMini) canonPct = 138;
-      else canonPct = 112;
-    }
-
-    // Novo teto absoluto: 168px (280% do Geralt) para Colossos e World Bosses
+    // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px)
     const maxPx = TARGET_GERALT_PX * 2.8;
-    const targetPx = Math.min(maxPx, TARGET_GERALT_PX * (canonPct / 100));
-    let scale = targetPx / Math.max(1, fh);
+    const dbScale = Number(monsterData.scale || 0);
+    let scale;
+    if (Number.isFinite(dbScale) && dbScale > 0.05) {
+      const targetPx = Math.min(maxPx, fh * dbScale);
+      scale = targetPx / Math.max(1, fh);
+    } else {
+      const dbPct = Number(monsterData.canonScalePct || monsterData.canon_scale_pct || 0);
+      const mapPct = GameScene.MONSTER_CANON_PCT[rawKey] || 0;
+      let canonPct = dbPct > 0 ? dbPct : mapPct;
+      if (!canonPct || canonPct <= 0) {
+        if (isBoss && !isMini) canonPct = 170;
+        else if (isMini) canonPct = 138;
+        else canonPct = 112;
+      }
+      const targetPx = Math.min(maxPx, TARGET_GERALT_PX * (canonPct / 100));
+      scale = targetPx / Math.max(1, fh);
+    }
     if (fh * scale > maxPx) {
       scale = maxPx / Math.max(1, fh);
     }
@@ -5712,8 +5718,14 @@ export class GameScene extends Phaser.Scene {
         }
       }
       if (Array.isArray(rawData.m)) {
+        let needFullSync = false;
         for (const cm of rawData.m) {
-          const prev = this._worldMonstersCache.get(cm.i) || { id: cm.i, instanceId: cm.i };
+          const existing = this._worldMonstersCache.get(cm.i);
+          if (!existing && cm.n === undefined && cm.s === undefined) {
+            needFullSync = true;
+            continue;
+          }
+          const prev = existing || { id: cm.i, instanceId: cm.i };
           if (cm.c !== undefined) prev.code = cm.c;
           if (cm.n !== undefined) prev.name = cm.n;
           if (cm.s !== undefined) prev.sprite = cm.s;
@@ -5727,11 +5739,20 @@ export class GameScene extends Phaser.Scene {
           if (cm.l !== undefined) prev.level = cm.l;
           if (cm.st !== undefined) prev.state = cm.st;
           if (cm.ib !== undefined) prev.isBoss = Boolean(cm.ib);
+          if (cm.im !== undefined) prev.isMiniBoss = Boolean(cm.im);
+          if (cm.tr !== undefined) prev.tier = cm.tr;
           if (cm.ia !== undefined) prev.isArenaNpc = Boolean(cm.ia);
           if (cm.pb !== undefined) prev.phaseBar = cm.pb;
           if (cm.it !== undefined) prev.isIntangible = Boolean(cm.it);
           if (cm.tm !== undefined) prev.specialTimer = cm.tm;
           this._worldMonstersCache.set(cm.i, prev);
+        }
+        if (needFullSync) {
+          const nowSync = Date.now();
+          if (nowSync - (this._lastForcedWorldSyncAt || 0) > 1200) {
+            this._lastForcedWorldSyncAt = nowSync;
+            this.socket?.emit("request_world_sync");
+          }
         }
       }
       data = {
@@ -5747,6 +5768,7 @@ export class GameScene extends Phaser.Scene {
       this._pendingWorldData = data;
       return;
     }
+    this._lastWorldData = data;
 
     window.dispatchEvent(new CustomEvent("world_entities_update", {
       detail: { players: data.players, monsters: data.monsters }
@@ -5906,6 +5928,10 @@ export class GameScene extends Phaser.Scene {
                   if (this.isSlicedSpriteReady(mKey)) {
                     if (window.enableHeroMipmap) window.enableHeroMipmap(mKey);
                     this.ensureHeroAnimations(mKey);
+                    this.rescalePendingSprites?.();
+                    if (this._lastWorldData && !this.isMapTransitioning) {
+                      queueMicrotask(() => this.handleWorldUpdate(this._lastWorldData));
+                    }
                   }
                 });
                 this.load.start();
@@ -5929,12 +5955,13 @@ export class GameScene extends Phaser.Scene {
         mSprite._targetX = m.x;
         mSprite._targetY = m.y;
 
-        const monsterLevel = m.level || 1;
-        const rawCodeLower = String(m.templateId || m.code || m.name || "").toLowerCase();
+        const monsterLevel = Number(m.level) > 0 ? Number(m.level) : 1;
+        const safeMonName = m.name || m.code || "Criatura";
+        const rawCodeLower = String(m.templateId || m.code || safeMonName || "").toLowerCase();
         const isMysteryPomar = this.currentMapId === "pomarbranco" && (rawCodeLower === "verdum" || rawCodeLower === "lugubre");
         const displayName = isMysteryPomar
           ? "?"
-          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`);
+          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`);
         mSprite.nameTag = this.add.text(m.x, m.y - mSprite.displayHeight - 14, displayName, {
           fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
           fontSize: isMysteryPomar ? "13px" : (m.isBoss ? "12px" : "10px"),
@@ -6047,8 +6074,9 @@ export class GameScene extends Phaser.Scene {
         mSprite.hpBar.setVisible(true);
         mSprite.nameTag.setVisible(true);
 
-        const monsterLevel = m.level || 1;
-        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${m.name}` : `Nv. ${monsterLevel} · ${m.name}`;
+        const monsterLevel = Number(m.level) > 0 ? Number(m.level) : 1;
+        const safeMonName = m.name || m.code || "Criatura";
+        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`;
         if (mSprite.nameTag && mSprite.nameTag.text !== displayName) {
           mSprite.nameTag.setText(displayName);
         }

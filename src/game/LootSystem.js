@@ -29,7 +29,11 @@ export class LootSystem {
 
       const lootRes = await db.execute("SELECT * FROM loot_tables");
       const nextLoot = new Map();
+      const seenKeys = new Set();
       for (const row of lootRes.rows) {
+        const dedupKey = `${row.monster_id}::${row.item_id}`;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
         if (!nextLoot.has(row.monster_id)) {
           nextLoot.set(row.monster_id, []);
         }

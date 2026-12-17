@@ -1119,10 +1119,65 @@ export class UIManager {
       showError(msg);
     });
 
+    const showServerUnavailableBanner = (reasonText = "Servidor reiniciando ou indisponível no momento.") => {
+      if (window.WitcherLoading) window.WitcherLoading.hide();
+      let el = document.getElementById("server-unavailable-banner");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "server-unavailable-banner";
+        el.style.cssText = "position:fixed;inset:0;z-index:10050;background:rgba(10,12,14,0.88);display:flex;align-items:center;justify-content:center;padding:20px;";
+        document.body.appendChild(el);
+      }
+      el.innerHTML = `
+        <div style="max-width:440px;width:100%;background:#18130e;border:2px solid #d69e2e;border-radius:12px;padding:22px;text-align:center;color:#f7fafc;box-shadow:0 12px 36px rgba(0,0,0,0.75);">
+          <div style="font-size:28px;margin-bottom:8px;">⚠️</div>
+          <h3 style="margin:0 0 8px;color:#f6e05e;font-size:17px;">Servidor reiniciando ou indisponível no momento</h3>
+          <p style="margin:0 0 16px;color:#cbd5e0;font-size:13px;line-height:1.45;">${escapeHtml(reasonText)}</p>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" id="btn-retry-server-conn" class="btn-primary" style="padding:9px 16px;cursor:pointer;">🔄 Tentar Novamente</button>
+            <button type="button" id="btn-back-to-login" class="btn-secondary" style="padding:9px 16px;cursor:pointer;">🔑 Voltar ao Login</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("btn-retry-server-conn")?.addEventListener("click", async () => {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 6000);
+          const r = await fetch("/api/health", { cache: "no-store", signal: ctrl.signal });
+          clearTimeout(t);
+          if (r.ok) {
+            el.remove();
+            if (this.token) {
+              this.socket.emit("get_heroes");
+            } else {
+              document.getElementById("auth-screen")?.classList.remove("hidden");
+            }
+          } else {
+            showServerUnavailableBanner(`Servidor ainda indisponível (HTTP ${r.status}). Tente novamente em alguns segundos.`);
+          }
+        } catch {
+          showServerUnavailableBanner("Sem resposta do servidor. Aguarde alguns segundos e tente novamente.");
+        }
+      });
+      document.getElementById("btn-back-to-login")?.addEventListener("click", () => {
+        el.remove();
+        document.getElementById("select-screen")?.classList.add("hidden");
+        document.getElementById("auth-screen")?.classList.remove("hidden");
+        if (btnSubmit) btnSubmit.disabled = false;
+      });
+    };
+
     this.socket.on("connect_error", () => {
       const authScreen = document.getElementById("auth-screen");
+      const selectScreen = document.getElementById("select-screen");
+      const hudOverlay = document.getElementById("hud-overlay");
       if (authScreen && !authScreen.classList.contains("hidden")) {
         showError("Servidor iniciando ou indisponível no momento. Tentando reconectar...");
+      } else if (
+        selectScreen?.classList.contains("hidden") &&
+        hudOverlay?.classList.contains("hidden")
+      ) {
+        showServerUnavailableBanner("Não foi possível conectar ao servidor do jogo.");
       }
     });
 
@@ -1153,11 +1208,24 @@ export class UIManager {
       if (data.token) {
         localStorage.setItem("witcher_token", data.token);
         if (data.isAdmin || data.user?.isAdmin) {
+          const ctrl = new AbortController();
+          const timeoutId = setTimeout(() => ctrl.abort(), 8000);
           fetch("/api/auth/session-cookie", {
             method: "POST",
             credentials: "same-origin",
-            headers: { Authorization: `Bearer ${data.token}` }
-          }).catch(() => {});
+            headers: { Authorization: `Bearer ${data.token}` },
+            signal: ctrl.signal
+          })
+            .then((res) => {
+              clearTimeout(timeoutId);
+              if (!res.ok) {
+                showServerUnavailableBanner(`Sessão administrativa indisponível (HTTP ${res.status}).`);
+              }
+            })
+            .catch(() => {
+              clearTimeout(timeoutId);
+              showServerUnavailableBanner("Falha ou timeout ao validar sessão com o servidor.");
+            });
         }
       }
       localStorage.setItem("witcher_cached_user", data.username);
@@ -1167,10 +1235,23 @@ export class UIManager {
       this.fadeAmbientAudio();
 
       document.getElementById("auth-screen").classList.add("hidden");
+      if (this._heroesLoadTimeout) clearTimeout(this._heroesLoadTimeout);
+      this._heroesLoadTimeout = setTimeout(() => {
+        const selHidden = document.getElementById("select-screen")?.classList.contains("hidden");
+        const hudHidden = document.getElementById("hud-overlay")?.classList.contains("hidden");
+        if (selHidden && hudHidden) {
+          showServerUnavailableBanner("O servidor demorou para responder ao carregar seus personagens.");
+        }
+      }, 8000);
       this.socket.emit("get_heroes");
     });
 
     this.socket.on("heroes_list", (heroes) => {
+      if (this._heroesLoadTimeout) {
+        clearTimeout(this._heroesLoadTimeout);
+        this._heroesLoadTimeout = null;
+      }
+      document.getElementById("server-unavailable-banner")?.remove();
       this.renderHeroesSelection(heroes);
     });
 

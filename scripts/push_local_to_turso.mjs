@@ -87,6 +87,9 @@ async function main() {
       console.log(`• ${tbl.name}: 0 linhas`);
       continue;
     }
+    if (tbl.name === "loot_tables") {
+      await remoteDb.execute("DELETE FROM loot_tables");
+    }
     const cols = Object.keys(rows[0]);
     const placeholders = cols.map(() => "?").join(", ");
     const colList = cols.map((c) => `"${c}"`).join(", ");

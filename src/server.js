@@ -258,19 +258,28 @@ app.use("/api/maps", (_req, res, next) => {
   next();
 });
 
-// Inicialização das Migrações, Engine Autoritativa e Rede
-await runMigrations();
-await loadServerStatus();
-// Fase 2 (Item 2.2): Zera is_online de sessões órfãs após crash/restart anterior
-await PersistenceManager.resetAllOnlineFlags();
-// Fase 2 (Item 2.5c): Limpeza de retenção (14 dias / máx 5.000 linhas) no boot
-await PersistenceManager.pruneSecurityLogs(14, 5000);
-// Fase 2 (Item 2.10 & 2.5D): Aviso de storage local vs R2 + reconciliação de media_manifest no boot
-logStorageBootStatus();
-await reconcileMediaManifest();
+// Inicialização das Migrações, Engine Autoritativa e Rede (protegida contra falhas transitórias no boot)
+try {
+  await runMigrations();
+} catch (err) {
+  console.error("[Boot] Erro em runMigrations (continuando boot):", err?.message || err);
+}
+try {
+  await loadServerStatus();
+  await PersistenceManager.resetAllOnlineFlags();
+  await PersistenceManager.pruneSecurityLogs(14, 5000);
+  logStorageBootStatus();
+  await reconcileMediaManifest();
+} catch (err) {
+  console.error("[Boot] Erro em inicialização auxiliar:", err?.message || err);
+}
 
 const gameEngine = new GameEngine(io);
-await gameEngine.init();
+try {
+  await gameEngine.init();
+} catch (err) {
+  console.error("[Boot] Erro crítico em gameEngine.init:", err?.message || err);
+}
 registerSocketHandlers(io, gameEngine);
 gameEngine.start();
 
@@ -964,12 +973,14 @@ if (typeof process.send === "function") {
     console.error("[Boot] Erro ao criar índices COLLATE NOCASE:", idxErr.message);
   }
   server.listen(CONFIG.PORT, "0.0.0.0", () => {
+    const rssMb = Math.round(process.memoryUsage().rss / 1048576);
     console.log("=================================================");
     console.log(`🐺 THE WITCHER MMO 2D - SERVIDOR ONLINE`);
     console.log(`📡 URL Local          : http://localhost:${CONFIG.PORT}`);
     console.log(`🎮 Capacidade Máxima  : ${CONFIG.MAX_PLAYERS} Jogadores Simultâneos`);
     console.log(`⚙️  Tick Rate          : ${CONFIG.TICK_RATE} Hz (Loop Autoritativo)`);
     console.log(`🛡️  Banco de Dados    : Turso / libSQL`);
+    console.log(`🧠 Memória (RSS)      : ${rssMb} MB`);
     console.log("=================================================");
   });
 })();

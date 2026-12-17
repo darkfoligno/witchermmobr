@@ -1,5 +1,7 @@
+import fs from "fs";
+import path from "path";
 import crypto from "crypto";
-import { db } from "../../db/client.js";
+import { db, isLocalSqliteMode, runLocalSqliteBackup } from "../../db/client.js";
 import { gameData } from "../../game/GameData.js";
 import { AuthManager } from "../../network/auth.js";
 import { exportDatabaseBackupJson } from "../../../scripts/backup_json.mjs";
@@ -11,6 +13,42 @@ import { evaluateSafeFormula } from "../../security/formulaParser.js";
 import { getHeroBothStances } from "../../game/data/HeroStances.js";
 
 export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
+  router.get("/backup-db", checkAdminAuth, async (_req, res) => {
+    try {
+      const backupsDir = path.resolve(process.cwd(), "database", "backups");
+      fs.mkdirSync(backupsDir, { recursive: true });
+      let latest = fs.readdirSync(backupsDir)
+        .filter((f) => /^local_\d{8}_\d{4}\.db$/i.test(f))
+        .map((f) => ({ name: f, fullPath: path.join(backupsDir, f), mtime: fs.statSync(path.join(backupsDir, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)[0];
+      if (!latest && isLocalSqliteMode) {
+        const created = await runLocalSqliteBackup(5);
+        if (!created.skipped) {
+          latest = { name: created.file, fullPath: created.path };
+        }
+      }
+      if (!latest) {
+        const fallbackDb = path.resolve(process.cwd(), "database", "local.db");
+        if (fs.existsSync(fallbackDb)) {
+          return res.download(fallbackDb, "local.db");
+        }
+        return res.status(404).json({ ok: false, error: "Nenhum backup local encontrado." });
+      }
+      return res.download(latest.fullPath, latest.name);
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/backup-db", checkAdminAuth, async (_req, res) => {
+    try {
+      const result = await runLocalSqliteBackup(5);
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // Fase 3 (Item 3.6): Rotas de consulta de auditoria e CRUD de game_events
   router.get("/audit-logs", checkAdminAuth, async (_req, res) => {
     try {

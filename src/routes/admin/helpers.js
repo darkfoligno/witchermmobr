@@ -227,6 +227,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/sprites\/upload$/, schema: UploadBase64Schema },
     { method: "POST", re: /^\/bgm\/upload$/, schema: UploadBase64Schema },
     { method: "POST", re: /^\/reload-cache$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/backup-db$/, schema: EmptyOrOptionalObj },
     { method: "PUT",  re: /^\/settings$/, schema: GameSettingPayloadSchema }
   ];
 

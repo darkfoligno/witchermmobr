@@ -10,7 +10,7 @@ import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { CONFIG } from "./config/config.js";
 import { createClient } from "@libsql/client";
-import { db } from "./db/client.js";
+import { db, isLocalSqliteMode, runLocalSqliteBackup } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
 import { PersistenceManager } from "./db/persistence.js";
 import { gameData } from "./game/GameData.js";
@@ -1091,6 +1091,11 @@ const autoBackupInterval = setInterval(() => {
   runScheduledBackupToDisk(7)
     .then((b) => console.log(`[Backup Automático] ${b.filename} (${b.tableCount} tabelas) salvo.`))
     .catch((err) => console.error("[Backup Automático] Falha:", err.message));
+  if (isLocalSqliteMode) {
+    runLocalSqliteBackup(5)
+      .then((r) => { if (!r.skipped) console.log(`[Backup SQLite WAL] ${r.file} (${r.sizeMb} MB) salvo.`); })
+      .catch((err) => console.error("[Backup SQLite WAL] Falha:", err.message));
+  }
 }, 6 * 60 * 60 * 1000);
 const vipDailyInterval = setInterval(() => {
   gameEngine.processDailyVipDeduction().catch(() => {});
@@ -1142,7 +1147,7 @@ if (typeof process.send === "function") {
     console.log(`📡 URL Local          : http://localhost:${CONFIG.PORT}`);
     console.log(`🎮 Capacidade Máxima  : ${CONFIG.MAX_PLAYERS} Jogadores Simultâneos`);
     console.log(`⚙️  Tick Rate          : ${CONFIG.TICK_RATE} Hz (Loop Autoritativo)`);
-    console.log(`🛡️  Banco de Dados    : Turso / libSQL`);
+    console.log(`🛡️  Banco de Dados    : ${isLocalSqliteMode ? "SQLite Local (WAL)" : "Turso / libSQL"}`);
     console.log(`🧠 Memória (RSS)      : ${rssMb} MB`);
     console.log("=================================================");
   });

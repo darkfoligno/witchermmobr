@@ -1,14 +1,19 @@
+import fs from "fs";
+import path from "path";
 import { createClient } from "@libsql/client";
 import dotenv from "dotenv";
 
 dotenv.config();
 
-const url = process.env.TURSO_DATABASE_URL || "file:./database/local.db";
-const authToken = process.env.TURSO_AUTH_TOKEN || "";
+const useLocalMode = String(process.env.DB_MODE || "").trim().toLowerCase() === "local" || !String(process.env.TURSO_DATABASE_URL || "").trim();
+const url = useLocalMode ? "file:./database/local.db" : String(process.env.TURSO_DATABASE_URL).trim();
+const authToken = useLocalMode ? "" : (process.env.TURSO_AUTH_TOKEN || "");
+export const isLocalSqliteMode = url.startsWith("file:");
+export const dbUrl = url;
 
 const rawClient = createClient({
   url,
-  authToken: url.startsWith("file:") ? undefined : authToken
+  authToken: isLocalSqliteMode ? undefined : authToken
 });
 
 // Fase 3.5 (Item A): Modo de teste DB_FAKE_LATENCY_MS (padrão 0 = desligado) para simular latência de Turso remoto
@@ -45,9 +50,11 @@ if (fakeLatencyMs > 0) {
 export async function enableForeignKeys() {
   try {
     await db.execute("PRAGMA foreign_keys = ON");
-    if (url.startsWith("file:")) {
+    if (isLocalSqliteMode) {
       await db.execute("PRAGMA journal_mode = WAL");
+      await db.execute("PRAGMA synchronous = NORMAL");
       await db.execute("PRAGMA busy_timeout = 5000");
+      await db.execute("PRAGMA cache_size = -32000");
     }
     // Limpa eventuais conflitos de slot_index antes de garantir índice único e índices de performance
     await db.execute(`
@@ -85,8 +92,37 @@ export function closeDb() {
   }
 }
 
-if (url.startsWith("file:")) {
-  db.execute("PRAGMA busy_timeout = 5000").catch(() => {});
+export async function runLocalSqliteBackup(maxKeep = 5) {
+  if (!isLocalSqliteMode) {
+    return { skipped: true, reason: "Not running in local SQLite mode" };
+  }
+  const backupsDir = path.resolve(process.cwd(), "database", "backups");
+  fs.mkdirSync(backupsDir, { recursive: true });
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+  const fileName = `local_${stamp}.db`;
+  const targetPath = path.join(backupsDir, fileName);
+  const safeSqlPath = targetPath.replace(/\\/g, "/").replace(/'/g, "''");
+  if (fs.existsSync(targetPath)) {
+    fs.unlinkSync(targetPath);
+  }
+  await db.execute(`VACUUM INTO '${safeSqlPath}'`);
+  const sizeMb = +(fs.statSync(targetPath).size / 1048576).toFixed(2);
+
+  // Mantém apenas os últimos N backups local_*.db
+  const all = fs.readdirSync(backupsDir)
+    .filter((f) => /^local_\d{8}_\d{4}\.db$/i.test(f))
+    .map((f) => ({ name: f, fullPath: path.join(backupsDir, f), mtime: fs.statSync(path.join(backupsDir, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime);
+  for (const old of all.slice(maxKeep)) {
+    try { fs.unlinkSync(old.fullPath); } catch {}
+  }
+  return { skipped: false, file: fileName, path: targetPath, sizeMb };
 }
 
-console.log(`[Turso DB] Conectado ao banco: ${url}`);
+if (isLocalSqliteMode) {
+  await enableForeignKeys();
+}
+
+console.log(`[DB] Conectado (${isLocalSqliteMode ? "SQLite Local WAL" : "Turso / libSQL"}): ${url}`);

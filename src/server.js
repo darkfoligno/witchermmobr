@@ -238,10 +238,31 @@ const requireAdminPageAuth = async (req, res, next) => {
 app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
 app.get("/adm", (_req, res) => res.redirect("/admin"));
 
-// Fallback automático .png -> .webp e .wav -> .ogg quando deploy empacotado apenas com .webp/.ogg (Square Cloud)
+// Fallback automático .png -> .webp, .wav -> .ogg e /assets/uploads/* -> maps/sprites_padronizados (Square Cloud)
 app.use((req, res, next) => {
-  if (req.method === "GET" && (req.path.endsWith(".png") || req.path.endsWith(".wav"))) {
-    const cleanRel = req.path.replace(/^\/+/, "");
+  if (req.method !== "GET") return next();
+  const cleanRel = req.path.replace(/^\/+/, "");
+  if (req.path.startsWith("/assets/uploads/")) {
+    const origUpload = path.join(rootDir, "public", cleanRel);
+    if (!fs.existsSync(origUpload)) {
+      const m = req.path.match(/^\/assets\/uploads\/(.+)\.(png|jpe?g|webp)$/i);
+      if (m) {
+        const baseName = m[1];
+        const candidates = [
+          path.join(rootDir, "public", "assets", "uploads", `${baseName}.webp`),
+          path.join(rootDir, "public", "assets", "maps", `${baseName}.webp`),
+          path.join(rootDir, "public", "sprites_padronizados", `${baseName}.webp`)
+        ];
+        for (const cand of candidates) {
+          if (fs.existsSync(cand)) {
+            res.type("image/webp");
+            return res.sendFile(cand);
+          }
+        }
+      }
+    }
+  }
+  if (req.path.endsWith(".png") || req.path.endsWith(".wav")) {
     const origPath = path.join(rootDir, "public", cleanRel);
     if (!fs.existsSync(origPath)) {
       const altExt = req.path.endsWith(".png") ? ".webp" : ".ogg";

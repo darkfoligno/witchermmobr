@@ -2934,6 +2934,76 @@ export class GameEngine {
     }
   }
 
+  buildMapReadyPayload(mapId, viewerPlayer = null) {
+    const targetMap = this.mapManager?.getMapStrict?.(mapId) || this.mapManager?.getMap?.(mapId);
+    if (!targetMap) return null;
+
+    const npcs = [];
+    for (const npc of this.mapManager?.npcs?.values() || []) {
+      if (!npc || npc.mapId !== mapId) continue;
+      if ((String(npc.npcId || "").toLowerCase() === "trevor" || String(npc.sprite || "").toLowerCase() === "trevor") && mapId !== "pomarbranco") {
+        continue;
+      }
+      npcs.push({
+        id: npc.id,
+        npcId: npc.npcId,
+        name: npc.name,
+        title: npc.title,
+        sprite: npc.sprite,
+        spriteKey: npc.sprite,
+        x: npc.x,
+        y: npc.y,
+        facing: npc.facing || "down"
+      });
+    }
+
+    const monsters = [];
+    for (const mon of this.monsters?.values() || []) {
+      if (!mon || mon.mapId !== mapId || mon.state === "DEAD") continue;
+      if (!mon.isAllyPet && mon.ownerPlayerId && viewerPlayer && mon.ownerPlayerId !== viewerPlayer.id) continue;
+      monsters.push({
+        instanceId: mon.instanceId,
+        templateId: mon.templateId,
+        code: mon.code || mon.template?.code,
+        name: mon.template?.name || mon.name || mon.code || "Monstro",
+        sprite: mon.spriteKey || mon.template?.sprite_key || mon.code,
+        spriteKey: mon.spriteKey || mon.template?.sprite_key || mon.code,
+        scale: mon.scale || mon.template?.scale || 0.28,
+        x: Math.round(mon.x),
+        y: Math.round(mon.y),
+        facing: mon.facing || "down",
+        hp: Math.round(mon.hp),
+        maxHp: mon.maxHp,
+        level: mon.level || mon.template?.level || 1,
+        state: mon.state,
+        isBoss: Boolean(mon.isBoss),
+        isMiniBoss: Boolean(mon.isMiniBoss),
+        isWorldBoss: Boolean(mon.isWorldBoss),
+        isAllyPet: Boolean(mon.isAllyPet)
+      });
+    }
+
+    const otherPlayers = [];
+    for (const p of this.players?.values() || []) {
+      if (!p || p.mapId !== mapId) continue;
+      if (viewerPlayer && (p.id === viewerPlayer.id || (p.userId && viewerPlayer.userId && p.userId === viewerPlayer.userId))) continue;
+      if (p.gmInvisible && !viewerPlayer?.isAdmin) continue;
+      otherPlayers.push(p.toPublicSnapshot ? p.toPublicSnapshot() : p);
+    }
+
+    return {
+      mapId,
+      chests: this.getChestsForMap(mapId),
+      npcs,
+      monsters,
+      otherPlayers,
+      gatheringNodes: {
+        fishingSpots: targetMap.fishingSpots || [],
+        miningNodes: targetMap.miningNodes || []
+      }
+    };
+  }
+
   resetPlayerAoi(socketId) {
     if (socketId) this.socketAoiState.delete(socketId);
   }

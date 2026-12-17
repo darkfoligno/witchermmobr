@@ -1253,6 +1253,8 @@ export function registerSocketHandlers(io, gameEngine) {
           ...targetMap.data
         }
       });
+      const readyPayload = gameEngine.buildMapReadyPayload(targetMap.id, currentPlayer);
+      if (readyPayload) socket.emit("map_ready_payload", readyPayload);
 
       // Dispara eventos autoritativos de entrada no mapa (MAP_ENTER)
       if (targetMap.data?.events) {
@@ -2887,6 +2889,16 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("request_world_sync", () => {
       if (!currentPlayer) return;
       gameEngine.resetPlayerAoi(socket.id);
+      if (currentPlayer.mapId) {
+        const readyPayload = gameEngine.buildMapReadyPayload(currentPlayer.mapId, currentPlayer);
+        if (readyPayload) socket.emit("map_ready_payload", readyPayload);
+      }
+    });
+
+    socket.on("request_map_ready_payload", () => {
+      if (!currentPlayer || !currentPlayer.mapId) return;
+      const readyPayload = gameEngine.buildMapReadyPayload(currentPlayer.mapId, currentPlayer);
+      if (readyPayload) socket.emit("map_ready_payload", readyPayload);
     });
 
     socket.on("request_map_chests", () => {

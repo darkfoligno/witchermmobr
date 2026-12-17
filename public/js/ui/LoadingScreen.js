@@ -291,10 +291,10 @@ export class LoadingScreen {
     if (this.subtitleEl && text) this.subtitleEl.innerText = text;
   }
 
-  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 10000 } = {}) {
+  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 12000 } = {}) {
     this._showToken = (this._showToken || 0) + 1;
     const token = this._showToken;
-    this._failsafeMs = Math.min(10000, Math.max(1500, Number(failsafeMs) || 10000));
+    this._failsafeMs = Math.min(12000, Math.max(1500, Number(failsafeMs) || 12000));
     if (this._hideTimer) {
       clearTimeout(this._hideTimer);
       this._hideTimer = null;

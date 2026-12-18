@@ -1321,6 +1321,101 @@ const MIGRATIONS = [
 
       console.log("[Migration 022] Taverna atualizada: safeZones corrigida, 14 posições exatas e saída 16,23..30,23.");
     }
+  },
+  {
+    version: "023_move_dev_gm_to_taverna_and_add_5_skins",
+    description: "Move Dev (GM) para taverna (22,12) e cadastra as 5 novas skins (Filippa, Ciri II, Yennefer II, Dandelion, Geralt II) em skin_catalog.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 023] Backup aviso:", e.message));
+
+      // 1. Move npc_dev_gm de pomarbranco para taverna (22, 12)
+      let devSpawn = null;
+      const pomarRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'pomarbranco' LIMIT 1");
+      if (pomarRes.rows.length > 0) {
+        const removeDev = (raw) => {
+          if (!raw) return raw;
+          const d = JSON.parse(raw);
+          const spawns = Array.isArray(d.spawns) ? d.spawns : [];
+          d.spawns = spawns.filter((sp) => {
+            if (String(sp?.npcId || "").toLowerCase() === "npc_dev_gm") {
+              if (!devSpawn) devSpawn = { ...sp };
+              return false;
+            }
+            return true;
+          });
+          return JSON.stringify(d);
+        };
+        const newPomarPub = removeDev(pomarRes.rows[0].published_data);
+        const newPomarDraft = removeDev(pomarRes.rows[0].draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'pomarbranco'",
+          args: [newPomarPub, newPomarDraft]
+        });
+      }
+
+      if (!devSpawn) {
+        devSpawn = {
+          id: "spawn_4636",
+          type: "npc",
+          npcId: "npc_dev_gm",
+          name: "Dev (GM)",
+          title: "Desenvolvedor & GM",
+          sprite: "npc_dev_gm",
+          scale: 0.24,
+          facing: "down",
+          movement: "look_player",
+          wanderRadius: 1
+        };
+      }
+      devSpawn.x = 22;
+      devSpawn.y = 12;
+      devSpawn.tileX = 22;
+      devSpawn.tileY = 12;
+
+      const tavRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'taverna' LIMIT 1");
+      if (tavRes.rows.length > 0) {
+        const addDev = (raw) => {
+          if (!raw) return raw;
+          const d = JSON.parse(raw);
+          const spawns = Array.isArray(d.spawns) ? d.spawns.filter((sp) => String(sp?.npcId || "").toLowerCase() !== "npc_dev_gm") : [];
+          spawns.push(devSpawn);
+          d.spawns = spawns;
+          return JSON.stringify(d);
+        };
+        const newTavPub = addDev(tavRes.rows[0].published_data);
+        const newTavDraft = addDev(tavRes.rows[0].draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+          args: [newTavPub, newTavDraft]
+        });
+      }
+
+      // 2. Cadastra as 5 novas skins no catálogo (mesmo valor 150 Florins, exclusivas por herói)
+      const newSkins = [
+        { id: "skin_filippa_01", hero_id: "filippa", name: "Filippa — Traje Alternativo I", sprite_key: "skin_filippa_01", desc: "Visual exclusivo para Filippa.", price: 150 },
+        { id: "skin_ciri_02", hero_id: "ciri", name: "Ciri — Traje Alternativo II", sprite_key: "skin_ciri_02", desc: "Visual exclusivo para Ciri.", price: 150 },
+        { id: "skin_yennefer_02", hero_id: "yennefer", name: "Yennefer — Traje Alternativo II", sprite_key: "skin_yennefer_02", desc: "Visual exclusivo para Yennefer.", price: 150 },
+        { id: "skin_dandelion_01", hero_id: "dandelion", name: "Dandelion — Traje Alternativo I", sprite_key: "skin_dandelion_01", desc: "Visual exclusivo para Dandelion.", price: 150 },
+        { id: "skin_geralt_02", hero_id: "geralt", name: "Geralt — Traje Alternativo II", sprite_key: "skin_geralt_02", desc: "Visual exclusivo para Geralt.", price: 150 }
+      ];
+      for (const sk of newSkins) {
+        await client.execute({
+          sql: `INSERT INTO skin_catalog (id, hero_id, name, sprite_key, description, price_florins, vip_included, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 1)
+                ON CONFLICT(id) DO UPDATE SET
+                  hero_id = excluded.hero_id,
+                  name = excluded.name,
+                  sprite_key = excluded.sprite_key,
+                  description = excluded.description,
+                  price_florins = excluded.price_florins,
+                  vip_included = 1,
+                  is_active = 1`,
+          args: [sk.id, sk.hero_id, sk.name, sk.sprite_key, sk.desc, sk.price]
+        });
+      }
+
+      console.log("[Migration 023] Dev (GM) movido para taverna (22,12) e 5 novas skins cadastradas em skin_catalog.");
+    }
   }
 ];
 

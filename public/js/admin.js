@@ -1129,6 +1129,91 @@ function initAdminApp() {
     renderScaleComparator("npc-comp-hero-canvas", "npc-comp-target-canvas", sprite, scale, name, "npc-comp-px", "npc-comp-val", "npc-comp-name");
   }
 
+  const ADMIN_CHAPTER_GROUPS = [
+    { key: "cap1", label: "🏰 Cap. 1 — Prólogo & Hub" },
+    { key: "cap2", label: "🌲 Cap. 2 — Continente" },
+    { key: "cap3", label: "🍷 Cap. 3 — Toussaint" },
+    { key: "cap4", label: "⛵ Cap. 4 — Skellige" },
+    { key: "cap5", label: "🏜️ Cap. 5 — Ofieri" },
+    { key: "cap6", label: "🗡️ Cap. 6 — DLC Autoral (Lv 50+)" },
+    { key: "cacada", label: "⚔️ Caçada Selvagem & Instâncias" },
+    { key: "other", label: "📁 Outros Mapas" }
+  ];
+
+  const ADMIN_MAP_CHAPTER_META = {
+    pomarbranco: { group: "cap1", order: 1 },
+    taverna: { group: "cap1", order: 2 },
+    encruzilhadadopomar: { group: "cap2", order: 10 },
+    ilhatarrafa: { group: "cap2", order: 11 },
+    midcopse: { group: "cap2", order: 12 },
+    ruinascarbonizadas: { group: "cap2", order: 13 },
+    lindenvale: { group: "cap2", order: 14 },
+    byways: { group: "cap2", order: 15 },
+    minadoirmao: { group: "cap2", order: 16 },
+    carvalhoancestral: { group: "cap2", order: 17 },
+    pantanoretorcido: { group: "cap2", order: 18 },
+    poleirodocorvo: { group: "cap2", order: 19 },
+    apiario_de_honeyfill: { group: "cap2", order: 20 },
+    florestas_de_flotsam: { group: "cap2", order: 21 },
+    margens_do_rio_pontar: { group: "cap2", order: 22 },
+    cripta_real_de_vizima: { group: "cap2", order: 23 },
+    esgotos_de_vizima: { group: "cap2", order: 24 },
+    catacumbas_da_ilha_do_templo: { group: "cap2", order: 25 },
+    ruas_e_esgotos_de_oxenfurt: { group: "cap2", order: 26 },
+    planicie_da_nevoa_kaedwen: { group: "cap2", order: 27 },
+    ruinas_de_kaer_morhen: { group: "cap2", order: 28 },
+    mansao_von_everec: { group: "cap2", order: 29 },
+    undvik: { group: "cap2", order: 30 },
+    kaermorhen: { group: "cap2", order: 31 },
+    drakkar: { group: "cap2", order: 32 },
+    moinho_de_dulcinea: { group: "cap3", order: 40 },
+    arena_do_torneio_de_beauclair: { group: "cap3", order: 41 },
+    vinhedos_de_coronata_e_vermentino: { group: "cap3", order: 42 },
+    ruinas_de_trastamara: { group: "cap3", order: 43 },
+    monte_gorgon: { group: "cap3", order: 44 },
+    picos_de_sansretour: { group: "cap3", order: 45 },
+    ruinas_do_castelo_de_zurbarran: { group: "cap3", order: 46 },
+    tesham_mutna: { group: "cap3", order: 47 },
+    caverna_do_sonegado_anciao: { group: "cap3", order: 48 },
+    terra_das_mil_fabulas: { group: "cap3", order: 49 },
+    costa_de_ard_skellig: { group: "cap4", order: 50 },
+    penhascos_de_spikeroog: { group: "cap4", order: 51 },
+    floresta_de_fayrlund: { group: "cap4", order: 52 },
+    jardim_de_freya: { group: "cap4", order: 53 },
+    ilha_de_eldberg: { group: "cap4", order: 54 },
+    slorvag: { group: "cap4", order: 55 },
+    undvik_skellige: { group: "cap4", order: 56 },
+    montanhas_de_an_skellig: { group: "cap4", order: 57 },
+    montanha_careca_ilha_sagrada: { group: "cap4", order: 58 },
+    altar_submerso_de_skellige: { group: "cap4", order: 59 },
+    dunas_da_costa_de_ofieri: { group: "cap5", order: 60 },
+    oasis_de_zangvebar: { group: "cap5", order: 61 },
+    deserto_de_korath: { group: "cap5", order: 62 },
+    ruinas_do_templo_solar: { group: "cap5", order: 63 },
+    canion_das_sombras_escaldantes: { group: "cap5", order: 64 },
+    catacumbas_dos_sultoes_antigos: { group: "cap5", order: 65 },
+    fortaleza_de_obsidiana: { group: "cap5", order: 66 },
+    sea_of_sands: { group: "cap5", order: 67 },
+    torre_dos_ventos_de_ofieri: { group: "cap5", order: 68 },
+    palacio_astral_de_ofieri: { group: "cap5", order: 69 },
+    dlc_daevon_kaedwen: { group: "cap6", order: 70 },
+    dlc_vattweir: { group: "cap6", order: 71 },
+    dlc_tauren_sodden: { group: "cap6", order: 72 },
+    dlc_callejan: { group: "cap6", order: 73 },
+    dlc_casa_das_lagrimas: { group: "cap6", order: 74 },
+    dlc_kaer_levr: { group: "cap6", order: 75 },
+    dlc_castelo_rhys: { group: "cap6", order: 76 },
+    dlc_caed_myrkvid: { group: "cap6", order: 77 },
+    dlc_gruta_do_diabo: { group: "cap6", order: 78 },
+    dlc_fortaleza_primordial: { group: "cap6", order: 79 },
+    arena_cacada_imlerith: { group: "cacada", order: 80 },
+    arena_cacada_caranthir: { group: "cacada", order: 81 },
+    arena_cacada_eredin: { group: "cacada", order: 82 },
+    arena_cacada_geels: { group: "cacada", order: 83 },
+    mapa_cacada_wild_hunt: { group: "cacada", order: 84 },
+    ruinas_elficas_instancia: { group: "cacada", order: 85 }
+  };
+
   async function loadMapsList() {
     try {
       mapsCache = asArray(await apiFetch("/api/admin/maps"));
@@ -1136,7 +1221,34 @@ function initAdminApp() {
       if (!container) return;
       container.innerHTML = "";
 
-      mapsCache.forEach((m) => {
+      const buckets = new Map(ADMIN_CHAPTER_GROUPS.map((g) => [g.key, []]));
+      for (const m of mapsCache) {
+        const meta = ADMIN_MAP_CHAPTER_META[m.id];
+        const gKey = meta?.group || (String(m.id || "").startsWith("dlc_") ? "cap6" : "other");
+        (buckets.get(gKey) || buckets.get("other")).push(m);
+      }
+
+      for (const g of ADMIN_CHAPTER_GROUPS) {
+        const list = buckets.get(g.key) || [];
+        if (list.length === 0) continue;
+        list.sort((a, b) => {
+          const oa = ADMIN_MAP_CHAPTER_META[a.id]?.order ?? 999;
+          const ob = ADMIN_MAP_CHAPTER_META[b.id]?.order ?? 999;
+          if (oa !== ob) return oa - ob;
+          return String(a.name || a.id).localeCompare(String(b.name || b.id), "pt-BR");
+        });
+
+        const details = document.createElement("details");
+        details.className = "map-chapter-group";
+        details.open = true;
+        details.style.cssText = "border-bottom:1px solid #2c2219;";
+
+        const summary = document.createElement("summary");
+        summary.style.cssText = "cursor:pointer; padding:6px 8px; background:linear-gradient(90deg,#231a12,#16110c); color:#f6e05e; font-family:'Cinzel',serif; font-size:0.76rem; font-weight:700; display:flex; align-items:center; justify-content:space-between; user-select:none; border-bottom:1px solid #2c2219;";
+        summary.innerHTML = `<span>${g.label}</span><span style="background:#3a2b1d; color:#ecc94b; border:1px solid #6b5336; border-radius:10px; padding:0 6px; font-size:0.68rem; font-family:sans-serif;">${list.length}</span>`;
+        details.appendChild(summary);
+
+        list.forEach((m) => {
         const node = document.createElement("div");
         node.className = `tree-node ${currentMap && currentMap.id === m.id ? "active" : ""}`;
         node.style.display = "flex";
@@ -1306,8 +1418,10 @@ function initAdminApp() {
             }
           }
         });
-        container.appendChild(node);
-      });
+        details.appendChild(node);
+        });
+        container.appendChild(details);
+      }
 
       if (!currentMap && mapsCache.length > 0) {
         // Seleciona preferencialmente o mapa de partida

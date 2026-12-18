@@ -1458,6 +1458,26 @@ const MIGRATIONS = [
       await client.execute("DELETE FROM loot_tables WHERE item_id = 'pergaminho_conjuncao_esferas'");
       console.log("[Migration 022_boss_scrolls_and_item_fixes] inventory.metadata pronta, pergaminho_conjuncao_esferas=25000g, drops globais 4%/33% ativos.");
     }
+  },
+  {
+    version: "023_auction_florins_support",
+    description: "Adiciona suporte a moeda Florins (currency) e seller_user_id em market_listings para leilão seguro.",
+    async up(client) {
+      const cols = new Set((await client.execute("PRAGMA table_info(market_listings)")).rows.map((r) => String(r.name)));
+      if (!cols.has("currency")) {
+        await client.execute("ALTER TABLE market_listings ADD COLUMN currency TEXT NOT NULL DEFAULT 'gold'");
+      }
+      if (!cols.has("seller_user_id")) {
+        await client.execute("ALTER TABLE market_listings ADD COLUMN seller_user_id TEXT DEFAULT NULL");
+        await client.execute(`
+          UPDATE market_listings
+          SET seller_user_id = (SELECT c.user_id FROM characters c WHERE c.id = market_listings.seller_character_id LIMIT 1)
+          WHERE seller_user_id IS NULL
+        `).catch(() => {});
+      }
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_market_currency ON market_listings(currency, status, ends_at)").catch(() => {});
+      console.log("[Migration 023_auction_florins_support] market_listings pronta com currency e seller_user_id.");
+    }
   }
 ];
 

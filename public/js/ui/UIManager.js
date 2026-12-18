@@ -4971,6 +4971,10 @@ export class UIManager {
         this.currentGold = Number(data.gold || 0);
         if (this.localPlayerState) this.localPlayerState.gold = this.currentGold;
       }
+      if (data.florins !== undefined) {
+        this.currentFlorins = Number(data.florins || 0);
+        if (this.localPlayerState) this.localPlayerState.florins = this.currentFlorins;
+      }
       this.renderMarketBrowse(this._marketListings);
     });
   }
@@ -6888,6 +6892,28 @@ export class UIManager {
     });
   }
 
+  canSellItemForFlorins(itemRow) {
+    if (!itemRow) return false;
+    const id = String(itemRow.item_id || itemRow.id || "").trim().toLowerCase();
+    const code = String(itemRow.code || "").trim().toLowerCase();
+    const name = String(itemRow.name || "").trim().toLowerCase();
+    const type = String(itemRow.type || "").trim().toLowerCase();
+    const rarity = String(itemRow.rarity || "").trim().toLowerCase();
+    const upg = Number(itemRow.upgrade_level ?? 0);
+    const ores = new Set([
+      "mat_prata_meteorica", "mat_rubedo", "mat_vitriol",
+      "mat_lingote_aco_negro", "mat_lingote_meteorito", "mat_eter",
+      "mat_vermillion", "mat_lingote_dimeritio", "item_fragmento_elfico"
+    ]);
+    const equips = new Set(["weapon", "armor", "boots", "accessory", "gloves", "helm", "amulet", "ring", "equipment"]);
+    if (id.startsWith("gwent_") || id.startsWith("card_") || code.startsWith("gwent_") || type === "gwent_card" || type === "card" || type === "gwent" || name.includes("carta de gwent")) return true;
+    if (equips.has(type) && Number.isFinite(upg) && upg >= 1) return true;
+    if (id === "pergaminho_conjuncao_esferas") return true;
+    if (ores.has(id) || id.startsWith("mat_lingote_") || id.startsWith("minerio_") || id.includes("minerio") || id.includes("lingote") || type === "ore" || type === "minerio") return true;
+    if (rarity === "legendary") return true;
+    return false;
+  }
+
   renderMarketBrowse(listings) {
     const modal = document.getElementById("modal-market");
     const winEl = modal?.querySelector(".modal-window, .witcher-window");
@@ -6900,10 +6926,13 @@ export class UIManager {
     this._marketTab = this._marketTab || "explore";
     this._marketSearch = this._marketSearch || "";
     this._marketCategory = this._marketCategory || "all";
+    this._marketCurrencyFilter = this._marketCurrencyFilter || "all";
+    this._marketSellCurrency = this._marketSellCurrency || "gold";
     this._marketPage = Math.max(1, Number(this._marketPage || 1));
 
     const myId = this.localPlayerState?.id || this.localPlayerState?.characterId || "";
     const liveGold = Number(this.localPlayerState?.gold ?? this.currentGold ?? 0);
+    const liveFlorins = Number(this.localPlayerState?.florins ?? this.currentFlorins ?? 0);
     const inv = (Array.isArray(this.inventory) && this.inventory.length > 0)
       ? this.inventory
       : (Array.isArray(this.cachedInventory) ? this.cachedInventory : []);
@@ -6963,6 +6992,9 @@ export class UIManager {
       if (this._marketCategory && this._marketCategory !== "all") {
         filtered = filtered.filter((l) => getCat(l) === this._marketCategory);
       }
+      if (this._marketCurrencyFilter && this._marketCurrencyFilter !== "all") {
+        filtered = filtered.filter((l) => (l.currency === "florins" ? "florins" : "gold") === this._marketCurrencyFilter);
+      }
     }
 
     const pageSize = 8;
@@ -6986,24 +7018,43 @@ export class UIManager {
       const curBid = Number(l.current_bid || 0);
       const displayPrice = curBid > 0 ? curBid : Number(l.min_price || 1);
       const minNextBid = curBid > 0 ? curBid + 1 : Number(l.min_price || 1);
+      const buyoutPrice = Number(l.buyout_price || 0);
       const isMine = l.seller_character_id === myId;
       const isHighest = (l.highest_bidder_id || l.bidder_character_id) === myId && curBid > 0;
       const priceLabel = curBid > 0 ? "Lance atual" : "Lance inicial";
+      const isFlorins = l.currency === "florins";
+      const currencyUnit = isFlorins ? "Florins" : "Coroas";
+      const currencyBadge = isFlorins
+        ? `<span style="background:rgba(128,90,213,0.28);border:1px solid #b794f4;color:#e9d8fd;padding:1px 6px;border-radius:4px;font-size:0.68rem;font-weight:700;">💠 Florins</span>`
+        : `<span style="background:rgba(183,121,31,0.22);border:1px solid #ecc94b;color:#fefcbf;padding:1px 6px;border-radius:4px;font-size:0.68rem;font-weight:700;">🪙 Coroas</span>`;
+      const upgBadge = Number(l.upgrade_level || 0) > 0
+        ? `<span style="color:#68d391;font-weight:800;margin-left:4px;">+${Number(l.upgrade_level)}</span>`
+        : "";
+      const bossBadge = l.target_boss_name
+        ? `<span style="background:rgba(155,44,44,0.3);border:1px solid #fc8181;color:#fed7d7;padding:1px 6px;border-radius:4px;font-size:0.68rem;font-weight:700;">👹 Boss: ${escapeHtml(l.target_boss_name)}</span>`
+        : "";
+      const priceHtml = isFlorins
+        ? `<b style="color:#d6bcfa;">💠 ${displayPrice.toLocaleString("pt-BR")} Florins</b>`
+        : `<img src="/assets/icons/witcher3/icon_tw3_misc_251.png" alt="" style="width:15px;height:15px;vertical-align:middle;"> <b style="color:#f6e05e;">${displayPrice.toLocaleString("pt-BR")}</b>`;
 
       return `
-        <div class="ah-card" data-listing-card="${escapeHtml(l.id)}">
+        <div class="ah-card" data-listing-card="${escapeHtml(l.id)}" style="${isFlorins ? "border-color:rgba(183,148,244,0.45);" : ""}">
           <div class="ah-card-left">
             <div class="ah-card-icon" style="border-color:${rCol};">
               ${this.renderItemIconHtml(l.icon_url || "/assets/icons/witcher3/icon_tw3_misc_010.png", l.name, 40)}
             </div>
             <div style="min-width:0;">
-              <div style="font-size:0.9rem;font-weight:800;color:${rCol};">
-                ${escapeHtml(l.name)} <span style="color:#f6e05e;font-size:0.78rem;">x${Number(l.qty || 1)}</span>
+              <div style="font-size:0.9rem;font-weight:800;color:${rCol};display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${escapeHtml(l.name)}${upgBadge}</span>
+                <span style="color:#f6e05e;font-size:0.78rem;">x${Number(l.qty || 1)}</span>
+                ${currencyBadge}
+                ${bossBadge}
               </div>
               <div style="font-size:0.74rem;color:#cbd5e0;margin-top:2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span style="color:${rCol};font-weight:700;">${escapeHtml(rLbl)}</span>
                 <span>•</span>
-                <span>${priceLabel}: <img src="/assets/icons/witcher3/icon_tw3_misc_251.png" alt="" style="width:15px;height:15px;vertical-align:middle;"> <b style="color:#f6e05e;">${displayPrice.toLocaleString("pt-BR")}</b></span>
+                <span>${priceLabel}: ${priceHtml}</span>
+                ${buyoutPrice > 0 ? `<span>•</span><span>Buyout: <b style="color:${isFlorins ? "#d6bcfa" : "#f6e05e"};">${buyoutPrice.toLocaleString("pt-BR")} ${currencyUnit}</b></span>` : ""}
                 <span>•</span>
                 <span>${bidCount} ${bidCount === 1 ? "lance" : "lances"}</span>
                 <span>•</span>
@@ -7023,13 +7074,21 @@ export class UIManager {
                 ? `<button type="button" class="witcher-btn danger-btn" data-ah-cancel="${escapeHtml(l.id)}" style="padding:6px 10px;font-size:0.74rem;">Cancelar</button>`
                 : `<span style="font-size:0.72rem;color:#a89b82;padding:4px 8px;">Em disputa (${bidCount} lances)</span>`}
             ` : `
-              <input type="number" class="ah-bid-input" data-ah-bid-input="${escapeHtml(l.id)}" min="${minNextBid}" value="${minNextBid}" placeholder="Seu lance (Coroas)">
+              <input type="number" class="ah-bid-input" data-ah-bid-input="${escapeHtml(l.id)}" min="${minNextBid}" value="${minNextBid}" placeholder="Lance (${currencyUnit})">
               <button type="button" class="witcher-btn primary-btn" data-ah-bid="${escapeHtml(l.id)}" style="padding:6px 12px;font-size:0.76rem;font-weight:800;">Dar lance</button>
+              ${buyoutPrice > 0 ? `<button type="button" class="witcher-btn" data-ah-buyout="${escapeHtml(l.id)}" style="padding:6px 10px;font-size:0.74rem;background:${isFlorins ? "#553c9a" : "#744210"};border-color:${isFlorins ? "#b794f4" : "#f6e05e"};color:#fff;">Comprar (${buyoutPrice})</button>` : ""}
             `}
           </div>
         </div>
       `;
     };
+
+    const selectedSellItem = sellableInv.find((it) => it.id === this._marketSellItemId) || null;
+    const canSellSelectedInFlorins = selectedSellItem ? this.canSellItemForFlorins(selectedSellItem) : false;
+    if (this._marketSellCurrency === "florins" && selectedSellItem && !canSellSelectedInFlorins) {
+      this._marketSellCurrency = "gold";
+    }
+    const sellFlorinsTooltip = "Disponível apenas para Cartas de Gwent, Equipamentos +1+, Pergaminhos de Boss, Minérios e Itens Lendários";
 
     const sellSectionHtml = `
       <div class="ah-sell-box">
@@ -7037,16 +7096,38 @@ export class UIManager {
           <label for="ah-sell-item">Item da Mochila:</label>
           <select id="ah-sell-item">
             <option value="">Selecione um item não equipado...</option>
-            ${sellableInv.map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name)} (x${Number(it.quantity || 1)} disponíveis)</option>`).join("")}
+            ${sellableInv.map((it) => {
+              const upgTxt = Number(it.upgrade_level || 0) > 0 ? ` +${Number(it.upgrade_level)}` : "";
+              const flTag = this.canSellItemForFlorins(it) ? " [Aceita Florins]" : "";
+              return `<option value="${escapeHtml(it.id)}" ${this._marketSellItemId === it.id ? "selected" : ""}>${escapeHtml(it.name)}${upgTxt} (x${Number(it.quantity || 1)})${flTag}</option>`;
+            }).join("")}
           </select>
+        </div>
+        <div class="ah-sell-field" style="grid-column:1/-1;">
+          <label>Moeda do Anúncio:</label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 10px;border-radius:6px;background:rgba(183,121,31,0.18);border:1px solid ${this._marketSellCurrency === "gold" ? "#ecc94b" : "#4a3828"};color:#fefcbf;font-size:0.8rem;">
+              <input type="radio" name="ah-sell-currency" value="gold" ${this._marketSellCurrency === "gold" ? "checked" : ""}>
+              <span>🪙 Coroas (Ouro)</span>
+            </label>
+            <label title="${!selectedSellItem || canSellSelectedInFlorins ? "Anunciar em Florins (0% taxa)" : sellFlorinsTooltip}" style="display:flex;align-items:center;gap:6px;cursor:${selectedSellItem && !canSellSelectedInFlorins ? "not-allowed" : "pointer"};opacity:${selectedSellItem && !canSellSelectedInFlorins ? "0.45" : "1"};padding:6px 10px;border-radius:6px;background:rgba(128,90,213,0.18);border:1px solid ${this._marketSellCurrency === "florins" ? "#b794f4" : "#4a3828"};color:#e9d8fd;font-size:0.8rem;">
+              <input type="radio" name="ah-sell-currency" value="florins" ${this._marketSellCurrency === "florins" ? "checked" : ""} ${selectedSellItem && !canSellSelectedInFlorins ? "disabled" : ""}>
+              <span>💠 Florins (Cash)</span>
+            </label>
+            ${selectedSellItem && !canSellSelectedInFlorins ? `<span style="font-size:0.72rem;color:#feb2b2;">⚠️ ${sellFlorinsTooltip}</span>` : ""}
+          </div>
         </div>
         <div class="ah-sell-field">
           <label for="ah-sell-qty">Quantidade:</label>
           <input type="number" id="ah-sell-qty" min="1" max="999" value="1">
         </div>
         <div class="ah-sell-field">
-          <label for="ah-sell-min">Lance Inicial (Coroas):</label>
-          <input type="number" id="ah-sell-min" min="1" max="10000000" value="100">
+          <label for="ah-sell-min">${this._marketSellCurrency === "florins" ? "Lance Inicial (Florins):" : "Lance Inicial (Coroas):"}</label>
+          <input type="number" id="ah-sell-min" min="1" max="10000000" value="${this._marketSellCurrency === "florins" ? "10" : "100"}">
+        </div>
+        <div class="ah-sell-field">
+          <label for="ah-sell-buyout">${this._marketSellCurrency === "florins" ? "Buyout Imediato (Florins, opc.):" : "Buyout Imediato (Coroas, opc.):"}</label>
+          <input type="number" id="ah-sell-buyout" min="1" max="10000000" placeholder="Opcional">
         </div>
         <div class="ah-sell-field">
           <label for="ah-sell-dur">Duração:</label>
@@ -7059,7 +7140,7 @@ export class UIManager {
           </select>
         </div>
         <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
-          <span style="font-size:0.74rem;color:#a89b82;">Taxa de listagem: 5% · Máximo de 5 anúncios ativos simultâneos.</span>
+          <span style="font-size:0.74rem;color:#a89b82;">${this._marketSellCurrency === "florins" ? "Taxa em Florins: 0% · Máximo de 5 anúncios ativos." : "Taxa de listagem: 5% · Máximo de 5 anúncios ativos simultâneos."}</span>
           <button type="button" id="ah-btn-publish" class="witcher-btn primary-btn" style="padding:8px 16px;font-size:0.8rem;">Criar Anúncio</button>
         </div>
       </div>
@@ -7070,9 +7151,13 @@ export class UIManager {
         <div class="ah-header">
           <div>
             <h2>Casa de Leilões</h2>
-            <div class="ah-subtitle">Equipamentos, cartas de Gwent e materiais • Maior lance vence</div>
+            <div class="ah-subtitle">Equipamentos, cartas de Gwent, minérios e pergaminhos • Coroas ou Florins</div>
           </div>
-          <button type="button" id="ah-btn-close" class="witcher-btn" style="padding:6px 12px;font-size:0.78rem;">Fechar</button>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="background:rgba(183,121,31,0.22);border:1px solid #ecc94b;color:#f6e05e;padding:4px 10px;border-radius:999px;font-size:0.76rem;font-weight:800;">🪙 ${liveGold.toLocaleString("pt-BR")} Coroas</span>
+            <span style="background:rgba(128,90,213,0.25);border:1px solid #b794f4;color:#e9d8fd;padding:4px 10px;border-radius:999px;font-size:0.76rem;font-weight:800;">💠 ${liveFlorins.toLocaleString("pt-BR")} Florins</span>
+            <button type="button" id="ah-btn-close" class="witcher-btn" style="padding:6px 12px;font-size:0.78rem;">Fechar</button>
+          </div>
         </div>
 
         <div class="ah-tabs">
@@ -7091,6 +7176,11 @@ export class UIManager {
               <option value="consumables" ${this._marketCategory === "consumables" ? "selected" : ""}>Consumíveis</option>
               <option value="materials" ${this._marketCategory === "materials" ? "selected" : ""}>Materiais</option>
               <option value="gwent" ${this._marketCategory === "gwent" ? "selected" : ""}>Cartas de Gwent</option>
+            </select>
+            <select id="ah-currency-filter">
+              <option value="all" ${this._marketCurrencyFilter === "all" ? "selected" : ""}>Todas Moedas</option>
+              <option value="gold" ${this._marketCurrencyFilter === "gold" ? "selected" : ""}>🪙 Somente Coroas</option>
+              <option value="florins" ${this._marketCurrencyFilter === "florins" ? "selected" : ""}>💠 Somente Florins</option>
             </select>
             <button type="button" id="ah-btn-search" class="witcher-btn primary-btn" style="padding:6px 14px;font-size:0.78rem;">Buscar</button>
           </div>
@@ -7131,6 +7221,7 @@ export class UIManager {
     const applySearch = () => {
       this._marketSearch = winEl.querySelector("#ah-search-input")?.value || "";
       this._marketCategory = winEl.querySelector("#ah-cat-select")?.value || "all";
+      this._marketCurrencyFilter = winEl.querySelector("#ah-currency-filter")?.value || "all";
       this._marketPage = 1;
       this.renderMarketBrowse(this._marketListings);
     };
@@ -7139,6 +7230,18 @@ export class UIManager {
       if (e.key === "Enter") applySearch();
     });
     winEl.querySelector("#ah-cat-select")?.addEventListener("change", applySearch);
+    winEl.querySelector("#ah-currency-filter")?.addEventListener("change", applySearch);
+
+    winEl.querySelector("#ah-sell-item")?.addEventListener("change", (e) => {
+      this._marketSellItemId = e.target.value || "";
+      this.renderMarketBrowse(this._marketListings);
+    });
+    winEl.querySelectorAll('input[name="ah-sell-currency"]').forEach((rEl) => {
+      rEl.addEventListener("change", (e) => {
+        this._marketSellCurrency = e.target.value === "florins" ? "florins" : "gold";
+        this.renderMarketBrowse(this._marketListings);
+      });
+    });
 
     winEl.querySelector("#ah-page-prev")?.addEventListener("click", () => {
       if (this._marketPage > 1) {
@@ -7155,12 +7258,21 @@ export class UIManager {
 
     winEl.querySelector("#ah-btn-publish")?.addEventListener("click", () => {
       const invId = winEl.querySelector("#ah-sell-item")?.value;
+      const currency = this._marketSellCurrency === "florins" ? "florins" : "gold";
       const qty = parseInt(winEl.querySelector("#ah-sell-qty")?.value || "1", 10);
       const minPrice = parseInt(winEl.querySelector("#ah-sell-min")?.value || "1", 10);
+      const buyoutRaw = winEl.querySelector("#ah-sell-buyout")?.value;
+      const buyoutPrice = buyoutRaw ? parseInt(buyoutRaw, 10) : null;
       const durationHours = parseInt(winEl.querySelector("#ah-sell-dur")?.value || "24", 10);
       if (!invId) return this.showGameToast("Selecione um item da mochila para anunciar.", "warning");
-      this.socket?.emit("market_list_item", { inventoryId: invId, qty, minPrice, durationHours });
+      this.socket?.emit("market_list_item", { inventoryId: invId, currency, qty, minPrice, buyoutPrice, durationHours });
       this._marketTab = "my_listings";
+    });
+
+    winEl.querySelectorAll("[data-ah-buyout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.socket?.emit("market_buyout", { listingId: btn.dataset.ahBuyout });
+      });
     });
 
     winEl.querySelectorAll("[data-ah-watch]").forEach((btn) => {

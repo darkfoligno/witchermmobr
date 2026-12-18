@@ -15,6 +15,7 @@ import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtil
 import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters, hasKaenHologram, getKaenHologramProgress, KAEN_POMAR_REQUIRED_QUESTS } from "../game/QuestPools.js";
 import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
+import { canSellItemForFlorins, MarketListingInputSchema } from "../game/auctionFlorinsPolicy.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -3287,15 +3288,35 @@ export function registerSocketHandlers(io, gameEngine) {
       });
       const myBidMap = new Map(myBidsRes.rows.map((r) => [r.listing_id, Number(r.max_bid || 0)]));
 
-      const listings = res.rows.map((r) => ({
-        ...r,
-        bid_count: Number(r.bid_count || 0),
-        highest_bidder_id: r.highest_bidder_id || r.bidder_character_id || null,
-        is_watching: watchSet.has(r.id),
-        my_bid: myBidMap.get(r.id) || 0,
-        ends_at_ms: r.ends_at ? Date.parse(String(r.ends_at).replace(" ", "T") + (String(r.ends_at).includes("Z") ? "" : "Z")) : Date.now()
-      }));
-      socket.emit("market_data", { listings, serverNow: Date.now(), gold: Number(currentPlayer.gold || 0) });
+      const listings = res.rows.map((r) => {
+        let parsedMeta = null;
+        try { parsedMeta = r.item_meta ? JSON.parse(r.item_meta) : null; } catch {}
+        const innerMeta = parsedMeta?.metadata || parsedMeta;
+        const upgradeLevel = Number(parsedMeta?.upgrade_level || 0);
+        const isScroll = r.item_id === "pergaminho_conjuncao_esferas";
+        const displayName = (isScroll && innerMeta?.target_boss_name)
+          ? formatConjunctionScrollDisplayName(innerMeta)
+          : r.name;
+        return {
+          ...r,
+          name: displayName,
+          currency: r.currency === "florins" ? "florins" : "gold",
+          upgrade_level: upgradeLevel,
+          target_boss_code: innerMeta?.target_boss_code || null,
+          target_boss_name: innerMeta?.target_boss_name || null,
+          bid_count: Number(r.bid_count || 0),
+          highest_bidder_id: r.highest_bidder_id || r.bidder_character_id || null,
+          is_watching: watchSet.has(r.id),
+          my_bid: myBidMap.get(r.id) || 0,
+          ends_at_ms: r.ends_at ? Date.parse(String(r.ends_at).replace(" ", "T") + (String(r.ends_at).includes("Z") ? "" : "Z")) : Date.now()
+        };
+      });
+      socket.emit("market_data", {
+        listings,
+        serverNow: Date.now(),
+        gold: Number(currentPlayer.gold || 0),
+        florins: Number(currentPlayer.florins || 0)
+      });
     };
 
     socket.on("market_browse", async () => {
@@ -3325,36 +3346,51 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    socket.on("market_list_item", async ({ inventoryId, qty = 1, minPrice, buyoutPrice, durationHours = 24 } = {}) => {
-      if (!currentPlayer) return;
-      if (!enforceLimit("market_list_item", 5, 15, 30000)) return;
-      const safeQty = Math.floor(Number(qty));
-      const safeMinPrice = Math.floor(Number(minPrice));
-      const safeBuyout = buyoutPrice ? Math.floor(Number(buyoutPrice)) : null;
-      const safeDur = Math.max(1, Math.min(72, Math.floor(Number(durationHours) || 24)));
-      if (!Number.isInteger(safeQty) || safeQty <= 0 || safeQty > 999 || !Number.isFinite(safeMinPrice) || safeMinPrice <= 0 || safeMinPrice > 10000000) {
-        return socket.emit("system_event", { category: "system", text: "Quantidade ou preço inválido para o leilão." });
+    socket.on("market_list_item", async (payload = {}, cb = null) => {
+      const reply = (ok, msg, extra = {}) => {
+        if (!ok) socket.emit("system_event", { category: "system", text: msg });
+        if (typeof cb === "function") cb({ ok, status: ok ? 200 : 400, error: ok ? null : msg, ...extra });
+      };
+      if (!currentPlayer) return reply(false, "Jogador não autenticado.");
+      if (!enforceLimit("market_list_item", 5, 15, 30000)) return reply(false, "Muitas requisições em sequência.");
+      const parsedInput = MarketListingInputSchema.safeParse({
+        inventoryId: payload?.inventoryId,
+        currency: payload?.currency || "gold",
+        qty: Number(payload?.qty ?? 1),
+        minPrice: Number(payload?.minPrice),
+        buyoutPrice: (payload?.buyoutPrice !== null && payload?.buyoutPrice !== undefined && payload?.buyoutPrice !== "") ? Number(payload.buyoutPrice) : null,
+        durationHours: Number(payload?.durationHours ?? 24)
+      });
+      if (!parsedInput.success) {
+        return reply(false, parsedInput.error.issues?.[0]?.message || "Quantidade, moeda ou preço inválido para o leilão.");
       }
-      if (safeBuyout !== null && (!Number.isFinite(safeBuyout) || safeBuyout < safeMinPrice || safeBuyout > 10000000)) {
-        return socket.emit("system_event", { category: "system", text: "O preço de compra imediata (buyout) deve ser maior ou igual ao lance mínimo." });
-      }
-      qty = safeQty; minPrice = safeMinPrice; buyoutPrice = safeBuyout; durationHours = safeDur;
+      const { inventoryId, currency, qty, minPrice, buyoutPrice, durationHours } = parsedInput.data;
       return withPlayerLock(currentPlayer.id, async () => {
       try {
         const invRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
         if (!invRow || Number(invRow.quantity || 0) < qty) {
-          return socket.emit("system_event", { category: "system", text: "Item não encontrado ou quantidade insuficiente no alforje." });
+          return reply(false, "Item não encontrado ou quantidade insuficiente no alforje.");
         }
         if (Number(invRow.equipped || invRow.is_equipped || 0) === 1) {
-          return socket.emit("system_event", { category: "system", text: "Desequipe o item antes de anunciá-lo no leilão." });
+          return reply(false, "Desequipe o item antes de anunciá-lo no leilão.");
         }
 
+        const itemDef = gameData.items?.get(invRow.item_id) || invRow;
+        if (currency === "florins" && !canSellItemForFlorins(itemDef, invRow)) {
+          return reply(false, "Este item só pode ser anunciado em Coroas (Ouro). Florins é permitido apenas para Cartas de Gwent, Equipamentos +1+, Pergaminhos de Boss, Minérios e Itens Lendários.");
+        }
+
+        const invMeta = parseItemMetadata(invRow.metadata);
         const itemMetaJson = JSON.stringify({
           durability: Number(invRow.durability ?? 100),
           max_durability: Number(invRow.max_durability ?? 100),
-          upgrade_level: Number(invRow.upgrade_level ?? 0)
+          upgrade_level: Number(invRow.upgrade_level ?? 0),
+          ...(invMeta ? {
+            metadata: invMeta,
+            ...(invMeta.target_boss_code ? { target_boss_code: invMeta.target_boss_code, target_boss_name: invMeta.target_boss_name } : {})
+          } : {})
         });
-        const feePct = Number(gameData.getSetting("market_listing_fee_pct", 5)) || 0;
+        const feePct = currency === "florins" ? 0 : (Number(gameData.getSetting("market_listing_fee_pct", 5)) || 0);
         const listingFee = feePct > 0 ? Math.max(1, Math.ceil(minPrice * (feePct / 100))) : 0;
         const listingId = `list_${crypto.randomUUID()}`;
         let nextGoldAfterTx = currentPlayer.gold;
@@ -3367,7 +3403,7 @@ export function registerSocketHandlers(io, gameEngine) {
           });
           if (Number(cntRes.rows?.[0]?.c || 0) >= 5) {
             await tx.rollback();
-            return socket.emit("system_event", { category: "system", text: "Você atingiu o limite máximo de 5 anúncios ativos ao mesmo tempo." });
+            return reply(false, "Você atingiu o limite máximo de 5 anúncios ativos ao mesmo tempo.");
           }
 
           if (listingFee > 0) {
@@ -3377,7 +3413,7 @@ export function registerSocketHandlers(io, gameEngine) {
             });
             if (!gRes.rows?.length) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: `Ouro insuficiente para a taxa de listagem (${listingFee} ouro).` });
+              return reply(false, `Ouro insuficiente para a taxa de listagem (${listingFee} ouro).`);
             }
             nextGoldAfterTx = Number(gRes.rows[0].gold);
             await tx.execute({
@@ -3393,7 +3429,7 @@ export function registerSocketHandlers(io, gameEngine) {
           });
           if (!invDbRes.rows?.length || Number(invDbRes.rows[0].equipped) === 1 || Number(invDbRes.rows[0].quantity) < qty) {
             await tx.rollback();
-            return socket.emit("system_event", { category: "system", text: "Item indisponível ou equipado no inventário." });
+            return reply(false, "Item indisponível ou equipado no inventário.");
           }
           if (Number(invDbRes.rows[0].quantity) > qty) {
             await tx.execute({
@@ -3408,9 +3444,9 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           await tx.execute({
             sql: `INSERT INTO market_listings 
-                  (id, seller_character_id, seller_name, item_id, qty, min_price, buyout_price, duration_h, ends_at, item_meta)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' hours'), ?)`,
-            args: [listingId, currentPlayer.id, currentPlayer.name, invRow.item_id, qty, minPrice, buyoutPrice || null, durationHours, durationHours, itemMetaJson]
+                  (id, seller_character_id, seller_user_id, seller_name, item_id, qty, min_price, buyout_price, duration_h, ends_at, item_meta, currency)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' hours'), ?, ?)`,
+            args: [listingId, currentPlayer.id, currentPlayer.userId || null, currentPlayer.name, invRow.item_id, qty, minPrice, buyoutPrice || null, durationHours, durationHours, itemMetaJson, currency]
           });
           await tx.commit();
         } catch (txErr) {
@@ -3422,25 +3458,40 @@ export function registerSocketHandlers(io, gameEngine) {
         currentPlayer._goldPersistedValue = nextGoldAfterTx;
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
 
-        socket.emit("system_event", { category: "system", text: "Seu item foi colocado em leilão com sucesso!" });
+        socket.emit("system_event", {
+          category: "system",
+          text: currency === "florins"
+            ? "👑 Seu item foi colocado em leilão por Florins com sucesso!"
+            : "Seu item foi colocado em leilão com sucesso!"
+        });
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         socket.emit("self_stats", currentPlayer.toSelfStats());
         await emitMarketData();
+        reply(true, "Anúncio criado", { listingId, currency });
       } catch (err) {
         console.error("[Market] Erro ao criar anúncio:", err.message);
+        reply(false, "Erro interno ao criar anúncio.");
       }
       });
     });
 
-    socket.on("market_buyout", async ({ listingId }) => {
-      if (!currentPlayer) return;
+    socket.on("market_buyout", async ({ listingId } = {}, cb = null) => {
+      const reply = (ok, msg, extra = {}) => {
+        if (!ok) socket.emit("system_event", { category: "system", text: msg });
+        if (typeof cb === "function") cb({ ok, status: ok ? 200 : 400, error: ok ? null : msg, ...extra });
+      };
+      if (!currentPlayer) return reply(false, "Jogador não autenticado.");
       return withPlayerLock(currentPlayer.id, async () => {
       try {
           let listing = null;
           let nextBuyerGold = currentPlayer.gold;
+          let nextBuyerFlorins = Number(currentPlayer.florins || 0);
+          let nextSellerFlorins = null;
+          let sellerUserIdResolved = null;
           let prevBidderId = null;
           let prevBidRefund = 0;
           let prevBidderNextGold = null;
+          let prevBidderNextFlorins = null;
 
           const tx = await db.transaction("write");
           try {
@@ -3450,29 +3501,51 @@ export function registerSocketHandlers(io, gameEngine) {
             });
             if (listRes.rows.length === 0) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Este anúncio já foi vendido ou expirou." });
+              return reply(false, "Este anúncio já foi vendido ou expirou.");
             }
             listing = listRes.rows[0];
-            if (listing.seller_character_id === currentPlayer.id) {
-              await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Você não pode comprar o próprio anúncio." });
+            sellerUserIdResolved = listing.seller_user_id || null;
+            if (!sellerUserIdResolved) {
+              const sRes = await tx.execute({ sql: "SELECT user_id FROM characters WHERE id = ? LIMIT 1", args: [listing.seller_character_id] });
+              sellerUserIdResolved = sRes.rows?.[0]?.user_id || null;
             }
+            if (listing.seller_character_id === currentPlayer.id || (sellerUserIdResolved && currentPlayer.userId && sellerUserIdResolved === currentPlayer.userId)) {
+              await tx.rollback();
+              return reply(false, "Você não pode comprar o próprio anúncio (mesma conta).");
+            }
+            const currency = listing.currency === "florins" ? "florins" : "gold";
             const buyoutPrice = Number(listing.buyout_price || 0);
             const curBid = Number(listing.current_bid || 0);
             if (buyoutPrice <= 0 || buyoutPrice < curBid) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Este anúncio não permite compra imediata válida." });
+              return reply(false, "Este anúncio não permite compra imediata válida.");
             }
 
-            const gRes = await tx.execute({
-              sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
-              args: [buyoutPrice, currentPlayer.id, buyoutPrice]
-            });
-            if (!gRes.rows?.length) {
-              await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Você não possui coroas suficientes para comprar este item." });
+            if (currency === "florins") {
+              if (!currentPlayer.userId) {
+                await tx.rollback();
+                return reply(false, "Conta inválida para transação em Florins.");
+              }
+              const fRes = await tx.execute({
+                sql: "UPDATE users SET florins = florins - ? WHERE id = ? AND florins >= ? RETURNING florins",
+                args: [buyoutPrice, currentPlayer.userId, buyoutPrice]
+              });
+              if (!fRes.rows?.length) {
+                await tx.rollback();
+                return reply(false, "Você não possui Florins suficientes para comprar este item.");
+              }
+              nextBuyerFlorins = Number(fRes.rows[0].florins);
+            } else {
+              const gRes = await tx.execute({
+                sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
+                args: [buyoutPrice, currentPlayer.id, buyoutPrice]
+              });
+              if (!gRes.rows?.length) {
+                await tx.rollback();
+                return reply(false, "Você não possui coroas suficientes para comprar este item.");
+              }
+              nextBuyerGold = Number(gRes.rows[0].gold);
             }
-            nextBuyerGold = Number(gRes.rows[0].gold);
 
             const markRes = await tx.execute({
               sql: "UPDATE market_listings SET status = 'sold' WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP",
@@ -3480,18 +3553,30 @@ export function registerSocketHandlers(io, gameEngine) {
             });
             if (Number(markRes.rowsAffected || 0) !== 1) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Outro jogador arrematou este item instantes antes." });
+              return reply(false, "Outro jogador arrematou este item instantes antes.");
             }
 
             prevBidderId = listing.highest_bidder_id || listing.bidder_character_id || null;
             prevBidRefund = curBid;
             if (prevBidderId && prevBidRefund > 0) {
-              const refRes = await tx.execute({
-                sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
-                args: [prevBidRefund, prevBidderId]
-              });
-              if (refRes.rows?.length) {
-                prevBidderNextGold = Number(refRes.rows[0].gold);
+              if (currency === "florins") {
+                const pbRes = await tx.execute({ sql: "SELECT user_id FROM characters WHERE id = ? LIMIT 1", args: [prevBidderId] });
+                const prevUid = pbRes.rows?.[0]?.user_id || null;
+                if (prevUid) {
+                  const refF = await tx.execute({
+                    sql: "UPDATE users SET florins = florins + ? WHERE id = ? RETURNING florins",
+                    args: [prevBidRefund, prevUid]
+                  });
+                  if (refF.rows?.length) prevBidderNextFlorins = Number(refF.rows[0].florins);
+                }
+              } else {
+                const refRes = await tx.execute({
+                  sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
+                  args: [prevBidRefund, prevBidderId]
+                });
+                if (refRes.rows?.length) {
+                  prevBidderNextGold = Number(refRes.rows[0].gold);
+                }
               }
             }
 
@@ -3506,36 +3591,82 @@ export function registerSocketHandlers(io, gameEngine) {
               ...(parsedMeta ? { meta: parsedMeta } : {})
             }]);
 
-            const payout = Math.round(buyoutPrice * 0.95);
-            await tx.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Casa de Leilões', 'Item Vendido!', 'Seu item foi arrematado. Segue o pagamento após dedução de 5% de taxa.', ?, '[]', datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, listing.seller_character_id, payout]
-            });
+            if (currency === "florins") {
+              if (sellerUserIdResolved) {
+                const sCred = await tx.execute({
+                  sql: "UPDATE users SET florins = florins + ? WHERE id = ? RETURNING florins",
+                  args: [buyoutPrice, sellerUserIdResolved]
+                });
+                if (sCred.rows?.length) nextSellerFlorins = Number(sCred.rows[0].florins);
+              }
+              await tx.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Casa de Leilões', 'Item Vendido (Florins)!', ?, 0, '[]', datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, listing.seller_character_id, `Seu item foi vendido por ${buyoutPrice} Florins (taxa 0%). O saldo já foi creditado na sua conta.`]
+              });
+              await tx.execute({
+                sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref, ip)
+                      VALUES (?, ?, ?, 'market_buyout_florins', 0, ?, ?, ?, ?, ?)`,
+                args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, listing.item_id, listing.qty, nextBuyerFlorins, `${listingId}:-${buyoutPrice}f:seller=${sellerUserIdResolved}`, clientIp || "127.0.0.1"]
+              });
+            } else {
+              const payout = Math.round(buyoutPrice * 0.95);
+              await tx.execute({
+                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                      VALUES (?, ?, 'Casa de Leilões', 'Item Vendido!', 'Seu item foi arrematado. Segue o pagamento após dedução de 5% de taxa.', ?, '[]', datetime('now', '+30 days'))`,
+                args: [`mail_${crypto.randomUUID()}`, listing.seller_character_id, payout]
+              });
+              await tx.execute({
+                sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref, ip)
+                      VALUES (?, ?, ?, 'market_buyout', ?, ?, ?, ?, ?, ?)`,
+                args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -buyoutPrice, listing.item_id, listing.qty, nextBuyerGold, listingId, clientIp || "127.0.0.1"]
+              });
+            }
+
             await tx.execute({
               sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
                     VALUES (?, ?, 'Casa de Leilões', 'Compra no Mercado', 'Item arrematado com sucesso na Casa de Leilões.', 0, ?, datetime('now', '+30 days'))`,
               args: [buyerMailId, currentPlayer.id, buyerMailPayload]
             });
-            await tx.execute({
-              sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref, ip)
-                    VALUES (?, ?, ?, 'market_buyout', ?, ?, ?, ?, ?, ?)`,
-              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -buyoutPrice, listing.item_id, listing.qty, nextBuyerGold, listingId, clientIp || "127.0.0.1"]
-            });
             await tx.commit();
 
-            currentPlayer.gold = nextBuyerGold;
-            currentPlayer._goldPersistedValue = nextBuyerGold;
-            socket.emit("gold_gained", { amount: -Number(listing.buyout_price) });
+            if (currency === "florins") {
+              currentPlayer.florins = nextBuyerFlorins;
+              if (sellerUserIdResolved && nextSellerFlorins !== null) {
+                for (const pl of gameEngine.players.values()) {
+                  if (pl && pl.userId === sellerUserIdResolved) {
+                    pl.florins = nextSellerFlorins;
+                    if (pl.socketId) {
+                      io.to(pl.socketId).emit("florins_gained", { amount: buyoutPrice, totalFlorins: nextSellerFlorins });
+                      io.to(pl.socketId).emit("self_stats", pl.toSelfStats());
+                      io.to(pl.socketId).emit("system_event", { category: "reward", text: `👑 Seu item no leilão foi vendido por +${buyoutPrice} Florins!` });
+                    }
+                  }
+                }
+              }
+            } else {
+              currentPlayer.gold = nextBuyerGold;
+              currentPlayer._goldPersistedValue = nextBuyerGold;
+              socket.emit("gold_gained", { amount: -Number(listing.buyout_price) });
+            }
 
-            if (prevBidderId && prevBidderNextGold !== null) {
+            if (prevBidderId && (prevBidderNextGold !== null || prevBidderNextFlorins !== null)) {
               const onlinePrev = gameEngine.findPlayerById ? gameEngine.findPlayerById(prevBidderId) : Array.from(gameEngine.players.values()).find((p) => p.id === prevBidderId);
               if (onlinePrev) {
-                onlinePrev.gold = prevBidderNextGold;
-                onlinePrev._goldPersistedValue = prevBidderNextGold;
+                if (currency === "florins" && prevBidderNextFlorins !== null) {
+                  onlinePrev.florins = prevBidderNextFlorins;
+                } else if (prevBidderNextGold !== null) {
+                  onlinePrev.gold = prevBidderNextGold;
+                  onlinePrev._goldPersistedValue = prevBidderNextGold;
+                }
                 io.to(onlinePrev.socketId).emit("inventory_data", { items: onlinePrev.inventory, gold: onlinePrev.gold });
                 io.to(onlinePrev.socketId).emit("self_stats", onlinePrev.toSelfStats());
-                io.to(onlinePrev.socketId).emit("system_event", { category: "system", text: `💰 Outro jogador comprou o item. Seu lance de ${prevBidRefund} ouro foi devolvido.` });
+                io.to(onlinePrev.socketId).emit("system_event", {
+                  category: "system",
+                  text: currency === "florins"
+                    ? `👑 Outro jogador comprou o item. Seu lance de ${prevBidRefund} Florins foi devolvido.`
+                    : `💰 Outro jogador comprou o item. Seu lance de ${prevBidRefund} ouro foi devolvido.`
+                });
               }
             }
 
@@ -3564,6 +3695,8 @@ export function registerSocketHandlers(io, gameEngine) {
                 ? "Compra realizada com sucesso! O item está no seu alforje."
                 : "📬 Compra realizada! O item foi entregue no seu Correio."
             });
+            await emitMarketData();
+            reply(true, "Compra concluída", { listingId, currency, claimedDirectly });
           } catch (txErr) {
             await tx.rollback().catch(() => {});
             throw txErr;
@@ -3571,6 +3704,7 @@ export function registerSocketHandlers(io, gameEngine) {
         } catch (err) {
           console.error("[Market] Erro na compra imediata:", err.message);
           socket.emit("system_event", { category: "system", text: "❌ Falha ao concluir compra na Casa de Leilões. Tente novamente." });
+          reply(false, "Erro ao concluir compra na Casa de Leilões.");
         }
       });
     });
@@ -4139,18 +4273,25 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     // Fase 5 (5.8): Lance (market_bid) e Cancelar Anúncio (market_cancel) transacionais
-    socket.on("market_bid", async ({ listingId, bidAmount } = {}) => {
-      if (!currentPlayer) return;
-      const safeBid = Math.floor(Number(bidAmount));
-      if (!Number.isFinite(safeBid) || safeBid <= 0 || safeBid > 10000000) {
-        return socket.emit("system_event", { category: "system", text: "Valor de lance inválido." });
+    socket.on("market_bid", async ({ listingId, bidAmount } = {}, cb = null) => {
+      const reply = (ok, msg, extra = {}) => {
+        if (!ok) socket.emit("system_event", { category: "system", text: msg });
+        if (typeof cb === "function") cb({ ok, status: ok ? 200 : 400, error: ok ? null : msg, ...extra });
+      };
+      if (!currentPlayer) return reply(false, "Jogador não autenticado.");
+      const safeBid = Number(bidAmount);
+      if (!Number.isInteger(safeBid) || safeBid <= 0 || safeBid > 10000000) {
+        return reply(false, "Valor de lance inválido (use número inteiro positivo).");
       }
       return withPlayerLock(currentPlayer.id, async () => {
       try {
           let nextBidderGold = currentPlayer.gold;
+          let nextBidderFlorins = Number(currentPlayer.florins || 0);
           let prevBidderId = null;
           let refundAmt = 0;
           let prevBidderNextGold = null;
+          let prevBidderNextFlorins = null;
+          let currency = "gold";
 
           const tx = await db.transaction("write");
           try {
@@ -4160,32 +4301,54 @@ export function registerSocketHandlers(io, gameEngine) {
             });
             if (listRes.rows.length === 0) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Anúncio não encontrado ou encerrado." });
+              return reply(false, "Anúncio não encontrado ou encerrado.");
             }
             const listing = listRes.rows[0];
-            if (listing.seller_character_id === currentPlayer.id) {
+            currency = listing.currency === "florins" ? "florins" : "gold";
+            let sellerUserIdResolved = listing.seller_user_id || null;
+            if (!sellerUserIdResolved) {
+              const sRes = await tx.execute({ sql: "SELECT user_id FROM characters WHERE id = ? LIMIT 1", args: [listing.seller_character_id] });
+              sellerUserIdResolved = sRes.rows?.[0]?.user_id || null;
+            }
+            if (listing.seller_character_id === currentPlayer.id || (sellerUserIdResolved && currentPlayer.userId && sellerUserIdResolved === currentPlayer.userId)) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Você não pode dar lance no próprio anúncio." });
+              return reply(false, "Você não pode dar lance no próprio anúncio (mesma conta).");
             }
             if (listing.buyout_price && safeBid >= Number(listing.buyout_price)) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Use a compra imediata (buyout) para valores iguais ou acima do preço de buyout." });
+              return reply(false, "Use a compra imediata (buyout) para valores iguais ou acima do preço de buyout.");
             }
             const minRequired = Math.max(Number(listing.min_price || 1), Number(listing.current_bid || 0) + 1);
             if (safeBid < minRequired) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: `Lance mínimo necessário: ${minRequired} ouro.` });
+              return reply(false, `Lance mínimo necessário: ${minRequired} ${currency === "florins" ? "Florins" : "Coroas"}.`);
             }
 
-            const gRes = await tx.execute({
-              sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
-              args: [safeBid, currentPlayer.id, safeBid]
-            });
-            if (!gRes.rows?.length) {
-              await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "Ouro insuficiente para este lance." });
+            if (currency === "florins") {
+              if (!currentPlayer.userId) {
+                await tx.rollback();
+                return reply(false, "Conta inválida para lance em Florins.");
+              }
+              const fRes = await tx.execute({
+                sql: "UPDATE users SET florins = florins - ? WHERE id = ? AND florins >= ? RETURNING florins",
+                args: [safeBid, currentPlayer.userId, safeBid]
+              });
+              if (!fRes.rows?.length) {
+                await tx.rollback();
+                return reply(false, "Florins insuficientes para este lance.");
+              }
+              nextBidderFlorins = Number(fRes.rows[0].florins);
+            } else {
+              const gRes = await tx.execute({
+                sql: "UPDATE characters SET gold = gold - ? WHERE id = ? AND gold >= ? RETURNING gold",
+                args: [safeBid, currentPlayer.id, safeBid]
+              });
+              if (!gRes.rows?.length) {
+                await tx.rollback();
+                return reply(false, "Ouro insuficiente para este lance.");
+              }
+              nextBidderGold = Number(gRes.rows[0].gold);
             }
-            nextBidderGold = Number(gRes.rows[0].gold);
 
             const bidUpd = await tx.execute({
               sql: "UPDATE market_listings SET current_bid = ?, highest_bidder_id = ?, bidder_character_id = ?, bid_count = COALESCE(bid_count, 0) + 1 WHERE id = ? AND status = 'active' AND ends_at > CURRENT_TIMESTAMP AND COALESCE(current_bid, 0) < ?",
@@ -4193,7 +4356,7 @@ export function registerSocketHandlers(io, gameEngine) {
             });
             if (Number(bidUpd.rowsAffected || 0) !== 1) {
               await tx.rollback();
-              return socket.emit("system_event", { category: "system", text: "O anúncio foi encerrado ou recebeu um lance maior no mesmo instante." });
+              return reply(false, "O anúncio foi encerrado ou recebeu um lance maior no mesmo instante.");
             }
 
             await tx.execute({
@@ -4204,19 +4367,41 @@ export function registerSocketHandlers(io, gameEngine) {
             prevBidderId = listing.highest_bidder_id || listing.bidder_character_id || null;
             refundAmt = Number(listing.current_bid || 0);
             if (prevBidderId && refundAmt > 0) {
-              const refRes = await tx.execute({
-                sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
-                args: [refundAmt, prevBidderId]
-              });
-              if (refRes.rows?.length) {
-                prevBidderNextGold = Number(refRes.rows[0].gold);
+              if (currency === "florins") {
+                const pbRes = await tx.execute({ sql: "SELECT user_id FROM characters WHERE id = ? LIMIT 1", args: [prevBidderId] });
+                const prevUid = pbRes.rows?.[0]?.user_id || null;
+                if (prevUid) {
+                  const refF = await tx.execute({
+                    sql: "UPDATE users SET florins = florins + ? WHERE id = ? RETURNING florins",
+                    args: [refundAmt, prevUid]
+                  });
+                  if (refF.rows?.length) prevBidderNextFlorins = Number(refF.rows[0].florins);
+                }
+              } else {
+                const refRes = await tx.execute({
+                  sql: "UPDATE characters SET gold = MIN(1000000000, gold + ?) WHERE id = ? RETURNING gold",
+                  args: [refundAmt, prevBidderId]
+                });
+                if (refRes.rows?.length) {
+                  prevBidderNextGold = Number(refRes.rows[0].gold);
+                }
               }
             }
 
             await tx.execute({
               sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
-                    VALUES (?, ?, ?, 'market_bid', ?, ?, ?, ?, ?)`,
-              args: [`tx_${crypto.randomUUID()}`, currentPlayer.id, currentPlayer.userId || null, -safeBid, listing.item_id, listing.qty, nextBidderGold, listingId]
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              args: [
+                `tx_${crypto.randomUUID()}`,
+                currentPlayer.id,
+                currentPlayer.userId || null,
+                currency === "florins" ? "market_bid_florins" : "market_bid",
+                currency === "florins" ? 0 : -safeBid,
+                listing.item_id,
+                listing.qty,
+                currency === "florins" ? nextBidderFlorins : nextBidderGold,
+                currency === "florins" ? `${listingId}:-${safeBid}f` : listingId
+              ]
             });
             await tx.commit();
           } catch (txErr) {
@@ -4224,26 +4409,46 @@ export function registerSocketHandlers(io, gameEngine) {
             throw txErr;
           }
 
-          currentPlayer.gold = nextBidderGold;
-          currentPlayer._goldPersistedValue = nextBidderGold;
+          if (currency === "florins") {
+            currentPlayer.florins = nextBidderFlorins;
+          } else {
+            currentPlayer.gold = nextBidderGold;
+            currentPlayer._goldPersistedValue = nextBidderGold;
+          }
 
-          if (prevBidderId && prevBidderNextGold !== null) {
+          if (prevBidderId && (prevBidderNextGold !== null || prevBidderNextFlorins !== null)) {
             const onlinePrev = gameEngine.findPlayerById ? gameEngine.findPlayerById(prevBidderId) : Array.from(gameEngine.players.values()).find((p) => p.id === prevBidderId);
             if (onlinePrev) {
-              onlinePrev.gold = prevBidderNextGold;
-              onlinePrev._goldPersistedValue = prevBidderNextGold;
+              if (currency === "florins" && prevBidderNextFlorins !== null) {
+                onlinePrev.florins = prevBidderNextFlorins;
+              } else if (prevBidderNextGold !== null) {
+                onlinePrev.gold = prevBidderNextGold;
+                onlinePrev._goldPersistedValue = prevBidderNextGold;
+              }
               io.to(onlinePrev.socketId).emit("inventory_data", { items: onlinePrev.inventory, gold: onlinePrev.gold });
               io.to(onlinePrev.socketId).emit("self_stats", onlinePrev.toSelfStats());
-              io.to(onlinePrev.socketId).emit("system_event", { category: "system", text: `💰 Seu lance de ${refundAmt} Coroas foi superado e devolvido automaticamente.` });
+              io.to(onlinePrev.socketId).emit("system_event", {
+                category: "system",
+                text: currency === "florins"
+                  ? `👑 Seu lance de ${refundAmt} Florins foi superado e devolvido automaticamente.`
+                  : `💰 Seu lance de ${refundAmt} Coroas foi superado e devolvido automaticamente.`
+              });
             }
           }
 
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           socket.emit("self_stats", currentPlayer.toSelfStats());
-          socket.emit("system_event", { category: "system", text: `Lance de ${safeBid} Coroas registrado com sucesso!` });
+          socket.emit("system_event", {
+            category: "system",
+            text: currency === "florins"
+              ? `👑 Lance de ${safeBid} Florins registrado com sucesso!`
+              : `Lance de ${safeBid} Coroas registrado com sucesso!`
+          });
           await emitMarketData();
+          reply(true, "Lance registrado", { listingId, currency, bidAmount: safeBid });
         } catch (err) {
           console.error("[Market] Erro em market_bid:", err.message);
+          reply(false, "Erro ao registrar lance.");
         }
       });
     });

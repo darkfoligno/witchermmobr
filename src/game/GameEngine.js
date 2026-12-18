@@ -3404,20 +3404,58 @@ export class GameEngine {
             }
 
             if (winnerId) {
-              const tax = 0.05;
-              const payout = Math.round(Number(row.current_bid || 0) * (1 - tax));
-
+              const isFlorins = row.currency === "florins";
               await tx.execute({
                 sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
                       VALUES (?, ?, 'Casa de Leilões', 'Item Arrematado no Leilão', 'Parabéns! Você venceu o leilão.', 0, ?, datetime('now', '+30 days'))`,
                 args: [`mail_${crypto.randomUUID()}`, winnerId, itemPayload]
               });
 
-              await tx.execute({
-                sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                      VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída', 'Seu item foi vendido. Segue o valor com dedução da taxa de 5%.', ?, '[]', datetime('now', '+30 days'))`,
-                args: [`mail_${crypto.randomUUID()}`, row.seller_character_id, payout]
-              });
+              if (isFlorins) {
+                const payoutFlorins = Math.max(1, Math.floor(Number(row.current_bid || 0)));
+                let sellerUid = row.seller_user_id || null;
+                if (!sellerUid) {
+                  const sRes = await tx.execute({ sql: "SELECT user_id FROM characters WHERE id = ? LIMIT 1", args: [row.seller_character_id] });
+                  sellerUid = sRes.rows?.[0]?.user_id || null;
+                }
+                let nextSellerFlorins = null;
+                if (sellerUid) {
+                  const credRes = await tx.execute({
+                    sql: "UPDATE users SET florins = florins + ? WHERE id = ? RETURNING florins",
+                    args: [payoutFlorins, sellerUid]
+                  });
+                  if (credRes.rows?.length) nextSellerFlorins = Number(credRes.rows[0].florins);
+                }
+                await tx.execute({
+                  sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                        VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída (Florins)', ?, 0, '[]', datetime('now', '+30 days'))`,
+                  args: [`mail_${crypto.randomUUID()}`, row.seller_character_id, `Seu item foi vendido por ${payoutFlorins} Florins (taxa 0%). O saldo já foi creditado na sua conta.`]
+                });
+                await tx.execute({
+                  sql: `INSERT INTO audit_transactions (id, character_id, user_id, type, gold_delta, item_id, qty_delta, balance_after, ref)
+                        VALUES (?, ?, ?, 'market_settle_florins', 0, ?, ?, ?, ?)`,
+                  args: [`tx_${crypto.randomUUID()}`, row.seller_character_id, sellerUid, row.item_id, row.qty, nextSellerFlorins ?? 0, `${row.id}:+${payoutFlorins}f`]
+                });
+                if (sellerUid && nextSellerFlorins !== null) {
+                  for (const pl of this.players.values()) {
+                    if (pl && pl.userId === sellerUid) {
+                      pl.florins = nextSellerFlorins;
+                      if (pl.socketId) {
+                        this.io?.to(pl.socketId).emit("florins_gained", { amount: payoutFlorins, totalFlorins: nextSellerFlorins });
+                        this.io?.to(pl.socketId).emit("self_stats", pl.toSelfStats());
+                      }
+                    }
+                  }
+                }
+              } else {
+                const tax = 0.05;
+                const payout = Math.round(Number(row.current_bid || 0) * (1 - tax));
+                await tx.execute({
+                  sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                        VALUES (?, ?, 'Casa de Leilões', 'Venda no Leilão Concluída', 'Seu item foi vendido. Segue o valor com dedução da taxa de 5%.', ?, '[]', datetime('now', '+30 days'))`,
+                  args: [`mail_${crypto.randomUUID()}`, row.seller_character_id, payout]
+                });
+              }
             } else {
               await tx.execute({
                 sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)

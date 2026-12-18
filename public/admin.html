@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
-  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="icon" href="/assets/favicon.png?v=20261218_icon1" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261218_icon1">
   <link rel="stylesheet" href="/css/admin.css?v=20261218_autozones1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,7 +17,7 @@
   <header class="rpg-menubar">
     <div class="rpg-menubar-left">
       <div class="engine-logo">
-        <span class="wolf-icon">🐺</span>
+        <img src="/assets/icons/witchericon.png" alt="The Witcher" class="wolf-icon" style="width:22px;height:22px;border-radius:4px;vertical-align:middle;object-fit:cover;">
         <span class="engine-title">RPG MAKER MMO STUDIO — THE WITCHER</span>
       </div>
 
@@ -308,7 +309,7 @@
             <!-- Acordeão 2: Monstros e Fauna -->
             <details class="xray-group" open id="xray-group-monsters">
               <summary class="xray-group-title">
-                <span>🐺 Monstros & Fauna</span>
+                <span style="display:inline-flex;align-items:center;gap:5px;"><img src="/assets/icons/witchericon.png" alt="" style="width:16px;height:16px;border-radius:3px;object-fit:cover;"> Monstros & Fauna</span>
                 <span class="xray-count" id="xray-count-monsters">0</span>
               </summary>
               <div class="xray-list" id="xray-list-monsters"></div>
@@ -1260,7 +1261,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid #5a4228; padding-bottom:10px; flex-wrap:wrap; gap:10px;">
                   <div>
                     <h3 style="color:#f6e05e; font-size:1.05rem; margin:0; display:flex; align-items:center; gap:8px; font-family:'Cinzel', serif;">
-                      <span>🐺</span> 1. GRÁFICO DO MONSTRO NO MAPA (SPRITE DE ANDAR 4-DIREÇÕES)
+                      <img src="/assets/icons/witchericon.png" alt="" style="width:16px;height:16px;border-radius:3px;vertical-align:middle;object-fit:cover;"> 1. GRÁFICO DO MONSTRO NO MAPA (SPRITE DE ANDAR 4-DIREÇÕES)
                     </h3>
                     <span style="font-size:0.75rem; color:#cbd5e0;">Escolha uma folha da pasta do jogo ou envie diretamente o .PNG do monstro andando.</span>
                   </div>
@@ -3575,7 +3576,7 @@
   <!-- 3. ABAS DE NAVEGAÇÃO DA ENGINE (5 ABAS PRINCIPAIS + DROPDOWN AVANÇADO) -->
   <nav class="engine-tabs-bar" id="main-engine-tabs-bar">
     <button class="engine-tab-btn active" data-tab="tab-map-editor" id="nav-btn-maps">🗺️ Mundo & Mapas</button>
-    <button class="engine-tab-btn" data-tab="tab-monsters" id="nav-btn-monsters">🐺 Monstros & Fauna</button>
+    <button class="engine-tab-btn" data-tab="tab-monsters" id="nav-btn-monsters"><img src="/assets/icons/witchericon.png" alt="" style="width:15px;height:15px;border-radius:3px;vertical-align:middle;object-fit:cover;margin-right:4px;"> Monstros & Fauna</button>
     <button class="engine-tab-btn" data-tab="tab-npcs" id="nav-btn-npcs" style="color: #f6e05e; font-weight: bold;">👤 NPCs & Lojas</button>
     <button class="engine-tab-btn" data-tab="tab-notice-board-quests" id="nav-btn-quests">📜 Missões & Bestiário</button>
     <button class="engine-tab-btn" data-tab="tab-skills" id="nav-btn-skills">⚔️ Habilidades & Itens</button>
@@ -3837,7 +3838,7 @@
         
         <!-- Opção 1: Inimigo / Monstro / Animal -->
         <button type="button" id="btn-pick-add-monster" class="btn-action" style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #3b1414; border: 1px solid #e53e3e; border-radius: 6px; text-align: left; cursor: pointer;">
-          <span style="font-size: 1.8rem;">🐺</span>
+          <img src="/assets/icons/witchericon.png" alt="" style="width:28px;height:28px;border-radius:4px;object-fit:cover;">
           <div>
             <div style="color: #feb2b2; font-weight: bold; font-size: 0.95rem;">Adicionar Inimigo / Animal (Fauna)</div>
             <div style="color: #e2e8f0; font-size: 0.78rem; opacity: 0.85;">Monstros, feras e animais com IA, respawn, raio de perambulação e drops</div>
@@ -3871,7 +3872,7 @@
   <div id="modal-spawn-monster" class="rpg-dialog-overlay hidden" style="z-index: 10060;">
     <div class="rpg-dialog-window medieval-panel" style="max-width: 720px; width: 94%; max-height: 88vh; display: flex; flex-direction: column; padding: 0;">
       <div class="rpg-dialog-header" style="display:flex; justify-content:space-between; align-items:center; padding: 12px 16px; border-bottom: 1px solid #4a3828; background: #1a1410;">
-        <span class="dialog-title" id="spawn-monster-modal-title" style="color:#ecc94b; font-weight:bold; font-size:1.05rem;">🐺 Adicionar Inimigo / Animal ao Mapa</span>
+        <span class="dialog-title" id="spawn-monster-modal-title" style="color:#ecc94b; font-weight:bold; font-size:1.05rem;"><img src="/assets/icons/witchericon.png" alt="" style="width:18px;height:18px;border-radius:3px;vertical-align:middle;object-fit:cover;margin-right:4px;"> Adicionar Inimigo / Animal ao Mapa</span>
         <button type="button" id="btn-close-spawn-monster-modal" class="modal-close-btn">&times;</button>
       </div>
       <div style="padding: 16px; overflow-y: auto; flex: 1; background: #120e0a; display: flex; flex-direction: column; gap: 14px;">
@@ -3922,7 +3923,7 @@
       </div>
       <div class="rpg-dialog-footer" style="display:flex; justify-content:flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid #4a3828; background: #1a1410;">
         <button type="button" id="btn-cancel-spawn-monster" class="btn-action">Cancelar</button>
-        <button type="button" id="btn-confirm-spawn-monster" class="btn-action save" style="background: #e53e3e; border-color: #feb2b2; color: #fff;">🐺 Adicionar ao Mapa</button>
+        <button type="button" id="btn-confirm-spawn-monster" class="btn-action save" style="background: #e53e3e; border-color: #feb2b2; color: #fff;"><img src="/assets/icons/witchericon.png" alt="" style="width:15px;height:15px;border-radius:3px;vertical-align:middle;object-fit:cover;margin-right:4px;"> Adicionar ao Mapa</button>
       </div>
     </div>
   </div>

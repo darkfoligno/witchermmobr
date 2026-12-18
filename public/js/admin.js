@@ -8232,7 +8232,7 @@ function initAdminApp() {
             <div>Crit: <b>${h.critChance}%</b> (${h.critDamage}%) | Regen: <b>${h.roleRegenPct}%/s</b></div>
           </div>
           <div style="background:#161010; border:1px solid #5c2b29; padding:8px; border-radius:4px;">
-            <div style="color:#fc8181; font-weight:bold; margin-bottom:4px;">${m.isBoss ? "👑 " : "🐺 "}${escapeHtml(m.name)} (Lv. ${m.level})</div>
+            <div style="color:#fc8181; font-weight:bold; margin-bottom:4px;">${m.isBoss ? "👑 " : '<img src="/assets/icons/witchericon.png" alt="" style="width:14px;height:14px;border-radius:3px;vertical-align:middle;object-fit:cover;margin-right:4px;">'}${escapeHtml(m.name)} (Lv. ${m.level})</div>
             <div>HP: <b>${m.hp}</b></div>
             <div>ATK: <b>${m.atk}</b> | MATK: <b>${m.matk}</b></div>
             <div>DEF: <b>${m.def}</b> | MDEF: <b>${m.mdef}</b></div>

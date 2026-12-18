@@ -220,7 +220,7 @@ export class LoadingScreen {
                 <div id="loading-bar-fill" class="sword-blade-fill" style="width: 15%;"></div>
                 <div class="sword-runes-layer">ᚠ ᚢ ᚦ ᚨ ᚱ ᚲ ᚷ ᚹ</div>
               </div>
-              <div class="sword-wolf-runner">🐺</div>
+              <div class="sword-wolf-runner"><img src="/assets/icons/witchericon.png" alt="" style="width:26px;height:26px;border-radius:5px;object-fit:cover;display:block;"></div>
             </div>
             <div id="loading-percent" class="loading-percent-text">15%</div>
             <button id="loading-retry-btn" class="hidden" style="margin-top:16px; padding:10px 24px; background:linear-gradient(135deg,#8b6220,#c59b46); border:1px solid #ecc94b; border-radius:6px; color:#111; font-family:'Cinzel',serif; font-weight:700; font-size:0.95rem; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,0.6);">🔄 Tentar Novamente</button>

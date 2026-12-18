@@ -75,7 +75,7 @@ export class UIManager {
     const showGameToast = (msg, type = "info", duration = 3500) => {
       if (!toastContainer) return;
       const toast = document.createElement("div");
-      const icon = type === "success" ? "⚔️" : type === "warning" ? "⚠️" : type === "error" ? "💀" : "🐺";
+      const icon = type === "success" ? "⚔️" : type === "warning" ? "⚠️" : type === "error" ? "💀" : '<img src="/assets/icons/witchericon.png" alt="" style="width:16px;height:16px;border-radius:3px;vertical-align:middle;object-fit:cover;display:block;">';
       const borderColor = type === "success" ? "#48bb78" : type === "warning" ? "#ecc94b" : type === "error" ? "#f56565" : "#d4af37";
       toast.style.cssText = `background: rgba(18, 14, 11, 0.94); border: 1px solid ${borderColor}; box-shadow: 0 4px 15px rgba(0,0,0,0.7), 0 0 10px ${borderColor}44; border-radius: 6px; padding: 12px 16px; color: #ede3d2; font-family: 'Cinzel', Georgia, serif; font-size: 13px; display: flex; align-items: flex-start; gap: 10px; opacity: 0; transform: translateY(-10px); transition: all 0.28s ease; pointer-events: auto; backdrop-filter: blur(5px);`;
       toast.innerHTML = `<span style="font-size: 16px; line-height: 1;">${icon}</span><div style="flex: 1; line-height: 1.4; word-break: break-word;">${escapeHtml(msg).replace(/\n/g, "<br>")}</div>`;
@@ -1121,7 +1121,7 @@ export class UIManager {
     if (quickStrip && quickList) {
       if (cachedUser) {
         quickStrip.classList.remove("hidden");
-        quickList.innerHTML = `<button type="button" id="btn-quick-cached" class="quick-user-btn">🐺 ${escapeHtml(cachedUser)}</button>`;
+        quickList.innerHTML = `<button type="button" id="btn-quick-cached" class="quick-user-btn"><img src="/assets/icons/witchericon.png" alt="" style="width:16px;height:16px;border-radius:3px;vertical-align:middle;margin-right:5px;object-fit:cover;">${escapeHtml(cachedUser)}</button>`;
         document.getElementById("btn-quick-cached")?.addEventListener("click", () => {
           clearError();
           document.getElementById("auth-username").value = cachedUser;
@@ -5162,7 +5162,7 @@ export class UIManager {
 
     const cleanLevel = String(q.level || 1).replace(/^nv\.?\s*/i, '');
     if (lvlEl) lvlEl.textContent = `Nv. ${cleanLevel}`;
-    if (catEl) catEl.textContent = q.category === "contratos" ? "🐺 CONTRATO DE BRUXO" : "📜 AVISO OFICIAL";
+    if (catEl) catEl.innerHTML = q.category === "contratos" ? '<img src="/assets/icons/witchericon.png" alt="" style="width:14px;height:14px;border-radius:3px;vertical-align:middle;margin-right:4px;object-fit:cover;">CONTRATO DE BRUXO' : "📜 AVISO OFICIAL";
     if (titleEl) titleEl.textContent = q.title;
     if (loreEl) loreEl.textContent = `"${q.lore || q.desc}"`;
     if (rewEl) rewEl.innerHTML = `💰 ${escapeHtml(q.rewards)}`;
@@ -5863,9 +5863,10 @@ export class UIManager {
       setTimeout(() => window.location.reload(), 600);
     });
 
-    document.getElementById("btn-cfg-discord")?.addEventListener("click", () => {
-      const msg = window.WitcherI18n ? window.WitcherI18n.t("discord_coming_soon") : "🎮 Comunidade Oficial do Discord em breve! Nosso servidor está sendo preparado.";
-      this.showGameToast(msg, "info");
+    document.getElementById("btn-cfg-discord")?.addEventListener("click", (e) => {
+      if (e.currentTarget?.tagName !== "A") {
+        window.open("https://discord.gg/zS7UkAnqDV", "_blank", "noopener,noreferrer");
+      }
     });
 
     const zoomSelect = document.getElementById("cfg-cam-zoom");
@@ -6647,7 +6648,10 @@ export class UIManager {
       o && (o.questId || /accept_|turnin_|quest|mission/i.test(String(o.action || "")) || /aceitar miss|entregar|receber/i.test(String(o.text || "")))
     );
     txtEl.style.color = isMissionDialog ? "#ffd54f" : "";
-    txtEl.innerText = text;
+    const safeTextHtml = escapeHtml(String(text || ""))
+      .replace(/(https?:\/\/[^\s<>"']+)/gi, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#8ea1ff;text-decoration:underline;font-weight:700;word-break:break-all;">${url}</a>`)
+      .replace(/\n/g, "<br>");
+    txtEl.innerHTML = safeTextHtml;
 
     // Atualiza portrait grande recortando automaticamente o frame frontal (0,0) com foco no rosto
     if (portraitEl) {

@@ -3908,6 +3908,8 @@ export class GameScene extends Phaser.Scene {
               window.dispatchEvent(new CustomEvent("open_dev_gm_shop_modal", {
                 detail: { tab: act === "open_dev_gm_vip" ? "vip" : "skins" }
               }));
+            } else if (act === "open_url" && opt.url) {
+              window.open(opt.url, "_blank", "noopener,noreferrer");
             } else if ((act === "accept_quest" || act === "quest") && opt.questId) {
               if (opt._questState === "ready") {
                 if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;

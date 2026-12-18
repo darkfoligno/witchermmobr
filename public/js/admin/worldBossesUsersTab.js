@@ -314,7 +314,7 @@ export function createWorldBossesUsersModule(ctx) {
           <tr data-user-id="${escapeHtml(u.id)}" style="border-bottom:1px solid #221810;">
             <td style="padding:10px; font-family:monospace; font-size:0.72rem; color:#718096;">
               <div style="display:flex; align-items:center; gap:6px;">
-                <span style="font-size:1.25rem;">${uRole === "admin" ? "👑" : uRole === "gm" ? "🧙" : "🐺"}</span>
+                <span style="font-size:1.25rem; display:inline-flex; align-items:center;">${uRole === "admin" ? "👑" : uRole === "gm" ? "🧙" : '<img src="/assets/icons/witchericon.png" alt="" style="width:20px;height:20px;border-radius:4px;object-fit:cover;">'}</span>
                 <span title="${escapeHtml(u.id)}">${escapeHtml(String(u.id).slice(0, 10))}…</span>
               </div>
             </td>

@@ -1532,6 +1532,62 @@ const MIGRATIONS = [
 
       console.log(`[Migration 024_cap2_6_smart_zones_and_gather] ${updatedCount} mapas dos Caps. 2-6 atualizados (0 mapas do Cap. 1 alterados).`);
     }
+  },
+  {
+    version: "025_dev_gm_discord_dialogue",
+    description: "Adiciona opção 'Quero fazer parte do Discord' com link oficial no diálogo do NPC Dev (GM) na Taverna",
+    async up(client) {
+      const res = await client.execute({
+        sql: "SELECT id, dialogue_data FROM npcs WHERE id = ?",
+        args: ["npc_dev_gm"]
+      });
+      if (!res.rows || res.rows.length === 0) return;
+      let dlg;
+      try {
+        dlg = JSON.parse(res.rows[0].dialogue_data || "{}");
+      } catch {
+        dlg = {};
+      }
+      if (!Array.isArray(dlg.pages)) dlg.pages = [];
+
+      const intro = dlg.pages.find((p) => p && p.id === "page_intro");
+      if (intro) {
+        if (!Array.isArray(intro.options)) intro.options = [];
+        const hasDiscordOpt = intro.options.some((o) => o && (o.target === "page_discord" || String(o.text || "").toLowerCase().includes("discord")));
+        if (!hasDiscordOpt) {
+          const closeIdx = intro.options.findIndex((o) => o && o.action === "close");
+          const discordOpt = {
+            text: "Quero fazer parte do Discord",
+            action: "goto_page",
+            target: "page_discord"
+          };
+          if (closeIdx >= 0) intro.options.splice(closeIdx, 0, discordOpt);
+          else intro.options.push(discordOpt);
+        }
+      }
+
+      const discordPageData = {
+        id: "page_discord",
+        speaker: "Dev (GM)",
+        title: "Desenvolvedor & Game Master",
+        avatar: "/assets/portraits/npc_dev_gm_bust.png",
+        text: "Será uma honra ter você na nossa comunidade! Entre no Discord oficial do The Witcher MMO 2D pelo link abaixo para tirar dúvidas, acompanhar atualizações e conversar com outros jogadores:\nhttps://discord.gg/zS7UkAnqDV",
+        options: [
+          { text: "Abrir Discord Oficial", action: "open_url", url: "https://discord.gg/zS7UkAnqDV" },
+          { text: "Voltar", action: "goto_page", target: "page_intro" },
+          { text: "Até logo.", action: "close" }
+        ]
+      };
+      const existingIdx = dlg.pages.findIndex((p) => p && p.id === "page_discord");
+      if (existingIdx >= 0) dlg.pages[existingIdx] = discordPageData;
+      else dlg.pages.push(discordPageData);
+
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        args: [JSON.stringify(dlg), "npc_dev_gm"]
+      });
+      console.log("[Migration 025_dev_gm_discord_dialogue] Diálogo do Dev (GM) atualizado com link oficial do Discord.");
+    }
   }
 ];
 

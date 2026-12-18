@@ -118,6 +118,7 @@ try {
     scene: [BootScene, GameScene]
   };
   game = new Phaser.Game(config);
+  window.phaserGame = game;
   if (game?.scale?.resize) {
     const _origScaleResize = game.scale.resize.bind(game.scale);
     game.scale.resize = (rw, rh) => {

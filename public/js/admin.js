@@ -4995,7 +4995,8 @@ function initAdminApp() {
     const initialNpc = validNpcs.find(n => n.id === selectedSpawnNpcId) || validNpcs[0];
 
     document.getElementById("spawn-npc-facing").value = existingSpawn?.facing || "down";
-    document.getElementById("spawn-npc-scale").value = existingSpawn?.scale || initialNpc?.scale || 0.24;
+    const rawSc = Number(existingSpawn?.visualScale ?? existingSpawn?.scale ?? initialNpc?.scale);
+    document.getElementById("spawn-npc-scale").value = (Number.isFinite(rawSc) && rawSc >= 0.5 && rawSc <= 5.0) ? rawSc : 1;
     
     const movSelect = document.getElementById("spawn-npc-movement");
     const wanderBox = document.getElementById("box-npc-wander-radius");
@@ -5213,7 +5214,8 @@ function initAdminApp() {
       if (!currentMap) return;
       if (!currentMap.data.spawns) currentMap.data.spawns = [];
       const facing = document.getElementById("spawn-npc-facing").value || "down";
-      const scale = parseFloat(document.getElementById("spawn-npc-scale").value) || 0.24;
+      const parsedScale = parseFloat(document.getElementById("spawn-npc-scale").value);
+      const scale = (Number.isFinite(parsedScale) && parsedScale >= 0.5 && parsedScale <= 5.0) ? parsedScale : 1;
       const movement = document.getElementById("spawn-npc-movement")?.value || "look_player";
       const wanderRadius = parseInt(document.getElementById("spawn-npc-wander-radius")?.value, 10) || 3;
       const npcObj = (npcsCache || []).find(n => n.id === selectedSpawnNpcId);

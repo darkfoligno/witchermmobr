@@ -1831,11 +1831,15 @@ export class GameScene extends Phaser.Scene {
         const sKey = sp?.texture?.key;
         if (sp?._needsRescale && sp.active && sKey && this.isSlicedSpriteReady(sKey)) {
           sp._needsRescale = false;
-          sp.setScale(this.getNormalizedHumanScale(npc.data?.sprite || sKey, sKey));
+          const rawCs = Number(npc.data?.visualScale ?? npc.data?.scale);
+          const csMult = (Number.isFinite(rawCs) && rawCs >= 0.5 && rawCs <= 5.0) ? rawCs : 1.0;
+          sp.setScale(this.getNormalizedHumanScale(npc.data?.sprite || sKey, sKey) * csMult);
+          sp.setOrigin(0.5, 1);
           const hNow = sp.displayHeight || 48;
           if (npc.nameTag?.active) npc.nameTag.setY(sp.y - hNow - 16);
           if (npc.titleTag?.active) npc.titleTag.setY(sp.y - hNow - 4);
           if (npc.icon?.active) npc.icon.setY(sp.y - hNow - (npc.data?.title ? 28 : 26));
+          if (npc.iconTween?.active) npc.iconTween.stop?.();
         }
       }
     }
@@ -3436,14 +3440,17 @@ export class GameScene extends Phaser.Scene {
       const nx = Math.round(rawX * mapScale);
       const ny = Math.round(rawY * mapScale);
       const spriteKey = n.sprite || n.npcId || "gaunter";
-      const npcScale = this.getNormalizedHumanScale(spriteKey);
+      const rawCustomScale = Number(n.visualScale ?? n.scale);
+      const customScaleMult = (Number.isFinite(rawCustomScale) && rawCustomScale >= 0.5 && rawCustomScale <= 5.0) ? rawCustomScale : 1.0;
+      const npcScale = this.getNormalizedHumanScale(spriteKey) * customScaleMult;
       const depth = 100 + Math.floor(ny);
 
       if (window.enableHeroMipmap) window.enableHeroMipmap(spriteKey);
 
       // Sprite do NPC com âncora exata nos pés + lazy-load automático se o sprite não veio no BootScene (evita NPC invisível e hitbox 1x1!)
       const npcTexReady = this.isSlicedSpriteReady(spriteKey);
-      const spr = this.add.sprite(nx, ny, npcTexReady ? spriteKey : "__placeholder_sprite", 0).setOrigin(0.5, 0.96).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
+      const spr = this.add.sprite(nx, ny, npcTexReady ? spriteKey : "__placeholder_sprite", 0).setOrigin(0.5, 1).setScale(npcScale).setDepth(depth).setAlpha(1).setVisible(true);
+      spr._customScaleMult = customScaleMult;
       spr._isWorldEntity = true;
       if (npcTexReady) {
         const neutralFrame = this.getNeutralFrame(spriteKey, n.facing || "down");
@@ -3543,8 +3550,8 @@ export class GameScene extends Phaser.Scene {
             this._humanContentHeightCache?.delete(spriteKey);
             const nf = this.getNeutralFrame(spriteKey, n.facing || "down");
             spr.setTexture(spriteKey, nf);
-            spr.setScale(this.getNormalizedHumanScale(spriteKey));
-            spr.setOrigin(0.5, 0.96);
+            spr.setScale(this.getNormalizedHumanScale(spriteKey) * (spr._customScaleMult || 1.0));
+            spr.setOrigin(0.5, 1);
             spr.setVisible(true);
             // Recria a hitArea real baseada na textura carregada (corrige NPCs sem clique!)
             spr.removeInteractive();
@@ -6183,14 +6190,20 @@ export class GameScene extends Phaser.Scene {
         const safeMonName = m.name || m.code || "Criatura";
         const rawCodeLower = String(m.templateId || m.code || safeMonName || "").toLowerCase();
         const isMysteryPomar = this.currentMapId === "pomarbranco" && (rawCodeLower === "verdum" || rawCodeLower === "lugubre");
+        const isShowcaseTaverna = this.currentMapId === "taverna" && Boolean(m.stationary || m.isShowcase || Number(m.y || 0) <= 9 * 32);
         const displayName = isMysteryPomar
           ? "?"
-          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`);
+          : (isShowcaseTaverna
+              ? safeMonName.toUpperCase()
+              : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`));
+        if (isShowcaseTaverna && mSprite.hpBar) {
+          mSprite.hpBar.setVisible(false);
+        }
         mSprite.nameTag = this.add.text(m.x, m.y - mSprite.displayHeight - 14, displayName, {
           fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
-          fontSize: isMysteryPomar ? "13px" : (m.isBoss ? "12px" : "10px"),
+          fontSize: isMysteryPomar ? "13px" : (isShowcaseTaverna ? "11px" : (m.isBoss ? "12px" : "10px")),
           fontStyle: "bold",
-          color: isMysteryPomar ? "#ffd700" : (m.isBoss ? "#f6e05e" : "#fc8181"),
+          color: isMysteryPomar ? "#ffd700" : (isShowcaseTaverna ? "#f5e6c8" : (m.isBoss ? "#f6e05e" : "#fc8181")),
           stroke: "#000000",
           strokeThickness: 3,
           resolution: 3
@@ -6295,12 +6308,15 @@ export class GameScene extends Phaser.Scene {
           mSprite.shadow.setVisible(true);
           mSprite.shadow.setPosition(mSprite.x, mSprite.y + 1);
         }
-        mSprite.hpBar.setVisible(true);
+        const isShowcaseTaverna = this.currentMapId === "taverna" && Boolean(m.stationary || m.isShowcase || Number(m.y || 0) <= 9 * 32);
+        mSprite.hpBar.setVisible(!isShowcaseTaverna);
         mSprite.nameTag.setVisible(true);
 
         const monsterLevel = Number(m.level) > 0 ? Number(m.level) : 1;
         const safeMonName = m.name || m.code || "Criatura";
-        const displayName = m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`;
+        const displayName = isShowcaseTaverna
+          ? safeMonName.toUpperCase()
+          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`);
         if (mSprite.nameTag && mSprite.nameTag.text !== displayName) {
           mSprite.nameTag.setText(displayName);
         }

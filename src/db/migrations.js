@@ -1795,6 +1795,38 @@ const MIGRATIONS = [
       });
       console.log("[Migration 029_taverna_stationary_monsters] Monstros do palanque da Taverna marcados como stationary/pinned.");
     }
+  },
+  {
+    version: "030_taverna_nargor_4x",
+    description: "Define escala visual 4.0x para o NPC Nargor no palanque da Taverna (published_data e draft_data).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 030] Backup aviso:", e.message));
+
+      const res = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'taverna' LIMIT 1");
+      if (!res.rows?.length) return;
+
+      const patchNargor = (raw) => {
+        if (!raw) return raw;
+        let d = {};
+        try { d = JSON.parse(raw); } catch { return raw; }
+        if (!Array.isArray(d.spawns)) return raw;
+        d.spawns = d.spawns.map((sp) => {
+          if (!sp) return sp;
+          const nid = String(sp.npcId || sp.id || "").toLowerCase();
+          if (nid === "nargor" || nid.endsWith("_nargor")) {
+            return { ...sp, scale: 4.0, visualScale: 4.0 };
+          }
+          return sp;
+        });
+        return JSON.stringify(d);
+      };
+
+      await client.execute({
+        sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+        args: [patchNargor(res.rows[0].published_data), patchNargor(res.rows[0].draft_data)]
+      });
+      console.log("[Migration 030_taverna_nargor_4x] Nargor na Taverna atualizado com scale=4.0.");
+    }
   }
 ];
 

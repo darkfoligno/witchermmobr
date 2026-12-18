@@ -2643,6 +2643,8 @@ export class Monster {
       canonScalePct: this.canonScalePct,
       tier: this.tier,
       isBoss: this.isBoss,
+      stationary: Boolean(this.stationary || this.pinned),
+      isShowcase: Boolean(this.isUnstuckDisabled()),
       isConjunctionBoss: Boolean(this.isConjunctionBoss),
       conjunctionScaleMult: this.isConjunctionBoss ? (this.conjunctionScaleMult || 4.0) : 1.0,
       level: this.level,

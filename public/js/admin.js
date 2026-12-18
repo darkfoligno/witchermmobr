@@ -4871,6 +4871,10 @@ function initAdminApp() {
     document.getElementById("spawn-mon-respawn").value = existingSpawn?.respawnTime !== undefined 
       ? existingSpawn.respawnTime 
       : ((initialMon?.respawn_sec !== undefined && initialMon?.respawn_sec !== null) ? initialMon.respawn_sec : 20);
+    const statChk = document.getElementById("spawn-mon-stationary");
+    if (statChk) {
+      statChk.checked = Boolean(existingSpawn?.stationary || existingSpawn?.pinned || (currentMap?.id === "taverna" && tileY <= 8));
+    }
 
     const renderMonsterCards = (filter = "") => {
       grid.innerHTML = "";
@@ -5136,15 +5140,18 @@ function initAdminApp() {
       const roamRadius = moveMode === "roam" ? Math.max(1, rawRadius) : 0;
       const behavior = document.getElementById("spawn-mon-behavior")?.value || "passive";
       const respawnTime = parseInt(document.getElementById("spawn-mon-respawn").value, 10) || 20;
+      const stationary = Boolean(document.getElementById("spawn-mon-stationary")?.checked);
 
       if (editingSpawnMonsterObj) {
         editingSpawnMonsterObj.monsterId = selectedSpawnMonsterId;
         editingSpawnMonsterObj.count = count;
-        editingSpawnMonsterObj.moveMode = moveMode;
-        editingSpawnMonsterObj.roamRadius = roamRadius;
-        editingSpawnMonsterObj.radius = roamRadius;
-        editingSpawnMonsterObj.behavior = behavior;
+        editingSpawnMonsterObj.moveMode = stationary ? "stationary" : moveMode;
+        editingSpawnMonsterObj.roamRadius = stationary ? 0 : roamRadius;
+        editingSpawnMonsterObj.radius = stationary ? 0 : roamRadius;
+        editingSpawnMonsterObj.behavior = stationary ? "passive" : behavior;
         editingSpawnMonsterObj.respawnTime = respawnTime;
+        editingSpawnMonsterObj.stationary = stationary;
+        editingSpawnMonsterObj.pinned = stationary;
         showToast("Configurações do monstro atualizadas!", "success");
       } else {
         const newSpawn = {
@@ -5155,11 +5162,13 @@ function initAdminApp() {
           x: pendingSpawnTile.x,
           y: pendingSpawnTile.y,
           count,
-          moveMode,
-          roamRadius,
-          radius: roamRadius,
-          behavior,
-          respawnTime
+          moveMode: stationary ? "stationary" : moveMode,
+          roamRadius: stationary ? 0 : roamRadius,
+          radius: stationary ? 0 : roamRadius,
+          behavior: stationary ? "passive" : behavior,
+          respawnTime,
+          stationary,
+          pinned: stationary
         };
         currentMap.data.spawns.push(newSpawn);
         selectedMapEntity = { type: "monster", data: newSpawn };

@@ -613,6 +613,7 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         });
       }
 
+      req.app?.locals?.invalidateStaticCaches?.();
       res.json({ ok: true, message: `Rascunho do mapa '${name || req.params.id}' salvo com sucesso! Use /publish para publicar.` });
     } catch (err) {
       console.error("[Admin/Maps] Erro em PUT /maps/:id:", err.message);
@@ -840,10 +841,12 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         }
       }
 
+      req.app?.locals?.invalidateStaticCaches?.();
       if (gameEngine?.io && updatedMap) {
         const livePayload = gameEngine.mapManager.buildLiveMapPayload(mapId);
         if (livePayload) {
           gameEngine.io.to(mapId).emit("map_live_updated", livePayload);
+          gameEngine.io.to(mapId).emit("map_hot_reload", livePayload);
         }
         gameEngine.io.emit("map_collision_updated", {
           mapId,

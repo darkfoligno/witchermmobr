@@ -1916,8 +1916,10 @@ export class CombatSystem {
       case "knockback":
       case "knockback_and_retreat":
       case "knockback_and_party_def": {
-        const angle = Math.atan2(mon.y - player.y, mon.x - player.x);
-        mon.moveWithSliding(Math.cos(angle), Math.sin(angle), 52);
+        if (!mon.isUnstuckDisabled?.()) {
+          const angle = Math.atan2(mon.y - player.y, mon.x - player.x);
+          mon.moveWithSliding(Math.cos(angle), Math.sin(angle), 52);
+        }
         if (skill.id === "geralt_3" && Math.random() < 0.35) {
           applyMonCC("freeze", 2000);
         }
@@ -1927,13 +1929,15 @@ export class CombatSystem {
         break;
       }
       case "pull": {
-        const cx = opts.pullCenterX ?? player.x;
-        const cy = opts.pullCenterY ?? player.y;
-        const dx = cx - mon.x;
-        const dy = cy - mon.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 14) {
-          mon.moveWithSliding(dx, dy, Math.min(72, d - 10));
+        if (!mon.isUnstuckDisabled?.()) {
+          const cx = opts.pullCenterX ?? player.x;
+          const cy = opts.pullCenterY ?? player.y;
+          const dx = cx - mon.x;
+          const dy = cy - mon.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 14) {
+            mon.moveWithSliding(dx, dy, Math.min(72, d - 10));
+          }
         }
         applyMonCC("slow", 2000);
         break;

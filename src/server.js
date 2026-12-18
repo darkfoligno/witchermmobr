@@ -26,6 +26,7 @@ import { runScheduledBackupToDisk } from "../scripts/backup_json.mjs";
 
 // Referência para shutdown gracioso (Fase 2 - Item 2.2)
 let shutdownHandler = null;
+const SERVER_BUILD_ID = Date.now().toString(36);
 
 process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled Promise Rejection:", reason);
@@ -312,15 +313,42 @@ app.use((req, res, next) => {
   next();
 });
 
+function sendVersionedHtml(res, filePath) {
+  let html = fs.readFileSync(filePath, "utf8");
+  html = html.replace(
+    /(<(?:script|link)\b[^>]*?\b(?:src|href)\s*=\s*["'])(\/(?:js|css)\/[^"'?#]+)(?:\?[^"']*)?(["'])/gi,
+    `$1$2?v=${SERVER_BUILD_ID}$3`
+  );
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  return res.send(html);
+}
+
+app.get(["/", "/index.html"], (_req, res) => {
+  return sendVersionedHtml(res, path.join(rootDir, "public", "index.html"));
+});
+
 app.get("/js/smartCollisionDetector.js", (_req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   res.sendFile(path.join(rootDir, "src", "utils", "smartCollisionDetector.js"));
 });
 
+// Zero cache global para TODAS as rotas /api/*
+app.use("/api", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  next();
+});
+
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
-// Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para auto-relogin
+// Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para revalidação segura
 app.use(express.static(path.join(rootDir, "public"), {
+  etag: true,
+  maxAge: 0,
   setHeaders: (res, filePath) => {
     const norm = String(filePath || "").replace(/\\/g, "/");
     if (norm.includes("/assets/maps/") || norm.includes("/assets/uploads/")) {
@@ -332,7 +360,7 @@ app.use(express.static(path.join(rootDir, "public"), {
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
     } else if (!norm.includes("/lib/") && (norm.endsWith(".js") || norm.endsWith(".css"))) {
-      res.setHeader("Cache-Control", "no-cache, must-revalidate");
+      res.setHeader("Cache-Control", "no-cache");
       if (norm.endsWith(".js")) {
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
       }
@@ -842,6 +870,7 @@ function invalidateMapsReadyCache() {
   bestiaryStaticCache = null;
   bestiaryCacheAt = 0;
 }
+app.locals.invalidateStaticCaches = invalidateMapsReadyCache;
 
 app.get("/api/maps/ready", async (req, res) => {
   try {
@@ -1150,8 +1179,8 @@ app.get("/favicon.ico", (_req, res) => {
   return res.status(204).end();
 });
 
-app.get("/admin", (req, res) => {
-  res.sendFile(path.join(rootDir, "public", "admin.html"));
+app.get(["/admin", "/adm", "/admin.html"], (_req, res) => {
+  return sendVersionedHtml(res, path.join(rootDir, "public", "admin.html"));
 });
 
 app.use((err, req, res, _next) => {

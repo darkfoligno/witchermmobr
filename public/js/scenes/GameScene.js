@@ -559,7 +559,7 @@ export class GameScene extends Phaser.Scene {
       "player_unstuck_success", "monster_scale_updated", "npc_scale_updated", "npc_moved",
       "barao_duel_ended", "world_data_updated", "map_collisions_updated", "player_left",
       "fast_travel_success", "map_changed", "map_state",
-      "map_collision_updated", "map_live_updated", "player_hero_switched", "player_stance_changed"
+      "map_collision_updated", "map_live_updated", "map_hot_reload", "player_hero_switched", "player_stance_changed"
     ].forEach((evName) => this.socket.off(evName));
 
     // Fase 5 (5.2 & 5.6): Cache delta de entidades + pool/limites globais de VFX e AoE
@@ -1019,6 +1019,9 @@ export class GameScene extends Phaser.Scene {
     });
 
     onSock("map_live_updated", (data) => {
+      this.handleMapLiveUpdated(data);
+    });
+    onSock("map_hot_reload", (data) => {
       this.handleMapLiveUpdated(data);
     });
 
@@ -2758,9 +2761,11 @@ export class GameScene extends Phaser.Scene {
       collisions: Array.isArray(data.collisions) ? data.collisions : [],
       layers: data.layers || {},
       safeZones: Array.isArray(data.safeZones) ? data.safeZones : [],
+      portals: Array.isArray(data.portals) ? data.portals : [],
       events: Array.isArray(data.events) ? data.events : [],
       spawns: Array.isArray(data.spawns) ? data.spawns : []
     };
+    this.renderPomarBrancoPortal(liveMapObj, mapScale);
 
     // 1. Reconstrói colisão e atualiza overlay F9 se estiver aberto
     this.buildMapCollisionGrid(liveMapObj, mapScale);

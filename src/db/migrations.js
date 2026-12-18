@@ -1754,6 +1754,47 @@ const MIGRATIONS = [
 
       console.log(`[Migration 028_taverna_portal_barrier] Taverna (${cols}x${Math.floor(Number(row.height || 768) / 32)}) atualizada: portais (${xStart},9)..(${xEnd},9) + colisão e fechamento traseiro.`);
     }
+  },
+  {
+    version: "029_taverna_stationary_monsters",
+    description: "Marca os monstros do palanque da Taverna (y <= 8) como fixos (stationary/pinned) em published_data e draft_data.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 029] Backup aviso:", e.message));
+
+      const res = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'taverna' LIMIT 1");
+      if (!res.rows?.length) return;
+
+      const patchSpawns = (raw) => {
+        if (!raw) return raw;
+        let d = {};
+        try { d = JSON.parse(raw); } catch { return raw; }
+        if (!Array.isArray(d.spawns)) return raw;
+        d.spawns = d.spawns.map((sp) => {
+          if (!sp || !sp.monsterId) return sp;
+          const ty = Number.isFinite(Number(sp.tileY)) ? Number(sp.tileY) : (Number(sp.y) > 100 ? Math.floor(Number(sp.y) / 32) : Number(sp.y || 0));
+          if (ty <= 8) {
+            return {
+              ...sp,
+              stationary: true,
+              pinned: true,
+              moveMode: "stationary",
+              roamRadius: 0,
+              radius: 0,
+              wanderRadius: 0,
+              behavior: "passive"
+            };
+          }
+          return sp;
+        });
+        return JSON.stringify(d);
+      };
+
+      await client.execute({
+        sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+        args: [patchSpawns(res.rows[0].published_data), patchSpawns(res.rows[0].draft_data)]
+      });
+      console.log("[Migration 029_taverna_stationary_monsters] Monstros do palanque da Taverna marcados como stationary/pinned.");
+    }
   }
 ];
 

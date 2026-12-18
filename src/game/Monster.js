@@ -42,8 +42,10 @@ export class Monster {
 
     // MMO Clássico: parado no spawn por padrão (roamRadius = 0); só perambula se configurado no /admin
     const roamPx = Math.max(0, Number(spawnOpts?.roamRadiusPx ?? spawnOpts?.roamRadius ?? 0) || 0);
-    this.moveMode = spawnOpts?.moveMode || (roamPx > 0 ? "roam" : "stationary");
-    this.roamRadius = this.moveMode === "roam" ? roamPx : 0;
+    this.stationary = Boolean(spawnOpts?.stationary || spawnOpts?.pinned);
+    this.pinned = Boolean(spawnOpts?.pinned || spawnOpts?.stationary);
+    this.moveMode = this.stationary ? "stationary" : (spawnOpts?.moveMode || (roamPx > 0 ? "roam" : "stationary"));
+    this.roamRadius = (!this.stationary && this.moveMode === "roam") ? roamPx : 0;
 
     // MMO Padrão de Ouro: 'passive' por padrão (só ataca se atacado) ou 'aggressive' (detecta no raio)
     this.behavior = spawnOpts?.behavior || this.template.behavior || "passive";
@@ -285,8 +287,11 @@ export class Monster {
   }
 
   isUnstuckDisabled() {
-    const code = String(this.code || this.template?.code || "").toLowerCase();
-    return code === "verdum" || code === "lugubre";
+    const code = String(this.code || this.template?.code || this.templateId || "").toLowerCase();
+    if (code === "verdum" || code === "lugubre") return true;
+    if (this.stationary || this.pinned) return true;
+    if (this.mapId === "taverna" && Number(this.spawnY || this.y || 0) <= 9 * 32) return true;
+    return false;
   }
 
   checkAntiStuck(dt) {
@@ -2561,6 +2566,22 @@ export class Monster {
    * NUNCA respawna na exata mesma coordenada anterior (mínimo 1 tile / 32px de diferença).
    */
   respawn() {
+    if (this.isUnstuckDisabled()) {
+      this.x = this.spawnX;
+      this.y = this.spawnY;
+      this.facing = "down";
+      this.lastSpawnX = this.x;
+      this.lastSpawnY = this.y;
+      this._stuckTimer = 0;
+      this._stuckCheckX = this.x;
+      this._stuckCheckY = this.y;
+      this.hp = this.maxHp;
+      this.state = "IDLE";
+      this.targetPlayerId = null;
+      this.isMoving = false;
+      this.resetCombatState();
+      return;
+    }
     let freePos = null;
     const map = this.mapManager?.getMap?.(this.mapId);
     if (map && Array.isArray(map.respawnZones) && map.respawnZones.length > 0) {

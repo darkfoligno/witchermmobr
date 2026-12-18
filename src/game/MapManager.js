@@ -272,6 +272,7 @@ export class MapManager {
       chestZones: Array.isArray(map.data?.chestZones) ? map.data.chestZones : [],
       fishingSpots: Array.isArray(map.data?.fishingSpots) ? map.data.fishingSpots : [],
       miningNodes: Array.isArray(map.data?.miningNodes) ? map.data.miningNodes : [],
+      portals: Array.isArray(map.data?.portals) ? map.data.portals : [],
       events: Array.isArray(map.data?.events) ? map.data.events : [],
       spawns: Array.isArray(map.data?.spawns) ? map.data.spawns : [],
       npcs,
@@ -377,12 +378,19 @@ export class MapManager {
         const monCount = Math.max(1, Number(sp.count) || 1);
 
         const roamTiles = Math.max(0, Number(sp.roamRadius ?? sp.roam_radius ?? (sp.moveMode === "roam" ? (sp.radius ?? 0) : 0)) || 0);
-        const moveMode = sp.moveMode || (roamTiles > 0 ? "roam" : "stationary");
-        const roamRadiusPx = moveMode === "roam" ? Math.round(roamTiles * 32 * mapScale) : 0;
-        const spawnBehavior = sp.behavior || null;
-
         const rawBaseX = Number.isFinite(Number(sp.tileX)) ? (Number(sp.tileX) * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 0) * 32 + 16));
         const rawBaseY = Number.isFinite(Number(sp.tileY)) ? (Number(sp.tileY) * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 0) * 32 + 16));
+        const isStationary = Boolean(
+          sp.stationary ||
+          sp.pinned ||
+          sp.moveMode === "stationary" ||
+          sp.move_mode === "stationary" ||
+          (mapId === "taverna" && rawBaseY <= 8 * 32 + 24)
+        );
+        const moveMode = isStationary ? "stationary" : (sp.moveMode || (roamTiles > 0 ? "roam" : "stationary"));
+        const roamRadiusPx = (!isStationary && moveMode === "roam") ? Math.round(roamTiles * 32 * mapScale) : 0;
+        const spawnBehavior = isStationary ? "passive" : (sp.behavior || null);
+
         const baseX = Math.round(rawBaseX * mapScale);
         const baseY = Math.round(rawBaseY * mapScale);
 
@@ -390,18 +398,22 @@ export class MapManager {
           const monId = `mon_${mapId}_${count++}`;
           let rawX = baseX;
           let rawY = baseY;
-          if (monCount > 1 && i > 0) {
+          if (!isStationary && monCount > 1 && i > 0) {
             const angle = (i / monCount) * Math.PI * 2;
             const spread = Math.max(24, Math.min(roamRadiusPx || 36, 48));
             rawX = Math.round(baseX + Math.cos(angle) * spread);
             rawY = Math.round(baseY + Math.sin(angle) * spread);
           }
-          const freePos = this.findNearestWalkable(mapId, rawX, rawY, 12, { avoidSafeZone: true });
+          const freePos = isStationary
+            ? { x: baseX, y: baseY }
+            : this.findNearestWalkable(mapId, rawX, rawY, 12, { avoidSafeZone: true });
 
           const monster = new Monster(monId, sp.monsterId, freePos.x, freePos.y, mapId, template, this, {
             moveMode,
             roamRadiusPx,
-            behavior: spawnBehavior
+            behavior: spawnBehavior,
+            stationary: isStationary,
+            pinned: Boolean(sp.pinned || isStationary)
           });
           this.engine.monsters.set(monId, monster);
         }
@@ -679,11 +691,11 @@ export class MapManager {
           for (const mid of this.maps.keys()) this.relocateEntitiesOutOfCollision(mid);
         }
       }
-      if (type === "monsters" || type === "spawns" || type === "all") {
+      if (type === "monsters" || type === "spawns" || type === "publish" || type === "all") {
         await gameData.loadAll();
         this.populateMonstersFromMaps(mapId || null);
       }
-      if (type === "npcs" || type === "all") {
+      if (type === "npcs" || type === "publish" || type === "all") {
         await this.loadNpcsFromDB();
       }
 
@@ -849,6 +861,7 @@ export class MapManager {
     if (this.engine?.monsters) {
       for (const m of this.engine.monsters.values()) {
         if (m.mapId !== mapId || m.state === "DEAD") continue;
+        if (m.isUnstuckDisabled?.() || m.stationary || m.pinned || (mapId === "taverna" && m.y <= 9 * 32)) continue;
         if (this.isBlocked(mapId, m.x, m.y) || this.isInSafeZone(mapId, m.x, m.y)) {
           const safe = this.findNearestWalkable(mapId, m.x, m.y, 12, { avoidSafeZone: true });
           m.x = safe.x;

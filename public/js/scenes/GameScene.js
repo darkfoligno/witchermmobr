@@ -5607,7 +5607,32 @@ export class GameScene extends Phaser.Scene {
             return curTileX >= e.x && curTileX < e.x + ew && curTileY >= e.y && curTileY < e.y + eh;
           });
           if (stepEvent) {
-            this.socket.emit("player_step_event", { eventId: stepEvent.id, tileX: curTileX, tileY: curTileY });
+            if (stepEvent.confirmText) {
+              const declKey = `${stepEvent.id}:${curTileX}:${curTileY}`;
+              if (this._confirmingStepEventId === stepEvent.id || this._declinedStepEventTile === declKey) {
+                // já confirmando ou recusado neste tile
+              } else {
+                this._confirmingStepEventId = stepEvent.id;
+                const promptFn = typeof window.customConfirm === "function"
+                  ? window.customConfirm
+                  : (msg) => Promise.resolve(window.confirm(msg));
+                promptFn(stepEvent.confirmText, stepEvent.confirmTitle || stepEvent.name || "Teleporte")
+                  .then((ok) => {
+                    this._confirmingStepEventId = null;
+                    if (ok) {
+                      this._declinedStepEventTile = null;
+                      this.socket.emit("player_step_event", { eventId: stepEvent.id, tileX: curTileX, tileY: curTileY });
+                    } else {
+                      this._declinedStepEventTile = declKey;
+                    }
+                  })
+                  .catch(() => { this._confirmingStepEventId = null; });
+              }
+            } else {
+              this.socket.emit("player_step_event", { eventId: stepEvent.id, tileX: curTileX, tileY: curTileY });
+            }
+          } else {
+            this._declinedStepEventTile = null;
           }
         }
       }
@@ -6487,7 +6512,14 @@ export class GameScene extends Phaser.Scene {
              (Math.abs(e.x - tileX) <= 1 && Math.abs(e.y - tileY) <= 1);
     });
     if (clickedEvent) {
-      this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+      if (clickedEvent.confirmText && typeof window.customConfirm === "function") {
+        window.customConfirm(clickedEvent.confirmText, clickedEvent.confirmTitle || clickedEvent.name || "Teleporte")
+          .then((ok) => {
+            if (ok) this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+          });
+      } else {
+        this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+      }
     }
   }
 

@@ -1109,6 +1109,155 @@ const MIGRATIONS = [
 
       console.log(`[Migration 020] Economia rebalanceada: ${updatedGoldRows} regras de moedas (item_gold) + Pérola (120g) e Pérola Negra (280g).`);
     }
+  },
+  {
+    version: "021_add_taverna_and_move_pomar_entities",
+    description: "Cria mapa taverna (1376x768), adiciona evento de teleporte com confirmação em pomarbranco (24,12..25,13) e move NPCs/verdum/lugubre para dentro da taverna.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 021] Backup aviso:", e.message));
+
+      const MOVE_NPC_IDS = new Set([
+        "lucius", "altair", "diana", "morvim", "magnus", "trevor",
+        "ursulla", "eliah", "sigrith", "lysandro", "darko", "nargor"
+      ]);
+      const MOVE_MONSTER_IDS = new Set(["verdum", "lugubre"]);
+
+      // Posições organizadas dentro da Taverna (43x24 tiles)
+      const TAVERNA_POSITIONS = {
+        sigrith:  { x: 8,  y: 7 },
+        eliah:    { x: 11, y: 7 },
+        ursulla:  { x: 14, y: 7 },
+        trevor:   { x: 17, y: 7 },
+        magnus:   { x: 25, y: 7 },
+        morvim:   { x: 28, y: 7 },
+        diana:    { x: 31, y: 7 },
+        altair:   { x: 34, y: 7 },
+        lucius:   { x: 10, y: 11 },
+        lysandro: { x: 15, y: 11 },
+        darko:    { x: 21, y: 10 },
+        nargor:   { x: 27, y: 11 },
+        verdum:   { x: 32, y: 11 },
+        lugubre:  { x: 35, y: 11 }
+      };
+
+      const pomarRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'pomarbranco' LIMIT 1");
+      if (pomarRes.rows.length === 0) return;
+
+      const movedSpawns = [];
+      const seenMovedKeys = new Set();
+
+      const processPomarData = (raw) => {
+        if (!raw) return raw;
+        const d = JSON.parse(raw);
+        const spawns = Array.isArray(d.spawns) ? d.spawns : [];
+        const keptSpawns = [];
+        for (const sp of spawns) {
+          const npcKey = String(sp?.npcId || "").toLowerCase();
+          const monKey = String(sp?.monsterId || "").toLowerCase();
+          const shouldMove = (npcKey && MOVE_NPC_IDS.has(npcKey)) || (monKey && MOVE_MONSTER_IDS.has(monKey));
+          if (shouldMove) {
+            const key = npcKey || monKey;
+            if (!seenMovedKeys.has(key)) {
+              seenMovedKeys.add(key);
+              const pos = TAVERNA_POSITIONS[key] || { x: 20, y: 10 };
+              movedSpawns.push({
+                ...sp,
+                x: pos.x,
+                y: pos.y,
+                tileX: pos.x,
+                tileY: pos.y,
+                moveMode: sp.monsterId ? "stationary" : (sp.moveMode || "fixed"),
+                wanderRadius: sp.monsterId ? 0 : 1
+              });
+            }
+          } else {
+            keptSpawns.push(sp);
+          }
+        }
+        d.spawns = keptSpawns;
+
+        const events = Array.isArray(d.events) ? d.events.filter((e) => e?.id !== "ev_pomar_to_taverna") : [];
+        events.push({
+          id: "ev_pomar_to_taverna",
+          name: "Entrada da Taverna",
+          x: 24,
+          y: 12,
+          width: 2,
+          height: 2,
+          trigger: 1,
+          confirmTitle: "Taverna do Pomar Branco",
+          confirmText: "Deseja Entrar na Taverna?",
+          actions: [{ type: "teleport", mapId: "taverna", x: 21, y: 20 }]
+        });
+        d.events = events;
+        return JSON.stringify(d);
+      };
+
+      const newPubPomar = processPomarData(pomarRes.rows[0].published_data);
+      const newDraftPomar = processPomarData(pomarRes.rows[0].draft_data);
+
+      await client.execute({
+        sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'pomarbranco'",
+        args: [newPubPomar, newDraftPomar]
+      });
+
+      const tavernaData = {
+        id: "taverna",
+        name: "Taverna do Pomar Branco",
+        width: 43,
+        height: 24,
+        pixelWidth: 1376,
+        pixelHeight: 768,
+        tileSize: 32,
+        map_scale: 1.0,
+        bgImage: "/assets/maps/taverna.png",
+        playerSpawn: { x: 21, y: 20 },
+        spawn: { x: 21, y: 20 },
+        spawns: movedSpawns,
+        events: [
+          {
+            id: "ev_taverna_to_pomar",
+            name: "Sair da Taverna",
+            x: 20,
+            y: 22,
+            width: 3,
+            height: 2,
+            trigger: 1,
+            confirmTitle: "Pomar Branco",
+            confirmText: "Deseja sair da Taverna e voltar para Pomar Branco?",
+            actions: [{ type: "teleport", mapId: "pomarbranco", x: 24, y: 14 }]
+          }
+        ],
+        collisions: [
+          { x: 0, y: 0, w: 1376, h: 64, type: "taverna_top_wall" },
+          { x: 0, y: 0, w: 32, h: 768, type: "taverna_left_wall" },
+          { x: 1344, y: 0, w: 32, h: 768, type: "taverna_right_wall" }
+        ],
+        safeZones: [{ x: 0, y: 0, w: 1376, h: 768 }],
+        respawnZones: [],
+        chestZones: [],
+        fishingSpots: [],
+        miningNodes: []
+      };
+      const tavernaJson = JSON.stringify(tavernaData);
+
+      await client.execute({
+        sql: `INSERT INTO maps (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version, is_test_only, is_default_spawn, map_scale, updated_at)
+              VALUES ('taverna', 'Taverna do Pomar Branco', 1376, 768, 21, 20, 'tavern', ?, ?, 1, 0, 0, 1.0, CURRENT_TIMESTAMP)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                width = excluded.width,
+                height = excluded.height,
+                spawn_x = excluded.spawn_x,
+                spawn_y = excluded.spawn_y,
+                draft_data = excluded.draft_data,
+                published_data = excluded.published_data,
+                updated_at = CURRENT_TIMESTAMP`,
+        args: [tavernaJson, tavernaJson]
+      });
+
+      console.log(`[Migration 021] Mapa 'taverna' criado e ${movedSpawns.length} entidades movidas de 'pomarbranco' para 'taverna'.`);
+    }
   }
 ];
 

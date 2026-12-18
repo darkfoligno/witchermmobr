@@ -76,6 +76,20 @@ copyFiltered("public/admin.html");
 copyFiltered("package.json");
 copyFiltered("scripts/backup_json.mjs");
 
+// Suporte opcional a --extra-files <relPath...> (proibido database/local.db)
+const extraIdx = process.argv.indexOf("--extra-files");
+if (extraIdx !== -1) {
+  for (const extraRel of process.argv.slice(extraIdx + 1)) {
+    if (extraRel.startsWith("-")) break;
+    const norm = extraRel.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (norm.includes("local.db")) {
+      console.error("[SquareCloud] PROIBIDO incluir local.db no patch!");
+      process.exit(1);
+    }
+    copyFiltered(norm);
+  }
+}
+
 if (process.platform === "win32") {
   const res = spawnSync("powershell", [
     "-NoProfile", "-Command",

@@ -3666,7 +3666,7 @@ export function registerSocketHandlers(io, gameEngine) {
             const destTx = act.x !== undefined ? act.x : 15;
             const destTy = act.y !== undefined ? act.y : 15;
             if (destMap !== currentPlayer.mapId) {
-              await doFastTravel(destMap);
+              await doFastTravel(destMap, { bypassUnlockCheck: true });
             } else {
               const curMapInfo = gameEngine.mapManager.getMap(currentPlayer.mapId);
               const mScale = Number(curMapInfo?.mapScale || 1.0);
@@ -3792,9 +3792,15 @@ export function registerSocketHandlers(io, gameEngine) {
         if (now - lastEvTs < 1000) return;
         currentPlayer._floorEventCooldowns.set(evKey, now);
 
-        const evPx = (ev.x * 32 + 16) * mapScale;
-        const evPy = (ev.y * 32 + 16) * mapScale;
-        const dist = Math.hypot(currentPlayer.x - evPx, currentPlayer.y - evPy);
+        const ew = Math.max(1, Number(ev.width || ev.w || 1));
+        const eh = Math.max(1, Number(ev.height || ev.h || 1));
+        const minX = ev.x * 32 * mapScale;
+        const maxX = (ev.x + ew) * 32 * mapScale;
+        const minY = ev.y * 32 * mapScale;
+        const maxY = (ev.y + eh) * 32 * mapScale;
+        const clampedX = Math.max(minX, Math.min(maxX, currentPlayer.x));
+        const clampedY = Math.max(minY, Math.min(maxY, currentPlayer.y));
+        const dist = Math.hypot(currentPlayer.x - clampedX, currentPlayer.y - clampedY);
         if (dist > 64 * mapScale) {
           console.warn(`[Security] Jogador ${currentPlayer.name} pisou fora do alcance (${dist.toFixed(1)}px).`);
           return;

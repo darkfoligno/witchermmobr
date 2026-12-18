@@ -337,6 +337,8 @@ export const MapEventSchema = z.object({
   graphic: z.string().max(120).nullable().optional(),
   trigger: z.union([z.number().int().min(0).max(10), z.string().max(40)]).optional(),
   triggerTypeNum: z.number().int().min(0).max(10).optional(),
+  confirmText: z.string().max(240).optional(),
+  confirmTitle: z.string().max(120).optional(),
   scheduleTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
   conditions: z.array(BoundedRecord).max(15).optional(),
   thenActions: z.array(EventActionSchema).max(25).optional(),

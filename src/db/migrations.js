@@ -1258,6 +1258,69 @@ const MIGRATIONS = [
 
       console.log(`[Migration 021] Mapa 'taverna' criado e ${movedSpawns.length} entidades movidas de 'pomarbranco' para 'taverna'.`);
     }
+  },
+  {
+    version: "022_update_taverna_positions_and_safezone",
+    description: "Corrige safeZones (width/height) de taverna para salvar no /admin, ajusta posições exatas dos 14 NPCs/monstros e evento de saída (16,23..30,23).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 022] Backup aviso:", e.message));
+
+      const EXACT_POS = {
+        lysandro: { x: 25, y: 6 },
+        morvim:   { x: 37, y: 19 },
+        nargor:   { x: 21, y: 6 },
+        darko:    { x: 17, y: 6 },
+        lugubre:  { x: 24, y: 7 },
+        verdum:   { x: 18, y: 7 },
+        ursulla:  { x: 11, y: 6 },
+        magnus:   { x: 11, y: 10 },
+        sigrith:  { x: 7,  y: 11 },
+        trevor:   { x: 7,  y: 17 },
+        eliah:    { x: 14, y: 20 },
+        lucius:   { x: 29, y: 20 },
+        altair:   { x: 34, y: 14 },
+        diana:    { x: 32, y: 11 }
+      };
+
+      const res = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'taverna' LIMIT 1");
+      if (res.rows.length === 0) return;
+
+      const patchTaverna = (raw) => {
+        if (!raw) return raw;
+        const d = JSON.parse(raw);
+        d.safeZones = [{ id: "sz_taverna_all", name: "Taverna", x: 0, y: 0, width: 1376, height: 768 }];
+        d.spawns = (Array.isArray(d.spawns) ? d.spawns : []).map((sp) => {
+          const key = String(sp?.npcId || sp?.monsterId || "").toLowerCase();
+          const pos = EXACT_POS[key];
+          if (!pos) return sp;
+          return { ...sp, x: pos.x, y: pos.y, tileX: pos.x, tileY: pos.y };
+        });
+        const events = Array.isArray(d.events) ? d.events.filter((e) => e?.id !== "ev_taverna_to_pomar") : [];
+        events.push({
+          id: "ev_taverna_to_pomar",
+          name: "Sair da Taverna",
+          x: 16,
+          y: 23,
+          width: 15,
+          height: 1,
+          trigger: 1,
+          confirmTitle: "Pomar Branco",
+          confirmText: "Deseja sair da Taverna e voltar para Pomar Branco?",
+          actions: [{ type: "teleport", mapId: "pomarbranco", x: 24, y: 14 }]
+        });
+        d.events = events;
+        return JSON.stringify(d);
+      };
+
+      const newPub = patchTaverna(res.rows[0].published_data);
+      const newDraft = patchTaverna(res.rows[0].draft_data);
+      await client.execute({
+        sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+        args: [newPub, newDraft]
+      });
+
+      console.log("[Migration 022] Taverna atualizada: safeZones corrigida, 14 posições exatas e saída 16,23..30,23.");
+    }
   }
 ];
 

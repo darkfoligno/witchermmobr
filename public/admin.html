@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
   <link rel="icon" href="/assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/css/admin.css?v=20261218_hunt_clean1">
+  <link rel="stylesheet" href="/css/admin.css?v=20261218_hunt_clean2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -140,6 +140,7 @@
           <button type="button" id="btn-safe-zone-tool" class="tb-btn" title="Pintar/Remover Zona Segura (Safe Zone)">🛡️ Safe Zone</button>
           <button type="button" id="btn-chest-zone-tool" class="tb-btn" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
           <button type="button" id="btn-hunt-zone-tool" class="tb-btn hidden" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
+          <button type="button" id="btn-clear-huntzones" class="tb-btn hidden" style="color:#fed7d7;" title="Apagar todos os tiles de Área Caçada do mapa">🧹 Apagar Área Caçada</button>
           <div class="toolbar-dropdown-sep"></div>
           <button type="button" id="btn-clear-safezones" class="tb-btn" style="color:#fed7d7;" title="Apagar todas as Safe Zones do mapa">🧹 Apagar Safe Zones</button>
         </div>
@@ -341,6 +342,15 @@
                 <span class="xray-count" id="xray-count-chestzones">0</span>
               </summary>
               <div class="xray-list" id="xray-list-chestzones"></div>
+            </details>
+
+            <!-- Acordeão 8: Área Caçada (Lv 150) -->
+            <details class="xray-group hidden" open id="xray-group-huntzones">
+              <summary class="xray-group-title">
+                <span>🏹 Área Caçada</span>
+                <span class="xray-count" id="xray-count-huntzones">0</span>
+              </summary>
+              <div class="xray-list" id="xray-list-huntzones"></div>
             </details>
           </div>
         </aside>
@@ -4589,6 +4599,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261218_hunt_clean1"></script>
+  <script type="module" src="/js/admin.js?v=20261218_hunt_clean2"></script>
 </body>
 </html>

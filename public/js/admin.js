@@ -569,7 +569,7 @@ function initAdminApp() {
     });
     document.getElementById("btn-safe-zone-tool")?.addEventListener("click", () => {
       setEditorMode("safezone");
-      showToast("🛡️ Safe Zone (Tile a Tile): clique/arraste nos tiles para marcar ou clique em um tile marcado para apagar.", "info");
+      showToast("🛡️ Safe Zone: arraste com Botão Esquerdo para pintar e Botão Direito para apagar!", "info");
     });
     document.getElementById("btn-respawn-zone-tool")?.addEventListener("click", () => {
       setEditorMode("respawnzone");
@@ -581,7 +581,20 @@ function initAdminApp() {
     });
     document.getElementById("btn-hunt-zone-tool")?.addEventListener("click", () => {
       setEditorMode("huntzone");
-      showToast("🏹 Área de Spawn de Caçada (Tile a Tile): clique/arraste nos tiles para marcar ou apagar.", "info");
+      showToast("🏹 Área Caçada: arraste com Botão Esquerdo para pintar e Botão Direito para apagar!", "info");
+    });
+    document.getElementById("btn-clear-huntzones")?.addEventListener("click", async () => {
+      if (!currentMap?.data) return;
+      const count = Array.isArray(currentMap.data.huntSpawnTiles) ? currentMap.data.huntSpawnTiles.length : 0;
+      if (count === 0) return showToast("Não há tiles de Área Caçada para apagar.", "info");
+      if (!await customConfirm(`Apagar todos os ${count} tiles da Área Caçada deste mapa?`)) return;
+      pushUndoState();
+      currentMap.data.huntSpawnTiles = [];
+      renderFullMapCanvas();
+      renderMapEventsOverlay();
+      renderMapXRaySidebar();
+      markMapDirty();
+      showToast("🧹 Área Caçada removida no rascunho local! Clique em 'Salvar e Publicar' para aplicar.", "warning");
     });
     document.getElementById("btn-clear-safezones")?.addEventListener("click", () => {
       if (!currentMap?.data) return;
@@ -642,8 +655,12 @@ function initAdminApp() {
 
     const bossSpawnBtn = document.getElementById("btn-boss-spawn-tool");
     const huntZoneBtn = document.getElementById("btn-hunt-zone-tool");
+    const huntClearBtn = document.getElementById("btn-clear-huntzones");
+    const xrayHuntGroup = document.getElementById("xray-group-huntzones");
     if (bossSpawnBtn) bossSpawnBtn.classList.toggle("hidden", !isInstanceMap);
     if (huntZoneBtn) huntZoneBtn.classList.toggle("hidden", !isHuntMap);
+    if (huntClearBtn) huntClearBtn.classList.toggle("hidden", !isHuntMap);
+    if (xrayHuntGroup) xrayHuntGroup.classList.toggle("hidden", !isHuntMap);
 
     if ((editorMode === "bossspawn" && !isInstanceMap) || (editorMode === "huntzone" && !isHuntMap)) {
       setEditorMode("events");
@@ -2093,9 +2110,10 @@ function initAdminApp() {
       if (reticle) reticle.style.display = "none";
     });
 
-    // Pressionar botão do mouse (somente botão esquerdo)
+    // Pressionar botão do mouse (botão esquerdo ou botão direito em modos de pintura de zona)
     canvas?.parentElement?.addEventListener("mousedown", (e) => {
-      if (!currentMap || e.button !== 0) return;
+      const isZonePaintMode = editorMode === "huntzone" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone";
+      if (!currentMap || (e.button !== 0 && !(e.button === 2 && isZonePaintMode))) return;
       if (clonePatchTool?.isActive()) {
         clonePatchTool.handleMouseDown(e, canvas);
         return;
@@ -2126,30 +2144,28 @@ function initAdminApp() {
         return;
       }
 
-      if (editorMode === "huntzone") {
-        if (!Array.isArray(currentMap.data.huntSpawnTiles)) currentMap.data.huntSpawnTiles = [];
-        const arr = currentMap.data.huntSpawnTiles;
-        const idx = arr.findIndex((t) => Number(t.x) === tileX && Number(t.y) === tileY);
-        const action = idx >= 0 ? "remove" : "add";
-        pushUndoState();
-        if (action === "remove") arr.splice(idx, 1);
-        else arr.push({ x: tileX, y: tileY });
-        window.__huntPaintAction = action;
-        isPainting = true;
-        renderFullMapCanvas();
-        markMapDirty();
-        return;
-      }
-
-      if (editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") {
+      if (editorMode === "huntzone" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") {
         const zoneCfg = {
           safezone: { arrKey: "safeZones", prefix: "sz", label: "Safe" },
           respawnzone: { arrKey: "respawnZones", prefix: "rz", label: "Respawn" },
           chestzone: { arrKey: "chestZones", prefix: "cz", label: "Baús" }
         };
         const applyTile = (modeKey, tx, ty, forcedAction = null) => {
+          if (!currentMap?.data) return null;
+          if (modeKey === "huntzone") {
+            if (!Array.isArray(currentMap.data.huntSpawnTiles)) currentMap.data.huntSpawnTiles = [];
+            const arr = currentMap.data.huntSpawnTiles;
+            const hitIdx = arr.findIndex((t) => Number(t.x) === tx && Number(t.y) === ty);
+            const doRemove = forcedAction ? (forcedAction === "remove") : (hitIdx >= 0);
+            if (doRemove) {
+              if (hitIdx >= 0) arr.splice(hitIdx, 1);
+              return "remove";
+            }
+            if (hitIdx < 0) arr.push({ x: tx, y: ty });
+            return "add";
+          }
           const cfg = zoneCfg[modeKey];
-          if (!cfg || !currentMap?.data) return null;
+          if (!cfg) return null;
           if (!Array.isArray(currentMap.data[cfg.arrKey])) currentMap.data[cfg.arrKey] = [];
           const arr = currentMap.data[cfg.arrKey];
           const cx = tx * 32 + 16;
@@ -2182,7 +2198,8 @@ function initAdminApp() {
         };
         window.__applyZoneTileAction = applyTile;
         pushUndoState();
-        const act = applyTile(editorMode, tileX, tileY, null);
+        const forcedAction = e.button === 2 ? "remove" : "add";
+        const act = applyTile(editorMode, tileX, tileY, forcedAction);
         window.__tileZonePaintState = { mode: editorMode, action: act, visited: new Set([`${tileX},${tileY}`]) };
         renderFullMapCanvas();
         renderMapEventsOverlay();
@@ -2334,10 +2351,11 @@ function initAdminApp() {
       }
     });
 
-    // Clique com botão direito no Canvas: Menu de Contexto Ágil
+    // Clique com botão direito no Canvas: Menu de Contexto Ágil (suprimido em modos de pintura de zona)
     canvas?.parentElement?.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       if (!currentMap) return;
+      if (editorMode === "huntzone" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") return;
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
@@ -3868,6 +3886,41 @@ function initAdminApp() {
       });
     };
     renderCustomZoneXRay("xray-list-respawnzones", "xray-count-respawnzones", "respawnZones", selectedRespawnZoneIdx, (v) => { selectedRespawnZoneIdx = v; }, "respawnzone", "🔄", "#38bdf8", "#bee3f8", "Nenhuma Zona de Respawn");
+    renderCustomZoneXRay("xray-list-chestzones", "xray-count-chestzones", "chestZones", selectedChestZoneIdx, (v) => { selectedChestZoneIdx = v; }, "chestzone", "🧰", "#f6ad55", "#feebc8", "Nenhuma Zona de Baús");
+
+    // 8. Área Caçada (tiles de spawn da Caçada Selvagem)
+    const hzListEl = document.getElementById("xray-list-huntzones");
+    const countHzEl = document.getElementById("xray-count-huntzones");
+    const huntTiles = Array.isArray(currentMap.data.huntSpawnTiles) ? currentMap.data.huntSpawnTiles : [];
+    if (countHzEl) countHzEl.textContent = String(huntTiles.length);
+    if (hzListEl) {
+      hzListEl.innerHTML = "";
+      if (huntTiles.length === 0) {
+        hzListEl.innerHTML = `<div style="color:#718096; font-size:0.72rem; padding:4px;">Nenhum tile de Área Caçada</div>`;
+      } else {
+        const itemEl = document.createElement("div");
+        itemEl.className = "xray-item";
+        itemEl.style.borderLeft = "3px solid #ecc94b";
+        itemEl.innerHTML = `
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.74rem; color:#fefcbf; font-weight:bold;">🏹 ${huntTiles.length} tile(s) pintado(s)</div>
+            <div style="font-size:0.68rem; color:#a0aec0;">Esq. pinta • Dir. apaga</div>
+          </div>
+          <button type="button" class="btn-micro btn-xray-clear-hz" title="Limpar toda a Área Caçada" style="background:#5c1d1d; color:#fed7d7; padding:2px 6px;">🗑️</button>
+        `;
+        itemEl.querySelector(".btn-xray-clear-hz")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          pushUndoState();
+          currentMap.data.huntSpawnTiles = [];
+          renderFullMapCanvas();
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          markMapDirty();
+          showToast("🧹 Área Caçada limpa no rascunho local!", "warning");
+        });
+        hzListEl.appendChild(itemEl);
+      }
+    }
     renderCustomZoneXRay("xray-list-chestzones", "xray-count-chestzones", "chestZones", selectedChestZoneIdx, (v) => { selectedChestZoneIdx = v; }, "chestzone", "🧰", "#f6ad55", "#feebc8", "Nenhuma Zona de Baús");
   }
 

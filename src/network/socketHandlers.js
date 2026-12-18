@@ -1129,7 +1129,7 @@ export function registerSocketHandlers(io, gameEngine) {
       return true;
     };
 
-    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false, allowLeaveConjunction = false } = {}) => {
+    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false, allowLeaveConjunction = false, preferredTile = null } = {}) => {
       if (!currentPlayer) return;
       if (!allowLeaveConjunction && String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
         socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
@@ -1209,7 +1209,15 @@ export function registerSocketHandlers(io, gameEngine) {
       const mapScale = Number(targetMap.mapScale || targetMap.data?.map_scale || 1.0);
       const safeZones = targetMap.safeZones || targetMap.data?.safeZones || targetMap.data?.safe_zones || [];
       let preferred = null;
-      if (Array.isArray(safeZones) && safeZones.length > 0) {
+      if (preferredTile && Number.isFinite(Number(preferredTile.x)) && Number.isFinite(Number(preferredTile.y))) {
+        const px = Number(preferredTile.x);
+        const py = Number(preferredTile.y);
+        preferred = {
+          x: Math.round((px > 120 ? px : px * 32 + 16) * mapScale),
+          y: Math.round((py > 120 ? py : py * 32 + 16) * mapScale)
+        };
+      }
+      if (!preferred && Array.isArray(safeZones) && safeZones.length > 0) {
         for (const sz of safeZones) {
           const rawX = Number(sz.x || 0);
           const rawY = Number(sz.y || 0);
@@ -3789,7 +3797,7 @@ export function registerSocketHandlers(io, gameEngine) {
 
         // 2. Seleção de Ações (ENTÃO ou SENÃO)
         const actionsToRun = conditionsPassed 
-          ? (ev.thenActions || ev.commands || ev.pages?.[0]?.commands || []) 
+          ? (ev.thenActions || ev.actions || ev.commands || ev.pages?.[0]?.commands || []) 
           : (ev.elseActions || []);
 
         const clientActions = [];
@@ -3819,7 +3827,8 @@ export function registerSocketHandlers(io, gameEngine) {
             const destTx = act.x !== undefined ? act.x : 15;
             const destTy = act.y !== undefined ? act.y : 15;
             if (destMap !== currentPlayer.mapId) {
-              await doFastTravel(destMap, { bypassUnlockCheck: true });
+              const pref = (act.x !== undefined && act.y !== undefined) ? { x: Number(act.x), y: Number(act.y) } : null;
+              await doFastTravel(destMap, { bypassUnlockCheck: true, preferredTile: pref });
             } else {
               const curMapInfo = gameEngine.mapManager.getMap(currentPlayer.mapId);
               const mScale = Number(curMapInfo?.mapScale || 1.0);
@@ -3907,11 +3916,24 @@ export function registerSocketHandlers(io, gameEngine) {
 
       const ev = hasId
         ? map.data.events.find((e) => e.id === eventId)
-        : map.data.events.find((e) => Math.abs(e.x - Number(tileX)) <= 1 && Math.abs(e.y - Number(tileY)) <= 1);
+        : map.data.events.find((e) => {
+            const ew = Math.max(1, Number(e.width || e.w || 1));
+            const eh = Math.max(1, Number(e.height || e.h || 1));
+            const tx = Number(tileX);
+            const ty = Number(tileY);
+            return (tx >= e.x && tx < e.x + ew && ty >= e.y && ty < e.y + eh)
+              || (Math.abs(e.x - tx) <= 1 && Math.abs(e.y - ty) <= 1);
+          });
       if (ev) {
-        const evPx = (ev.x * 32 + 16) * mapScale;
-        const evPy = (ev.y * 32 + 16) * mapScale;
-        const dist = Math.hypot(currentPlayer.x - evPx, currentPlayer.y - evPy);
+        const ew = Math.max(1, Number(ev.width || ev.w || 1));
+        const eh = Math.max(1, Number(ev.height || ev.h || 1));
+        const minX = ev.x * 32 * mapScale;
+        const maxX = (ev.x + ew) * 32 * mapScale;
+        const minY = ev.y * 32 * mapScale;
+        const maxY = (ev.y + eh) * 32 * mapScale;
+        const clampedX = Math.max(minX, Math.min(maxX, currentPlayer.x));
+        const clampedY = Math.max(minY, Math.min(maxY, currentPlayer.y));
+        const dist = Math.hypot(currentPlayer.x - clampedX, currentPlayer.y - clampedY);
         if (dist > 96 * mapScale) {
           console.warn(`[Security] Jogador ${currentPlayer.name} tentou interagir com evento ${ev.name} fora do alcance (${dist.toFixed(1)}px).`);
           return;

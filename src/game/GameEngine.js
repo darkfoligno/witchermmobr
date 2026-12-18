@@ -3847,7 +3847,7 @@ export class GameEngine {
     if (!ev) return { ok: false, executed: [] };
     const runBody = async () => {
       const executed = [];
-      const actions = ev.thenActions || ev.commands || [];
+      const actions = ev.thenActions || ev.actions || ev.commands || [];
       for (const act of actions) {
         const type = act.type || act.code;
         if (type === "show_dialog" || type === "SHOW_TEXT") {

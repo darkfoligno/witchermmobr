@@ -6520,10 +6520,10 @@ export class GameScene extends Phaser.Scene {
       if (clickedEvent.confirmText && typeof window.customConfirm === "function") {
         window.customConfirm(clickedEvent.confirmText, clickedEvent.confirmTitle || clickedEvent.name || "Teleporte")
           .then((ok) => {
-            if (ok) this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+            if (ok) this.socket.emit("tile_interact", { eventId: clickedEvent.id, tileX: clickedEvent.x, tileY: clickedEvent.y });
           });
       } else {
-        this.socket.emit("tile_interact", { tileX: clickedEvent.x, tileY: clickedEvent.y });
+        this.socket.emit("tile_interact", { eventId: clickedEvent.id, tileX: clickedEvent.x, tileY: clickedEvent.y });
       }
     }
   }
@@ -6556,7 +6556,7 @@ export class GameScene extends Phaser.Scene {
              (Math.abs(e.x - px) <= 1.5 && Math.abs(e.y - py) <= 1.5);
     });
     if (ev) {
-      this.socket.emit("tile_interact", { tileX: ev.x, tileY: ev.y });
+      this.socket.emit("tile_interact", { eventId: ev.id, tileX: ev.x, tileY: ev.y });
     } else {
       this.socket.emit("tile_interact", { tileX: px, tileY: py });
     }

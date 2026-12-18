@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
   <link rel="icon" href="/assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/css/admin.css?v=20261218_hunt_clean2">
+  <link rel="stylesheet" href="/css/admin.css?v=20261218_autozones1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -135,8 +135,10 @@
 
       <!-- Dropdown Zonas -->
       <div class="toolbar-dropdown-wrap">
-        <button type="button" id="btn-zones-dropdown" class="tb-btn" style="background:#1a3026; border-color:#48bb78; color:#c6f6d5; font-weight:bold;" title="Ferramentas de Safe Zone e Baús">🛡️ Zonas ▾</button>
+        <button type="button" id="btn-zones-dropdown" class="tb-btn" style="background:#1a3026; border-color:#48bb78; color:#c6f6d5; font-weight:bold;" title="Ferramentas de Safe Zone, Baús e Auto-Zonas">🛡️ Zonas ▾</button>
         <div id="zones-dropdown-menu" class="toolbar-dropdown-menu hidden">
+          <button type="button" id="btn-ai-populate-zones" class="tb-btn" style="background:#234e52; border-color:#4fd1c5; color:#e6fffa; font-weight:bold;" title="Gerar prévia inteligente de Safe Zone, Baús, Pesca e Minério (BFS + Gemini)">✨ Auto-Zonas (IA)</button>
+          <div class="toolbar-dropdown-sep"></div>
           <button type="button" id="btn-safe-zone-tool" class="tb-btn" title="Pintar/Remover Zona Segura (Safe Zone)">🛡️ Safe Zone</button>
           <button type="button" id="btn-chest-zone-tool" class="tb-btn" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
           <button type="button" id="btn-hunt-zone-tool" class="tb-btn hidden" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
@@ -215,6 +217,19 @@
             <button type="button" id="btn-approve-replace-all" class="tb-btn" style="background: #744210; border-color: #f6ad55; color: #feebc8; padding: 4px 9px; font-size: 0.74rem;">🔄 Substituir Todas</button>
             <button type="button" id="btn-approve-auto-collision" class="tb-btn" style="background: #2b4360; border-color: #63b3ed; color: #bee3f8; padding: 4px 9px; font-size: 0.74rem;">➕ Somar</button>
             <button type="button" id="btn-discard-auto-collision" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 9px; font-size: 0.74rem;">✖ Descartar</button>
+          </div>
+
+          <!-- Barra de Proposta de Auto-Zonas & Coleta (IA + BFS) -->
+          <div id="auto-zones-proposal-bar" class="hidden" style="position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 1001; background: rgba(16, 24, 32, 0.96); border: 1px solid #4fd1c5; border-radius: 6px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; box-shadow: 0 6px 20px rgba(0,0,0,0.85); max-width: 96%;">
+            <span id="auto-zones-proposal-text" style="font-size: 0.78rem; color: #e6fffa; font-weight: bold;">✨ Auto-Zonas (IA): clique num item da prévia para remover antes de aprovar.</span>
+            <label style="display:flex;align-items:center;gap:4px;font-size:0.74rem;color:#c6f6d5;cursor:pointer;"><input type="checkbox" id="chk-az-safe" checked> Safe Zone (15+)</label>
+            <label style="display:flex;align-items:center;gap:4px;font-size:0.74rem;color:#feebc8;cursor:pointer;"><input type="checkbox" id="chk-az-chest" checked> Baús</label>
+            <label style="display:flex;align-items:center;gap:4px;font-size:0.74rem;color:#bee3f8;cursor:pointer;"><input type="checkbox" id="chk-az-fish" checked> Pesca</label>
+            <label style="display:flex;align-items:center;gap:4px;font-size:0.74rem;color:#fefcbf;cursor:pointer;"><input type="checkbox" id="chk-az-mine" checked> Minério</label>
+            <button type="button" id="btn-az-regen" class="tb-btn" style="background: #234e52; border-color: #4fd1c5; color: #e6fffa; padding: 4px 8px; font-size: 0.73rem;">🔄 Regerar</button>
+            <button type="button" id="btn-az-replace" class="tb-btn" style="background: #744210; border-color: #f6ad55; color: #feebc8; padding: 4px 9px; font-size: 0.74rem;">✅ Substituir Selecionados</button>
+            <button type="button" id="btn-az-merge" class="tb-btn" style="background: #2b4360; border-color: #63b3ed; color: #bee3f8; padding: 4px 9px; font-size: 0.74rem;">➕ Somar aos Existentes</button>
+            <button type="button" id="btn-az-discard" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 9px; font-size: 0.74rem;">✖ Descartar</button>
           </div>
 
           <!-- Mini-Barra Flutuante de Pincel de Clonagem HD (Clone Stamp) -->
@@ -321,7 +336,10 @@
             <details class="xray-group" open id="xray-group-safezones">
               <summary class="xray-group-title">
                 <span>🛡️ Safe Zones</span>
-                <span class="xray-count" id="xray-count-safezones">0</span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="btn-micro" id="btn-xray-clear-safezones" title="Limpar todas as Safe Zones" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
+                  <span class="xray-count" id="xray-count-safezones">0</span>
+                </span>
               </summary>
               <div class="xray-list" id="xray-list-safezones"></div>
             </details>
@@ -339,9 +357,36 @@
             <details class="xray-group" open id="xray-group-chestzones">
               <summary class="xray-group-title">
                 <span>🧰 Zonas de Baús</span>
-                <span class="xray-count" id="xray-count-chestzones">0</span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="btn-micro" id="btn-xray-clear-chestzones" title="Limpar todas as Zonas de Baús" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
+                  <span class="xray-count" id="xray-count-chestzones">0</span>
+                </span>
               </summary>
               <div class="xray-list" id="xray-list-chestzones"></div>
+            </details>
+
+            <!-- Acordeão 7.1: Pontos de Pesca -->
+            <details class="xray-group" open id="xray-group-fishingspots">
+              <summary class="xray-group-title">
+                <span>🎣 Pontos de Pesca</span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="btn-micro" id="btn-xray-clear-fishingspots" title="Limpar todos os Pontos de Pesca" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
+                  <span class="xray-count" id="xray-count-fishingspots">0</span>
+                </span>
+              </summary>
+              <div class="xray-list" id="xray-list-fishingspots"></div>
+            </details>
+
+            <!-- Acordeão 7.2: Rochas de Minério -->
+            <details class="xray-group" open id="xray-group-miningnodes">
+              <summary class="xray-group-title">
+                <span>⛏️ Rochas de Minério</span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="btn-micro" id="btn-xray-clear-miningnodes" title="Limpar todas as Rochas de Minério" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
+                  <span class="xray-count" id="xray-count-miningnodes">0</span>
+                </span>
+              </summary>
+              <div class="xray-list" id="xray-list-miningnodes"></div>
             </details>
 
             <!-- Acordeão 8: Área Caçada (Lv 150) -->
@@ -4599,6 +4644,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261218_hunt_clean2"></script>
+  <script type="module" src="/js/admin.js?v=20261218_autozones1"></script>
 </body>
 </html>

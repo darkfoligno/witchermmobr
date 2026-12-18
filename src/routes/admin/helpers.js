@@ -298,7 +298,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "PUT",  re: /^\/maps\/[^/]+\/draft$/, schema: MapUpdatePayloadSchema },
     { method: "POST", re: /^\/maps\/upload-hd$/, schema: MapUploadHdSchema },
     { method: "POST", re: /^\/maps\/[^/]+\/patch-image$/, schema: MapPatchImageSchema },
-    { method: "POST", re: /^\/maps\/[^/]+\/(?:publish|rollback|teleport-all|ai-auto-collision)$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/maps\/[^/]+\/(?:publish|rollback|teleport-all|ai-auto-collision|ai-populate-zones)$/, schema: EmptyOrOptionalObj },
     { method: "PUT",  re: /^\/maps\/[^/]+\/set-default-spawn$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/sprites\/upload$/, schema: UploadBase64Schema },
     { method: "POST", re: /^\/bgm\/upload$/, schema: UploadBase64Schema },

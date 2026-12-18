@@ -6,6 +6,7 @@ import { MapDataSchema, SafeIdParamSchema, validateWithSchema } from "../../secu
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
 import { resolveSafeSpawn } from "../../game/spawnUtils.js";
 import { convertGeminiBoxesToTilesAndValidate } from "../../utils/smartCollisionDetector.js";
+import { populateSmartZonesForMap, resolveMapImageFile } from "../../utils/smartMapPopulator.js";
 
 // =========================================================================
 // HELPER PARA DETECTAR DIMENSÕES DE IMAGENS DE PARALLAX (PNG, WEBP, JPEG)
@@ -1276,6 +1277,47 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       res.json({ ok: true, rects: validated.rects, stats: validated.stats, rejectedCount: validated.rejectedCount });
     } catch (err) {
       console.error("[AiAutoCollision] Erro:", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Auto-Zonas & Coleta com IA Visual + BFS (Safe Zone, Baús, Pesca, Minério)
+  router.post("/maps/:id/ai-populate-zones", checkAdminAuth, async (req, res) => {
+    try {
+      const mapId = req.params.id;
+      const mRes = await db.execute({
+        sql: "SELECT id, name, width, height, spawn_x, spawn_y, draft_data, published_data FROM maps WHERE id = ? LIMIT 1",
+        args: [mapId]
+      });
+      if (mRes.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+      const row = mRes.rows[0];
+      let mapData = {};
+      try { mapData = JSON.parse(row.draft_data || row.published_data || "{}"); } catch {}
+
+      const wPx = Number(row.width) > 200 ? Number(row.width) : (Number(row.width) * 32 || 1376);
+      const hPx = Number(row.height) > 200 ? Number(row.height) : (Number(row.height) * 32 || 768);
+      const imgFile = resolveMapImageFile(rootDir, mapId, mapData);
+      const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+      const bodyFlags = req.body?.flags || req.body || {};
+      const flags = {
+        safeZone: bodyFlags.safeZone !== false,
+        chestZones: bodyFlags.chestZones !== false,
+        fishingSpots: bodyFlags.fishingSpots !== false,
+        miningNodes: bodyFlags.miningNodes !== false
+      };
+
+      const result = await populateSmartZonesForMap({
+        mapId,
+        mapData,
+        widthPx: wPx,
+        heightPx: hPx,
+        imgFilePath: imgFile,
+        apiKey,
+        flags
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      console.error("[AI-PopulateZones] Erro:", err);
       res.status(500).json({ ok: false, error: err.message });
     }
   });

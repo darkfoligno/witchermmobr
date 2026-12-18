@@ -140,6 +140,7 @@ function initAdminApp() {
   let editingSpawnMonsterObj = null;
   let selectedSpawnNpcId = null;
   let editingSpawnNpcObj = null;
+  let pendingAutoZones = null; // { safeZones, chestZones, fishingSpots, miningNodes }
 
   // =========================================================================
   // 1. INICIALIZAÇÃO GERAL E EVENTOS DE NAVEGAÇÃO
@@ -1801,6 +1802,115 @@ function initAdminApp() {
       showToast("Proposta de Auto-Colisão descartada.", "info");
     });
 
+    const runAutoPopulateZones = async () => {
+      if (!currentMap?.id) return;
+      const btn = document.getElementById("btn-ai-populate-zones");
+      const regenBtn = document.getElementById("btn-az-regen");
+      if (btn) btn.disabled = true;
+      if (regenBtn) regenBtn.disabled = true;
+      const flags = {
+        safeZone: document.getElementById("chk-az-safe")?.checked !== false,
+        chestZones: document.getElementById("chk-az-chest")?.checked !== false,
+        fishingSpots: document.getElementById("chk-az-fish")?.checked !== false,
+        miningNodes: document.getElementById("chk-az-mine")?.checked !== false
+      };
+      showToast("✨ Analisando mapa (BFS + Gemini Vision)...", "info");
+      try {
+        const res = await fetch(`/api/admin/maps/${encodeURIComponent(currentMap.id)}/ai-populate-zones`, {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ flags })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.error || "Erro ao gerar Auto-Zonas.", "error");
+          return;
+        }
+        pendingAutoZones = {
+          safeZones: Array.isArray(data.safeZones) ? data.safeZones : [],
+          chestZones: Array.isArray(data.chestZones) ? data.chestZones : [],
+          fishingSpots: Array.isArray(data.fishingSpots) ? data.fishingSpots : [],
+          miningNodes: Array.isArray(data.miningNodes) ? data.miningNodes : []
+        };
+        document.getElementById("auto-zones-proposal-bar")?.classList.remove("hidden");
+        const txt = document.getElementById("auto-zones-proposal-text");
+        if (txt) {
+          txt.textContent = `✨ Prévia: ${pendingAutoZones.safeZones.length} Safe · ${pendingAutoZones.chestZones.length} Baús · ${pendingAutoZones.fishingSpots.length} Pesca · ${pendingAutoZones.miningNodes.length} Minério (clique para remover)`;
+        }
+        renderMapEventsOverlay();
+        showToast("✨ Prévia de Auto-Zonas pronta! Clique em qualquer item para removê-lo antes de aprovar.", "success");
+      } catch (e) {
+        showToast("Erro de rede em Auto-Zonas: " + e.message, "error");
+      } finally {
+        if (btn) btn.disabled = false;
+        if (regenBtn) regenBtn.disabled = false;
+      }
+    };
+    document.getElementById("btn-ai-populate-zones")?.addEventListener("click", runAutoPopulateZones);
+    document.getElementById("btn-az-regen")?.addEventListener("click", runAutoPopulateZones);
+
+    const applyPendingAutoZones = (mode) => {
+      if (!currentMap?.data || !pendingAutoZones) return;
+      pushUndoState();
+      const useSafe = document.getElementById("chk-az-safe")?.checked !== false;
+      const useChest = document.getElementById("chk-az-chest")?.checked !== false;
+      const useFish = document.getElementById("chk-az-fish")?.checked !== false;
+      const useMine = document.getElementById("chk-az-mine")?.checked !== false;
+
+      if (mode === "replace") {
+        if (useSafe) currentMap.data.safeZones = [...pendingAutoZones.safeZones];
+        if (useChest) currentMap.data.chestZones = [...pendingAutoZones.chestZones];
+        if (useFish) currentMap.data.fishingSpots = [...pendingAutoZones.fishingSpots];
+        if (useMine) currentMap.data.miningNodes = [...pendingAutoZones.miningNodes];
+      } else {
+        if (useSafe) currentMap.data.safeZones = [...(currentMap.data.safeZones || []), ...pendingAutoZones.safeZones];
+        if (useChest) currentMap.data.chestZones = [...(currentMap.data.chestZones || []), ...pendingAutoZones.chestZones];
+        if (useFish) currentMap.data.fishingSpots = [...(currentMap.data.fishingSpots || []), ...pendingAutoZones.fishingSpots];
+        if (useMine) currentMap.data.miningNodes = [...(currentMap.data.miningNodes || []), ...pendingAutoZones.miningNodes];
+      }
+      pendingAutoZones = null;
+      document.getElementById("auto-zones-proposal-bar")?.classList.add("hidden");
+      renderFullMapCanvas();
+      renderMapEventsOverlay();
+      renderMapXRaySidebar();
+      markMapDirty();
+      showToast(mode === "replace" ? "✅ Auto-Zonas aplicadas (substituídas)!" : "➕ Auto-Zonas somadas às existentes!", "success");
+    };
+    document.getElementById("btn-az-replace")?.addEventListener("click", () => applyPendingAutoZones("replace"));
+    document.getElementById("btn-az-merge")?.addEventListener("click", () => applyPendingAutoZones("merge"));
+    document.getElementById("btn-az-discard")?.addEventListener("click", () => {
+      pendingAutoZones = null;
+      document.getElementById("auto-zones-proposal-bar")?.classList.add("hidden");
+      renderMapEventsOverlay();
+      showToast("Prévia de Auto-Zonas descartada.", "info");
+    });
+
+    const wireXrayClear = (btnId, arrKey, label) => {
+      document.getElementById(btnId)?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!currentMap?.data) return;
+        const arr = Array.isArray(currentMap.data[arrKey]) ? currentMap.data[arrKey] : [];
+        if (arr.length === 0) return showToast(`Nenhum item em ${label} para limpar.`, "info");
+        pushUndoState();
+        currentMap.data[arrKey] = [];
+        if (arrKey === "safeZones") selectedSafeZoneIdx = -1;
+        if (arrKey === "chestZones") selectedChestZoneIdx = -1;
+        if (selectedMapEntity && ((arrKey === "fishingSpots" && selectedMapEntity.type === "fishingspot") || (arrKey === "miningNodes" && selectedMapEntity.type === "miningnode"))) {
+          selectedMapEntity = null;
+        }
+        renderFullMapCanvas();
+        renderMapEventsOverlay();
+        renderMapXRaySidebar();
+        markMapDirty();
+        showToast(`🧹 ${label} limpo!`, "warning");
+      });
+    };
+    wireXrayClear("btn-xray-clear-safezones", "safeZones", "Safe Zones");
+    wireXrayClear("btn-xray-clear-chestzones", "chestZones", "Zonas de Baús");
+    wireXrayClear("btn-xray-clear-fishingspots", "fishingSpots", "Pontos de Pesca");
+    wireXrayClear("btn-xray-clear-miningnodes", "miningNodes", "Rochas de Minério");
+
     const canvas = document.getElementById("map-editor-canvas");
     const reticle = document.getElementById("editor-mouse-reticle");
 
@@ -2122,6 +2232,38 @@ function initAdminApp() {
 
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
+      if (pendingAutoZones && e.button === 0) {
+        const useSafe = document.getElementById("chk-az-safe")?.checked !== false;
+        const useChest = document.getElementById("chk-az-chest")?.checked !== false;
+        const useFish = document.getElementById("chk-az-fish")?.checked !== false;
+        const useMine = document.getElementById("chk-az-mine")?.checked !== false;
+        let removedPreview = false;
+        if (useFish && Array.isArray(pendingAutoZones.fishingSpots)) {
+          const idx = pendingAutoZones.fishingSpots.findIndex((f) => Math.hypot(px - Number(f.px ?? f.x ?? 0), py - Number(f.py ?? f.y ?? 0)) <= 18);
+          if (idx >= 0) { pendingAutoZones.fishingSpots.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useMine && Array.isArray(pendingAutoZones.miningNodes)) {
+          const idx = pendingAutoZones.miningNodes.findIndex((m) => Math.hypot(px - Number(m.px ?? m.x ?? 0), py - Number(m.py ?? m.y ?? 0)) <= 18);
+          if (idx >= 0) { pendingAutoZones.miningNodes.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useChest && Array.isArray(pendingAutoZones.chestZones)) {
+          const idx = pendingAutoZones.chestZones.findIndex((c) => px >= c.x && px < c.x + (c.width || 32) && py >= c.y && py < c.y + (c.height || 32));
+          if (idx >= 0) { pendingAutoZones.chestZones.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useSafe && Array.isArray(pendingAutoZones.safeZones)) {
+          const idx = pendingAutoZones.safeZones.findIndex((s) => px >= s.x && px < s.x + (s.width || 32) && py >= s.y && py < s.y + (s.height || 32));
+          if (idx >= 0) { pendingAutoZones.safeZones.splice(idx, 1); removedPreview = true; }
+        }
+        if (removedPreview) {
+          const txt = document.getElementById("auto-zones-proposal-text");
+          if (txt) {
+            txt.textContent = `✨ Prévia: ${pendingAutoZones.safeZones.length} Safe · ${pendingAutoZones.chestZones.length} Baús · ${pendingAutoZones.fishingSpots.length} Pesca · ${pendingAutoZones.miningNodes.length} Minério (clique para remover)`;
+          }
+          renderMapEventsOverlay();
+          return;
+        }
+      }
+
       if (pendingAutoCollisionRects.length > 0 && e.button === 0) {
         const hitPendingIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
         if (hitPendingIdx >= 0) {
@@ -2358,6 +2500,55 @@ function initAdminApp() {
       if (editorMode === "huntzone" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") return;
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
+
+      if (editorMode === "fishingspot" || editorMode === "miningnode") {
+        const hitSpot = findGatheringSpotAt(px, py);
+        if (hitSpot) {
+          pushUndoState();
+          if (hitSpot.type === "fishingspot") {
+            currentMap.data.fishingSpots = (currentMap.data.fishingSpots || []).filter((f) => f !== hitSpot.data && f.id !== hitSpot.data.id);
+          } else {
+            currentMap.data.miningNodes = (currentMap.data.miningNodes || []).filter((m) => m !== hitSpot.data && m.id !== hitSpot.data.id);
+          }
+          if (selectedMapEntity?.data === hitSpot.data) selectedMapEntity = null;
+          renderMapEventsOverlay();
+          saveMapDraft();
+          showToast("🗑️ Ponto removido!", "info");
+        }
+        return;
+      }
+
+      if (pendingAutoZones && e.button === 0) {
+        const useSafe = document.getElementById("chk-az-safe")?.checked !== false;
+        const useChest = document.getElementById("chk-az-chest")?.checked !== false;
+        const useFish = document.getElementById("chk-az-fish")?.checked !== false;
+        const useMine = document.getElementById("chk-az-mine")?.checked !== false;
+        let removedPreview = false;
+        if (useFish && Array.isArray(pendingAutoZones.fishingSpots)) {
+          const idx = pendingAutoZones.fishingSpots.findIndex((f) => Math.hypot(px - Number(f.px ?? f.x ?? 0), py - Number(f.py ?? f.y ?? 0)) <= 18);
+          if (idx >= 0) { pendingAutoZones.fishingSpots.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useMine && Array.isArray(pendingAutoZones.miningNodes)) {
+          const idx = pendingAutoZones.miningNodes.findIndex((m) => Math.hypot(px - Number(m.px ?? m.x ?? 0), py - Number(m.py ?? m.y ?? 0)) <= 18);
+          if (idx >= 0) { pendingAutoZones.miningNodes.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useChest && Array.isArray(pendingAutoZones.chestZones)) {
+          const idx = pendingAutoZones.chestZones.findIndex((c) => px >= c.x && px < c.x + (c.width || 32) && py >= c.y && py < c.y + (c.height || 32));
+          if (idx >= 0) { pendingAutoZones.chestZones.splice(idx, 1); removedPreview = true; }
+        }
+        if (!removedPreview && useSafe && Array.isArray(pendingAutoZones.safeZones)) {
+          const idx = pendingAutoZones.safeZones.findIndex((s) => px >= s.x && px < s.x + (s.width || 32) && py >= s.y && py < s.y + (s.height || 32));
+          if (idx >= 0) { pendingAutoZones.safeZones.splice(idx, 1); removedPreview = true; }
+        }
+        if (removedPreview) {
+          const txt = document.getElementById("auto-zones-proposal-text");
+          if (txt) {
+            txt.textContent = `✨ Prévia: ${pendingAutoZones.safeZones.length} Safe · ${pendingAutoZones.chestZones.length} Baús · ${pendingAutoZones.fishingSpots.length} Pesca · ${pendingAutoZones.miningNodes.length} Minério (clique para remover)`;
+          }
+          renderMapEventsOverlay();
+          return;
+        }
+      }
 
       if (pendingAutoCollisionRects.length > 0 && e.button === 0) {
         const hitPendingIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
@@ -3389,6 +3580,72 @@ function initAdminApp() {
       ctx.restore();
     });
 
+    // 3.6. Prévia interativa de Auto-Zonas (IA)
+    if (pendingAutoZones) {
+      const useSafe = document.getElementById("chk-az-safe")?.checked !== false;
+      const useChest = document.getElementById("chk-az-chest")?.checked !== false;
+      const useFish = document.getElementById("chk-az-fish")?.checked !== false;
+      const useMine = document.getElementById("chk-az-mine")?.checked !== false;
+      ctx.save();
+      if (useSafe) {
+        for (const s of pendingAutoZones.safeZones || []) {
+          ctx.fillStyle = "rgba(72, 187, 120, 0.42)";
+          ctx.strokeStyle = "#48bb78";
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(s.x, s.y, s.width || 32, s.height || 32);
+          ctx.strokeRect(s.x + 0.5, s.y + 0.5, (s.width || 32) - 1, (s.height || 32) - 1);
+        }
+      }
+      if (useChest) {
+        for (const c of pendingAutoZones.chestZones || []) {
+          ctx.fillStyle = "rgba(246, 173, 85, 0.48)";
+          ctx.strokeStyle = "#ed8936";
+          ctx.lineWidth = 2;
+          ctx.fillRect(c.x, c.y, c.width || 32, c.height || 32);
+          ctx.strokeRect(c.x + 0.5, c.y + 0.5, (c.width || 32) - 1, (c.height || 32) - 1);
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🧰", c.x + 16, c.y + 16);
+        }
+      }
+      if (useFish) {
+        for (const f of pendingAutoZones.fishingSpots || []) {
+          const fx = Number(f.px ?? f.x ?? 0);
+          const fy = Number(f.py ?? f.y ?? 0);
+          ctx.fillStyle = "rgba(56, 178, 172, 0.55)";
+          ctx.strokeStyle = "#81e6d9";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = "13px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🎣", fx, fy);
+        }
+      }
+      if (useMine) {
+        for (const m of pendingAutoZones.miningNodes || []) {
+          const mx = Number(m.px ?? m.x ?? 0);
+          const my = Number(m.py ?? m.y ?? 0);
+          ctx.fillStyle = "rgba(237, 137, 54, 0.55)";
+          ctx.strokeStyle = "#fbd38d";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(mx, my, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = "13px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("⛏️", mx, my);
+        }
+      }
+      ctx.restore();
+    }
+
     // 4. Se houver entidade selecionada, desenha moldura dourada brilhante com cantos destacados
     if (selectedMapEntity && selectedMapEntity.data) {
       const isGatheringSpot = selectedMapEntity.type === "fishingspot" || selectedMapEntity.type === "miningnode";
@@ -3922,6 +4179,54 @@ function initAdminApp() {
       }
     }
     renderCustomZoneXRay("xray-list-chestzones", "xray-count-chestzones", "chestZones", selectedChestZoneIdx, (v) => { selectedChestZoneIdx = v; }, "chestzone", "🧰", "#f6ad55", "#feebc8", "Nenhuma Zona de Baús");
+
+    // 7.1 & 7.2 Pontos de Pesca e Rochas de Minério no Raio-X
+    const renderGatherXRay = (listId, countId, arrKey, entityType, modeName, icon, borderColor, textColor, emptyLabel) => {
+      const listEl = document.getElementById(listId);
+      const countEl = document.getElementById(countId);
+      const arr = Array.isArray(currentMap.data[arrKey]) ? currentMap.data[arrKey] : [];
+      if (countEl) countEl.textContent = String(arr.length);
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      if (arr.length === 0) {
+        listEl.innerHTML = `<div style="color:#718096; font-size:0.72rem; padding:4px;">${emptyLabel}</div>`;
+        return;
+      }
+      arr.forEach((pt, idx) => {
+        const px = Math.round(Number(pt.px ?? pt.x ?? 0));
+        const py = Math.round(Number(pt.py ?? pt.y ?? 0));
+        const tx = Math.floor(px / 32);
+        const ty = Math.floor(py / 32);
+        const isSel = selectedMapEntity?.data === pt;
+        const itemEl = document.createElement("div");
+        itemEl.className = "xray-item" + (isSel ? " active" : "");
+        itemEl.style.borderLeft = isSel ? "3px solid #f6e05e" : `3px solid ${borderColor}`;
+        itemEl.innerHTML = `
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.74rem; color:${textColor}; font-weight:bold;">${icon} #${idx + 1} (Tile ${tx},${ty})</div>
+            <div style="font-size:0.68rem; color:#a0aec0;">(${px}, ${py} px)</div>
+          </div>
+          <button type="button" class="btn-micro btn-xray-del-gather" title="Excluir ponto" style="background:#5c1d1d; color:#fed7d7; padding:2px 6px;">🗑️</button>
+        `;
+        itemEl.addEventListener("click", () => {
+          selectedMapEntity = { type: entityType, data: pt };
+          setEditorMode(modeName);
+          renderMapEventsOverlay();
+        });
+        itemEl.querySelector(".btn-xray-del-gather")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          pushUndoState();
+          currentMap.data[arrKey].splice(idx, 1);
+          if (selectedMapEntity?.data === pt) selectedMapEntity = null;
+          renderMapEventsOverlay();
+          renderMapXRaySidebar();
+          markMapDirty();
+        });
+        listEl.appendChild(itemEl);
+      });
+    };
+    renderGatherXRay("xray-list-fishingspots", "xray-count-fishingspots", "fishingSpots", "fishingspot", "fishingspot", "🎣", "#4fd1c5", "#e6fffa", "Nenhum Ponto de Pesca");
+    renderGatherXRay("xray-list-miningnodes", "xray-count-miningnodes", "miningNodes", "miningnode", "miningnode", "⛏️", "#ed8936", "#feebc8", "Nenhuma Rocha de Minério");
   }
 
   // Toggle do Painel Raio-X

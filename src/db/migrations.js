@@ -1478,6 +1478,60 @@ const MIGRATIONS = [
       await client.execute("CREATE INDEX IF NOT EXISTS idx_market_currency ON market_listings(currency, status, ends_at)").catch(() => {});
       console.log("[Migration 023_auction_florins_support] market_listings pronta com currency e seller_user_id.");
     }
+  },
+  {
+    version: "024_cap2_6_smart_zones_and_gather",
+    description: "Aplica Safe Zones (18 tiles), Zonas de Baús, Pontos de Pesca e Rochas de Mineração nos 50 mapas dos Capítulos 2 a 6 (preservando Cap. 1 e arenas).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 024] Backup aviso:", e.message));
+
+      const jsonPath = path.join(__migDir, "cap2_6_smart_zones.json");
+      if (!fs.existsSync(jsonPath)) {
+        console.warn("[Migration 024] cap2_6_smart_zones.json não encontrado; pulando.");
+        return;
+      }
+      const zonesByMap = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+      const EXCLUDED = new Set([
+        "ilhatarrafa", "pomarbranco", "encruzilhadadopomar", "pantanoretorcido",
+        "poleirodocorvo", "ruinascarbonizadas", "undvik", "byways",
+        "carvalhoancestral", "drakkar", "kaermorhen", "lindenvale",
+        "minadoirmao", "midcopse", "taverna",
+        "arena_cacada_imlerith", "arena_cacada_caranthir",
+        "arena_cacada_eredin", "arena_cacada_geels",
+        "mapa_cacada_wild_hunt", "ruinas_elficas_instancia"
+      ]);
+
+      let updatedCount = 0;
+      for (const [mapId, z] of Object.entries(zonesByMap)) {
+        if (EXCLUDED.has(mapId)) continue;
+        const mRes = await client.execute({
+          sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
+          args: [mapId]
+        });
+        if (!mRes.rows?.length) continue;
+
+        const mergeZones = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          if (!Array.isArray(d.safeZones) || d.safeZones.length === 0) d.safeZones = z.safeZones || [];
+          if (!Array.isArray(d.chestZones) || d.chestZones.length === 0) d.chestZones = z.chestZones || [];
+          if (!Array.isArray(d.fishingSpots) || d.fishingSpots.length === 0) d.fishingSpots = z.fishingSpots || [];
+          if (!Array.isArray(d.miningNodes) || d.miningNodes.length === 0) d.miningNodes = z.miningNodes || [];
+          return JSON.stringify(d);
+        };
+
+        const newPub = mergeZones(mRes.rows[0].published_data);
+        const newDraft = mergeZones(mRes.rows[0].draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [newPub, newDraft, mapId]
+        });
+        updatedCount++;
+      }
+
+      console.log(`[Migration 024_cap2_6_smart_zones_and_gather] ${updatedCount} mapas dos Caps. 2-6 atualizados (0 mapas do Cap. 1 alterados).`);
+    }
   }
 ];
 

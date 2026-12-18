@@ -1416,6 +1416,30 @@ const MIGRATIONS = [
 
       console.log("[Migration 023] Dev (GM) movido para taverna (22,12) e 5 novas skins cadastradas em skin_catalog.");
     }
+  },
+  {
+    version: "021_hunt_event_config_and_schedule",
+    description: "Cria tabela hunt_event_config com agendamento automático (12:00,21:00 BRT) e parâmetros endgame (Lv 100+).",
+    async up(client) {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS hunt_event_config (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          schedule_hours TEXT NOT NULL DEFAULT '12:00,21:00',
+          min_level INTEGER NOT NULL DEFAULT 100,
+          normal_count INTEGER NOT NULL DEFAULT 24,
+          miniboss_count INTEGER NOT NULL DEFAULT 5,
+          lobby_seconds INTEGER NOT NULL DEFAULT 30,
+          duration_seconds INTEGER NOT NULL DEFAULT 300,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await client.execute(`
+        INSERT OR IGNORE INTO hunt_event_config (id, enabled, schedule_hours, min_level, normal_count, miniboss_count, lobby_seconds, duration_seconds)
+        VALUES (1, 1, '12:00,21:00', 100, 24, 5, 30, 300)
+      `);
+      console.log("[Migration 021_hunt_event_config_and_schedule] Tabela hunt_event_config pronta (12:00,21:00 BRT, Lv 100+).");
+    }
   }
 ];
 

@@ -411,8 +411,50 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
     }
   });
 
-  router.get("/hunt-event/status", checkAdminAuth, (req, res) => {
-    res.json({ ok: true, state: gameEngine?.getHuntEventState?.() || null });
+  router.get("/hunt-event/status", checkAdminAuth, async (req, res) => {
+    try {
+      const config = await gameEngine?.getHuntEventConfig?.();
+      res.json({ ok: true, state: gameEngine?.getHuntEventState?.() || null, config: config || null });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.put("/hunt-event/config", checkAdminAuth, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const enabled = (b.enabled === true || Number(b.enabled) === 1) ? 1 : 0;
+      const scheduleHours = String(b.schedule_hours ?? "12:00,21:00")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => /^\d{2}:\d{2}$/.test(s))
+        .join(",");
+      const minLevel = Math.max(1, Math.min(150, Number(b.min_level ?? 100)));
+      const normalCount = Math.max(1, Math.min(40, Number(b.normal_count ?? 24)));
+      const miniBossCount = Math.max(0, Math.min(12, Number(b.miniboss_count ?? 5)));
+      const lobbySeconds = Math.max(0, Math.min(180, Number(b.lobby_seconds ?? 30)));
+      const durationSeconds = Math.max(30, Math.min(600, Number(b.duration_seconds ?? 300)));
+
+      await db.execute({
+        sql: `INSERT INTO hunt_event_config (id, enabled, schedule_hours, min_level, normal_count, miniboss_count, lobby_seconds, duration_seconds, updated_at)
+              VALUES (1, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(id) DO UPDATE SET
+                enabled = excluded.enabled,
+                schedule_hours = excluded.schedule_hours,
+                min_level = excluded.min_level,
+                normal_count = excluded.normal_count,
+                miniboss_count = excluded.miniboss_count,
+                lobby_seconds = excluded.lobby_seconds,
+                duration_seconds = excluded.duration_seconds,
+                updated_at = CURRENT_TIMESTAMP`,
+        args: [enabled, scheduleHours, minLevel, normalCount, miniBossCount, lobbySeconds, durationSeconds]
+      });
+
+      const config = await gameEngine?.reloadHuntEventConfig?.();
+      res.json({ ok: true, config });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
   });
 
   router.post("/hunt-event/start", checkAdminAuth, async (req, res) => {
@@ -420,7 +462,7 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
       if (!gameEngine || typeof gameEngine.startHuntEvent !== "function") {
         return res.status(500).json({ ok: false, error: "GameEngine indisponível." });
       }
-      const result = await gameEngine.startHuntEvent(req.body || {});
+      const result = await gameEngine.startHuntEvent({ ...(req.body || {}), manual: true });
       if (!result?.ok) return res.status(400).json(result);
       res.json(result);
     } catch (err) {

@@ -2210,6 +2210,9 @@ export class CombatSystem {
             events.push({ type: "buff_applied", playerId: ally.id, buffName: "regen", durationMs: extra.regenMs });
           }
           ally.heal(amount);
+          if (player.mapId === "mapa_cacada_wild_hunt" && player.partyId && ally.partyId === player.partyId) {
+            this.engine?.markHuntParticipantQualified?.(player.id);
+          }
           events.push({ type: "heal", playerId: ally.id, amount });
         }
       }
@@ -2225,6 +2228,9 @@ export class CombatSystem {
             ally.cleanseDebuffs();
           }
           ally.buffs.set("shield", { expiresAt: Date.now() + durationMs, amount: shieldAmt });
+          if (player.mapId === "mapa_cacada_wild_hunt" && player.partyId && ally.partyId === player.partyId) {
+            this.engine?.markHuntParticipantQualified?.(player.id);
+          }
           events.push({ type: "buff_applied", playerId: ally.id, buffName: "shield", amount: shieldAmt });
         }
       }

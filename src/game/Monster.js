@@ -1775,6 +1775,9 @@ export class Monster {
     if (attackerPlayer) {
       const prev = this.damageContributors.get(attackerPlayer.id) || 0;
       this.damageContributors.set(attackerPlayer.id, prev + netDamage);
+      if (this.isHuntEventMonster && netDamage > 0) {
+        this.gameEngine?.markHuntParticipantQualified?.(attackerPlayer.id);
+      }
     }
 
     // Passiva de Dano Refletido (Retaliação / Espelho — para bosses com phaseBars, ativa na Fase 1)

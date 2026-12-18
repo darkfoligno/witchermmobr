@@ -557,6 +557,23 @@ export const WorldBossPayloadSchema = z.object({
   enabled: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]).optional()
 });
 
+export const HuntEventConfigSchema = z.object({
+  enabled: z.union([z.boolean(), z.coerce.number().int().min(0).max(1)]),
+  schedule_hours: z.string().max(120).refine(
+    (val) => {
+      const clean = String(val || "").trim();
+      if (!clean) return true;
+      return clean.split(",").every((t) => /^\d{2}:\d{2}$/.test(t.trim()));
+    },
+    { message: "schedule_hours deve conter horários HH:MM separados por vírgula (ex: 12:00,21:00)." }
+  ),
+  min_level: intRange(1, 150),
+  normal_count: intRange(1, 40),
+  miniboss_count: intRange(0, 12),
+  lobby_seconds: intRange(0, 180),
+  duration_seconds: intRange(30, 600).optional()
+});
+
 export const HeroPayloadSchema = z.object({
   id: z.string().max(100).optional(),
   name: z.string().min(1).max(120),

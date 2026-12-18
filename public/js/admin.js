@@ -583,20 +583,6 @@ function initAdminApp() {
       setEditorMode("huntzone");
       showToast("🏹 Área de Spawn de Caçada (Tile a Tile): clique/arraste nos tiles para marcar ou apagar.", "info");
     });
-    document.getElementById("btn-start-hunt-event")?.addEventListener("click", async () => {
-      const nCount = Number(prompt("Quantidade de Monstros Normais (Lv 150):", "24") || 24);
-      const mCount = Number(prompt("Quantidade de Mini-Bosses (Lv 150):", "5") || 5);
-      const lSec = Number(prompt("Janela de entrada/lobby em segundos (0 para iniciar imediato):", "30") || 30);
-      try {
-        const res = await apiFetch("/api/admin/hunt-event/start", {
-          method: "POST",
-          body: JSON.stringify({ normalCount: nCount, miniBossCount: mCount, lobbySec: lSec, durationSec: 300 })
-        });
-        showToast(res.message || "🏹 Evento de Caçada iniciado!", "success");
-      } catch (err) {
-        showToast(`Erro ao iniciar Caçada: ${err.message}`, "error");
-      }
-    });
     document.getElementById("btn-clear-safezones")?.addEventListener("click", () => {
       if (!currentMap?.data) return;
       pushUndoState();
@@ -647,6 +633,21 @@ function initAdminApp() {
       }
     });
 
+  }
+
+  function updateContextualMapTools() {
+    const mapId = String(currentMap?.id || "");
+    const isInstanceMap = mapId === "ruinas_elficas_instancia" || Boolean(currentMap?.data?.isInstanceTemplate);
+    const isHuntMap = mapId === "mapa_cacada_wild_hunt" || Boolean(currentMap?.data?.isHuntEventMap);
+
+    const bossSpawnBtn = document.getElementById("btn-boss-spawn-tool");
+    const huntZoneBtn = document.getElementById("btn-hunt-zone-tool");
+    if (bossSpawnBtn) bossSpawnBtn.classList.toggle("hidden", !isInstanceMap);
+    if (huntZoneBtn) huntZoneBtn.classList.toggle("hidden", !isHuntMap);
+
+    if ((editorMode === "bossspawn" && !isInstanceMap) || (editorMode === "huntzone" && !isHuntMap)) {
+      setEditorMode("events");
+    }
   }
 
   function setEditorMode(mode) {
@@ -1342,6 +1343,7 @@ function initAdminApp() {
       if (currentMap.data?.isRmmv) {
         currentMap.isRmmv = true;
       }
+      updateContextualMapTools();
 
       const quickName = document.getElementById("map-quick-name-input");
       if (quickName) quickName.value = currentMap.name || "";
@@ -1358,6 +1360,7 @@ function initAdminApp() {
       renderFullMapCanvas();
       renderMapGrid();
       renderMapEventsOverlay();
+      updateContextualMapTools();
       updateMapStatusBar();
 
       // Atualiza seleção na árvore
@@ -3072,7 +3075,7 @@ function initAdminApp() {
     };
     drawCustomZones(currentMap.data?.respawnZones, selectedRespawnZoneIdx, "rgba(56, 189, 248, 0.22)", "rgba(56, 189, 248, 0.34)", "#38bdf8", "🔄", "Respawn");
     drawCustomZones(currentMap.data?.chestZones, selectedChestZoneIdx, "rgba(246, 173, 85, 0.22)", "rgba(246, 173, 85, 0.34)", "#f6ad55", "🧰", "Baús");
-    if (Array.isArray(currentMap.data?.huntSpawnTiles) && currentMap.data.huntSpawnTiles.length > 0 && !ingamePreviewActive) {
+    if (Array.isArray(currentMap.data?.huntSpawnTiles) && currentMap.data.huntSpawnTiles.length > 0 && !window.ingamePreviewActive) {
       ctx.save();
       ctx.fillStyle = "rgba(159, 122, 234, 0.24)";
       ctx.strokeStyle = "#ecc94b";

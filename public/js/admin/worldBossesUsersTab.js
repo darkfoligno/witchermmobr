@@ -6,8 +6,87 @@ export function createWorldBossesUsersModule(ctx) {
   // =========================================================================
   let bossesCache = [];
 
+  async function loadHuntEventPanel() {
+    try {
+      const data = await apiFetch("/api/admin/hunt-event/status");
+      const cfg = data?.config || {};
+      const st = data?.state || {};
+      const enabledEl = document.getElementById("hunt-cfg-enabled");
+      const hoursEl = document.getElementById("hunt-cfg-hours");
+      const minLvlEl = document.getElementById("hunt-cfg-min-level");
+      const normEl = document.getElementById("hunt-cfg-normal");
+      const miniEl = document.getElementById("hunt-cfg-miniboss");
+      const lobbyEl = document.getElementById("hunt-cfg-lobby");
+      const statusEl = document.getElementById("hunt-live-status");
+
+      if (enabledEl) enabledEl.checked = Number(cfg.enabled ?? 1) === 1;
+      if (hoursEl) hoursEl.value = String(cfg.schedule_hours ?? "12:00,21:00");
+      if (minLvlEl) minLvlEl.value = Number(cfg.min_level ?? 100);
+      if (normEl) normEl.value = Number(cfg.normal_count ?? 24);
+      if (miniEl) miniEl.value = Number(cfg.miniboss_count ?? 5);
+      if (lobbyEl) lobbyEl.value = Number(cfg.lobby_seconds ?? 30);
+
+      if (statusEl) {
+        if (st.status === "lobby") {
+          statusEl.textContent = `⏳ Lobby (${st.lobbyRemainingSec || 0}s) • ${st.participantCount || 0} jogador(es)`;
+          statusEl.style.background = "#744210";
+          statusEl.style.color = "#fefcbf";
+        } else if (st.status === "active") {
+          statusEl.textContent = `🔥 Em andamento (${st.remainingSec || 0}s) • ${st.participantCount || 0} jogador(es) • ${st.remainingMonsters || 0}/${st.totalMonsters || 0} monstros`;
+          statusEl.style.background = "#22543d";
+          statusEl.style.color = "#c6f6d5";
+        } else {
+          statusEl.textContent = `💤 Inativo • Lv. Mín: ${cfg.min_level ?? 100} • BRT: ${cfg.schedule_hours || "desativado"}`;
+          statusEl.style.background = "#2d3748";
+          statusEl.style.color = "#e2e8f0";
+        }
+      }
+    } catch (err) {
+      console.warn("[HuntEvent] Erro ao carregar painel:", err);
+    }
+  }
+
+  document.getElementById("btn-save-hunt-config")?.addEventListener("click", async () => {
+    try {
+      const payload = {
+        enabled: document.getElementById("hunt-cfg-enabled")?.checked ? 1 : 0,
+        schedule_hours: String(document.getElementById("hunt-cfg-hours")?.value || "").trim(),
+        min_level: parseInt(document.getElementById("hunt-cfg-min-level")?.value || "100", 10),
+        normal_count: parseInt(document.getElementById("hunt-cfg-normal")?.value || "24", 10),
+        miniboss_count: parseInt(document.getElementById("hunt-cfg-miniboss")?.value || "5", 10),
+        lobby_seconds: parseInt(document.getElementById("hunt-cfg-lobby")?.value || "30", 10),
+        duration_seconds: 300
+      };
+      const res = await apiFetch("/api/admin/hunt-event/config", {
+        method: "PUT",
+        body: JSON.stringify(payload)
+      });
+      if (res?.ok) {
+        showToast("💾 Configuração da Caçada Selvagem salva!", "success");
+        await loadHuntEventPanel();
+      }
+    } catch (err) {
+      showToast(`Erro ao salvar configuração: ${err.message}`, "error");
+    }
+  });
+
+  document.getElementById("btn-start-hunt-event-tab")?.addEventListener("click", async () => {
+    if (!await customConfirm("Iniciar a Caçada Selvagem agora usando as configurações atuais?")) return;
+    try {
+      const res = await apiFetch("/api/admin/hunt-event/start", {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      showToast(res?.message || "🏹 Caçada Selvagem iniciada!", "success");
+      await loadHuntEventPanel();
+    } catch (err) {
+      showToast(`Erro ao iniciar Caçada: ${err.message}`, "error");
+    }
+  });
+
   async function loadBosses() {
     try {
+      await loadHuntEventPanel();
       bossesCache = asArray(await apiFetch("/api/admin/world-bosses"));
       renderBossesTable();
     } catch (err) {

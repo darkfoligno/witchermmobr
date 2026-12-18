@@ -1448,6 +1448,11 @@ export function registerSocketHandlers(io, gameEngine) {
       if (String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
         return socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
       }
+      const cfg = await gameEngine?.getHuntEventConfig?.();
+      const minLevel = Number(cfg?.min_level ?? gameEngine?.huntEvent?.minLevel ?? 100);
+      if (Number(currentPlayer.level || 1) < minLevel) {
+        return socket.emit("fast_travel_error", `A Caçada Selvagem é um evento Endgame de grupo e exige Nível ${minLevel}+.`);
+      }
       const heSt = gameEngine?.getHuntEventState?.();
       if (!heSt || (heSt.status !== "lobby" && heSt.status !== "active")) {
         return socket.emit("fast_travel_error", "🏹 Não há nenhum Evento de Caçada ativo no momento.");

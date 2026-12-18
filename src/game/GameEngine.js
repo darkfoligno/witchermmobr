@@ -72,11 +72,23 @@ export class GameEngine {
       remainingMonsters: 0,
       killedMonsters: 0,
       participants: new Set(),
+      qualifiedParticipants: new Set(),
       rewardedUsers: new Set(),
       monsterIds: new Set(),
       normalCount: 24,
       miniBossCount: 5,
+      minLevel: 100,
       durationSec: 300,
+      config: {
+        enabled: 1,
+        schedule_hours: "12:00,21:00",
+        min_level: 100,
+        normal_count: 24,
+        miniboss_count: 5,
+        lobby_seconds: 30,
+        duration_seconds: 300
+      },
+      _configLoadedAt: 0,
       _timer: null,
       _lobbyTimer: null,
       _tickTimer: null
@@ -204,6 +216,46 @@ export class GameEngine {
     this.conjunctionInstances.delete(instanceId);
   }
 
+  async reloadHuntEventConfig() {
+    this.huntEvent._configLoadedAt = 0;
+    return this.getHuntEventConfig();
+  }
+
+  async getHuntEventConfig() {
+    const he = this.huntEvent;
+    const now = Date.now();
+    if (he._configLoadedAt && (now - he._configLoadedAt) < 30000) {
+      return he.config;
+    }
+    try {
+      const rs = await db.execute("SELECT * FROM hunt_event_config WHERE id = 1 LIMIT 1");
+      if (rs.rows?.[0]) {
+        const r = rs.rows[0];
+        he.config = {
+          enabled: Number(r.enabled ?? 1) === 1 ? 1 : 0,
+          schedule_hours: String(r.schedule_hours ?? "12:00,21:00"),
+          min_level: Math.max(1, Math.min(150, Number(r.min_level ?? 100))),
+          normal_count: Math.max(1, Math.min(40, Number(r.normal_count ?? 24))),
+          miniboss_count: Math.max(0, Math.min(12, Number(r.miniboss_count ?? 5))),
+          lobby_seconds: Math.max(0, Math.min(180, Number(r.lobby_seconds ?? 30))),
+          duration_seconds: Math.max(30, Math.min(600, Number(r.duration_seconds ?? 300)))
+        };
+      }
+      he._configLoadedAt = now;
+    } catch {
+      // fallback para config padrão em memória
+    }
+    return he.config;
+  }
+
+  markHuntParticipantQualified(playerId) {
+    if (!playerId) return;
+    const he = this.huntEvent;
+    if (he.status !== "active") return;
+    he.participants.add(playerId);
+    he.qualifiedParticipants.add(playerId);
+  }
+
   getHuntEventState() {
     const he = this.huntEvent;
     const now = Date.now();
@@ -219,7 +271,9 @@ export class GameEngine {
       totalMonsters: he.totalMonsters,
       remainingMonsters: he.remainingMonsters,
       killedMonsters: he.killedMonsters,
-      participantCount: he.participants.size
+      participantCount: he.participants.size,
+      qualifiedCount: he.qualifiedParticipants.size,
+      minLevel: Number(he.config?.min_level ?? he.minLevel ?? 100)
     };
   }
 
@@ -233,20 +287,25 @@ export class GameEngine {
       return { ok: false, error: "Mapa mapa_cacada_wild_hunt não encontrado." };
     }
 
+    const cfg = await this.getHuntEventConfig();
+
     if (he._timer) clearTimeout(he._timer);
     if (he._lobbyTimer) clearTimeout(he._lobbyTimer);
     if (he._tickTimer) clearInterval(he._tickTimer);
 
-    const normalCount = Math.max(1, Math.min(40, Number(opts.normalCount ?? 24)));
-    const miniBossCount = Math.max(0, Math.min(12, Number(opts.miniBossCount ?? 5)));
-    const lobbySec = Math.max(0, Math.min(180, Number(opts.lobbySec ?? 30)));
-    const durationSec = Math.max(30, Math.min(600, Number(opts.durationSec ?? 300)));
+    const normalCount = Math.max(1, Math.min(40, Number(opts.normalCount ?? cfg.normal_count ?? 24)));
+    const miniBossCount = Math.max(0, Math.min(12, Number(opts.miniBossCount ?? cfg.miniboss_count ?? 5)));
+    const lobbySec = Math.max(0, Math.min(180, Number(opts.lobbySec ?? cfg.lobby_seconds ?? 30)));
+    const durationSec = Math.max(30, Math.min(600, Number(opts.durationSec ?? cfg.duration_seconds ?? 300)));
+    const minLevel = Math.max(1, Math.min(150, Number(opts.minLevel ?? cfg.min_level ?? 100)));
 
     he.id = `hunt_${Date.now()}`;
     he.normalCount = normalCount;
     he.miniBossCount = miniBossCount;
     he.durationSec = durationSec;
+    he.minLevel = minLevel;
     he.participants.clear();
+    he.qualifiedParticipants.clear();
     he.rewardedUsers.clear();
     he.monsterIds.clear();
     he.killedMonsters = 0;
@@ -260,11 +319,12 @@ export class GameEngine {
         status: "lobby",
         lobbyEndsAt: he.lobbyEndsAt,
         lobbySec,
-        message: `🏹 EVENTO DE CAÇADA (Lv. 150) começa em ${lobbySec}s! Entre agora!`
+        minLevel,
+        message: `🏹 EVENTO DE CAÇADA (Lv. ${minLevel}+) começa em ${lobbySec}s! Entre agora!`
       });
       this.io?.emit("system_event", {
         category: "quest",
-        text: `🏹 EVENTO DE CAÇADA (Lv. 150) aberto por ${lobbySec}s! Clique em "Entrar na Caçada" para participar!`
+        text: `🏹 EVENTO DE CAÇADA (Lv. ${minLevel}+) aberto por ${lobbySec}s! Clique em "Entrar na Caçada" para participar!`
       });
       he._lobbyTimer = setTimeout(() => {
         this._beginHuntCombat();
@@ -419,11 +479,22 @@ export class GameEngine {
     he.status = "idle";
     he.remainingMonsters = 0;
 
-    // Premia participantes presentes no mapa (1 prêmio por conta/userId)
+    // Premia apenas participantes qualificados (Anti-AFK: causou dano ou curou/buffou aliado em grupo)
     for (const p of this.players.values()) {
       if (!p) continue;
       if (p.mapId === he.mapId) he.participants.add(p.id);
       if (!he.participants.has(p.id)) continue;
+
+      if (!he.qualifiedParticipants.has(p.id)) {
+        if (p.socketId) {
+          this.io?.to(p.socketId).emit("system_event", {
+            category: "system",
+            text: "⚠️ Você não recebeu Florins na Caçada porque não causou dano nem auxiliou aliados em grupo durante o evento (Anti-AFK)."
+          });
+        }
+        continue;
+      }
+
       if (p.userId && he.rewardedUsers.has(p.userId)) continue;
       if (p.userId) he.rewardedUsers.add(p.userId);
 
@@ -3644,6 +3715,11 @@ export class GameEngine {
       if (this.lastScheduledMinute === brStamp) return;
       this.lastScheduledMinute = brStamp;
 
+      // Agendamento automático da Caçada Selvagem (Horário de Brasília)
+      this.checkHuntEventSchedule(brTime, brStamp).catch((e) => {
+        console.warn("[HuntEvent] Erro no agendamento automático:", e.message);
+      });
+
       // Percorre os mapas ativos procurando eventos agendados
       for (const [mapId, mapInfo] of this.mapManager.maps.entries()) {
         const events = mapInfo.data?.events;
@@ -3665,6 +3741,24 @@ export class GameEngine {
     } catch (err) {
       console.error("[Scheduler] Erro ao verificar eventos agendados de Brasília:", err.message);
     }
+  }
+
+  async checkHuntEventSchedule(brTime, brStamp) {
+    const cfg = await this.getHuntEventConfig();
+    if (!cfg || Number(cfg.enabled) !== 1) return;
+    if (this.huntEvent?.status !== "idle") return;
+
+    const hours = String(cfg.schedule_hours || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^\d{2}:\d{2}$/.test(s));
+    if (!hours.includes(brTime)) return;
+
+    const jobKey = "hunt_event:auto";
+    if (this.schedulerLastRuns?.get(jobKey) === brStamp) return;
+    await this._persistSchedulerRun(jobKey, brStamp, { scheduleHours: cfg.schedule_hours });
+    console.log(`[HuntEvent] 🏹 Disparando Caçada Selvagem automática às ${brStamp} (BRT)`);
+    await this.startHuntEvent({ manual: false });
   }
 
   /**

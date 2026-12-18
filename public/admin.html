@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
   <link rel="icon" href="/assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/css/admin.css?v=20261217_toolbar_v2">
+  <link rel="stylesheet" href="/css/admin.css?v=20261218_hunt_clean1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -93,6 +93,7 @@
           <button type="button" id="btn-clone-patch-tool" class="tb-btn" title="Carimbo / Retoque de Mapa HD (Alt+Clique para copiar)">🖌️ Retocar Mapa</button>
           <button type="button" id="btn-reload-map-draft" class="tb-btn" title="Recarregar mapa do banco descartando alterações não salvas">🔄 Recarregar Mapa</button>
           <button type="button" id="btn-open-map-bgm" class="tb-btn" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 Música BGM</button>
+          <button type="button" id="btn-test-reachability" class="tb-btn" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
           <button type="button" id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar árvore lateral)">◀/▶ Árvore de Mapas</button>
         </div>
       </div>
@@ -116,7 +117,6 @@
         <button id="btn-rect-collision-tool" class="tb-btn" style="background:#5c2b29; border-color:#feb2b2; color:#fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo</button>
         <button id="btn-erase-collision-tool" class="tb-btn" style="background:#3b2626; border-color:#f6ad55; color:#feebc8;" title="Borracha por arrasto: apaga o tile 32×32 tocado recortando blocos grandes">🧹 Apagar</button>
         <button id="btn-auto-detect-collision" class="tb-btn" style="background:#4a2828; border-color:#fc8181; color:#fed7d7;" title="Detectar obstáculos na imagem HD como proposta editável">✨ Auto-Colisão</button>
-        <button id="btn-test-reachability" class="tb-btn" style="background:#1e3a5f; border-color:#63b3ed; color:#bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
       </div>
 
       <div class="toolbar-sep"></div>
@@ -126,23 +126,21 @@
         <span class="toolbar-group-label">Entidades:</span>
         <button id="btn-mode-events" class="tb-toggle-btn active event-glow" title="Modo Eventos e NPCs (Atalho: F6)">⚡ Eventos (F6)</button>
         <button id="btn-mode-spawn" class="tb-toggle-btn" style="background:#2a2010; border-color:#ecc94b; color:#f6e05e; font-weight:bold;" title="Definir Ponto de Início / Respawn do Jogador (Atalho: F7)">🚩 Spawn (F7)</button>
-        <button id="btn-boss-spawn-tool" class="tb-toggle-btn" style="background:#2b1635; border-color:#b794f4; color:#e9d8fd; font-weight:bold;" title="Definir Ponto de Spawn Central do Boss em Mapas de Instância">👑 Boss Instância</button>
+        <button id="btn-boss-spawn-tool" class="tb-toggle-btn hidden" style="background:#2b1635; border-color:#b794f4; color:#e9d8fd; font-weight:bold;" title="Definir Ponto de Spawn Central do Boss em Mapas de Instância">👑 Boss Instância</button>
         <button id="btn-fishing-spot-tool" class="tb-btn" style="background:#1a365d; border-color:#4fd1c5; color:#e6fffa; font-weight:bold;" title="Clique na beira da água para adicionar/remover Ponto de Pesca">🎣 Pesca</button>
         <button id="btn-mining-node-tool" class="tb-btn" style="background:#2d3748; border-color:#ed8936; color:#feebc8; font-weight:bold;" title="Clique na caverna para adicionar/remover Rocha de Mineração">⛏️ Minério</button>
       </div>
 
       <div class="toolbar-sep"></div>
 
-      <!-- Dropdown Zonas & Caçada -->
+      <!-- Dropdown Zonas -->
       <div class="toolbar-dropdown-wrap">
-        <button type="button" id="btn-zones-dropdown" class="tb-btn" style="background:#1a3026; border-color:#48bb78; color:#c6f6d5; font-weight:bold;" title="Ferramentas de Safe Zone, Baús, Área e Evento de Caçada">🛡️ Zonas &amp; Caçada ▾</button>
+        <button type="button" id="btn-zones-dropdown" class="tb-btn" style="background:#1a3026; border-color:#48bb78; color:#c6f6d5; font-weight:bold;" title="Ferramentas de Safe Zone e Baús">🛡️ Zonas ▾</button>
         <div id="zones-dropdown-menu" class="toolbar-dropdown-menu hidden">
-          <button type="button" class="draw-tool-btn" data-tool="area-select" id="btn-tool-area-select" title="Seleção por Área / Retângulo (Arraste no mapa para colisão ou eventos)">📐 Área</button>
           <button type="button" id="btn-safe-zone-tool" class="tb-btn" title="Pintar/Remover Zona Segura (Safe Zone)">🛡️ Safe Zone</button>
           <button type="button" id="btn-chest-zone-tool" class="tb-btn" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
-          <button type="button" id="btn-hunt-zone-tool" class="tb-btn" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
+          <button type="button" id="btn-hunt-zone-tool" class="tb-btn hidden" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
           <div class="toolbar-dropdown-sep"></div>
-          <button type="button" id="btn-start-hunt-event" class="tb-btn" style="color:#fefcbf;" title="Iniciar Evento de Caçada (5 Min — Lv 150) Agora">🔥 Iniciar Caçada Agora</button>
           <button type="button" id="btn-clear-safezones" class="tb-btn" style="color:#fed7d7;" title="Apagar todas as Safe Zones do mapa">🧹 Apagar Safe Zones</button>
         </div>
       </div>
@@ -2098,6 +2096,49 @@
          ========================================================================= -->
     <section id="tab-bosses" class="engine-tab-content">
       <div class="rpg-data-view">
+        <!-- Card dedicado: Caçada Selvagem (Endgame de Grupo) -->
+        <div id="hunt-event-admin-card" class="medieval-panel" style="padding:14px 16px; margin-bottom:18px; border:1px solid #975a16; border-radius:8px; background:rgba(28,22,16,0.92);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; color:#f6e05e; font-size:1.05rem;">🏹 Caçada Selvagem — Evento Endgame de Grupo</h3>
+              <small style="color:#cbd5e0;">Agendamento automático em Horário de Brasília (BRT), trava de nível endgame e proteção Anti-AFK nos Florins.</small>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span id="hunt-live-status" style="padding:4px 10px; border-radius:999px; font-size:0.78rem; font-weight:bold; background:#2d3748; color:#e2e8f0; border:1px solid #4a5568;">Status: Carregando...</span>
+              <button type="button" id="btn-start-hunt-event-tab" class="btn-action" style="background:#b7791f; border-color:#f6e05e; color:#fff;">🔥 Iniciar Caçada Agora (Manual)</button>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; align-items:end;">
+            <label style="display:flex; align-items:center; gap:8px; color:#e2e8f0; font-size:0.84rem; cursor:pointer; padding:6px 8px; background:#1a202c; border:1px solid #4a5568; border-radius:6px;">
+              <input type="checkbox" id="hunt-cfg-enabled" checked>
+              <span>Agendamento Automático Ativo</span>
+            </label>
+            <div class="form-field" style="margin:0;">
+              <label style="font-size:0.76rem; color:#cbd5e0;">Horários (BRT):</label>
+              <input type="text" id="hunt-cfg-hours" value="12:00,21:00" placeholder="12:00,21:00">
+            </div>
+            <div class="form-field" style="margin:0;">
+              <label style="font-size:0.76rem; color:#cbd5e0;">Nível Mínimo:</label>
+              <input type="number" id="hunt-cfg-min-level" min="1" max="150" value="100">
+            </div>
+            <div class="form-field" style="margin:0;">
+              <label style="font-size:0.76rem; color:#cbd5e0;">Monstros Normais:</label>
+              <input type="number" id="hunt-cfg-normal" min="1" max="40" value="24">
+            </div>
+            <div class="form-field" style="margin:0;">
+              <label style="font-size:0.76rem; color:#cbd5e0;">Mini-Bosses:</label>
+              <input type="number" id="hunt-cfg-miniboss" min="0" max="12" value="5">
+            </div>
+            <div class="form-field" style="margin:0;">
+              <label style="font-size:0.76rem; color:#cbd5e0;">Lobby (s):</label>
+              <input type="number" id="hunt-cfg-lobby" min="0" max="180" value="30">
+            </div>
+            <div>
+              <button type="button" id="btn-save-hunt-config" class="btn-action" style="width:100%; background:#2f855a; border-color:#48bb78;">💾 Salvar Configuração</button>
+            </div>
+          </div>
+        </div>
+
         <div class="data-view-header">
           <h2>Agendador de Chefes Mundiais (World Bosses) <button type="button" class="btn-help-topic" data-topic="bosses" title="Ajuda sobre World Bosses">?</button></h2>
           <button id="btn-new-boss" class="btn-action">+ Novo Boss</button>
@@ -4548,6 +4589,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261217_toolbar_v2"></script>
+  <script type="module" src="/js/admin.js?v=20261218_hunt_clean1"></script>
 </body>
 </html>

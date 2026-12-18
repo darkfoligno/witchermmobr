@@ -1,0 +1,22 @@
+{
+  "name": "The Witcher MMO 2D",
+  "short_name": "Witcher MMO",
+  "description": "MMORPG 2D em Pixel Art no universo de The Witcher direto no navegador.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#140f0b",
+  "theme_color": "#140f0b",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/assets/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/icons/witchericon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    }
+  ]
+}

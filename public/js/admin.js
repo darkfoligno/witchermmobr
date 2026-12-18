@@ -134,6 +134,7 @@ function initAdminApp() {
   // Estado de Entidades, Spawns e Clipboard no Mapa
   let selectedMapEntity = null; // { type: 'event'|'monster'|'npc', data: obj }
   let clipboardMapEntity = null; // { type, data }
+  let pendingMoveEntity = null; // { type, data, colIdx? }
   let pendingSpawnTile = { x: 0, y: 0 };
   let currentHoverTile = { x: 0, y: 0 };
   let selectedSpawnMonsterId = null;
@@ -2232,6 +2233,38 @@ function initAdminApp() {
 
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
+      if (pendingMoveEntity && e.button === 0 && currentMap) {
+        pushUndoState();
+        const { type: mvType, data: mvData, colIdx } = pendingMoveEntity;
+        if (mvType === "fishingspot" || mvType === "miningnode") {
+          mvData.x = px; mvData.y = py; mvData.px = px; mvData.py = py;
+        } else if (mvType === "collision" && typeof colIdx === "number" && currentMap.data.collisions?.[colIdx]) {
+          currentMap.data.collisions[colIdx].x = tileX * 32;
+          currentMap.data.collisions[colIdx].y = tileY * 32;
+        } else if (mvType === "chestzone" || mvType === "safezone" || mvType === "huntzone") {
+          mvData.tileX = tileX; mvData.tileY = tileY;
+          mvData.x = tileX * 32; mvData.y = tileY * 32;
+          mvData.id = `${mvType === "chestzone" ? "cz" : (mvType === "safezone" ? "sz" : "hz")}_${tileX}_${tileY}`;
+          mvData.name = `${mvType === "chestzone" ? "Baús" : (mvType === "safezone" ? "Safe" : "Caçada")} (${tileX},${tileY})`;
+        } else if (mvType === "boss_spawn" && currentMap.data.bossSpawnPoint) {
+          currentMap.data.bossSpawnPoint.x = tileX * 32 + 16;
+          currentMap.data.bossSpawnPoint.y = tileY * 32 + 16;
+          currentMap.data.bossSpawnPoint.tileX = tileX;
+          currentMap.data.bossSpawnPoint.tileY = tileY;
+        } else if (mvData) {
+          mvData.x = tileX; mvData.y = tileY;
+          mvData.tileX = tileX; mvData.tileY = tileY;
+        }
+        pendingMoveEntity = null;
+        renderFullMapCanvas();
+        renderMapEventsOverlay();
+        renderMapXRaySidebar();
+        markMapDirty();
+        saveMapDraft();
+        showToast(`Movido para (${tileX}, ${tileY})!`, "success");
+        return;
+      }
+
       if (pendingAutoZones && e.button === 0) {
         const useSafe = document.getElementById("chk-az-safe")?.checked !== false;
         const useChest = document.getElementById("chk-az-chest")?.checked !== false;
@@ -2496,6 +2529,11 @@ function initAdminApp() {
     // Clique com botão direito no Canvas: Menu de Contexto Ágil (suprimido em modos de pintura de zona)
     canvas?.parentElement?.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      if (pendingMoveEntity) {
+        pendingMoveEntity = null;
+        showToast("Movimentação cancelada.", "info");
+        return;
+      }
       if (!currentMap) return;
       if (editorMode === "huntzone" || editorMode === "safezone" || editorMode === "respawnzone" || editorMode === "chestzone") return;
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
@@ -2515,6 +2553,38 @@ function initAdminApp() {
           saveMapDraft();
           showToast("🗑️ Ponto removido!", "info");
         }
+        return;
+      }
+
+      if (pendingMoveEntity && e.button === 0 && currentMap) {
+        pushUndoState();
+        const { type: mvType, data: mvData, colIdx } = pendingMoveEntity;
+        if (mvType === "fishingspot" || mvType === "miningnode") {
+          mvData.x = px; mvData.y = py; mvData.px = px; mvData.py = py;
+        } else if (mvType === "collision" && typeof colIdx === "number" && currentMap.data.collisions?.[colIdx]) {
+          currentMap.data.collisions[colIdx].x = tileX * 32;
+          currentMap.data.collisions[colIdx].y = tileY * 32;
+        } else if (mvType === "chestzone" || mvType === "safezone" || mvType === "huntzone") {
+          mvData.tileX = tileX; mvData.tileY = tileY;
+          mvData.x = tileX * 32; mvData.y = tileY * 32;
+          mvData.id = `${mvType === "chestzone" ? "cz" : (mvType === "safezone" ? "sz" : "hz")}_${tileX}_${tileY}`;
+          mvData.name = `${mvType === "chestzone" ? "Baús" : (mvType === "safezone" ? "Safe" : "Caçada")} (${tileX},${tileY})`;
+        } else if (mvType === "boss_spawn" && currentMap.data.bossSpawnPoint) {
+          currentMap.data.bossSpawnPoint.x = tileX * 32 + 16;
+          currentMap.data.bossSpawnPoint.y = tileY * 32 + 16;
+          currentMap.data.bossSpawnPoint.tileX = tileX;
+          currentMap.data.bossSpawnPoint.tileY = tileY;
+        } else if (mvData) {
+          mvData.x = tileX; mvData.y = tileY;
+          mvData.tileX = tileX; mvData.tileY = tileY;
+        }
+        pendingMoveEntity = null;
+        renderFullMapCanvas();
+        renderMapEventsOverlay();
+        renderMapXRaySidebar();
+        markMapDirty();
+        saveMapDraft();
+        showToast(`Movido para (${tileX}, ${tileY})!`, "success");
         return;
       }
 
@@ -2572,16 +2642,35 @@ function initAdminApp() {
       });
       const existingSpawn = currentMap.data.spawns?.find((sp) => sp.x === tileX && sp.y === tileY);
       const existingSpot = findGatheringSpotAt(px, py);
+      const existingChestZone = (currentMap.data.chestZones || []).find((z) => {
+        const tx = z.tileX ?? Math.floor((z.x || 0) / 32);
+        const ty = z.tileY ?? Math.floor((z.y || 0) / 32);
+        return tx === tileX && ty === tileY;
+      });
+      const existingSafeZone = (currentMap.data.safeZones || []).find((z) => {
+        const tx = z.tileX ?? Math.floor((z.x || 0) / 32);
+        const ty = z.tileY ?? Math.floor((z.y || 0) / 32);
+        return tx === tileX && ty === tileY;
+      });
+      const existingHuntTile = (currentMap.data.huntSpawnTiles || []).find((z) => {
+        const tx = z.tileX ?? Math.floor((z.x || 0) / 32);
+        const ty = z.tileY ?? Math.floor((z.y || 0) / 32);
+        return tx === tileX && ty === tileY;
+      });
+      const bsp = currentMap.data.bossSpawnPoint;
+      const existingBossSpawn = bsp && ((bsp.tileX ?? bsp.x) === tileX && (bsp.tileY ?? bsp.y) === tileY) ? bsp : null;
       const hitColIdx = findCollisionRectAt(px, py);
+
+      const startMove = (entityObj) => {
+        pendingMoveEntity = entityObj;
+        showToast("Clique no tile de destino para mover (botão direito cancela).", "info");
+      };
 
       const menuItems = [];
       if (hitColIdx >= 0) {
         menuItems.push(
-          {
-            icon: "🗑️",
-            label: `Remover Bloco de Colisão #${hitColIdx + 1}`,
-            action: () => deleteCollisionAt(hitColIdx)
-          },
+          { icon: "✋", label: `Mover Colisão #${hitColIdx + 1}`, action: () => startMove({ type: "collision", colIdx: hitColIdx, data: currentMap.data.collisions[hitColIdx] }) },
+          { icon: "🗑️", label: `Remover Bloco de Colisão #${hitColIdx + 1}`, action: () => deleteCollisionAt(hitColIdx) },
           { separator: true }
         );
       }
@@ -2591,41 +2680,84 @@ function initAdminApp() {
         renderMapEventsOverlay();
         menuItems.push(
           { icon: "✏️", label: `Editar Evento: ${existingEvent.name}`, action: () => openEventEditorModal(existingEvent) },
-          { icon: "📋", label: "Copiar Evento (Ctrl+C)", action: () => copySelectedMapEntity() },
-          { icon: "✂️", label: "Recortar Evento (Ctrl+X)", action: () => cutSelectedMapEntity() },
+          { icon: "✋", label: "Mover Evento (clique destino)", action: () => startMove({ type: "event", data: existingEvent }) },
+          { icon: "📋", label: "Copiar Evento (Ctrl+C)", action: () => { selectedMapEntity = { type: "event", data: existingEvent }; copySelectedMapEntity(); } },
+          { icon: "✂️", label: "Recortar Evento (Ctrl+X)", action: () => { selectedMapEntity = { type: "event", data: existingEvent }; cutSelectedMapEntity(); } },
           { icon: "📑", label: "Clonar Evento", action: () => cloneEvent(existingEvent) },
-          { icon: "🗑️", label: "Excluir Evento (Delete)", action: () => deleteSelectedMapEntity() },
+          { icon: "🗑️", label: "Excluir Evento (Delete)", action: () => { selectedMapEntity = { type: "event", data: existingEvent }; deleteSelectedMapEntity(); } },
           { separator: true }
         );
-      } else if (existingSpawn) {
+      }
+      if (existingSpawn) {
         const isMon = !!existingSpawn.monsterId;
-        selectedMapEntity = { type: isMon ? "monster" : "npc", data: existingSpawn };
+        const spType = isMon ? "monster" : "npc";
+        selectedMapEntity = { type: spType, data: existingSpawn };
         renderMapEventsOverlay();
         menuItems.push(
           {
-            icon: isMon ? "🐺" : "👤",
+            icon: isMon ? "🐾" : "👤",
             label: `Editar ${isMon ? "Monstro" : "NPC"}: ${existingSpawn.name || existingSpawn.monsterId || existingSpawn.npcId}`,
             action: () => isMon ? openSpawnMonsterModal(tileX, tileY, existingSpawn) : openSpawnNpcModal(tileX, tileY, existingSpawn)
           },
-          { icon: "📋", label: "Copiar (Ctrl+C)", action: () => copySelectedMapEntity() },
-          { icon: "✂️", label: "Recortar (Ctrl+X)", action: () => cutSelectedMapEntity() },
-          { icon: "🗑️", label: "Excluir (Delete)", action: () => deleteSelectedMapEntity() },
+          { icon: "✋", label: `Mover ${isMon ? "Monstro" : "NPC"} (clique destino)`, action: () => startMove({ type: spType, data: existingSpawn }) },
+          { icon: "📋", label: "Copiar (Ctrl+C)", action: () => { selectedMapEntity = { type: spType, data: existingSpawn }; copySelectedMapEntity(); } },
+          { icon: "✂️", label: "Recortar (Ctrl+X)", action: () => { selectedMapEntity = { type: spType, data: existingSpawn }; cutSelectedMapEntity(); } },
+          { icon: "🗑️", label: "Excluir (Delete)", action: () => { selectedMapEntity = { type: spType, data: existingSpawn }; deleteSelectedMapEntity(); } },
           { separator: true }
         );
-      } else if (existingSpot) {
+      }
+      if (existingSpot) {
         selectedMapEntity = existingSpot;
         renderMapEventsOverlay();
         const isFishSpot = existingSpot.type === "fishingspot";
         menuItems.push(
-          { icon: "📋", label: `Copiar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+C)`, action: () => copySelectedMapEntity() },
-          { icon: "✂️", label: `Recortar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+X)`, action: () => cutSelectedMapEntity() },
-          { icon: "🗑️", label: `Excluir ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Delete)`, action: () => deleteSelectedMapEntity() },
+          { icon: "✋", label: `Mover ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (clique destino)`, action: () => startMove(existingSpot) },
+          { icon: "📋", label: `Copiar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+C)`, action: () => { selectedMapEntity = existingSpot; copySelectedMapEntity(); } },
+          { icon: "✂️", label: `Recortar ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Ctrl+X)`, action: () => { selectedMapEntity = existingSpot; cutSelectedMapEntity(); } },
+          { icon: "🗑️", label: `Excluir ${isFishSpot ? "Ponto de Pesca" : "Rocha"} (Delete)`, action: () => { selectedMapEntity = existingSpot; deleteSelectedMapEntity(); } },
           { separator: true }
         );
-      } else {
+      }
+      if (existingChestZone) {
+        const czEntity = { type: "chestzone", data: existingChestZone };
+        menuItems.push(
+          { icon: "✋", label: "Mover Spawn de Baú (clique destino)", action: () => startMove(czEntity) },
+          { icon: "✂️", label: "Recortar Spawn de Baú (Ctrl+X)", action: () => { selectedMapEntity = czEntity; cutSelectedMapEntity(); } },
+          { icon: "🗑️", label: "Excluir Spawn de Baú", action: () => { selectedMapEntity = czEntity; deleteSelectedMapEntity(); } },
+          { separator: true }
+        );
+      }
+      if (existingSafeZone) {
+        const szEntity = { type: "safezone", data: existingSafeZone };
+        menuItems.push(
+          { icon: "✋", label: "Mover Safe Zone (clique destino)", action: () => startMove(szEntity) },
+          { icon: "✂️", label: "Recortar Safe Zone (Ctrl+X)", action: () => { selectedMapEntity = szEntity; cutSelectedMapEntity(); } },
+          { icon: "🗑️", label: "Excluir Safe Zone", action: () => { selectedMapEntity = szEntity; deleteSelectedMapEntity(); } },
+          { separator: true }
+        );
+      }
+      if (existingHuntTile) {
+        const hzEntity = { type: "huntzone", data: existingHuntTile };
+        menuItems.push(
+          { icon: "✋", label: "Mover Tile Área Caçada (clique destino)", action: () => startMove(hzEntity) },
+          { icon: "✂️", label: "Recortar Tile Área Caçada (Ctrl+X)", action: () => { selectedMapEntity = hzEntity; cutSelectedMapEntity(); } },
+          { icon: "🗑️", label: "Excluir Tile Área Caçada", action: () => { selectedMapEntity = hzEntity; deleteSelectedMapEntity(); } },
+          { separator: true }
+        );
+      }
+      if (existingBossSpawn) {
+        const bsEntity = { type: "boss_spawn", data: existingBossSpawn };
+        menuItems.push(
+          { icon: "✋", label: "Mover Spawn Boss Instância (clique destino)", action: () => startMove(bsEntity) },
+          { icon: "🗑️", label: "Excluir Spawn Boss Instância", action: () => { selectedMapEntity = bsEntity; deleteSelectedMapEntity(); } },
+          { separator: true }
+        );
+      }
+
+      if (!existingEvent && !existingSpawn && !existingSpot && !existingChestZone && !existingSafeZone) {
         menuItems.push(
           {
-            icon: "🐺",
+            icon: "🐾",
             label: `Adicionar Inimigo / Animal (${tileX}, ${tileY})`,
             action: () => openSpawnMonsterModal(tileX, tileY)
           },
@@ -2646,8 +2778,8 @@ function initAdminApp() {
       if (clipboardMapEntity) {
         menuItems.push({
           icon: "📋",
-          label: `Colar '${clipboardMapEntity.data.name || clipboardMapEntity.data.monsterId || "Entidade"}' Aqui (Ctrl+V)`,
-          action: () => pasteClipboardMapEntity()
+          label: `Colar '${clipboardMapEntity.data.name || clipboardMapEntity.data.monsterId || clipboardMapEntity.type}' Aqui (Ctrl+V)`,
+          action: () => pasteClipboardMapEntity({ x: tileX, y: tileY })
         });
         menuItems.push({ separator: true });
       }
@@ -3763,6 +3895,7 @@ function initAdminApp() {
   // =========================================================================
   function deleteSelectedMapEntity() {
     if (!currentMap || !selectedMapEntity) return;
+    pushUndoState();
     const { type, data } = selectedMapEntity;
     if (type === "event") {
       if (currentMap.data?.events) {
@@ -3784,9 +3917,30 @@ function initAdminApp() {
         currentMap.data.miningNodes = currentMap.data.miningNodes.filter(mn => mn !== data && mn.id !== data.id);
       }
       showToast("⛏️ Rocha de Mineração excluída.", "info");
+    } else if (type === "chestzone") {
+      if (currentMap.data?.chestZones) {
+        currentMap.data.chestZones = currentMap.data.chestZones.filter(z => z !== data && z.id !== data.id);
+      }
+      showToast("🧰 Spawn de Baú excluído.", "info");
+    } else if (type === "safezone") {
+      if (currentMap.data?.safeZones) {
+        currentMap.data.safeZones = currentMap.data.safeZones.filter(z => z !== data && z.id !== data.id);
+      }
+      showToast("🛡️ Safe Zone excluída.", "info");
+    } else if (type === "huntzone") {
+      if (currentMap.data?.huntSpawnTiles) {
+        currentMap.data.huntSpawnTiles = currentMap.data.huntSpawnTiles.filter(z => z !== data && z.id !== data.id);
+      }
+      showToast("🏹 Tile de Área Caçada excluído.", "info");
+    } else if (type === "boss_spawn") {
+      if (currentMap.data) currentMap.data.bossSpawnPoint = null;
+      showToast("👑 Spawn de Boss Instância excluído.", "info");
     }
     selectedMapEntity = null;
+    renderFullMapCanvas();
     renderMapEventsOverlay();
+    renderMapXRaySidebar();
+    markMapDirty();
     saveMapDraft();
   }
 
@@ -4393,13 +4547,39 @@ function initAdminApp() {
     deleteSelectedMapEntity();
   }
 
-  function pasteClipboardMapEntity() {
+  function pasteClipboardMapEntity(targetOverride = null) {
     if (!currentMap || !clipboardMapEntity) return;
-    const targetTile = (currentHoverTile.x >= 0 && currentHoverTile.x < currentMap.width && currentHoverTile.y >= 0 && currentHoverTile.y < currentMap.height)
-      ? { x: currentHoverTile.x, y: currentHoverTile.y }
-      : { x: Math.min(currentMap.width - 1, (clipboardMapEntity.data.x || 0) + 1), y: Math.min(currentMap.height - 1, (clipboardMapEntity.data.y || 0) + 1) };
+    pushUndoState();
+    const targetTile = targetOverride
+      ? targetOverride
+      : ((currentHoverTile.x >= 0 && currentHoverTile.x < currentMap.width && currentHoverTile.y >= 0 && currentHoverTile.y < currentMap.height)
+          ? { x: currentHoverTile.x, y: currentHoverTile.y }
+          : { x: Math.min(currentMap.width - 1, (clipboardMapEntity.data.x || 0) + 1), y: Math.min(currentMap.height - 1, (clipboardMapEntity.data.y || 0) + 1) });
 
     const newObj = JSON.parse(JSON.stringify(clipboardMapEntity.data));
+    if (clipboardMapEntity.type === "chestzone" || clipboardMapEntity.type === "safezone" || clipboardMapEntity.type === "huntzone") {
+      const arrKey = clipboardMapEntity.type === "chestzone" ? "chestZones" : (clipboardMapEntity.type === "safezone" ? "safeZones" : "huntSpawnTiles");
+      const prefix = clipboardMapEntity.type === "chestzone" ? "cz" : (clipboardMapEntity.type === "safezone" ? "sz" : "hz");
+      const label = clipboardMapEntity.type === "chestzone" ? "Baús" : (clipboardMapEntity.type === "safezone" ? "Safe" : "Caçada");
+      newObj.id = `${prefix}_${targetTile.x}_${targetTile.y}`;
+      newObj.name = `${label} (${targetTile.x},${targetTile.y})`;
+      newObj.tileX = targetTile.x;
+      newObj.tileY = targetTile.y;
+      newObj.x = targetTile.x * 32;
+      newObj.y = targetTile.y * 32;
+      newObj.width = 32;
+      newObj.height = 32;
+      if (!Array.isArray(currentMap.data[arrKey])) currentMap.data[arrKey] = [];
+      currentMap.data[arrKey].push(newObj);
+      selectedMapEntity = { type: clipboardMapEntity.type, data: newObj };
+      renderFullMapCanvas();
+      renderMapEventsOverlay();
+      renderMapXRaySidebar();
+      markMapDirty();
+      saveMapDraft();
+      showToast(`${label} colado em (${targetTile.x}, ${targetTile.y})!`, "success");
+      return;
+    }
     if (clipboardMapEntity.type === "fishingspot" || clipboardMapEntity.type === "miningnode") {
       const px = targetTile.x * 32 + 16;
       const py = targetTile.y * 32 + 16;

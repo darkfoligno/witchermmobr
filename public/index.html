@@ -6,9 +6,47 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>The Witcher MMO 2D - Retrô Pixel Art</title>
+  <title>The Witcher MMO 2D — RPG Online Pixel Art no Navegador</title>
+  <meta name="description" content="Jogue The Witcher MMO 2D online gratuitamente no navegador. MMORPG pixel art em tempo real com 26 heróis jogáveis, contratos, chefes épicos, pesca, mineração, Gwent e mundo aberto no Continente.">
+  <meta name="keywords" content="The Witcher MMO, RPG 2D online, MMORPG navegador, pixel art, Geralt, Ciri, Witcher online, jogo de RPG gratuito">
+  <meta name="author" content="The Witcher MMO 2D">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="theme-color" content="#140f0b">
+  <link rel="canonical" href="https://playwitchermmo.squareweb.app/">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/favicon.png?v=20261218_icon1" type="image/png">
   <link rel="shortcut icon" href="/favicon.ico?v=20261218_icon1">
+  <link rel="apple-touch-icon" href="/assets/icons/witchericon.png?v=20261218_icon1">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:site_name" content="The Witcher MMO 2D">
+  <meta property="og:title" content="The Witcher MMO 2D — RPG Online Pixel Art no Navegador">
+  <meta property="og:description" content="Explore o Continente em tempo real com 26 heróis jogáveis, contratos de bruxo, chefes épicos, forja, alquimia, pesca, mineração e comunidade ativa.">
+  <meta property="og:url" content="https://playwitchermmo.squareweb.app/">
+  <meta property="og:image" content="https://playwitchermmo.squareweb.app/assets/icons/witchericon.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="The Witcher MMO 2D — RPG Online Pixel Art">
+  <meta name="twitter:description" content="Jogue The Witcher MMO 2D direto no navegador com 26 heróis, combate em tempo real, contratos e chefes.">
+  <meta name="twitter:image" content="https://playwitchermmo.squareweb.app/assets/icons/witchericon.png">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "VideoGame",
+      "name": "The Witcher MMO 2D",
+      "url": "https://playwitchermmo.squareweb.app/",
+      "image": "https://playwitchermmo.squareweb.app/assets/icons/witchericon.png",
+      "description": "MMORPG 2D em Pixel Art no universo de The Witcher direto no navegador, com 26 heróis, contratos, chefes, forja, alquimia e economia de jogadores.",
+      "genre": ["MMORPG", "Action RPG", "Pixel Art"],
+      "gamePlatform": "Web Browser",
+      "applicationCategory": "Game",
+      "inLanguage": "pt-BR",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "BRL"
+      }
+    }
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
@@ -1872,6 +1910,18 @@
 
   <!-- Tooltip Tradicional Flutuante Estilo The Witcher 3 -->
   <div id="tw3-floating-tooltip" class="tw3-floating-tooltip"></div>
+
+  <!-- Banner de Cookies & Privacidade (LGPD / Google) -->
+  <div id="cookie-consent-banner" class="hidden" role="dialog" aria-label="Aviso de Cookies" style="position:fixed;left:16px;right:16px;bottom:14px;z-index:100050;max-width:760px;margin:0 auto;background:linear-gradient(180deg,rgba(28,21,15,0.97),rgba(14,10,8,0.98));border:1px solid #c89b3c;border-radius:10px;padding:12px 16px;box-shadow:0 12px 32px rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;color:#e8dcc4;font-family:'Crimson Text',Georgia,serif;font-size:0.95rem;">
+    <div style="flex:1;min-width:240px;line-height:1.35;">
+      <strong style="color:#f6e05e;font-family:'Cinzel',serif;font-size:0.85rem;">🍪 Cookies &amp; Sessão:</strong>
+      Utilizamos cookies essenciais de autenticação e armazenamento local para manter sua sessão, preferências de interface e progresso seguros.
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+      <button type="button" id="btn-cookie-essential" style="padding:7px 12px;background:#261d15;border:1px solid #6b5336;color:#cbd5e0;border-radius:6px;cursor:pointer;font-family:'Cinzel',serif;font-size:0.75rem;font-weight:700;">Apenas Essenciais</button>
+      <button type="button" id="btn-cookie-accept" style="padding:7px 14px;background:linear-gradient(180deg,#d8b76e,#906e28);border:1px solid #ffd54f;color:#140f0b;border-radius:6px;cursor:pointer;font-family:'Cinzel',serif;font-size:0.75rem;font-weight:800;">Aceitar Cookies</button>
+    </div>
+  </div>
 
   <!-- Bibliotecas Frontend -->
   <script src="/js/lib/phaser.min.js?v=20261217_atlas_fix12"></script>

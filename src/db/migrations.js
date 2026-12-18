@@ -1481,56 +1481,9 @@ const MIGRATIONS = [
   },
   {
     version: "024_cap2_6_smart_zones_and_gather",
-    description: "Aplica Safe Zones (18 tiles), Zonas de Baús, Pontos de Pesca e Rochas de Mineração nos 50 mapas dos Capítulos 2 a 6 (preservando Cap. 1 e arenas).",
-    async up(client) {
-      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 024] Backup aviso:", e.message));
-
-      const jsonPath = path.join(__migDir, "cap2_6_smart_zones.json");
-      if (!fs.existsSync(jsonPath)) {
-        console.warn("[Migration 024] cap2_6_smart_zones.json não encontrado; pulando.");
-        return;
-      }
-      const zonesByMap = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
-      const EXCLUDED = new Set([
-        "ilhatarrafa", "pomarbranco", "encruzilhadadopomar", "pantanoretorcido",
-        "poleirodocorvo", "ruinascarbonizadas", "undvik", "byways",
-        "carvalhoancestral", "drakkar", "kaermorhen", "lindenvale",
-        "minadoirmao", "midcopse", "taverna",
-        "arena_cacada_imlerith", "arena_cacada_caranthir",
-        "arena_cacada_eredin", "arena_cacada_geels",
-        "mapa_cacada_wild_hunt", "ruinas_elficas_instancia"
-      ]);
-
-      let updatedCount = 0;
-      for (const [mapId, z] of Object.entries(zonesByMap)) {
-        if (EXCLUDED.has(mapId)) continue;
-        const mRes = await client.execute({
-          sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
-          args: [mapId]
-        });
-        if (!mRes.rows?.length) continue;
-
-        const mergeZones = (raw) => {
-          if (!raw) return raw;
-          let d = {};
-          try { d = JSON.parse(raw); } catch { return raw; }
-          if (!Array.isArray(d.safeZones) || d.safeZones.length === 0) d.safeZones = z.safeZones || [];
-          if (!Array.isArray(d.chestZones) || d.chestZones.length === 0) d.chestZones = z.chestZones || [];
-          if (!Array.isArray(d.fishingSpots) || d.fishingSpots.length === 0) d.fishingSpots = z.fishingSpots || [];
-          if (!Array.isArray(d.miningNodes) || d.miningNodes.length === 0) d.miningNodes = z.miningNodes || [];
-          return JSON.stringify(d);
-        };
-
-        const newPub = mergeZones(mRes.rows[0].published_data);
-        const newDraft = mergeZones(mRes.rows[0].draft_data);
-        await client.execute({
-          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          args: [newPub, newDraft, mapId]
-        });
-        updatedCount++;
-      }
-
-      console.log(`[Migration 024_cap2_6_smart_zones_and_gather] ${updatedCount} mapas dos Caps. 2-6 atualizados (0 mapas do Cap. 1 alterados).`);
+    description: "Substituída pela reversão 026 (zonas geradas apenas sob demanda via IA no /admin).",
+    async up() {
+      console.log("[Migration 024_cap2_6_smart_zones_and_gather] Pulada (geração em lote revertida pela 026).");
     }
   },
   {
@@ -1587,6 +1540,62 @@ const MIGRATIONS = [
         args: [JSON.stringify(dlg), "npc_dev_gm"]
       });
       console.log("[Migration 025_dev_gm_discord_dialogue] Diálogo do Dev (GM) atualizado com link oficial do Discord.");
+    }
+  },
+  {
+    version: "026_revert_cap2_6_smart_zones",
+    description: "Reverte as zonas automáticas (Safe Zone, Baús, Pesca, Mineração) adicionadas em lote pela migração 024 nos 50 mapas dos Caps. 2-6.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 026] Backup aviso:", e.message));
+
+      const jsonPath = path.join(__migDir, "cap2_6_smart_zones.json");
+      if (!fs.existsSync(jsonPath)) {
+        console.warn("[Migration 026] cap2_6_smart_zones.json não encontrado; pulando.");
+        return;
+      }
+      const zonesByMap = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+      let revertedCount = 0;
+
+      for (const [mapId, z] of Object.entries(zonesByMap)) {
+        const mRes = await client.execute({
+          sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
+          args: [mapId]
+        });
+        if (!mRes.rows?.length) continue;
+
+        const stripBatch = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+
+          const rmIds = (arr, batchArr) => {
+            if (!Array.isArray(arr) || !Array.isArray(batchArr) || batchArr.length === 0) return arr;
+            const idSet = new Set(batchArr.map((x) => x.id).filter(Boolean));
+            const coordSet = new Set(batchArr.map((x) => `${Math.round(Number(x.x || 0))},${Math.round(Number(x.y || 0))}`));
+            return arr.filter((item) => {
+              if (item?.id && idSet.has(item.id)) return false;
+              const k = `${Math.round(Number(item?.x || 0))},${Math.round(Number(item?.y || 0))}`;
+              return !coordSet.has(k);
+            });
+          };
+
+          d.safeZones = rmIds(d.safeZones, z.safeZones);
+          d.chestZones = rmIds(d.chestZones, z.chestZones);
+          d.fishingSpots = rmIds(d.fishingSpots, z.fishingSpots);
+          d.miningNodes = rmIds(d.miningNodes, z.miningNodes);
+          return JSON.stringify(d);
+        };
+
+        const newPub = stripBatch(mRes.rows[0].published_data);
+        const newDraft = stripBatch(mRes.rows[0].draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [newPub, newDraft, mapId]
+        });
+        revertedCount++;
+      }
+
+      console.log(`[Migration 026_revert_cap2_6_smart_zones] ${revertedCount} mapas revertidos com sucesso (mantendo apenas botões sob demanda via IA no /admin).`);
     }
   }
 ];

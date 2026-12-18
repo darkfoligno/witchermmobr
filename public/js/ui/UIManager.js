@@ -5869,6 +5869,21 @@ export class UIManager {
       }
     });
 
+    const cookieBanner = document.getElementById("cookie-consent-banner");
+    if (cookieBanner) {
+      const savedConsent = localStorage.getItem("witcher_cookie_consent");
+      if (!savedConsent) {
+        cookieBanner.classList.remove("hidden");
+      }
+      const saveConsent = (val) => {
+        localStorage.setItem("witcher_cookie_consent", val);
+        document.cookie = `witcher_cookie_consent=${val}; path=/; max-age=31536000; SameSite=Lax`;
+        cookieBanner.classList.add("hidden");
+      };
+      document.getElementById("btn-cookie-accept")?.addEventListener("click", () => saveConsent("accepted"));
+      document.getElementById("btn-cookie-essential")?.addEventListener("click", () => saveConsent("essential"));
+    }
+
     const zoomSelect = document.getElementById("cfg-cam-zoom");
     if (zoomSelect) {
       zoomSelect.addEventListener("change", (e) => {

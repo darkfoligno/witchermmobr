@@ -1216,24 +1216,47 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
         `Retorne JSON estrito no formato: {"rects":[{"x":0,"y":0,"w":2,"h":2,"label":"muro"}]} onde x,y,w,h estão em COORDENADAS DE TILE.`
       ].join("\n");
 
-      const gemUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const gemRes = await fetch(gemUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64Data } }
-            ]
-          }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.1 }
-        })
-      });
-
-      const gemJson = await gemRes.json();
-      if (!gemRes.ok) {
-        return res.status(502).json({ ok: false, error: `Erro na API Gemini: ${gemJson?.error?.message || gemRes.status}` });
+      const gemModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+      let gemRes = null;
+      let gemJson = null;
+      for (const modelName of gemModels) {
+        const gemUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        gemRes = await fetch(gemUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0.1 }
+          })
+        });
+        gemJson = await gemRes.json().catch(() => ({}));
+        if (gemRes.ok) break;
+        if (gemRes.status === 503) {
+          await new Promise((r) => setTimeout(r, 800));
+          gemRes = await fetch(gemUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: base64Data } }
+                ]
+              }],
+              generationConfig: { responseMimeType: "application/json", temperature: 0.1 }
+            })
+          });
+          gemJson = await gemRes.json().catch(() => ({}));
+          if (gemRes.ok) break;
+        }
+      }
+      if (!gemRes?.ok) {
+        return res.status(502).json({ ok: false, error: `Erro na API Gemini: ${gemJson?.error?.message || gemRes?.status || "indisponível"}` });
       }
 
       const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";

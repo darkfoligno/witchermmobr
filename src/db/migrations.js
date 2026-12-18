@@ -1597,6 +1597,110 @@ const MIGRATIONS = [
 
       console.log(`[Migration 026_revert_cap2_6_smart_zones] ${revertedCount} mapas revertidos com sucesso (mantendo apenas botões sob demanda via IA no /admin).`);
     }
+  },
+  {
+    version: "027_chapter_bgms",
+    description: "Define BGMs oficiais por capítulo (Cap. 2 ao 6) e World Boss em Kaer Morhen.",
+    async up(client) {
+      const BGM_BY_MAP = {
+        // World Boss em Kaer Morhen
+        kaermorhen: "/assets/audio/bgm/bgmworldbosskaermorhen.ogg",
+        // Capítulo 2
+        encruzilhadadopomar: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        ilhatarrafa: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        midcopse: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        ruinascarbonizadas: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        lindenvale: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        byways: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        minadoirmao: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        carvalhoancestral: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        pantanoretorcido: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        poleirodocorvo: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        apiario_de_honeyfill: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        florestas_de_flotsam: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        margens_do_rio_pontar: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        cripta_real_de_vizima: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        esgotos_de_vizima: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        catacumbas_da_ilha_do_templo: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        ruas_e_esgotos_de_oxenfurt: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        planicie_da_nevoa_kaedwen: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        ruinas_de_kaer_morhen: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        mansao_von_everec: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        undvik: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        drakkar: "/assets/audio/bgm/bgmcapitulo2.ogg",
+        // Capítulo 3
+        moinho_de_dulcinea: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        arena_do_torneio_de_beauclair: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        vinhedos_de_coronata_e_vermentino: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        ruinas_de_trastamara: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        monte_gorgon: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        picos_de_sansretour: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        ruinas_do_castelo_de_zurbarran: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        tesham_mutna: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        caverna_do_sonegado_anciao: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        terra_das_mil_fabulas: "/assets/audio/bgm/bgmcapitulo3.ogg",
+        // Capítulo 4
+        costa_de_ard_skellig: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        penhascos_de_spikeroog: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        floresta_de_fayrlund: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        jardim_de_freya: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        ilha_de_eldberg: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        slorvag: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        undvik_skellige: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        montanhas_de_an_skellig: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        montanha_careca_ilha_sagrada: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        altar_submerso_de_skellige: "/assets/audio/bgm/bgmcapitulo4.ogg",
+        // Capítulo 5
+        dunas_da_costa_de_ofieri: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        oasis_de_zangvebar: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        deserto_de_korath: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        ruinas_do_templo_solar: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        canion_das_sombras_escaldantes: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        catacumbas_dos_sultoes_antigos: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        fortaleza_de_obsidiana: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        sea_of_sands: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        torre_dos_ventos_de_ofieri: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        palacio_astral_de_ofieri: "/assets/audio/bgm/bgmcapitulo5.ogg",
+        // Capítulo 6
+        dlc_daevon_kaedwen: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_vattweir: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_tauren_sodden: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_callejan: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_casa_das_lagrimas: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_kaer_levr: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_castelo_rhys: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_caed_myrkvid: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_gruta_do_diabo: "/assets/audio/bgm/bgmcapitulo6.ogg",
+        dlc_fortaleza_primordial: "/assets/audio/bgm/bgmcapitulo6.ogg"
+      };
+
+      let updated = 0;
+      for (const [mapId, bgmUrl] of Object.entries(BGM_BY_MAP)) {
+        const res = await client.execute({
+          sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1",
+          args: [mapId]
+        });
+        if (!res.rows?.length) continue;
+
+        const patchBgm = (raw) => {
+          if (!raw) return raw;
+          try {
+            const obj = JSON.parse(raw);
+            obj.bgm = bgmUrl;
+            return JSON.stringify(obj);
+          } catch {
+            return raw;
+          }
+        };
+
+        await client.execute({
+          sql: "UPDATE maps SET bgm_url = ?, published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [bgmUrl, patchBgm(res.rows[0].published_data), patchBgm(res.rows[0].draft_data), mapId]
+        });
+        updated++;
+      }
+      console.log(`[Migration 027_chapter_bgms] ${updated} mapas atualizados com as BGMs dos Capítulos 2-6 e World Boss Kaer Morhen.`);
+    }
   }
 ];
 

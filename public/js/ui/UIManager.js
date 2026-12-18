@@ -2054,6 +2054,7 @@ export class UIManager {
       btn._boundCollapse = true;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
+        tgt.dataset.userToggled = "1";
         const collapsed = tgt.classList.toggle("hud-collapsed-hidden");
         if (hideMode === "display") {
           tgt.style.display = collapsed ? "none" : "";
@@ -2077,7 +2078,7 @@ export class UIManager {
         document.getElementById("btn-toggle-quest-tracker")?.click();
       });
     }
-    if (document.body.classList.contains("is-mobile-ui") || window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 960) {
+    if (document.body.classList.contains("is-mobile-ui") || window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 820 || window.innerHeight <= 600) {
       const qList = document.getElementById("mini-quest-scroll-list");
       const qBtn = document.getElementById("btn-toggle-quest-tracker");
       if (qList && !qList.classList.contains("hud-collapsed-hidden")) {
@@ -3196,15 +3197,35 @@ export class UIManager {
   }
 
   updatePlayerHUD(player) {
+    const applyPortraitImg = (container, key) => {
+      if (!container) return;
+      container.style.backgroundImage = "none";
+      container.style.backgroundColor = "#12100e";
+      let img = container.querySelector("img.hud-portrait-inner-img");
+      if (!img) {
+        container.innerHTML = "";
+        img = document.createElement("img");
+        img.className = "hud-portrait-inner-img";
+        img.alt = "Retrato";
+        img.style.cssText = "width:100%;height:100%;object-fit:cover;object-position:center top;display:block;border-radius:50%;";
+        container.appendChild(img);
+      }
+      img.dataset.fb = "";
+      img.onerror = () => {
+        if (!img.dataset.fb) {
+          img.dataset.fb = "1";
+          img.src = `/sprites_padronizados/${key}.png`;
+        }
+      };
+      img.src = `/assets/portraits/${key}_bust.png`;
+    };
+
     const portraitEl = document.getElementById("hud-portrait");
     const rawPortraitId = String(player.heroId || player.sprite || "geralt").replace(/^skin_([a-z0-9]+)_\d+$/i, "$1");
     const portraitKey = encodeURIComponent(rawPortraitId);
     if (portraitEl && portraitEl.dataset.lastPortraitKey !== portraitKey) {
       portraitEl.dataset.lastPortraitKey = portraitKey;
-      portraitEl.style.backgroundImage = `url('/assets/portraits/${portraitKey}_bust.png'), url('/assets/portraits/geralt_bust.png')`;
-      portraitEl.style.backgroundRepeat = "no-repeat";
-      portraitEl.style.backgroundPosition = "center";
-      portraitEl.style.backgroundSize = "contain";
+      applyPortraitImg(portraitEl, portraitKey);
     }
 
     const displayName = player.heroName || player.hero?.name || player.name || "—";
@@ -3225,7 +3246,7 @@ export class UIManager {
     const mobPort = document.getElementById("mob-hud-portrait");
     if (mobPort && mobPort.dataset.lastPortraitKey !== portraitKey) {
       mobPort.dataset.lastPortraitKey = portraitKey;
-      mobPort.style.backgroundImage = `url('/assets/portraits/${portraitKey}_bust.png'), url('/assets/portraits/geralt_bust.png')`;
+      applyPortraitImg(mobPort, portraitKey);
     }
     const mobName = document.getElementById("mob-hud-name");
     if (mobName) mobName.innerText = player.username || displayName;
@@ -5874,11 +5895,13 @@ export class UIManager {
       const savedConsent = localStorage.getItem("witcher_cookie_consent");
       if (!savedConsent) {
         cookieBanner.classList.remove("hidden");
+        cookieBanner.style.display = "flex";
       }
       const saveConsent = (val) => {
         localStorage.setItem("witcher_cookie_consent", val);
         document.cookie = `witcher_cookie_consent=${val}; path=/; max-age=31536000; SameSite=Lax`;
         cookieBanner.classList.add("hidden");
+        cookieBanner.style.display = "none";
       };
       document.getElementById("btn-cookie-accept")?.addEventListener("click", () => saveConsent("accepted"));
       document.getElementById("btn-cookie-essential")?.addEventListener("click", () => saveConsent("essential"));
@@ -6437,7 +6460,13 @@ export class UIManager {
     } else if (headerTitle) {
       headerTitle.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
     }
-    const wasCollapsed = listEl.classList.contains("hud-collapsed-hidden");
+    const wasCollapsed = listEl.classList.contains("hud-collapsed-hidden")
+      || (!listEl.dataset.userToggled && (window.innerWidth <= 820 || window.innerHeight <= 600 || document.body.classList.contains("is-mobile-ui")));
+    if (wasCollapsed) {
+      listEl.classList.add("hud-collapsed-hidden");
+      const qBtn = document.getElementById("btn-toggle-quest-tracker");
+      if (qBtn) qBtn.textContent = "+";
+    }
     listEl.style.cssText = "width:100%; max-width:100%; box-sizing:border-box; max-height:220px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:6px; margin-top:6px; padding-right:3px; text-align:left;";
     if (wasCollapsed) {
       listEl.style.display = "none";

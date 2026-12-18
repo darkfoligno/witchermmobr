@@ -94,8 +94,9 @@ body.is-mobile-ui .mob-portrait-circle {
   width: 100% !important;
   height: 100% !important;
   border-radius: 50% !important;
+  overflow: hidden !important;
   border: 2px solid #c8a253 !important;
-  background-color: #141210 !important;
+  background-color: #12100e !important;
   background-size: cover !important;
   background-position: center top !important;
   box-shadow: 0 0 8px rgba(200, 162, 83, 0.45) !important;
@@ -188,16 +189,19 @@ body.is-mobile-ui .mob-stat-text {
   text-shadow: 0 1px 2px #000000 !important;
 }
 
-/* 3. Topo Central — Nome da Região */
+/* 3. Topo Central — Pílula Limpa da Região abaixo da barra superior (ZERO sobreposição) */
 body.is-mobile-ui #mobile-region-banner {
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   position: fixed !important;
-  top: calc(6px + env(safe-area-inset-top)) !important;
+  top: calc(62px + env(safe-area-inset-top)) !important;
   left: 50% !important;
   transform: translateX(-50%) !important;
-  padding: 2px 14px !important;
+  padding: 2px 12px !important;
+  background: rgba(14, 14, 18, 0.78) !important;
+  border: 1px solid rgba(200, 162, 83, 0.45) !important;
+  border-radius: 999px !important;
   pointer-events: none !important;
   z-index: 50 !important;
 }
@@ -231,10 +235,10 @@ body.is-mobile-ui #mobile-top-nav {
   display: flex !important;
   flex-direction: row !important;
   align-items: flex-start !important;
-  gap: clamp(3px, 0.8vw, 7px) !important;
+  gap: clamp(3px, 0.6vw, 6px) !important;
   position: fixed !important;
   top: calc(8px + env(safe-area-inset-top)) !important;
-  right: calc(clamp(100px, 20vh, 126px) + 14px + env(safe-area-inset-right)) !important;
+  right: calc(152px + env(safe-area-inset-right)) !important;
   z-index: 65 !important;
   pointer-events: auto !important;
 }
@@ -251,8 +255,8 @@ body.is-mobile-ui .mob-nav-btn {
 }
 
 body.is-mobile-ui .mob-nav-circle {
-  width: clamp(30px, 7vh, 36px) !important;
-  height: clamp(30px, 7vh, 36px) !important;
+  width: clamp(26px, 6.2vh, 32px) !important;
+  height: clamp(26px, 6.2vh, 32px) !important;
   border-radius: 50% !important;
   background: rgba(14, 14, 18, 0.88) !important;
   border: 1.5px solid #c8a253 !important;
@@ -260,7 +264,7 @@ body.is-mobile-ui .mob-nav-circle {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  font-size: 0.95rem !important;
+  font-size: 0.85rem !important;
   color: #f6e05e !important;
 }
 
@@ -302,10 +306,10 @@ body.is-mobile-ui #minimap-coords {
 
 body.is-mobile-ui .minimap-circular-radar,
 body.is-mobile-ui .minimap-circular-radar.tw1-minimap-radar {
-  width: clamp(84px, 18vh, 112px) !important;
-  height: clamp(84px, 18vh, 112px) !important;
-  min-width: 84px !important;
-  min-height: 84px !important;
+  width: clamp(78px, 16vh, 98px) !important;
+  height: clamp(78px, 16vh, 98px) !important;
+  min-width: 78px !important;
+  min-height: 78px !important;
   border-radius: 50% !important;
   position: relative !important;
 }
@@ -330,16 +334,18 @@ body.is-mobile-ui #minimap-canvas {
 body.is-mobile-ui #hud-ping-ms {
   display: block !important;
   font-size: 0.6rem !important;
+  line-height: 1.2 !important;
   color: #68d391 !important;
   text-shadow: 0 1px 2px #000 !important;
-  margin-top: 2px !important;
+  margin-top: 4px !important;
+  margin-bottom: 2px !important;
 }
 
 body.is-mobile-ui #hud-zoom-controls {
   display: flex !important;
   align-items: center !important;
   gap: 4px !important;
-  margin-top: 2px !important;
+  margin-top: 4px !important;
   pointer-events: auto !important;
 }
 
@@ -374,10 +380,10 @@ body.is-mobile-ui #mobile-controls {
 body.is-mobile-ui #joystick-zone,
 body.is-mobile-ui .joystick-zone {
   position: fixed !important;
-  left: calc(12px + env(safe-area-inset-left)) !important;
-  bottom: calc(12px + env(safe-area-inset-bottom)) !important;
-  width: clamp(124px, 30vh, 152px) !important;
-  height: clamp(124px, 30vh, 152px) !important;
+  left: calc(10px + env(safe-area-inset-left)) !important;
+  bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+  width: clamp(98px, 22vh, 118px) !important;
+  height: clamp(98px, 22vh, 118px) !important;
   z-index: 65 !important;
   pointer-events: auto !important;
 }
@@ -397,15 +403,15 @@ body.is-mobile-ui .mobile-chat-fab-btn {
   align-items: center !important;
   justify-content: center !important;
   position: fixed !important;
-  left: calc(16px + env(safe-area-inset-left)) !important;
-  bottom: calc(clamp(124px, 30vh, 152px) + 22px + env(safe-area-inset-bottom)) !important;
-  width: 40px !important;
-  height: 40px !important;
+  left: calc(14px + env(safe-area-inset-left)) !important;
+  bottom: calc(74px + clamp(98px, 22vh, 118px) + 12px + env(safe-area-inset-bottom)) !important;
+  width: 38px !important;
+  height: 38px !important;
   border-radius: 50% !important;
   background: rgba(14, 14, 18, 0.88) !important;
   border: 1.5px solid #c8a253 !important;
   color: #f6e05e !important;
-  font-size: 1.05rem !important;
+  font-size: 1rem !important;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.82) !important;
   z-index: 70 !important;
   pointer-events: auto !important;
@@ -434,7 +440,7 @@ body.is-mobile-ui #tw3-skills-wheel {
   transform: translateX(-50%) !important;
   width: auto !important;
   height: auto !important;
-  padding: 5px 8px !important;
+  padding: 4px 6px !important;
   background: rgba(14, 14, 18, 0.86) !important;
   border: 1.5px solid #c8a253 !important;
   border-radius: 12px !important;
@@ -448,7 +454,7 @@ body.is-mobile-ui #hud-hotbar-signs {
   flex-direction: row !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 5px !important;
+  gap: 4px !important;
   width: auto !important;
   height: auto !important;
 }
@@ -460,10 +466,10 @@ body.is-mobile-ui #tw3-skills-wheel .skill-slot.tw3-wheel-slot {
   top: auto !important;
   bottom: auto !important;
   transform: none !important;
-  width: clamp(36px, 9.5vh, 46px) !important;
-  height: clamp(36px, 9.5vh, 46px) !important;
-  min-width: 36px !important;
-  min-height: 36px !important;
+  width: clamp(34px, 8.2vh, 40px) !important;
+  height: clamp(34px, 8.2vh, 40px) !important;
+  min-width: 34px !important;
+  min-height: 34px !important;
   border-radius: 8px !important;
   background: radial-gradient(circle, #252017 0%, #100e0b 100%) !important;
   border: 1.5px solid #c8a253 !important;
@@ -499,14 +505,14 @@ body.is-mobile-ui #tw3-skills-wheel .skill-slot.tw3-wheel-slot .skill-key-badge 
 /* 8. Canto Inferior Direito — Consumíveis (à esquerda) + Combate AUTO/Ataque (à direita) */
 body.is-mobile-ui .tw3-utility-strip {
   position: fixed !important;
-  right: calc(92px + env(safe-area-inset-right)) !important;
-  bottom: calc(64px + env(safe-area-inset-bottom)) !important;
+  right: calc(88px + env(safe-area-inset-right)) !important;
+  bottom: calc(70px + env(safe-area-inset-bottom)) !important;
   left: auto !important;
   transform: none !important;
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
-  gap: 5px !important;
+  gap: 4px !important;
   padding: 4px 6px !important;
   background: rgba(14, 14, 18, 0.84) !important;
   border: 1px solid #8f6f32 !important;
@@ -516,8 +522,8 @@ body.is-mobile-ui .tw3-utility-strip {
 }
 
 body.is-mobile-ui .tw3-utility-strip .tw3-consumable-slot {
-  width: 34px !important;
-  height: 34px !important;
+  width: 30px !important;
+  height: 30px !important;
 }
 
 body.is-mobile-ui #btn-hud-unstuck {

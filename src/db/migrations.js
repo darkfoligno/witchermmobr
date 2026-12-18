@@ -1701,6 +1701,59 @@ const MIGRATIONS = [
       }
       console.log(`[Migration 027_chapter_bgms] ${updated} mapas atualizados com as BGMs dos Capítulos 2-6 e World Boss Kaer Morhen.`);
     }
+  },
+  {
+    version: "028_taverna_portal_barrier",
+    description: "Adiciona faixa animada de portais e colisão sólida de (18,9) até (44,9 -> cols-1=42) na Taverna, isolando 100% da área traseira.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 028] Backup aviso:", e.message));
+
+      const res = await client.execute("SELECT id, width, height, published_data, draft_data FROM maps WHERE id = 'taverna' LIMIT 1");
+      if (!res.rows?.length) return;
+      const row = res.rows[0];
+      const cols = Math.floor(Number(row.width || 1376) / 32);
+      const xStart = 18;
+      const xEnd = Math.min(44, cols - 1); // 42 para 1376px (43 cols)
+
+      const newCols = [
+        { x: xStart * 32, y: 9 * 32, w: (xEnd - xStart + 1) * 32, h: 32, type: "taverna_portal_barrier" },
+        { x: 16 * 32, y: 2 * 32, w: 32, h: 8 * 32, type: "taverna_portal_enclosure" },
+        { x: 17 * 32, y: 9 * 32, w: 32, h: 32, type: "taverna_portal_enclosure" }
+      ];
+
+      const portalEntry = {
+        id: "taverna_portal_barrier",
+        xStart,
+        xEnd,
+        y: 9,
+        sheet: "/sprites_padronizados/portal.png",
+        animKey: "anim_pomar_portal"
+      };
+
+      const patchData = (raw) => {
+        if (!raw) return raw;
+        let d = {};
+        try { d = JSON.parse(raw); } catch { return raw; }
+        const existingCols = Array.isArray(d.collisions) ? d.collisions : [];
+        d.collisions = [
+          ...existingCols.filter((c) => c?.type !== "taverna_portal_barrier" && c?.type !== "taverna_portal_enclosure"),
+          ...newCols
+        ];
+        const existingPortals = Array.isArray(d.portals) ? d.portals : [];
+        d.portals = [
+          ...existingPortals.filter((p) => p?.id !== "taverna_portal_barrier"),
+          portalEntry
+        ];
+        return JSON.stringify(d);
+      };
+
+      await client.execute({
+        sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+        args: [patchData(row.published_data), patchData(row.draft_data)]
+      });
+
+      console.log(`[Migration 028_taverna_portal_barrier] Taverna (${cols}x${Math.floor(Number(row.height || 768) / 32)}) atualizada: portais (${xStart},9)..(${xEnd},9) + colisão e fechamento traseiro.`);
+    }
   }
 ];
 

@@ -2489,20 +2489,42 @@ export class GameScene extends Phaser.Scene {
 
   renderPomarBrancoPortal(map, mapScale = 1.0) {
     this.clearPomarBrancoEffects();
-    if (!map || map.id !== "pomarbranco" || !this.add) return;
+    if (!map || !this.add) return;
+
+    const customPortals = Array.isArray(map.portals)
+      ? map.portals
+      : (Array.isArray(map.data?.portals) ? map.data.portals : []);
+
+    if (map.id !== "pomarbranco" && customPortals.length === 0) return;
 
     this._pomarVisuals = [];
     this._pomarTimers = [];
 
-    // Portal de Pomar Branco ocupando/repetindo dos tiles (21, 3) até (31, 3)
-    const centerTileX = 26;
-    const tileY = 3;
-    const px = Math.round((centerTileX * 32 + 16) * mapScale);
-    const py = Math.round((tileY * 32 + 16) * mapScale);
-    this._pomarPortalPos = { x: px, y: py };
+    const strips = [];
+    if (map.id === "pomarbranco") {
+      strips.push({ xStart: 21, xEnd: 31, y: 3, isPomarMain: true });
+    }
+    for (const p of customPortals) {
+      const xs = Number(p.xStart ?? p.x ?? 0);
+      const xe = Number(p.xEnd ?? xs);
+      const pyTile = Number(p.y ?? 0);
+      if (Number.isFinite(xs) && Number.isFinite(xe) && Number.isFinite(pyTile)) {
+        strips.push({ xStart: xs, xEnd: xe, y: pyTile, isPomarMain: false });
+      }
+    }
+    if (strips.length === 0) return;
 
+    const first = strips[0];
+    const centerTileX = (first.xStart + first.xEnd) / 2;
+    const px = Math.round((centerTileX * 32 + 16) * mapScale);
+    const py = Math.round((first.y * 32 + 16) * mapScale);
+    if (map.id === "pomarbranco") {
+      this._pomarPortalPos = { x: px, y: py };
+    }
+
+    const expectedMapId = map.id;
     const spawnPortalSprite = () => {
-      if (!this.add || this.currentMapId !== "pomarbranco") return;
+      if (!this.add || this.currentMapId !== expectedMapId) return;
       if (this.anims.exists("anim_pomar_portal")) {
         this.anims.remove("anim_pomar_portal");
       }
@@ -2514,42 +2536,47 @@ export class GameScene extends Phaser.Scene {
           repeat: -1
         });
       }
-      const depth = 100 + Math.floor(py);
-      const glowOuter = this.add.ellipse(px, py - 4, 360 * mapScale, 34 * mapScale, 0x7c3aed, 0.28).setDepth(depth - 2);
-      const glowInner = this.add.ellipse(px, py - 6, 310 * mapScale, 20 * mapScale, 0x38bdf8, 0.25).setDepth(depth - 1);
-      this.tweens.add({
-        targets: [glowOuter, glowInner],
-        alpha: { from: 0.20, to: 0.48 },
-        scaleX: { from: 0.96, to: 1.04 },
-        scaleY: { from: 0.92, to: 1.12 },
-        duration: 1100,
-        yoyo: true,
-        repeat: -1,
-        ease: "Sine.easeInOut"
-      });
-      this._pomarVisuals.push(glowOuter, glowInner);
 
-      if (this.textures.exists("pomar_portal_sheet")) {
-        for (let tx = 21; tx <= 31; tx++) {
-          const sx = Math.round((tx * 32 + 16) * mapScale);
-          const sy = py;
-          const portalSpr = this.add.sprite(sx, sy, "pomar_portal_sheet", 0)
-            .setOrigin(0.5, 0.72)
-            .setScale(0.52 * mapScale)
-            .setDepth(depth);
-          if (this.anims.exists("anim_pomar_portal")) {
-            portalSpr.play({ key: "anim_pomar_portal", startFrame: (tx - 21) % 3 });
+      for (const st of strips) {
+        const sCenterX = Math.round((((st.xStart + st.xEnd) / 2) * 32 + 16) * mapScale);
+        const sY = Math.round((st.y * 32 + 16) * mapScale);
+        const spanW = Math.max(1, st.xEnd - st.xStart + 1) * 32 * mapScale;
+        const depth = 100 + Math.floor(sY);
+        const glowOuter = this.add.ellipse(sCenterX, sY - 4, spanW, 34 * mapScale, 0x7c3aed, 0.28).setDepth(depth - 2);
+        const glowInner = this.add.ellipse(sCenterX, sY - 6, spanW * 0.86, 20 * mapScale, 0x38bdf8, 0.25).setDepth(depth - 1);
+        this.tweens.add({
+          targets: [glowOuter, glowInner],
+          alpha: { from: 0.20, to: 0.48 },
+          scaleX: { from: 0.96, to: 1.04 },
+          scaleY: { from: 0.92, to: 1.12 },
+          duration: 1100,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut"
+        });
+        this._pomarVisuals.push(glowOuter, glowInner);
+
+        if (this.textures.exists("pomar_portal_sheet")) {
+          for (let tx = st.xStart; tx <= st.xEnd; tx++) {
+            const sx = Math.round((tx * 32 + 16) * mapScale);
+            const portalSpr = this.add.sprite(sx, sY, "pomar_portal_sheet", 0)
+              .setOrigin(0.5, 0.72)
+              .setScale(0.52 * mapScale)
+              .setDepth(depth);
+            if (this.anims.exists("anim_pomar_portal")) {
+              portalSpr.play({ key: "anim_pomar_portal", startFrame: (tx - st.xStart) % 3 });
+            }
+            this.tweens.add({
+              targets: portalSpr,
+              scaleX: { from: 0.50 * mapScale, to: 0.56 * mapScale },
+              scaleY: { from: 0.50 * mapScale, to: 0.56 * mapScale },
+              duration: 1400,
+              yoyo: true,
+              repeat: -1,
+              ease: "Sine.easeInOut"
+            });
+            this._pomarVisuals.push(portalSpr);
           }
-          this.tweens.add({
-            targets: portalSpr,
-            scaleX: { from: 0.50 * mapScale, to: 0.56 * mapScale },
-            scaleY: { from: 0.50 * mapScale, to: 0.56 * mapScale },
-            duration: 1400,
-            yoyo: true,
-            repeat: -1,
-            ease: "Sine.easeInOut"
-          });
-          this._pomarVisuals.push(portalSpr);
         }
       }
     };

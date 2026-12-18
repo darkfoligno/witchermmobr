@@ -1700,12 +1700,139 @@ html, body.rpg-maker-desktop {
   max-height: none !important;
   overflow: visible !important;
   display: flex !important;
-  align-items: center !important;
-  padding: 3px 8px !important;
-  gap: 4px 6px !important;
-  flex-wrap: wrap !important;
-  background-color: #21252b !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  padding: 4px 10px !important;
+  gap: 4px !important;
+  background-color: #1c1814 !important;
   border-bottom: 1px solid var(--rpg-border) !important;
+  position: relative;
+  z-index: 1200;
+}
+
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  width: 100%;
+}
+
+.toolbar-row-secondary {
+  padding-top: 3px;
+  border-top: 1px solid rgba(90, 69, 46, 0.45);
+}
+
+.toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.toolbar-group-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #a0aec0;
+  margin-right: 2px;
+  font-weight: 700;
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: #4a3822;
+  margin: 0 2px;
+}
+
+.toolbar-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.toolbar-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 220px;
+  background: #14100c;
+  border: 1px solid #ecc94b;
+  border-radius: 6px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.85);
+  z-index: 2500;
+}
+
+.toolbar-dropdown-menu.hidden {
+  display: none !important;
+}
+
+.toolbar-dropdown-menu button,
+.toolbar-dropdown-menu .tb-btn {
+  width: 100% !important;
+  text-align: left !important;
+  justify-content: flex-start !important;
+  height: 26px !important;
+  padding: 3px 8px !important;
+}
+
+.toolbar-dropdown-sep {
+  height: 1px;
+  background: #3d2c1c;
+  margin: 2px 0;
+}
+
+.server-status-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.server-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #14100c;
+  border: 1px solid #48bb78;
+  color: #c6f6d5;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.server-status-pill.is-maint {
+  border-color: #fc8181;
+  background: #450a0a;
+  color: #fed7d7;
+}
+
+.server-status-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 340px;
+  background: #14100c;
+  border: 1px solid #ecc94b;
+  border-radius: 6px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.9);
+  z-index: 2500;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #e2e8f0;
+}
+
+.server-status-popover.hidden {
+  display: none !important;
 }
 
 .rpg-quick-toolbar .tb-btn,
@@ -1722,26 +1849,30 @@ html, body.rpg-maker-desktop {
 }
 
 .canvas-status-bar {
-  flex: 0 0 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
+  flex: 0 0 auto !important;
+  min-height: 28px !important;
+  height: auto !important;
+  max-height: none !important;
+  flex-wrap: wrap !important;
+  overflow: visible !important;
   background: #1b1d23 !important;
   border-top: 1px solid var(--rpg-border) !important;
   display: flex !important;
   align-items: center !important;
-  padding: 0 10px !important;
-  gap: 12px !important;
+  padding: 3px 10px !important;
+  gap: 6px 10px !important;
   font-family: 'JetBrains Mono', monospace !important;
   font-size: 11px !important;
 }
 
 .canvas-status-bar .status-cell {
   white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  background: #14110e;
+  border: 1px solid #3d2c1c;
+  border-radius: 4px;
+  padding: 1px 7px;
 }
 
 .rpg-quick-toolbar.hidden-toolbar {

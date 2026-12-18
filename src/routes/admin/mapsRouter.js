@@ -5,7 +5,7 @@ import { saveUploadedMedia, upsertMediaManifest } from "../../storage/mediaStora
 import { MapDataSchema, SafeIdParamSchema, validateWithSchema } from "../../security/schemas.js";
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
 import { resolveSafeSpawn } from "../../game/spawnUtils.js";
-import { validateAndMergeAiRects } from "../../utils/smartCollisionDetector.js";
+import { convertGeminiBoxesToTilesAndValidate } from "../../utils/smartCollisionDetector.js";
 
 // =========================================================================
 // HELPER PARA DETECTAR DIMENSÕES DE IMAGENS DE PARALLAX (PNG, WEBP, JPEG)
@@ -1209,14 +1209,19 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       const base64Data = fs.readFileSync(imgFile).toString("base64");
 
       const prompt = [
-        `Você é um level designer especialista em RPG Maker / MMORPG 2D perspectiva 3/4.`,
-        `Esta imagem tem exatamente ${wPx}x${hPx} px, dividida em uma grade de ${cols} colunas (x: 0..${cols - 1}) por ${rows} linhas (y: 0..${rows - 1}) de tiles 32x32.`,
-        `Identifique APENAS obstáculos sólidos intransponíveis: muros, paredes, casas, moinhos, telhados/bases de construções, ruínas grandes, cercas, árvores/matas densas, penhascos e água profunda.`,
-        `IGNORE estradas, grama, chão aberto, sombras leves e pedrinhas pequenas.`,
-        `Retorne JSON estrito no formato: {"rects":[{"x":0,"y":0,"w":2,"h":2,"label":"muro"}]} onde x,y,w,h estão em COORDENADAS DE TILE.`
+        `Você é um level designer especialista em RPG Top-Down 3/4.`,
+        `Analise esta imagem LIMPA (${wPx}x${hPx} px) e detecte obstáculos físicos usando coordenadas normalizadas box_2d: [ymin, xmin, ymax, xmax] de 0 a 1000.`,
+        `NUNCA MARCAR (100% CAMINHÁVEL): escadas/degraus (stairs, steps), pisos de pedra/lajes/calçamentos (stone floor, flagstones, pavement), pátios abertos (courtyard, plaza), estradas de terra, grama, musgo, neve no chão, pontes, poças rasas e pedrinhas soltas.`,
+        `MARCAR APENAS OBSTÁCULOS VERTICAIS/INTRANSPONÍVEIS (base/pegada justa):`,
+        `- Troncos/bases de árvores e matas densas fechadas nas bordas (NÃO a grama aberta perto delas);`,
+        `- Base física de altares, estátuas, obeliscos, pilares, casas e moinhos (NÃO o pátio ao redor);`,
+        `- Muros/muretas em segmentos estreitos acompanhando a parede (PROIBIDO desenhar retângulo gigante engolindo pátio interno);`,
+        `- Água profunda intransponível e penhascos verticais.`,
+        `Cada box_2d deve abraçar firmemente UM único obstáculo físico, sem cobrir áreas abertas.`,
+        `Retorne JSON estrito: {"obstacles":[{"box_2d":[ymin,xmin,ymax,xmax],"category":"tree_trunk|wall_segment|building_base|statue_or_altar|deep_water|cliff|large_boulder","label":"..."}]}`
       ].join("\n");
 
-      const gemModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+      const gemModels = ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
       let gemRes = null;
       let gemJson = null;
       for (const modelName of gemModels) {
@@ -1261,14 +1266,14 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
 
       const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
       const parsed = JSON.parse(rawText);
-      const aiRects = Array.isArray(parsed) ? parsed : (parsed.rects || []);
+      const obstacles = Array.isArray(parsed) ? parsed : (parsed.obstacles || []);
 
-      const validated = validateAndMergeAiRects(aiRects, cols, rows, mapData, 32, {
+      const validated = convertGeminiBoxesToTilesAndValidate(obstacles, wPx, hPx, mapData, 32, {
         x: Number(row.spawn_x ?? 5),
         y: Number(row.spawn_y ?? 7)
       });
 
-      res.json({ ok: true, rects: validated.rects, stats: validated.stats });
+      res.json({ ok: true, rects: validated.rects, stats: validated.stats, rejectedCount: validated.rejectedCount });
     } catch (err) {
       console.error("[AiAutoCollision] Erro:", err);
       res.status(500).json({ ok: false, error: err.message });

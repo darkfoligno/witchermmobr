@@ -188,19 +188,47 @@ function initAdminApp() {
 
   function renderServerStatusUI(st) {
     const badge = document.getElementById("admin-server-status-badge");
+    const pillBtn = document.getElementById("btn-server-status-popover");
     const toggle = document.getElementById("admin-maint-toggle");
     const presetSel = document.getElementById("admin-maint-preset");
     const msgInput = document.getElementById("admin-maint-message");
     const offline = Boolean(st?.offline);
     if (badge) {
-      badge.textContent = offline ? "FORA DO AR" : "ONLINE";
-      badge.style.background = offline ? "#742a2a" : "#22543d";
-      badge.style.color = offline ? "#fed7d7" : "#c6f6d5";
+      badge.textContent = offline ? "🔴 MANUTENÇÃO" : "🟢 ONLINE";
     }
+    if (pillBtn) pillBtn.classList.toggle("is-maint", offline);
     if (toggle) toggle.checked = offline;
     if (presetSel && st?.preset) presetSel.value = st.preset;
     if (msgInput && st?.message) msgInput.value = st.message;
   }
+
+  (function initToolbarDropdowns() {
+    const pairs = [
+      { btn: "btn-server-status-popover", menu: "admin-server-status-popover" },
+      { btn: "btn-map-menu-dropdown", menu: "map-menu-dropdown" },
+      { btn: "btn-zones-dropdown", menu: "zones-dropdown-menu" }
+    ];
+    const closeAll = () => pairs.forEach((p) => document.getElementById(p.menu)?.classList.add("hidden"));
+    pairs.forEach(({ btn, menu }) => {
+      const btnEl = document.getElementById(btn);
+      const menuEl = document.getElementById(menu);
+      btnEl?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wasHidden = menuEl?.classList.contains("hidden");
+        closeAll();
+        if (wasHidden) menuEl?.classList.remove("hidden");
+      });
+      menuEl?.addEventListener("click", (e) => {
+        if (menu !== "admin-server-status-popover" && e.target.closest("button")) {
+          closeAll();
+        } else {
+          e.stopPropagation();
+        }
+      });
+    });
+    document.addEventListener("click", closeAll);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
+  })();
 
   async function loadServerStatus() {
     try {
@@ -1409,6 +1437,48 @@ function initAdminApp() {
   let customZoneDragState = null;
   let entityDragState = null;
   let pendingAutoCollisionRects = [];
+  let hoverAutoCollisionIdx = -1;
+  let collisionEraseDragVisited = null;
+
+  function carveCollisionTileAt(tileX, tileY) {
+    if (!currentMap?.data || !Array.isArray(currentMap.data.collisions)) return false;
+    const tx1 = tileX * 32;
+    const ty1 = tileY * 32;
+    const tx2 = tx1 + 32;
+    const ty2 = ty1 + 32;
+    let changed = false;
+    const next = [];
+    for (const box of currentMap.data.collisions) {
+      const bx1 = Number(box.x || 0);
+      const by1 = Number(box.y || 0);
+      const bw = Number(box.w !== undefined ? box.w : (box.width || 32));
+      const bh = Number(box.h !== undefined ? box.h : (box.height || 32));
+      const bx2 = bx1 + bw;
+      const by2 = by1 + bh;
+      const ix1 = Math.max(bx1, tx1);
+      const iy1 = Math.max(by1, ty1);
+      const ix2 = Math.min(bx2, tx2);
+      const iy2 = Math.min(by2, ty2);
+      if (ix1 >= ix2 || iy1 >= iy2) {
+        next.push(box);
+        continue;
+      }
+      changed = true;
+      const bType = box.type || "manual";
+      if (iy1 > by1) next.push({ x: bx1, y: by1, w: bw, h: iy1 - by1, type: bType });
+      if (iy2 < by2) next.push({ x: bx1, y: iy2, w: bw, h: by2 - iy2, type: bType });
+      const midH = iy2 - iy1;
+      if (midH > 0) {
+        if (ix1 > bx1) next.push({ x: bx1, y: iy1, w: ix1 - bx1, h: midH, type: bType });
+        if (ix2 < bx2) next.push({ x: ix2, y: iy1, w: bx2 - ix2, h: midH, type: bType });
+      }
+    }
+    if (changed) {
+      currentMap.data.collisions = next;
+      selectedCollisionIdx = -1;
+    }
+    return changed;
+  }
   let clonePatchTool = null;
   let isInGamePreviewMode = false;
   let inGamePreviewRafId = null;
@@ -1737,6 +1807,27 @@ function initAdminApp() {
         const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
+
+        if (pendingAutoCollisionRects.length > 0) {
+          const prevHover = hoverAutoCollisionIdx;
+          hoverAutoCollisionIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
+          canvas.style.cursor = hoverAutoCollisionIdx >= 0 ? "pointer" : "";
+          if (prevHover !== hoverAutoCollisionIdx) renderFullMapCanvas();
+        } else if (hoverAutoCollisionIdx !== -1) {
+          hoverAutoCollisionIdx = -1;
+          canvas.style.cursor = "";
+        }
+
+        if (editorMode === "collision-erase" && collisionEraseDragVisited) {
+          const tk = `${tileX},${tileY}`;
+          if (!collisionEraseDragVisited.has(tk)) {
+            collisionEraseDragVisited.add(tk);
+            if (carveCollisionTileAt(tileX, tileY)) {
+              renderFullMapCanvas();
+            }
+          }
+          return;
+        }
         clonePatchTool.handleMouseMove(e, canvas);
         return;
       }
@@ -1758,6 +1849,27 @@ function initAdminApp() {
 
         const coordsEl = document.getElementById("status-cursor-coords");
         if (coordsEl) coordsEl.innerText = `Tile X: ${tileX}, Y: ${tileY} (${px}, ${py} px)`;
+
+        if (pendingAutoCollisionRects.length > 0) {
+          const prevHover = hoverAutoCollisionIdx;
+          hoverAutoCollisionIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
+          canvas.style.cursor = hoverAutoCollisionIdx >= 0 ? "pointer" : "";
+          if (prevHover !== hoverAutoCollisionIdx) renderFullMapCanvas();
+        } else if (hoverAutoCollisionIdx !== -1) {
+          hoverAutoCollisionIdx = -1;
+          canvas.style.cursor = "";
+        }
+
+        if (editorMode === "collision-erase" && collisionEraseDragVisited) {
+          const tk = `${tileX},${tileY}`;
+          if (!collisionEraseDragVisited.has(tk)) {
+            collisionEraseDragVisited.add(tk);
+            if (carveCollisionTileAt(tileX, tileY)) {
+              renderFullMapCanvas();
+            }
+          }
+          return;
+        }
 
         // Pintura/remoção contínua tile-a-tile para Safe Zone, Respawn e Baús
         if (window.__tileZonePaintState && currentMap?.data) {
@@ -1989,6 +2101,21 @@ function initAdminApp() {
 
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
 
+      if (pendingAutoCollisionRects.length > 0 && e.button === 0) {
+        const hitPendingIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
+        if (hitPendingIdx >= 0) {
+          pendingAutoCollisionRects.splice(hitPendingIdx, 1);
+          hoverAutoCollisionIdx = -1;
+          const totalTiles = Math.max(1, currentMap.width * currentMap.height);
+          const blockedTiles = pendingAutoCollisionRects.reduce((acc, b) => acc + Math.round((b.w / 32) * (b.h / 32)), 0);
+          const freePct = Math.max(0, 100 - (blockedTiles / totalTiles) * 100).toFixed(1);
+          const txt = document.getElementById("auto-collision-proposal-text");
+          if (txt) txt.textContent = `Proposta: ${pendingAutoCollisionRects.length} blocos | ${freePct}% livre (clique num bloco amarelo para remover)`;
+          renderFullMapCanvas();
+          return;
+        }
+      }
+
       if (activeTool === "area-select") {
         isPainting = true;
         paintStartTile = { x: tileX, y: tileY };
@@ -2098,11 +2225,12 @@ function initAdminApp() {
       }
 
       if (editorMode === "collision-erase") {
-        const hitIdx = findCollisionRectAt(px, py);
-        if (hitIdx >= 0) {
-          deleteCollisionAt(hitIdx);
+        pushUndoState();
+        collisionEraseDragVisited = new Set([`${tileX},${tileY}`]);
+        if (carveCollisionTileAt(tileX, tileY)) {
+          renderFullMapCanvas();
         } else {
-          showToast("Nenhum bloco de colisão nesse ponto.", "warning");
+          showToast("Nenhum bloco de colisão neste tile.", "warning");
         }
         return;
       }
@@ -2209,6 +2337,21 @@ function initAdminApp() {
       if (!currentMap) return;
       const { px, py, tileX, tileY } = getCanvasPointerCoords(canvas, e);
       if (tileX < 0 || tileX >= currentMap.width || tileY < 0 || tileY >= currentMap.height) return;
+
+      if (pendingAutoCollisionRects.length > 0 && e.button === 0) {
+        const hitPendingIdx = pendingAutoCollisionRects.findIndex((b) => px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h);
+        if (hitPendingIdx >= 0) {
+          pendingAutoCollisionRects.splice(hitPendingIdx, 1);
+          hoverAutoCollisionIdx = -1;
+          const totalTiles = Math.max(1, currentMap.width * currentMap.height);
+          const blockedTiles = pendingAutoCollisionRects.reduce((acc, b) => acc + Math.round((b.w / 32) * (b.h / 32)), 0);
+          const freePct = Math.max(0, 100 - (blockedTiles / totalTiles) * 100).toFixed(1);
+          const txt = document.getElementById("auto-collision-proposal-text");
+          if (txt) txt.textContent = `Proposta: ${pendingAutoCollisionRects.length} blocos | ${freePct}% livre (clique num bloco amarelo para remover)`;
+          renderFullMapCanvas();
+          return;
+        }
+      }
 
       const existingEvent = currentMap.data.events?.find((ev) => {
         const ew = ev.width || 1;
@@ -2325,6 +2468,13 @@ function initAdminApp() {
     window.addEventListener("mouseup", (e) => {
       if (clonePatchTool?.isActive() && currentMap) {
         if (clonePatchTool.handleMouseUp(e, canvas)) return;
+      }
+      if (collisionEraseDragVisited) {
+        collisionEraseDragVisited = null;
+        renderFullMapCanvas();
+        renderMapXRaySidebar();
+        saveMapDraft();
+        return;
       }
       if (window.__tileZonePaintState) {
         window.__tileZonePaintState = null;
@@ -2856,14 +3006,15 @@ function initAdminApp() {
     }
     if (pendingAutoCollisionRects.length > 0) {
       ctx.save();
-      ctx.fillStyle = "rgba(236, 201, 75, 0.28)";
-      ctx.strokeStyle = "#ecc94b";
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
-      for (const box of pendingAutoCollisionRects) {
+      pendingAutoCollisionRects.forEach((box, idx) => {
+        const isHover = idx === hoverAutoCollisionIdx;
+        ctx.fillStyle = isHover ? "rgba(229, 62, 62, 0.45)" : "rgba(236, 201, 75, 0.28)";
+        ctx.strokeStyle = isHover ? "#fc8181" : "#ecc94b";
         ctx.fillRect(box.x, box.y, box.w, box.h);
         ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
-      }
+      });
       ctx.restore();
     }
     const safeZones = Array.isArray(currentMap.data?.safeZones) ? currentMap.data.safeZones : [];

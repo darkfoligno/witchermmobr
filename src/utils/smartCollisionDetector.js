@@ -1,13 +1,6 @@
 /**
- * Motor Inteligente de Auto-Colisão Visual V2 para Mapas 2D Ilustrados (perspectiva 3/4)
+ * Motor Inteligente de Auto-Colisão Visual V2.1 (Conservador + Multi-Cluster + Gemini box_2d)
  * Compartilhado entre Node (backend/testes) e Browser (/admin).
- *
- * Pipeline V2:
- * 1. Amostragem adaptativa do chão caminhável (Ground Profiling) ao redor dos spawns/NPCs/eventos.
- * 2. Análise Sobel (edgeDensity), darkInkRatio (contornos/sombras), groundDist e textureVar por tile 32x32.
- * 3. Limiares adaptativos por percentis + sensibilidade ("light" | "standard" | "strict").
- * 4. Morfologia de RPG Maker: Closing 1-passo (sem erosão destrutiva!), remoção de pedrinhas isoladas (<= 2 tiles).
- * 5. Limpeza de segurança nos spawns/entidades + conectividade obrigatória via BFS + fusão em retângulos maximais.
  */
 
 const DIRS_4 = [
@@ -15,6 +8,13 @@ const DIRS_4 = [
   [-1, 0],
   [0, 1],
   [0, -1]
+];
+
+const GROUND_REJECT_TERMS = [
+  "floor", "stair", "step", "ground", "grass", "path", "road",
+  "plaza", "courtyard", "pavement", "bridge", "moss", "snow",
+  "escada", "degrau", "piso", "chao", "chão", "grama", "estrada",
+  "caminho", "patio", "pátio", "calcamento", "calçamento", "laje", "ponte"
 ];
 
 function toTileCoord(val, tileSize = 32, maxTile = 0) {
@@ -77,13 +77,6 @@ export function extractMapEntitiesForBfs(mapData, widthTiles, heightTiles, tileS
   return { playerSpawn, entities };
 }
 
-function median(arr) {
-  if (!arr.length) return 0;
-  const sorted = [...arr].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 function percentile(sortedArr, p) {
   if (!sortedArr.length) return 0;
   const idx = Math.max(0, Math.min(sortedArr.length - 1, Math.floor(sortedArr.length * p)));
@@ -91,7 +84,7 @@ function percentile(sortedArr, p) {
 }
 
 /**
- * Extrai métricas Sobel, darkInkRatio, RGB médio e variância por tile 32x32.
+ * Extrai métricas Sobel, darkMass (massa escura vertical/densa), RGB médio e variância por tile 32x32.
  */
 export function computeTileFeaturesFromRgba(data, widthPx, heightPx, tileSize = 32) {
   const w = Math.floor(widthPx / tileSize);
@@ -103,7 +96,7 @@ export function computeTileFeaturesFromRgba(data, widthPx, heightPx, tileSize = 
   const avgB = new Float32Array(count);
   const avgLum = new Float32Array(count);
   const edgeDensity = new Float32Array(count);
-  const darkInkRatio = new Float32Array(count);
+  const darkMass = new Float32Array(count);
   const textureVar = new Float32Array(count);
 
   const lumAt = (px, py) => {
@@ -138,16 +131,14 @@ export function computeTileFeaturesFromRgba(data, widthPx, heightPx, tileSize = 
           lSqSum += l * l;
           samples++;
 
-          if (l < 62) darkPixels++;
+          if (l < 52) darkPixels++;
 
-          // Gradiente Sobel 3x3 aproximado (passo 1px)
           const lTL = lumAt(ix - 1, iy - 1), lT = lumAt(ix, iy - 1), lTR = lumAt(ix + 1, iy - 1);
           const lL  = lumAt(ix - 1, iy),                              lR  = lumAt(ix + 1, iy);
           const lBL = lumAt(ix - 1, iy + 1), lB = lumAt(ix, iy + 1), lBR = lumAt(ix + 1, iy + 1);
           const gx = (lTR + 2 * lR + lBR) - (lTL + 2 * lL + lBL);
           const gy = (lBL + 2 * lB + lBR) - (lTL + 2 * lT + lTR);
-          const mag = Math.abs(gx) + Math.abs(gy);
-          if (mag > 145) strongEdges++;
+          if (Math.abs(gx) + Math.abs(gy) > 155) strongEdges++;
         }
       }
 
@@ -159,94 +150,95 @@ export function computeTileFeaturesFromRgba(data, widthPx, heightPx, tileSize = 
       const meanL = lSum / samples;
       avgLum[idx] = meanL;
       edgeDensity[idx] = strongEdges / samples;
-      darkInkRatio[idx] = darkPixels / samples;
+      darkMass[idx] = darkPixels / samples;
       textureVar[idx] = Math.sqrt(Math.max(0, (lSqSum / samples) - meanL * meanL));
     }
   }
 
-  return { w, h, avgR, avgG, avgB, avgLum, edgeDensity, darkInkRatio, textureVar };
+  return { w, h, avgR, avgG, avgB, avgLum, edgeDensity, darkMass, textureVar };
 }
 
 /**
- * Classifica cada tile 32x32 usando Ground Profiling adaptativo + Sobel + Dark Ink + Sensibilidade.
+ * Classificação conservadora por múltiplos clusters de chão caminhável (evita travar escadas/lajes).
  */
 export function classifyObstacleTilesFromRgba(data, widthPx, heightPx, tileSize = 32, mapData = {}, fallbackSpawn = { x: 5, y: 7 }, sensitivity = "standard") {
   const feat = computeTileFeaturesFromRgba(data, widthPx, heightPx, tileSize);
-  const { w, h, avgR, avgG, avgB, avgLum, edgeDensity, darkInkRatio, textureVar } = feat;
+  const { w, h, avgR, avgG, avgB, avgLum, edgeDensity, darkMass, textureVar } = feat;
   const count = w * h;
   const grid = new Uint8Array(count);
 
-  // 1. Amostragem adaptativa do chão caminhável ao redor dos spawns/entidades
+  // 1. Múltiplos clusters de chão caminhável (playerSpawn, monstros, NPCs, baús, eventos)
   const { entities } = extractMapEntitiesForBfs(mapData, w, h, tileSize, fallbackSpawn);
   const sampleIdxs = new Set();
   for (const ent of entities) {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = ent.x + dx, ny = ent.y + dy;
-        if (nx >= 0 && ny >= 0 && nx < w && ny < h) sampleIdxs.add(ny * w + nx);
+    sampleIdxs.add(ent.y * w + ent.x);
+    if (ent.kind === "playerSpawn") {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = ent.x + dx, ny = ent.y + dy;
+          if (nx >= 0 && ny >= 0 && nx < w && ny < h) sampleIdxs.add(ny * w + nx);
+        }
       }
     }
   }
-  // Fallback: inclui o miolo central se houver poucas entidades
-  if (sampleIdxs.size < 6) {
+  if (sampleIdxs.size < 4) {
     const cx = Math.floor(w / 2), cy = Math.floor(h / 2);
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
         sampleIdxs.add(Math.max(0, Math.min(h - 1, cy + dy)) * w + Math.max(0, Math.min(w - 1, cx + dx)));
       }
     }
   }
 
-  // Pega apenas os 65% tiles mais suaves dentre os amostrados para não contaminar com muros próximos
-  const sampleList = Array.from(sampleIdxs).sort((a, b) => (edgeDensity[a] + darkInkRatio[a]) - (edgeDensity[b] + darkInkRatio[b]));
-  const smoothSamples = sampleList.slice(0, Math.max(3, Math.ceil(sampleList.length * 0.65)));
+  // Mantém os 80% mais representativos de chão (evitando apenas pontos escuros extremos)
+  const sortedSamples = Array.from(sampleIdxs).sort((a, b) => darkMass[a] - darkMass[b]);
+  const groundClusters = sortedSamples
+    .slice(0, Math.max(2, Math.ceil(sortedSamples.length * 0.8)))
+    .map((i) => ({ r: avgR[i], g: avgG[i], b: avgB[i], lum: avgLum[i] }));
 
-  const groundR = median(smoothSamples.map((i) => avgR[i]));
-  const groundG = median(smoothSamples.map((i) => avgG[i]));
-  const groundB = median(smoothSamples.map((i) => avgB[i]));
-  const groundEdge = median(smoothSamples.map((i) => edgeDensity[i]));
-  const groundInk = median(smoothSamples.map((i) => darkInkRatio[i]));
-
-  // 2. Pontuação composta de obstáculo por tile
+  // 2. Pontuação conservadora focada em darkMass + distância mínima aos clusters de chão
+  // edgeDensity sozinho NÃO bloqueia escadas nem lajes de pedra!
   const scores = new Float32Array(count);
-  const groundDistArr = new Float32Array(count);
+  const minGroundDist = new Float32Array(count);
 
   for (let i = 0; i < count; i++) {
-    const dr = avgR[i] - groundR;
-    const dg = avgG[i] - groundG;
-    const db = avgB[i] - groundB;
-    const gDist = Math.sqrt(dr * dr + dg * dg + db * db) / 255;
-    groundDistArr[i] = gDist;
+    let bestDist = Infinity;
+    for (const c of groundClusters) {
+      const dr = avgR[i] - c.r;
+      const dg = avgG[i] - c.g;
+      const db = avgB[i] - c.b;
+      const d = Math.sqrt(dr * dr + dg * dg + db * db) / 255;
+      if (d < bestDist) bestDist = d;
+    }
+    minGroundDist[i] = bestDist;
 
-    const edgeExcess = Math.max(0, edgeDensity[i] - groundEdge * 0.85);
-    const inkExcess = Math.max(0, darkInkRatio[i] - groundInk * 0.85);
-    const varNorm = Math.min(1, textureVar[i] / 55);
-
-    // Peso forte para densidade de contorno/traço + tinta escura (muros, casas, ruínas, árvores) + distância do chão
-    scores[i] = (edgeExcess * 2.2) + (inkExcess * 1.9) + (gDist * 0.85) + (varNorm * 0.35);
+    // Escadas/lajes têm luminância uniforme próxima ao cluster -> darkMass baixo e bestDist baixo.
+    // Árvores densas, telhados, muros sombrios e água profunda têm darkMass alto e/ou bestDist alto.
+    const edgeSupport = Math.min(0.35, edgeDensity[i]) * (darkMass[i] > 0.14 ? 1.1 : 0.25);
+    scores[i] = (darkMass[i] * 2.4) + (bestDist * 1.15) + edgeSupport + (Math.min(1, textureVar[i] / 60) * 0.2);
   }
 
   const sortedScores = Array.from(scores).sort((a, b) => a - b);
   const sensMap = {
-    light:    { pct: 0.86, minScore: 0.78, minEdge: 0.30, minInk: 0.30 },
-    standard: { pct: 0.75, minScore: 0.60, minEdge: 0.23, minInk: 0.22 },
-    strict:   { pct: 0.62, minScore: 0.44, minEdge: 0.16, minInk: 0.15 }
+    light:    { pct: 0.90, minScore: 0.72, minDark: 0.34, minWaterDiff: 28 },
+    standard: { pct: 0.82, minScore: 0.56, minDark: 0.25, minWaterDiff: 24 },
+    strict:   { pct: 0.72, minScore: 0.44, minDark: 0.17, minWaterDiff: 20 }
   };
   const cfg = sensMap[sensitivity] || sensMap.standard;
-  const adaptiveThreshold = Math.max(cfg.minScore * 0.85, Math.min(cfg.minScore * 1.65, percentile(sortedScores, cfg.pct)));
+  const adaptiveThreshold = Math.max(cfg.minScore, Math.min(cfg.minScore * 1.65, percentile(sortedScores, cfg.pct)));
 
   for (let ty = 0; ty < h; ty++) {
     for (let tx = 0; tx < w; tx++) {
       const idx = ty * w + tx;
       const r = avgR[idx], g = avgG[idx], b = avgB[idx], lum = avgLum[idx];
-      const isDeepWater = b > r + 24 && b > g + 10 && b > 68;
-      const isRoofBlue = b > 78 && r < 68 && g < 78;
-      const isRoofRed = r > 128 && g < 78 && b < 68;
-      const isDarkWall = darkInkRatio[idx] >= Math.max(0.32, cfg.minInk * 1.45) && edgeDensity[idx] >= Math.max(0.24, cfg.minEdge * 1.15);
-      const isDenseStructure = scores[idx] >= adaptiveThreshold && (edgeDensity[idx] >= cfg.minEdge || darkInkRatio[idx] >= cfg.minInk || groundDistArr[idx] >= 0.30);
-      const isBorderAbyss = (tx === 0 || ty === 0 || tx === w - 1 || ty === h - 1) && lum < 45 && darkInkRatio[idx] > 0.55;
+      const isDeepWater = b > r + cfg.minWaterDiff && b > g + 10 && b > 68;
+      const isRoofBlue = b > 80 && r < 66 && g < 76;
+      const isRoofRed = r > 135 && g < 72 && b < 64;
+      const isDenseDarkMass = darkMass[idx] >= cfg.minDark && (minGroundDist[idx] >= 0.10 || lum < 75);
+      const isStructuralObstacle = scores[idx] >= adaptiveThreshold && (darkMass[idx] >= cfg.minDark * 0.65 || minGroundDist[idx] >= 0.24);
+      const isBorderAbyss = (tx === 0 || ty === 0 || tx === w - 1 || ty === h - 1) && lum < 45 && darkMass[idx] > 0.50;
 
-      if (isDeepWater || isRoofBlue || isRoofRed || isDarkWall || isDenseStructure || isBorderAbyss) {
+      if (isDeepWater || isRoofBlue || isRoofRed || isDenseDarkMass || isStructuralObstacle || isBorderAbyss) {
         grid[idx] = 1;
       }
     }
@@ -255,10 +247,6 @@ export function classifyObstacleTilesFromRgba(data, widthPx, heightPx, tileSize 
   return { grid, width: w, height: h };
 }
 
-/**
- * Fechamento morfológico leve (Closing 1 passo): preenche buracos internos de 1 tile
- * cercados por >= 3 vizinhos bloqueados (sem apagar muros finos).
- */
 function applyMorphologicalClosing(grid, w, h) {
   const copy = new Uint8Array(grid);
   for (let y = 1; y < h - 1; y++) {
@@ -274,10 +262,6 @@ function applyMorphologicalClosing(grid, w, h) {
   }
 }
 
-/**
- * Remove apenas "pedrinhas isoladas": componentes conexos <= 2 tiles que NÃO tocam a borda do mapa.
- * Preserva muros lineares contínuos (>= 3 tiles mesmo com 1 tile de espessura).
- */
 function removeIsolatedPebbles(grid, w, h, maxPebbleSize = 2) {
   const visited = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
@@ -307,19 +291,12 @@ function removeIsolatedPebbles(grid, w, h, maxPebbleSize = 2) {
   }
 }
 
-/**
- * Morfologia RPG Maker + Limpeza de Spawns + BFS de conectividade obrigatória.
- */
 export function enforceWalkabilityAndBfs(inputGrid, w, h, mapData, tileSize = 32, fallbackSpawn = { x: 5, y: 7 }) {
   const grid = new Uint8Array(inputGrid);
 
-  // 1. Fechamento morfológico (torna casas/telhados/matas sólidos sem apagar muros de 1 tile)
   applyMorphologicalClosing(grid, w, h);
-
-  // 2. Remove apenas pedrinhas isoladas (<= 2 tiles longe da borda)
   removeIsolatedPebbles(grid, w, h, 2);
 
-  // 3. Limpa tiles de playerSpawn, NPCs, monstros, baús e eventos
   const { playerSpawn, entities } = extractMapEntitiesForBfs(mapData, w, h, tileSize, fallbackSpawn);
   for (const ent of entities) {
     const r = ent.radius || 0;
@@ -334,7 +311,6 @@ export function enforceWalkabilityAndBfs(inputGrid, w, h, mapData, tileSize = 32
     }
   }
 
-  // 4. BFS a partir do playerSpawn e abertura do menor corredor apenas se algum ponto ficar isolado
   const computeReachable = () => {
     const reach = new Uint8Array(w * h);
     const startIdx = playerSpawn.y * w + playerSpawn.x;
@@ -439,6 +415,58 @@ export function mergeGridToRects(grid, w, h, tileSize = 32) {
     }
   }
   return rects;
+}
+
+/**
+ * Converte obstáculos box_2d [ymin, xmin, ymax, xmax] (0..1000) do Gemini com filtro anti-erro,
+ * inset de 6px por lado e validação de spawns + BFS.
+ */
+export function convertGeminiBoxesToTilesAndValidate(obstacles, wPx, hPx, mapData = {}, tileSize = 32, fallbackSpawn = { x: 5, y: 7 }) {
+  const cols = Math.floor(wPx / tileSize);
+  const rows = Math.floor(hPx / tileSize);
+  const grid = new Uint8Array(cols * rows);
+  let rejectedCount = 0;
+
+  for (const obs of Array.isArray(obstacles) ? obstacles : []) {
+    const box = obs?.box_2d;
+    if (!Array.isArray(box) || box.length !== 4) { rejectedCount++; continue; }
+
+    const cat = String(obs?.category || "").toLowerCase();
+    const lbl = String(obs?.label || "").toLowerCase();
+    if (GROUND_REJECT_TERMS.some((term) => cat.includes(term) || lbl.includes(term))) {
+      rejectedCount++;
+      continue;
+    }
+
+    const [ymin, xmin, ymax, xmax] = box.map(Number);
+    if (![ymin, xmin, ymax, xmax].every(Number.isFinite)) { rejectedCount++; continue; }
+
+    const normArea = (Math.max(0, ymax - ymin) * Math.max(0, xmax - xmin)) / 1000000;
+    if (normArea > 0.16 && cat !== "deep_water" && cat !== "cliff") {
+      rejectedCount++;
+      continue;
+    }
+
+    // Converte 0..1000 para pixels reais e aplica inset de 6px em cada lado
+    const x1 = Math.max(0, Math.min(wPx - 1, (xmin / 1000) * wPx + 6));
+    const y1 = Math.max(0, Math.min(hPx - 1, (ymin / 1000) * hPx + 6));
+    const x2 = Math.max(x1 + 1, Math.min(wPx, (xmax / 1000) * wPx - 6));
+    const y2 = Math.max(y1 + 1, Math.min(hPx, (ymax / 1000) * hPx - 6));
+
+    const tx1 = Math.max(0, Math.min(cols - 1, Math.floor(x1 / tileSize)));
+    const ty1 = Math.max(0, Math.min(rows - 1, Math.floor(y1 / tileSize)));
+    const tx2 = Math.max(tx1, Math.min(cols - 1, Math.floor((x2 - 1) / tileSize)));
+    const ty2 = Math.max(ty1, Math.min(rows - 1, Math.floor((y2 - 1) / tileSize)));
+
+    for (let ty = ty1; ty <= ty2; ty++) {
+      for (let tx = tx1; tx <= tx2; tx++) {
+        grid[ty * cols + tx] = 1;
+      }
+    }
+  }
+
+  const res = enforceWalkabilityAndBfs(grid, cols, rows, mapData, tileSize, fallbackSpawn);
+  return { ...res, rejectedCount };
 }
 
 export function validateAndMergeAiRects(aiRects, w, h, mapData = {}, tileSize = 32, fallbackSpawn = { x: 5, y: 7 }) {

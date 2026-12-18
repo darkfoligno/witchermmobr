@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
   <link rel="icon" href="/assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/css/admin.css?v=20261217_stability_admin10">
+  <link rel="stylesheet" href="/css/admin.css?v=20261217_toolbar_v2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -40,6 +40,27 @@
     </div>
 
     <div class="rpg-menubar-right">
+      <div class="server-status-wrap">
+        <button type="button" id="btn-server-status-popover" class="server-status-pill" title="Gerenciar Status do Servidor / Modo Manutenção">
+          <span id="admin-server-status-badge">🟢 ONLINE</span> · Manutenção ▾
+        </button>
+        <div id="admin-server-status-popover" class="server-status-popover hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #3d2c1c; padding-bottom:6px;">
+            <strong style="color:#ecc94b;">🌐 Status do Servidor</strong>
+          </div>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:#feb2b2; font-weight:600;">
+            <input type="checkbox" id="admin-maint-toggle">
+            Ativar Modo Manutenção (Derrubar Jogadores)
+          </label>
+          <select id="admin-maint-preset" style="background:#0a0805; border:1px solid #705335; color:#f7fafc; padding:5px 6px; border-radius:4px;">
+            <option value="beta">Próxima etapa da fase Beta não está liberada ainda...</option>
+            <option value="maintenance">Em Manutenção...</option>
+            <option value="updating">Atualizando...</option>
+          </select>
+          <input type="text" id="admin-maint-message" value="Próxima etapa da fase Beta não está liberada ainda..." placeholder="Mensagem exibida na tela de loading..." style="background:#0a0805; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
+          <button type="button" id="btn-save-server-status" class="tb-btn highlight" style="background:#742a2a; border-color:#fc8181; color:#fff5f5; font-weight:bold; padding:6px;">💾 Salvar Status do Servidor</button>
+        </div>
+      </div>
       <div class="auth-box">
         <label for="admin-key-input">Chave Admin:</label>
         <input type="password" id="admin-key-input" value="bruxo123" placeholder="Senha do painel">
@@ -49,80 +70,82 @@
     </div>
   </header>
 
-  <!-- 1.5 PAINEL DE STATUS DO SERVIDOR / MODO MANUTENÇÃO -->
-  <section id="admin-server-status-bar" style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:6px 12px; background:#1b1612; border-bottom:1px solid #4a3520; font-size:0.8rem; color:#e2e8f0;">
-    <strong style="color:#ecc94b;">🌐 Status do Servidor:</strong>
-    <span id="admin-server-status-badge" style="padding:2px 8px; border-radius:4px; font-weight:bold; background:#22543d; color:#c6f6d5;">ONLINE</span>
-    <label style="display:flex; align-items:center; gap:5px; cursor:pointer; color:#feb2b2; font-weight:600;">
-      <input type="checkbox" id="admin-maint-toggle">
-      Ativar Modo Manutenção (Derrubar Acesso de Jogadores)
-    </label>
-    <select id="admin-maint-preset" style="background:#14110e; border:1px solid #705335; color:#f7fafc; padding:3px 6px; border-radius:4px;">
-      <option value="beta">Próxima etapa da fase Beta não está liberada ainda...</option>
-      <option value="maintenance">Em Manutenção...</option>
-      <option value="updating">Atualizando...</option>
-    </select>
-    <input type="text" id="admin-maint-message" value="Próxima etapa da fase Beta não está liberada ainda..." placeholder="Mensagem exibida na tela de loading..." style="flex:1; min-width:240px; background:#14110e; border:1px solid #705335; color:#fff; padding:3px 8px; border-radius:4px;">
-    <button id="btn-save-server-status" class="tb-btn highlight" style="background:#742a2a; border-color:#fc8181; color:#fff5f5; font-weight:bold;">💾 Salvar Status do Servidor</button>
-  </section>
-
-  <!-- 2. BARRA DE FERRAMENTAS / TOOLBAR DO RPG MAKER (AÇÕES RÁPIDAS) -->
+  <!-- 2. BARRA DE FERRAMENTAS / TOOLBAR DO EDITOR DE MAPAS (2 BARRAS LIMPAS) -->
   <section class="rpg-quick-toolbar">
-    <!-- Grupo 1: Arquivo & Histórico -->
-    <div class="tool-section">
-      <button id="tb-save" class="tb-btn" title="Salvar Rascunho (Ctrl+S)">💾 Salvar</button>
-      <button id="tb-publish" class="tb-btn highlight" title="Publicar Mapa Oficial no Servidor">🚀 Publicar</button>
-      <div class="tb-divider"></div>
-      <button id="tb-undo" class="tb-btn" title="Desfazer (Ctrl+Z)">↩️</button>
-      <button id="tb-redo" class="tb-btn" title="Refazer (Ctrl+Y)">↪️</button>
+    <!-- BARRA 1: Contexto do Mapa, Arquivo & Visualização -->
+    <div class="toolbar-row">
+      <div class="toolbar-group">
+        <span class="toolbar-group-label" style="color:#ecc94b;">Mapa:</span>
+        <input type="text" id="map-quick-name-input" placeholder="Nome do mapa..." style="background:#14110e; border:1px solid #705335; color:#fff; padding:2px 6px; border-radius:3px; font-size:0.75rem; width:145px;" title="Nome editável do mapa ativo">
+        <button id="tb-save" class="tb-btn" title="Salvar Rascunho (Ctrl+S)">💾 Salvar</button>
+        <button id="tb-publish" class="tb-btn highlight" title="Publicar Mapa Oficial no Servidor">🚀 Publicar</button>
+        <button id="tb-undo" class="tb-btn" title="Desfazer (Ctrl+Z)">↩ Desfazer</button>
+        <button id="tb-redo" class="tb-btn" title="Refazer (Ctrl+Y)">↪ Refazer</button>
+      </div>
+
+      <div class="toolbar-sep"></div>
+
+      <!-- Dropdown Mapa -->
+      <div class="toolbar-dropdown-wrap">
+        <button type="button" id="btn-map-menu-dropdown" class="tb-btn" style="background:#221a12; border-color:#705335; color:#ecc94b; font-weight:bold;" title="Ações de arquivo, imagem e manutenção do mapa">🗺️ Mapa ▾</button>
+        <div id="map-menu-dropdown" class="toolbar-dropdown-menu hidden">
+          <button type="button" id="btn-open-upload-hd-map" class="tb-btn" title="Enviar Mapa HD (.png / .jpg / .webp)">📤 Enviar / Trocar Imagem do Mapa</button>
+          <button type="button" id="btn-clone-patch-tool" class="tb-btn" title="Carimbo / Retoque de Mapa HD (Alt+Clique para copiar)">🖌️ Retocar Mapa</button>
+          <button type="button" id="btn-reload-map-draft" class="tb-btn" title="Recarregar mapa do banco descartando alterações não salvas">🔄 Recarregar Mapa</button>
+          <button type="button" id="btn-open-map-bgm" class="tb-btn" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 Música BGM</button>
+          <button type="button" id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar árvore lateral)">◀/▶ Árvore de Mapas</button>
+        </div>
+      </div>
+
+      <div class="toolbar-group" style="margin-left:auto;">
+        <button id="btn-ingame-preview" class="tb-btn" style="background:#1d4044; border-color:#4fd1c5; color:#e6fffa; font-weight:bold;" title="Pré-visualização limpa com sprites animados direto no editor (sem sair do /admin)">▶ Prévia In-Game</button>
+        <button id="btn-quick-playtest-map" class="tb-btn highlight" style="background:#5b21b6; border-color:#a78bfa; color:#f5f3ff;" title="Salva, publica este mapa e abre uma aba jogável direto nele">🧪 Testar Mapa</button>
+        <div class="toolbar-sep"></div>
+        <button id="tb-toggle-xray" class="tb-btn highlight" style="background:#2b394e; border-color:#63b3ed; color:#bee3f8; font-weight:bold;" title="Exibir / Ocultar Painel Lateral de Raio-X do Mapa">📋 Raio-X</button>
+        <label class="grid-checkbox-label" style="font-size:11px; color:#cbd5e0;" title="Exibir/Ocultar grade de 32×32 px">
+          <input type="checkbox" id="chk-grid" checked> Grade 32×32
+        </label>
+      </div>
     </div>
 
-    <!-- Grupo 2: Modos do Editor HD (F6 / F7) -->
-    <div class="tool-section mode-toggle-section">
-      <button id="btn-mode-events" class="tb-toggle-btn active event-glow" title="Modo Eventos e NPCs (F6)">⚡ Eventos (F6)</button>
-      <button id="btn-mode-spawn" class="tb-toggle-btn" style="background: #2a2010; border-color: #ecc94b; color: #f6e05e; font-weight: bold;" title="Definir Ponto de Início / Respawn do Jogador (F7 — Clique no mapa para posicionar a bandeira)">🚩 Início / Respawn (F7)</button>
-      <button id="btn-boss-spawn-tool" class="tb-toggle-btn" style="background: #2b1635; border-color: #b794f4; color: #e9d8fd; font-weight: bold;" title="Definir Ponto de Spawn Central do Boss em Mapas de Instância">👹 Spawn Boss Instância</button>
-    </div>
+    <!-- BARRA 2: Paleta de Ferramentas do Mapa (Colisão | Entidades | Zonas & Caçada) -->
+    <div class="toolbar-row toolbar-row-secondary">
+      <!-- Grupo Colisão -->
+      <div class="toolbar-group">
+        <span class="toolbar-group-label">Colisão:</span>
+        <button id="btn-rect-collision-tool" class="tb-btn" style="background:#5c2b29; border-color:#feb2b2; color:#fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo</button>
+        <button id="btn-erase-collision-tool" class="tb-btn" style="background:#3b2626; border-color:#f6ad55; color:#feebc8;" title="Borracha por arrasto: apaga o tile 32×32 tocado recortando blocos grandes">🧹 Apagar</button>
+        <button id="btn-auto-detect-collision" class="tb-btn" style="background:#4a2828; border-color:#fc8181; color:#fed7d7;" title="Detectar obstáculos na imagem HD como proposta editável">✨ Auto-Colisão</button>
+        <button id="btn-test-reachability" class="tb-btn" style="background:#1e3a5f; border-color:#63b3ed; color:#bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
+      </div>
 
-    <!-- Grupo 3: Seleção de Área HD -->
-    <div class="tool-section draw-tools-section" id="draw-tools-group">
-      <button class="draw-tool-btn" data-tool="area-select" id="btn-tool-area-select" title="Seleção por Área / Retângulo (Arraste no mapa para colisão em bloco ou eventos)" style="background: #2b394e; border-color: #63b3ed; color: #bee3f8; font-weight: bold;">📐 Área</button>
-    </div>
+      <div class="toolbar-sep"></div>
 
-    <!-- Grupo 6: Utilidades do Mapa -->
-    <div class="tool-section fullmap-tools-section" style="display: flex; gap: 3px; align-items: center; border-left: 1px solid #3d2c1c; padding-left: 6px;">
-      <button id="btn-auto-detect-collision" class="tb-btn" style="background: #4a2828; border-color: #fc8181; color: #fed7d7;" title="Detectar obstáculos na imagem HD como proposta de retângulos (requer aprovação)">Auto-Colisão</button>
-      <button id="btn-rect-collision-tool" class="tb-btn" style="background: #5c2b29; border-color: #feb2b2; color: #fff5f5;" title="Desenhar, mover e redimensionar Retângulos de Colisão HD">🧱 Retângulo Colisão</button>
-      <button id="btn-erase-collision-tool" class="tb-btn" style="background: #3b2626; border-color: #f6ad55; color: #feebc8;" title="Apagar blocos de colisão clicando sobre eles no mapa (ou selecione um bloco e aperte Delete)">🧹 Apagar Colisão</button>
-      <button id="btn-safe-zone-tool" class="tb-btn" style="background: #1a4731; border-color: #48bb78; color: #c6f6d5; font-weight: bold;" title="Pintar/Remover Zona Segura (Safe Zone): também é a área oficial de Spawn/Respawn">🛡️ Safe Zone</button>
-      <button id="btn-chest-zone-tool" class="tb-btn" style="background: #5f370e; border-color: #f6ad55; color: #feebc8; font-weight: bold;" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
-      <button id="btn-hunt-zone-tool" class="tb-btn" style="background: #3b1d5e; border-color: #d6bcfa; color: #faf5ff; font-weight: bold;" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
-      <button id="btn-start-hunt-event" class="tb-btn" style="background: #744210; border-color: #ecc94b; color: #fefcbf; font-weight: bold;" title="Iniciar Evento de Caçada (5 Min — Lv 150) Agora">🏹 Iniciar Caçada Agora</button>
-      <button id="btn-clear-safezones" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; font-weight: bold;" title="Apagar todas as Safe Zones do mapa (rascunho local até Salvar e Publicar)">🧹 Apagar Safe Zones</button>
-      <button id="btn-reload-map-draft" class="tb-btn" style="background: #2b394e; border-color: #63b3ed; color: #bee3f8; font-weight: bold;" title="Recarregar mapa do banco descartando alterações não salvas">🔄 Recarregar</button>
-      <button id="btn-fishing-spot-tool" class="tb-btn" style="background: #1a365d; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Clique na beira da água para adicionar/remover Ponto de Pesca">🎣 Ponto Pesca</button>
-      <button id="btn-mining-node-tool" class="tb-btn" style="background: #2d3748; border-color: #ed8936; color: #feebc8; font-weight: bold;" title="Clique na caverna para adicionar/remover Rocha de Mineração">⛏️ Rocha Minério</button>
-      <button id="btn-clone-patch-tool" class="tb-btn" style="background: #1d4044; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Carimbo / Retoque de Mapa HD: copie grama ou terra limpa (Alt+Clique) e carimbe sobre cercas ou obstáculos">🩹 Retocar Mapa</button>
-      <button id="btn-test-reachability" class="tb-btn" style="background: #1e3a5f; border-color: #63b3ed; color: #bee3f8;" title="Testar Alcançabilidade (BFS) do spawn para NPCs e eventos">🧭 Alcançabilidade</button>
-      <button id="btn-open-upload-hd-map" class="tb-btn highlight" style="background: #234e52; border-color: #38b2ac; color: #e6fffa; font-weight: bold;" title="Enviar Mapa HD (.png / .jpg / .jfif) e processar automaticamente">🗺️ Enviar Mapa HD</button>
-      <button id="btn-open-map-bgm" class="tb-btn" style="background: #4a2840; border-color: #d53f8c; color: #fed7e2; font-weight: bold;" title="Configurar Música Ambiente (BGM) deste Mapa">🎵 BGM</button>
-      <button id="btn-toggle-left-dock" class="tb-btn" title="Alternar visão ampla (ocultar/mostrar árvore lateral)">◀/▶</button>
-    </div>
+      <!-- Grupo Entidades -->
+      <div class="toolbar-group">
+        <span class="toolbar-group-label">Entidades:</span>
+        <button id="btn-mode-events" class="tb-toggle-btn active event-glow" title="Modo Eventos e NPCs (Atalho: F6)">⚡ Eventos (F6)</button>
+        <button id="btn-mode-spawn" class="tb-toggle-btn" style="background:#2a2010; border-color:#ecc94b; color:#f6e05e; font-weight:bold;" title="Definir Ponto de Início / Respawn do Jogador (Atalho: F7)">🚩 Spawn (F7)</button>
+        <button id="btn-boss-spawn-tool" class="tb-toggle-btn" style="background:#2b1635; border-color:#b794f4; color:#e9d8fd; font-weight:bold;" title="Definir Ponto de Spawn Central do Boss em Mapas de Instância">👑 Boss Instância</button>
+        <button id="btn-fishing-spot-tool" class="tb-btn" style="background:#1a365d; border-color:#4fd1c5; color:#e6fffa; font-weight:bold;" title="Clique na beira da água para adicionar/remover Ponto de Pesca">🎣 Pesca</button>
+        <button id="btn-mining-node-tool" class="tb-btn" style="background:#2d3748; border-color:#ed8936; color:#feebc8; font-weight:bold;" title="Clique na caverna para adicionar/remover Rocha de Mineração">⛏️ Minério</button>
+      </div>
 
-    <!-- Grupo 7: Nome do Mapa & Teste Rápido -->
-    <div class="tool-section map-quick-edit-section" style="display: flex; gap: 4px; align-items: center; border-left: 1px solid #3d2c1c; padding-left: 6px;">
-      <span class="tb-section-label" style="color: #ecc94b; font-weight: bold;">Mapa:</span>
-      <input type="text" id="map-quick-name-input" placeholder="Nome..." style="background: #14110e; border: 1px solid #705335; color: #fff; padding: 2px 6px; border-radius: 3px; font-size: 0.75rem; width: 140px;" title="Nome editável do mapa ativo">
-      <button id="btn-quick-playtest-map" class="tb-btn highlight" style="background: #5b21b6; border-color: #a78bfa; color: #f5f3ff;" title="Salvar, Publicar e Testar este Mapa no Jogo">🎮 Testar</button>
-      <button id="btn-ingame-preview" class="tb-btn" style="background: #1d4044; border-color: #4fd1c5; color: #e6fffa; font-weight: bold;" title="Visualização limpa In-Game com sprites animados sobre o mapa">👁️ Prévia In-Game</button>
-    </div>
+      <div class="toolbar-sep"></div>
 
-    <!-- Grupo 8: Grade & Painel Raio-X -->
-    <div class="tool-section" style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
-      <button id="tb-toggle-xray" class="tb-btn highlight" style="background: #2b394e; border-color: #63b3ed; color: #bee3f8; font-weight: bold;" title="Exibir / Ocultar Painel Lateral de Raio-X do Mapa">📋 Raio-X</button>
-      <label class="grid-checkbox-label" style="font-size: 11px; color: #cbd5e0;">
-        <input type="checkbox" id="chk-grid" checked> Grade 32x32
-      </label>
+      <!-- Dropdown Zonas & Caçada -->
+      <div class="toolbar-dropdown-wrap">
+        <button type="button" id="btn-zones-dropdown" class="tb-btn" style="background:#1a3026; border-color:#48bb78; color:#c6f6d5; font-weight:bold;" title="Ferramentas de Safe Zone, Baús, Área e Evento de Caçada">🛡️ Zonas &amp; Caçada ▾</button>
+        <div id="zones-dropdown-menu" class="toolbar-dropdown-menu hidden">
+          <button type="button" class="draw-tool-btn" data-tool="area-select" id="btn-tool-area-select" title="Seleção por Área / Retângulo (Arraste no mapa para colisão ou eventos)">📐 Área</button>
+          <button type="button" id="btn-safe-zone-tool" class="tb-btn" title="Pintar/Remover Zona Segura (Safe Zone)">🛡️ Safe Zone</button>
+          <button type="button" id="btn-chest-zone-tool" class="tb-btn" title="Desenhar Áreas Válidas de Drop de Baús">🧰 Zona Baús</button>
+          <button type="button" id="btn-hunt-zone-tool" class="tb-btn" title="Pintar/Apagar Área de Spawn de Caçada (Lv 150)">🏹 Área Caçada</button>
+          <div class="toolbar-dropdown-sep"></div>
+          <button type="button" id="btn-start-hunt-event" class="tb-btn" style="color:#fefcbf;" title="Iniciar Evento de Caçada (5 Min — Lv 150) Agora">🔥 Iniciar Caçada Agora</button>
+          <button type="button" id="btn-clear-safezones" class="tb-btn" style="color:#fed7d7;" title="Apagar todas as Safe Zones do mapa">🧹 Apagar Safe Zones</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -4525,6 +4548,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261217_smartcol2"></script>
+  <script type="module" src="/js/admin.js?v=20261217_toolbar_v2"></script>
 </body>
 </html>

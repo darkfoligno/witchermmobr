@@ -1,6 +1,36 @@
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { db } from "../db/client.js";
 import { Monster } from "./Monster.js";
 import { gameData } from "./GameData.js";
+
+const __mmDir = path.dirname(fileURLToPath(import.meta.url));
+const __mmPublicDir = path.resolve(__mmDir, "../../public");
+
+function resolveMapImageMtimeMs(baseUrl, mapId) {
+  try {
+    const cleanRel = String(baseUrl || "").split("?")[0].replace(/^\/+/, "");
+    const baseName = path.basename(cleanRel || `${mapId}.png`).replace(/\.(png|jpe?g|webp)$/i, "");
+    const candidates = [
+      cleanRel ? path.join(__mmPublicDir, cleanRel) : null,
+      path.join(__mmPublicDir, "assets", "uploads", `${baseName}.png`),
+      path.join(__mmPublicDir, "assets", "uploads", `${baseName}.webp`),
+      path.join(__mmPublicDir, "assets", "maps", `${baseName}.webp`),
+      path.join(__mmPublicDir, "assets", "maps", `${baseName}.png`)
+    ].filter(Boolean);
+    let newest = 0;
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        const mt = Math.floor(fs.statSync(p).mtimeMs || 0);
+        if (mt > newest) newest = mt;
+      }
+    }
+    return newest;
+  } catch {
+    return 0;
+  }
+}
 
 export class MapManager {
   constructor(gameEngine) {
@@ -63,7 +93,8 @@ export class MapManager {
 
         const rawBg = String(parsed?.bgImage || parsed?.backgroundImage || `/assets/maps/${row.id}.png`);
         const baseImageUrl = rawBg.split("?")[0];
-        const imageVersion = Number(parsed?.image_version) || Number(rawBg.includes("?v=") ? rawBg.split("?v=")[1] : 0) || Number(row.version) || 1;
+        const diskMtime = resolveMapImageMtimeMs(baseImageUrl, row.id);
+        const imageVersion = diskMtime || Number(parsed?.image_version) || Number(rawBg.includes("?v=") ? rawBg.split("?v=")[1] : 0) || Number(row.version) || 1;
         const versionedBg = `${baseImageUrl}?v=${imageVersion}`;
 
         if (parsed && typeof parsed === "object") {

@@ -1827,6 +1827,37 @@ const MIGRATIONS = [
       });
       console.log("[Migration 030_taverna_nargor_4x] Nargor na Taverna atualizado com scale=4.0.");
     }
+  },
+  {
+    version: "031_saskia_skill1_no_cd_and_pomar_fix",
+    description: "Zera cooldown_ms da Skill 1 da Saskia (saskia_1) e limpa portais/imagem do Pomar Branco.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 031] Backup aviso:", e.message));
+
+      await client.execute({
+        sql: "UPDATE skills SET cooldown_ms = 0 WHERE id = 'saskia_1' OR (hero_id = 'saskia' AND slot = 1)"
+      });
+
+      const res = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'pomarbranco' LIMIT 1");
+      if (res.rows?.length) {
+        const ts = Date.now();
+        const patchPomar = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          delete d.portals;
+          d.bgImage = `/assets/maps/pomarbranco.webp?v=${ts}`;
+          d.backgroundImage = `/assets/maps/pomarbranco.webp?v=${ts}`;
+          d.image_version = ts;
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'pomarbranco'",
+          args: [patchPomar(res.rows[0].published_data), patchPomar(res.rows[0].draft_data)]
+        });
+      }
+      console.log("[Migration 031_saskia_skill1_no_cd_and_pomar_fix] saskia_1 cooldown_ms=0 e pomarbranco limpo.");
+    }
   }
 ];
 

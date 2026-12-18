@@ -2508,9 +2508,6 @@ export class GameScene extends Phaser.Scene {
     this._pomarTimers = [];
 
     const strips = [];
-    if (map.id === "pomarbranco") {
-      strips.push({ xStart: 21, xEnd: 31, y: 3, isPomarMain: true });
-    }
     for (const p of customPortals) {
       const xs = Number(p.xStart ?? p.x ?? 0);
       const xe = Number(p.xEnd ?? xs);
@@ -3044,6 +3041,12 @@ export class GameScene extends Phaser.Scene {
       const bgKey = isVizima ? "vizima_full_map" : `map_bg_${map.id}${imgVer ? `_v${imgVer}` : ""}`;
       if (!isVizima) {
         if (!this._loadedMapTextureKeys) this._loadedMapTextureKeys = new Set();
+        for (const oldKey of Array.from(this._loadedMapTextureKeys)) {
+          if (oldKey.startsWith(`map_bg_${map.id}`) && oldKey !== bgKey) {
+            if (this.textures.exists(oldKey)) this.textures.remove(oldKey);
+            this._loadedMapTextureKeys.delete(oldKey);
+          }
+        }
         this._loadedMapTextureKeys.add(bgKey);
       }
       if (!this._hasValidTexture(bgKey)) {
@@ -8024,7 +8027,7 @@ export class GameScene extends Phaser.Scene {
   getBasicAttackStyle(heroKey) {
     const k = String(heroKey || "").replace(/^hero_/, "").toLowerCase();
     if (k === "olgierd") return "saber";
-    if (["geralt", "ciri", "eskel", "letho", "cerys"].includes(k)) return "sword";
+    if (["geralt", "ciri", "eskel", "letho", "cerys", "saskia", "vesemir"].includes(k)) return "sword";
     if (["dandelion", "priscilla"].includes(k)) return "lute";
     if (["sigismund", "syanna", "vlodimir"].includes(k)) return "dagger";
     if (k === "lambert") return "bow";
@@ -8073,16 +8076,16 @@ export class GameScene extends Phaser.Scene {
     const zoltanMult = 1.0;
     const dir = ["up", "left", "down", "right"].includes(facing) ? facing : "down";
 
-    // Micro-reação corporal sutil sincronizada
+    // Impulso direcional rápido do herói (lunge 5px em ~140ms) sincronizado com o golpe
     if (!heroSprite._inBasicLunge) {
       heroSprite._inBasicLunge = true;
-      const nudgeX = dir === "left" ? -3 : (dir === "right" ? 3 : 0);
-      const nudgeY = dir === "up" ? -3 : (dir === "down" ? 3 : 0);
+      const nudgeX = dir === "left" ? -5 : (dir === "right" ? 5 : 0);
+      const nudgeY = dir === "up" ? -5 : (dir === "down" ? 5 : 0);
       this.tweens.add({
         targets: heroSprite,
         x: heroSprite.x + nudgeX,
         y: heroSprite.y + nudgeY,
-        duration: 65,
+        duration: 70,
         ease: "Quad.easeOut",
         yoyo: true,
         onComplete: () => {
@@ -8111,31 +8114,56 @@ export class GameScene extends Phaser.Scene {
     const aimRad = Math.atan2(ty - originY, tx - originX);
     const aimDeg = Phaser.Math.RadToDeg(aimRad);
 
-    // 1. ARMAS LPC ANIMADAS (sword, saber, axe, dagger, bow)
-    const lpcMap = {
-      sword:  { tex: "lpc_sword",  scale: 0.72 * zoltanMult, offY: -24 * zoltanMult },
-      saber:  { tex: "lpc_saber",  scale: 0.78 * zoltanMult, offY: -24 * zoltanMult },
-      axe:    { tex: "lpc_axe",    scale: 0.72 * zoltanMult, offY: -24 * zoltanMult },
-      dagger: { tex: "lpc_dagger", scale: 0.88 * zoltanMult, offY: -24 * zoltanMult },
-      bow:    { tex: "lpc_bow",    scale: 0.88 * zoltanMult, offY: -24 * zoltanMult }
-    };
+    // 1. ARCO DE CORTE DIRECIONAL LIMPO (sword, saber, axe, dagger) + ARCO (bow)
+    if (style === "sword" || style === "saber" || style === "axe" || style === "dagger") {
+      const dirAngle = dir === "right" ? 0 : (dir === "down" ? Math.PI * 0.5 : (dir === "left" ? Math.PI : -Math.PI * 0.5));
+      const arcDist = 20 * zoltanMult;
+      const cx = heroSprite.x + Math.cos(dirAngle) * arcDist;
+      const cy = heroSprite.y - Math.round(18 * zoltanMult) + Math.sin(dirAngle) * arcDist;
+      const radius = (style === "dagger" ? 16 : (style === "axe" ? 24 : 22)) * zoltanMult;
+      const bladeColor = style === "saber" ? 0xfbbf24 : (cleanKey === "ciri" ? 0x6ee7b7 : 0xf1f5f9);
+      const trailColor = style === "saber" ? 0xf59e0b : (cleanKey === "saskia" ? 0xfb923c : 0x94a3b8);
 
-    if (lpcMap[style]) {
-      const cfg = lpcMap[style];
+      const slashGfx = this.add.graphics().setDepth(dir === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 3));
+      this.tweens.add({
+        targets: { t: 0 },
+        t: 1,
+        duration: 135,
+        ease: "Cubic.easeOut",
+        onUpdate: (tw) => {
+          if (!slashGfx.active) return;
+          const p = tw.getValue();
+          slashGfx.clear();
+          const sweepStart = dirAngle - Math.PI * 0.42 + p * Math.PI * 0.25;
+          const sweepEnd = dirAngle + Math.PI * 0.42;
+          slashGfx.lineStyle(3.2, trailColor, 0.45 * (1 - p));
+          slashGfx.beginPath();
+          slashGfx.arc(cx, cy, radius, sweepStart, sweepEnd, false);
+          slashGfx.strokePath();
+          slashGfx.lineStyle(1.8, bladeColor, 0.95 * (1 - p * 0.45));
+          slashGfx.beginPath();
+          slashGfx.arc(cx, cy, radius, sweepStart, sweepEnd, false);
+          slashGfx.strokePath();
+        },
+        onComplete: () => slashGfx.destroy()
+      });
+      return;
+    }
+
+    if (style === "bow") {
+      const cfg = { tex: "lpc_bow", scale: 0.88 * zoltanMult, offY: -24 * zoltanMult };
       const animKey = `${cfg.tex}_${dir}`;
       if (this.textures.exists(cfg.tex) && this.anims.exists(animKey)) {
         const wpnSpr = this.add.sprite(heroSprite.x, heroSprite.y + cfg.offY, cfg.tex, 0)
           .setOrigin(0.5, 0.5)
           .setScale(cfg.scale)
           .setDepth(dir === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 2));
-
         wpnSpr._ownerSprite = heroSprite;
         wpnSpr._offX = 0;
         wpnSpr._offY = cfg.offY;
         wpnSpr._facing = dir;
         if (!this._activeWeaponOverlays) this._activeWeaponOverlays = new Set();
         this._activeWeaponOverlays.add(wpnSpr);
-
         wpnSpr.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
           this._activeWeaponOverlays?.delete(wpnSpr);
           if (wpnSpr && wpnSpr.active) wpnSpr.destroy();
@@ -8143,35 +8171,32 @@ export class GameScene extends Phaser.Scene {
         wpnSpr.play(animKey);
       }
 
-      // Lambert (arco/besta): projétil de flecha sincronizado indo até o alvo
-      if (style === "bow") {
-        const hasArrowTex = this.textures.exists("weapon_arrow");
-        let arrow;
-        if (hasArrowTex) {
-          const af = this.textures.get("weapon_arrow").get(0);
-          const isVert = af ? (af.height > af.width) : false;
-          const aScale = (isVert ? 18 : 6) / Math.max(8, Number(af?.height || 18));
-          arrow = this.add.image(originX, originY, "weapon_arrow")
-            .setOrigin(0.5, 0.5)
-            .setScale(aScale)
-            .setDepth(heroSprite.depth + 4)
-            .setAngle(isVert ? (aimDeg + 90) : aimDeg);
-        } else {
-          arrow = this.add.rectangle(originX, originY, 16, 2.5, 0xe2e8f0)
-            .setDepth(heroSprite.depth + 4)
-            .setAngle(aimDeg);
-        }
-        const dist = Math.hypot(tx - originX, ty - originY);
-        const travelMs = Math.max(100, Math.min(220, Math.round(dist * 0.55)));
-        this.tweens.add({
-          targets: arrow,
-          x: tx,
-          y: ty,
-          duration: travelMs,
-          ease: "Linear",
-          onComplete: () => arrow.destroy()
-        });
+      const hasArrowTex = this.textures.exists("weapon_arrow");
+      let arrow;
+      if (hasArrowTex) {
+        const af = this.textures.get("weapon_arrow").get(0);
+        const isVert = af ? (af.height > af.width) : false;
+        const aScale = (isVert ? 18 : 6) / Math.max(8, Number(af?.height || 18));
+        arrow = this.add.image(originX, originY, "weapon_arrow")
+          .setOrigin(0.5, 0.5)
+          .setScale(aScale)
+          .setDepth(heroSprite.depth + 4)
+          .setAngle(isVert ? (aimDeg + 90) : aimDeg);
+      } else {
+        arrow = this.add.rectangle(originX, originY, 16, 2.5, 0xe2e8f0)
+          .setDepth(heroSprite.depth + 4)
+          .setAngle(aimDeg);
       }
+      const dist = Math.hypot(tx - originX, ty - originY);
+      const travelMs = Math.max(100, Math.min(220, Math.round(dist * 0.55)));
+      this.tweens.add({
+        targets: arrow,
+        x: tx,
+        y: ty,
+        duration: travelMs,
+        ease: "Linear",
+        onComplete: () => arrow.destroy()
+      });
       return;
     }
 
@@ -8222,12 +8247,9 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 4. MAGIA (demais heróis): brilho rápido + projétil mágico padrão
-    const glow = this.add.circle(originX, originY, 5, 0x38bdf8, 0.75).setDepth(heroSprite.depth + 3);
-    this.tweens.add({ targets: glow, scale: 1.5, alpha: 0, duration: 110, onComplete: () => glow.destroy() });
-
-    const bolt = this.add.circle(originX, originY, 4.5, 0xc084fc, 0.95).setDepth(heroSprite.depth + 4);
-    bolt.setStrokeStyle(1.5, 0xe0f2fe, 0.85);
+    // 4. MAGIA (feiticeiros em ataque básico): projétil arcano sutil sem bolas azuis genéricas
+    const boltColor = /triss|fire/i.test(cleanKey) ? 0xff7a2b : 0xc084fc;
+    const bolt = this.add.circle(originX, originY, 4, boltColor, 0.92).setDepth(heroSprite.depth + 4);
     const dist = Math.hypot(tx - originX, ty - originY);
     const travelMs = Math.max(110, Math.min(210, Math.round(dist * 0.65)));
     this.tweens.add({
@@ -8236,11 +8258,7 @@ export class GameScene extends Phaser.Scene {
       y: ty,
       duration: travelMs,
       ease: "Quad.easeOut",
-      onComplete: () => {
-        const burst = this.add.circle(tx, ty, 5, 0x38bdf8, 0.65).setDepth(heroSprite.depth + 4);
-        this.tweens.add({ targets: burst, scale: 1.9, alpha: 0, duration: 110, onComplete: () => burst.destroy() });
-        bolt.destroy();
-      }
+      onComplete: () => bolt.destroy()
     });
   }
 

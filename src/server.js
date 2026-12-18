@@ -243,23 +243,52 @@ app.get("/adm", (_req, res) => res.redirect("/admin"));
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
   const cleanRel = req.path.replace(/^\/+/, "");
-  if (req.path.startsWith("/assets/uploads/")) {
-    const origUpload = path.join(rootDir, "public", cleanRel);
-    if (!fs.existsSync(origUpload)) {
-      const m = req.path.match(/^\/assets\/uploads\/(.+)\.(png|jpe?g|webp)$/i);
-      if (m) {
-        const baseName = m[1];
-        const candidates = [
-          path.join(rootDir, "public", "assets", "uploads", `${baseName}.webp`),
-          path.join(rootDir, "public", "assets", "maps", `${baseName}.webp`),
-          path.join(rootDir, "public", "sprites_padronizados", `${baseName}.webp`)
-        ];
-        for (const cand of candidates) {
-          if (fs.existsSync(cand)) {
-            res.type("image/webp");
-            return res.sendFile(cand);
+  if (req.path.startsWith("/assets/uploads/") || req.path.startsWith("/assets/maps/")) {
+    res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    const isUploads = req.path.startsWith("/assets/uploads/");
+    const origPath = path.join(rootDir, "public", cleanRel);
+    const m = req.path.match(/^\/assets\/(?:uploads|maps)\/(.+)\.(png|jpe?g|webp)$/i);
+    if (m) {
+      const baseName = m[1];
+      const webpSameDir = path.join(rootDir, "public", "assets", isUploads ? "uploads" : "maps", `${baseName}.webp`);
+      const origExists = fs.existsSync(origPath);
+      const webpExists = fs.existsSync(webpSameDir);
+
+      // Se ambos existem no mesmo diretório, serve sempre o mais recente por mtimeMs
+      if (origExists && webpExists && origPath !== webpSameDir) {
+        const origMt = fs.statSync(origPath).mtimeMs || 0;
+        const webpMt = fs.statSync(webpSameDir).mtimeMs || 0;
+        if (webpMt > origMt) {
+          res.type("image/webp");
+          return res.sendFile(webpSameDir);
+        }
+        return res.sendFile(origPath);
+      }
+      if (origExists) {
+        return res.sendFile(origPath);
+      }
+      // Só faz fallback entre diretórios quando o arquivo exato NÃO existe
+      const candidates = [
+        path.join(rootDir, "public", "assets", "uploads", `${baseName}.webp`),
+        path.join(rootDir, "public", "assets", "uploads", `${baseName}.png`),
+        path.join(rootDir, "public", "assets", "maps", `${baseName}.webp`),
+        path.join(rootDir, "public", "assets", "maps", `${baseName}.png`),
+        path.join(rootDir, "public", "sprites_padronizados", `${baseName}.webp`)
+      ];
+      let bestCand = null;
+      let bestMt = -1;
+      for (const cand of candidates) {
+        if (fs.existsSync(cand)) {
+          const mt = fs.statSync(cand).mtimeMs || 0;
+          if (mt > bestMt) {
+            bestMt = mt;
+            bestCand = cand;
           }
         }
+      }
+      if (bestCand) {
+        if (bestCand.endsWith(".webp")) res.type("image/webp");
+        return res.sendFile(bestCand);
       }
     }
   }
@@ -352,9 +381,7 @@ app.use(express.static(path.join(rootDir, "public"), {
   setHeaders: (res, filePath) => {
     const norm = String(filePath || "").replace(/\\/g, "/");
     if (norm.includes("/assets/maps/") || norm.includes("/assets/uploads/")) {
-      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-      res.setHeader("Pragma", "no-cache");
-      res.setHeader("Expires", "0");
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
     } else if (norm.endsWith(".html")) {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");

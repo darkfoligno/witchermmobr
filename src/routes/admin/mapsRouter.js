@@ -177,8 +177,28 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       }).catch(() => {});
 
       const targetDiskPath = safeResolveInside(mapsDir, targetFilename);
+      // Gera/sobrescreve também a versão .webp oficial em maps/ e remove cópias conflitantes em uploads/
+      if (targetDiskPath && fs.existsSync(targetDiskPath)) {
+        const webpDiskPath = safeResolveInside(mapsDir, `${cleanId}.webp`);
+        if (webpDiskPath && webpDiskPath !== targetDiskPath) {
+          await execFileAsync("python", [
+            "-c",
+            "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2], format='WEBP', quality=90, method=3)",
+            targetDiskPath,
+            webpDiskPath
+          ], { cwd: rootDir, timeout: 25000 }).catch((e) => console.warn("[Retouch] Aviso ao gerar .webp:", e.message));
+        }
+        const uploadsDir = path.join(rootDir, "public", "assets", "uploads");
+        for (const ext of [".png", ".jpg", ".jpeg", ".webp"]) {
+          const oldUp = safeResolveInside(uploadsDir, `${cleanId}${ext}`);
+          if (oldUp && fs.existsSync(oldUp)) {
+            try { fs.unlinkSync(oldUp); } catch {}
+          }
+        }
+      }
       const dims = (targetDiskPath && fs.existsSync(targetDiskPath)) ? getImageDimensions(targetDiskPath) : { width: 0, height: 0 };
       const versionedUrl = `${stored.url}?v=${ts}`;
+      req.app?.locals?.invalidateStaticCaches?.();
 
       // Preserva 100% de collisions, safeZones, spawns, events e playerSpawn; atualiza bgImage, backgroundImage e image_version
       draftObj.bgImage = versionedUrl;

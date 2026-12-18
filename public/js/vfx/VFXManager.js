@@ -377,13 +377,27 @@ export class VFXManager {
   playSkillEffect(data) {
     const fromX = data.fromX ?? data.x ?? 0;
     const fromY = data.fromY ?? data.y ?? 0;
-    const toX = data.movedPlayer ? (data.x ?? data.targetX ?? fromX) : (data.targetX ?? fromX);
-    const toY = data.movedPlayer ? (data.y ?? data.targetY ?? fromY) : (data.targetY ?? fromY);
+    let toX = data.movedPlayer ? (data.x ?? data.targetX ?? fromX) : (data.targetX ?? fromX);
+    let toY = data.movedPlayer ? (data.y ?? data.targetY ?? fromY) : (data.targetY ?? fromY);
     const skillId = (data.skillId || "").toLowerCase();
     const slot = data.slot || parseInt(skillId.split("_")[1] || "1", 10) || 1;
 
-    // Ponte direta SKILL_PROCEDURAL_VFX (23 Heróis × 8 Slots)
+    // Limita alcance visual de habilidades single-target corpo a corpo a 1–2 tiles (32px–64px)
+    const MELEE_SINGLE_METHODS = new Set(["playSwordSlash", "playSonicBlade", "playHeavyAxeSlam", "playVampireClaw"]);
     const mappedMethod = SKILL_PROCEDURAL_VFX[skillId];
+    const isMeleeRange = Boolean(data.isMelee || MELEE_SINGLE_METHODS.has(mappedMethod) || (Number(data.range) > 0 && Number(data.range) <= 96));
+    if (isMeleeRange && !data.movedPlayer) {
+      const maxReach = Math.min(Number(data.range) > 0 ? Number(data.range) : 64, 64);
+      const dx = toX - fromX;
+      const dy = toY - fromY;
+      const d = Math.hypot(dx, dy);
+      if (d > maxReach && d > 0.001) {
+        toX = Math.round(fromX + (dx / d) * maxReach);
+        toY = Math.round(fromY + (dy / d) * maxReach);
+      }
+    }
+
+    // Ponte direta SKILL_PROCEDURAL_VFX (23 Heróis × 8 Slots)
     if (mappedMethod && typeof this[mappedMethod] === "function") {
       if (mappedMethod === "playChaosPortal") {
         this.playChaosPortal(fromX, fromY);
@@ -393,9 +407,9 @@ export class VFXManager {
       } else if (CASTER_CENTERED_PROCEDURAL.has(mappedMethod)) {
         this[mappedMethod](data.x ?? fromX, data.y ?? fromY);
       } else if (TARGET_CENTERED_PROCEDURAL.has(mappedMethod)) {
-        this[mappedMethod](data.targetX ?? toX, data.targetY ?? toY);
+        this[mappedMethod](toX, toY);
       } else {
-        this[mappedMethod](fromX, fromY, data.targetX ?? toX, data.targetY ?? toY);
+        this[mappedMethod](fromX, fromY, toX, toY);
       }
       return;
     }

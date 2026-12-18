@@ -81,9 +81,17 @@ export const UseEffectActionSchema = z.discriminatedUnion("action", [
   }).strict(),
   z.object({
     action: z.literal("applyBuff"),
-    buff: z.enum(["thunderbolt", "speed_boost", "iron_skin", "crit_boost", "bard_damage_boost", "chaos_channeling", "shield"]),
+    buff: z.enum([
+      "thunderbolt", "speed_boost", "iron_skin", "crit_boost", "bard_damage_boost", "chaos_channeling", "shield",
+      "stun_aoe", "atk_buff", "night_vision", "energy_regen_boost", "sign_intensity_buff",
+      "retaliation_damage", "stealth", "lifesteal_buff", "full_hp_buff", "vigor_heal",
+      "max_hp_buff", "freeze_aoe", "burn_aoe", "silence_aoe", "random_dmg_boost", "bunipp_evasion"
+    ]),
     durationMs: z.number().int().min(1000).max(600000),
-    amount: z.number().finite().min(0).max(10000).optional()
+    amount: z.number().finite().min(0).max(10000).optional(),
+    minPct: z.number().finite().min(0).max(1000).optional(),
+    maxPct: z.number().finite().min(0).max(1000).optional(),
+    missChance: z.number().finite().min(0).max(1).optional()
   }).strict(),
   z.object({
     action: z.literal("setSwitch"),
@@ -96,10 +104,28 @@ export const UseEffectActionSchema = z.discriminatedUnion("action", [
     variableId: z.number().int().min(1).max(100),
     delta: z.number().finite().min(-100000).max(100000),
     scope: z.enum(["player", "global"]).default("player")
+  }).strict(),
+  z.object({
+    action: z.literal("crystal_ball_daily")
+  }).strict(),
+  z.object({
+    action: z.literal("expBooster"),
+    pct: z.number().finite().min(1).max(500).optional(),
+    durationMs: z.number().int().min(1000).max(86400000).optional()
+  }).strict(),
+  z.object({
+    action: z.literal("goldBooster"),
+    pct: z.number().finite().min(1).max(500).optional(),
+    durationMs: z.number().int().min(1000).max(86400000).optional()
   }).strict()
 ]);
 
-export const UseEffectSchema = z.array(UseEffectActionSchema).min(1).max(8);
+export const UseEffectSchema = z.union([
+  z.array(UseEffectActionSchema).min(0).max(8),
+  z.object({
+    openModal: z.string().min(1).max(80)
+  }).strict()
+]);
 
 // 1.2: Schema para special_behaviors de monstros (apenas ações e imunidades com handler real em Monster.js)
 const MonsterActionSchema = z.object({

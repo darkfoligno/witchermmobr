@@ -1440,6 +1440,24 @@ const MIGRATIONS = [
       `);
       console.log("[Migration 021_hunt_event_config_and_schedule] Tabela hunt_event_config pronta (12:00,21:00 BRT, Lv 100+).");
     }
+  },
+  {
+    version: "022_boss_scrolls_and_item_fixes",
+    description: "Adiciona coluna inventory.metadata para Pergaminhos de Conjunção nominados, calibra valor do pergaminho para 25.000g e remove duplicatas em loot_tables.",
+    async up(client) {
+      const invCols = new Set((await client.execute("PRAGMA table_info(inventory)")).rows.map((r) => String(r.name)));
+      if (!invCols.has("metadata")) {
+        await client.execute("ALTER TABLE inventory ADD COLUMN metadata TEXT DEFAULT NULL");
+      }
+      await client.execute({
+        sql: "UPDATE items SET value = 25000, updated_at = CURRENT_TIMESTAMP WHERE id = 'pergaminho_conjuncao_esferas'",
+        args: []
+      }).catch(async () => {
+        await client.execute("UPDATE items SET value = 25000 WHERE id = 'pergaminho_conjuncao_esferas'");
+      });
+      await client.execute("DELETE FROM loot_tables WHERE item_id = 'pergaminho_conjuncao_esferas'");
+      console.log("[Migration 022_boss_scrolls_and_item_fixes] inventory.metadata pronta, pergaminho_conjuncao_esferas=25000g, drops globais 4%/33% ativos.");
+    }
   }
 ];
 

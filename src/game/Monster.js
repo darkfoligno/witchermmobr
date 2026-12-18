@@ -62,6 +62,7 @@ export class Monster {
     this.noRespawn = Boolean(spawnOpts?.noRespawn);
     this.isHuntEventMonster = Boolean(spawnOpts?.isHuntEventMonster);
     this.isConjunctionBoss = Boolean(spawnOpts?.isConjunctionBoss);
+    this.conjunctionScaleMult = this.isConjunctionBoss ? Math.max(1, Number(spawnOpts?.conjunctionScaleMult || 4.0)) : 1.0;
     this.forceAllDropsChancePct = Number(spawnOpts?.forceAllDropsChancePct || 0);
 
     // FSM: 'IDLE', 'CHASE', 'ATTACK', 'RETURNING', 'DEAD'
@@ -2621,6 +2622,8 @@ export class Monster {
       canonScalePct: this.canonScalePct,
       tier: this.tier,
       isBoss: this.isBoss,
+      isConjunctionBoss: Boolean(this.isConjunctionBoss),
+      conjunctionScaleMult: this.isConjunctionBoss ? (this.conjunctionScaleMult || 4.0) : 1.0,
       level: this.level,
       x: Math.round(this.x),
       y: Math.round(this.y),

@@ -94,11 +94,11 @@ export function registerCatalogRoutes(router, { checkAdminAuth, rootDir }) {
         itemStatus = existingRes.rows?.[0]?.status === "unimplemented" ? "unimplemented" : "active";
       }
 
-      // 1.1 / 1.7 Validação estrita de items.use_effect (permite chaves nativas [A-Z0-9_:-] ou formato legado quando status === 'unimplemented')
+      // 1.1 / 1.7 Validação estrita de items.use_effect (permite chaves nativas [a-zA-Z0-9_:-] ou JSON predefinido)
       let validatedUseEffect = null;
       if (use_effect !== null && use_effect !== undefined && String(use_effect).trim() !== "") {
         const effStr = String(use_effect).trim();
-        if (typeof use_effect === "string" && /^[A-Z0-9_:-]{2,80}$/.test(effStr)) {
+        if (typeof use_effect === "string" && /^[a-zA-Z0-9_:-]{2,80}$/.test(effStr)) {
           validatedUseEffect = effStr;
         } else {
           const effCheck = validateWithSchema(UseEffectSchema, use_effect, 16 * 1024);

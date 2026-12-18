@@ -8,6 +8,7 @@ import { GatheringSystem } from "./GatheringSystem.js";
 import { Monster } from "./Monster.js";
 import { SpatialHash } from "./SpatialHash.js";
 import { gameData } from "./GameData.js";
+import { pickRandomConjunctionBossMetadata, formatConjunctionScrollDisplayName } from "./conjunctionScrollUtils.js";
 import { PersistenceManager } from "../db/persistence.js";
 import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 import { withPlayerLock } from "./playerLock.js";
@@ -114,16 +115,27 @@ export class GameEngine {
     return pool;
   }
 
-  createConjunctionInstance(invoker, members = []) {
+  createConjunctionInstance(invoker, members = [], opts = {}) {
     const pool = this.getConjunctionBossPool();
-    if (pool.length === 0) {
-      return { ok: false, error: "Nenhum Boss elegível encontrado no catálogo." };
+    const targetLow = String(opts?.targetBossCode || "").trim().toLowerCase();
+    let bossTpl = null;
+    if (targetLow) {
+      bossTpl = gameData.monsters?.get(targetLow)
+        || Array.from(gameData.monsters?.values() || []).find(
+          (m) => m && (String(m.id || "").toLowerCase() === targetLow || String(m.code || "").toLowerCase() === targetLow)
+        )
+        || null;
+    }
+    if (!bossTpl) {
+      if (pool.length === 0) {
+        return { ok: false, error: "Nenhum Boss elegível encontrado no catálogo." };
+      }
+      bossTpl = pool[Math.floor(Math.random() * pool.length)];
     }
     const tplMap = this.mapManager?.getMapStrict?.("ruinas_elficas_instancia");
     if (!tplMap) {
       return { ok: false, error: "Mapa template ruinas_elficas_instancia não encontrado." };
     }
-    const bossTpl = pool[Math.floor(Math.random() * pool.length)];
     const instanceId = `inst_conj_${crypto.randomUUID().slice(0, 8)}`;
     const mapScale = Number(tplMap.mapScale || tplMap.data?.map_scale || 1.6);
     const rawSpawn = tplMap.data?.playerSpawn || tplMap.data?.spawn || { x: tplMap.nativeSpawnX || 224, y: tplMap.nativeSpawnY || 384 };
@@ -133,7 +145,9 @@ export class GameEngine {
     const bossSpawnX = Math.round(Number(rawBossPt.x || 768) * mapScale);
     const bossSpawnY = Math.round(Number(rawBossPt.y || 384) * mapScale);
 
-    const bossLevel = Math.min(165, Math.max(1, Number(invoker?.level || 1) + 15));
+    const levelList = (Array.isArray(members) && members.length > 0 ? members : [invoker]).map((m) => Math.max(1, Number(m?.level || 1)));
+    const avgGroupLevel = levelList.reduce((acc, lv) => acc + lv, 0) / Math.max(1, levelList.length);
+    const bossLevel = Math.min(165, Math.max(1, Math.round(avgGroupLevel) + 10));
     const bossInstId = `conj_boss_${instanceId}_${bossTpl.id}`;
     const boss = new Monster(
       bossInstId,
@@ -146,6 +160,7 @@ export class GameEngine {
       {
         noRespawn: true,
         isConjunctionBoss: true,
+        conjunctionScaleMult: 4.0,
         forceAllDropsChancePct: 50
       }
     );
@@ -2648,6 +2663,30 @@ export class GameEngine {
                 this.io.to(recipient.socketId).emit("inventory_data", { items: recipient.inventory, gold: recipient.gold });
                 this.io.to(recipient.socketId).emit("loot_collected", {
                   item: { itemId: "key_bau", name: keyDef.name, rarity: keyDef.rarity, icon_url: keyDef.icon_url, quantity: 1 }
+                });
+              }
+            }
+          }
+          // Drop global de 1x Pergaminho de Conjunção de Esferas nominado — 4% em monstros/mini-bosses, 33% em Bosses
+          const isTrueBoss = Boolean(monster.isBoss || monster.template?.is_boss || monster.isWorldBoss);
+          const scrollDropChance = isTrueBoss ? 0.33 : 0.04;
+          if (Math.random() < scrollDropChance) {
+            const scrollDef = gameData.items?.get("pergaminho_conjuncao_esferas");
+            if (scrollDef) {
+              const bossMeta = pickRandomConjunctionBossMetadata();
+              const addScroll = await PersistenceManager.addItemToInventory(
+                recipient.id,
+                "pergaminho_conjuncao_esferas",
+                1,
+                recipient.maxInventorySlots || 60,
+                { meta: { metadata: bossMeta } }
+              );
+              if (addScroll?.success) {
+                const displayName = formatConjunctionScrollDisplayName(addScroll.metadata || bossMeta);
+                recipient.inventory = await PersistenceManager.getInventory(recipient.id);
+                this.io.to(recipient.socketId).emit("inventory_data", { items: recipient.inventory, gold: recipient.gold });
+                this.io.to(recipient.socketId).emit("loot_collected", {
+                  item: { itemId: "pergaminho_conjuncao_esferas", name: displayName, rarity: scrollDef.rarity, icon_url: scrollDef.icon_url, quantity: 1 }
                 });
               }
             }

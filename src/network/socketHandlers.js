@@ -14,6 +14,7 @@ import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../g
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
 import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters, hasKaenHologram, getKaenHologramProgress, KAEN_POMAR_REQUIRED_QUESTS } from "../game/QuestPools.js";
 import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
+import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -2538,8 +2539,21 @@ export function registerSocketHandlers(io, gameEngine) {
           if (Number(itemRow.quantity || 0) < 1) {
             return socket.emit("system_event", { category: "system", text: "⚠️ Você não possui Pergaminho de Conjunção de Esferas." });
           }
+          let scrollMeta = parseItemMetadata(itemRow.metadata);
+          if (!scrollMeta?.target_boss_code) {
+            scrollMeta = pickRandomConjunctionBossMetadata();
+            await db.execute({
+              sql: "UPDATE inventory SET metadata = ? WHERE id = ? AND character_id = ?",
+              args: [JSON.stringify(scrollMeta), itemRow.id, currentPlayer.id]
+            }).catch(() => {});
+            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          }
           currentPlayer.flags = currentPlayer.flags || {};
           currentPlayer.flags.conjunction_portal_armed = 1;
+          currentPlayer.flags.conjunction_scroll_inv_id = itemRow.id;
+          currentPlayer.flags.conjunction_target_boss_code = scrollMeta.target_boss_code;
+          currentPlayer.flags.conjunction_target_boss_name = scrollMeta.target_boss_name;
           await db.execute({
             sql: "UPDATE characters SET flags = ? WHERE id = ?",
             args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
@@ -2547,7 +2561,7 @@ export function registerSocketHandlers(io, gameEngine) {
           socket.emit("self_stats", currentPlayer.toSelfStats());
           socket.emit("system_event", {
             category: "quest",
-            text: "🌀 Pergaminho de Conjunção ativado! Fale com Avallac'h no Pomar Branco com um grupo de pelo menos 3 jogadores."
+            text: `🌀 ${formatConjunctionScrollDisplayName(scrollMeta)} ativado! Fale com Avallac'h no Pomar Branco com um grupo de pelo menos 3 jogadores.`
           });
           return;
         }
@@ -5070,11 +5084,12 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           socket.emit("self_stats", currentPlayer.toSelfStats());
+          const boughtName = formatConjunctionScrollDisplayName(addRes?.metadata);
           socket.emit("system_event", {
             category: "system",
             text: addRes?.success
-              ? "🌀 Pergaminho de Conjunção de Esferas adquirido por 10 Florins!"
-              : "🌀 Pergaminho de Conjunção de Esferas adquirido por 10 Florins e enviado ao seu Correio!"
+              ? `🌀 ${boughtName} adquirido por 10 Florins!`
+              : `🌀 ${boughtName} adquirido por 10 Florins e enviado ao seu Correio!`
           });
           await emitDevGmShopData();
         } catch (err) {
@@ -5591,16 +5606,36 @@ export function registerSocketHandlers(io, gameEngine) {
             });
           }
 
-          const scrollRes = await db.execute({
-            sql: "SELECT id, quantity FROM inventory WHERE character_id = ? AND item_id = 'pergaminho_conjuncao_esferas' AND quantity >= 1 LIMIT 1",
-            args: [currentPlayer.id]
-          });
+          const armedScrollId = currentPlayer.flags?.conjunction_scroll_inv_id || null;
+          let scrollRes = armedScrollId
+            ? await db.execute({
+                sql: "SELECT id, quantity, metadata FROM inventory WHERE id = ? AND character_id = ? AND item_id = 'pergaminho_conjuncao_esferas' AND quantity >= 1 LIMIT 1",
+                args: [armedScrollId, currentPlayer.id]
+              })
+            : { rows: [] };
+          if (!scrollRes.rows?.length) {
+            scrollRes = await db.execute({
+              sql: "SELECT id, quantity, metadata FROM inventory WHERE character_id = ? AND item_id = 'pergaminho_conjuncao_esferas' AND quantity >= 1 LIMIT 1",
+              args: [currentPlayer.id]
+            });
+          }
           const scrollRow = scrollRes.rows?.[0];
           if (!scrollRow) {
             return socket.emit("avallach_conjunction_result", {
               ok: false,
               message: "🌀 Você precisa possuir pelo menos 1x Pergaminho de Conjunção de Esferas no inventário."
             });
+          }
+          let scrollMeta = parseItemMetadata(scrollRow.metadata);
+          if (!scrollMeta?.target_boss_code) {
+            if (currentPlayer.flags?.conjunction_target_boss_code) {
+              scrollMeta = {
+                target_boss_code: currentPlayer.flags.conjunction_target_boss_code,
+                target_boss_name: currentPlayer.flags.conjunction_target_boss_name || currentPlayer.flags.conjunction_target_boss_code
+              };
+            } else {
+              scrollMeta = pickRandomConjunctionBossMetadata();
+            }
           }
 
           const party = currentPlayer.partyId ? gameEngine.parties.get(currentPlayer.partyId) : null;
@@ -5644,6 +5679,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
           currentPlayer.flags = currentPlayer.flags || {};
           currentPlayer.flags.conjunction_portal_armed = 0;
+          delete currentPlayer.flags.conjunction_scroll_inv_id;
+          delete currentPlayer.flags.conjunction_target_boss_code;
+          delete currentPlayer.flags.conjunction_target_boss_name;
           await db.execute({
             sql: "UPDATE characters SET flags = ? WHERE id = ?",
             args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
@@ -5652,7 +5690,9 @@ export function registerSocketHandlers(io, gameEngine) {
           socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
           socket.emit("self_stats", currentPlayer.toSelfStats());
 
-          const created = gameEngine.createConjunctionInstance(currentPlayer, onlineAliveMembers);
+          const created = gameEngine.createConjunctionInstance(currentPlayer, onlineAliveMembers, {
+            targetBossCode: scrollMeta.target_boss_code
+          });
           if (!created?.ok) {
             return socket.emit("avallach_conjunction_result", { ok: false, message: created?.error || "Erro ao criar instância de Conjunção." });
           }

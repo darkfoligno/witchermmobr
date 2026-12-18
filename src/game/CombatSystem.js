@@ -2089,7 +2089,8 @@ export class CombatSystem {
     // Default: "nearest" (alvo único)
     if (lockedTarget) {
       const dist = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
-      if (dist <= effectiveRange + 40) {
+      const lockBonus = lockedTarget.isConjunctionBoss ? 64 : 0;
+      if (dist <= effectiveRange + 40 + lockBonus) {
         return [lockedTarget];
       }
     }
@@ -2380,7 +2381,8 @@ export class CombatSystem {
     for (const mon of this.engine.monsters.values()) {
       if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || mon.isUnstuckDisabled?.() || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const dist = Math.hypot(mon.x - ox, mon.y - oy);
-      if (dist <= range) {
+      const effRange = mon.isConjunctionBoss ? range + 64 : range;
+      if (dist <= effRange) {
         inRange.push(mon);
       }
     }

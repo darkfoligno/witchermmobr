@@ -1781,6 +1781,7 @@ export class GameScene extends Phaser.Scene {
     // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px)
     const maxPx = TARGET_GERALT_PX * 2.8;
     const dbScale = Number(monsterData.scale || 0);
+    const conjMult = monsterData.isConjunctionBoss ? Math.max(1, Number(monsterData.conjunctionScaleMult || 4.0)) : 1.0;
     let scale;
     if (Number.isFinite(dbScale) && dbScale > 0.05) {
       const targetPx = Math.min(maxPx, fh * dbScale);
@@ -1800,6 +1801,8 @@ export class GameScene extends Phaser.Scene {
     if (fh * scale > maxPx) {
       scale = maxPx / Math.max(1, fh);
     }
+    scale = scale * conjMult;
+    sprite.setOrigin(0.5, 1);
     sprite.setScale(scale);
     if (sprite.input?.hitArea?.setSize) {
       sprite.input.hitArea.setSize(sprite.width, sprite.height);

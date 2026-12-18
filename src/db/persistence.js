@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { db } from "./client.js";
 import { withPlayerLock } from "../game/playerLock.js";
+import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 
 /**
  * Buffer de agregação de security_logs (Fase 2 - Item 2.5b):
@@ -50,6 +51,9 @@ export class PersistenceManager {
         const cols = new Set((info.rows || []).map((r) => String(r.name)));
         if (!cols.has("equipped_slot")) {
           await db.execute("ALTER TABLE inventory ADD COLUMN equipped_slot TEXT");
+        }
+        if (!cols.has("metadata")) {
+          await db.execute("ALTER TABLE inventory ADD COLUMN metadata TEXT DEFAULT NULL");
         }
 
         // Preenche equipped_slot em itens já equipados e desduplica conflitos antes de criar o índice único
@@ -506,19 +510,30 @@ export class PersistenceManager {
         const isEquip = ["weapon", "armor", "boots", "accessory", "gloves", "helm", "amulet", "ring", "equipment"].includes(itemType);
         const maxStack = isEquip ? 1 : Math.max(1, Number(itemDefRes.rows?.[0]?.max_stack || 99));
 
+        let resolvedMeta = parseItemMetadata(meta?.metadata || (meta?.target_boss_code ? meta : null));
+        if (normItemId === "pergaminho_conjuncao_esferas" && !resolvedMeta?.target_boss_code) {
+          resolvedMeta = pickRandomConjunctionBossMetadata();
+        }
+        const metaJson = resolvedMeta ? JSON.stringify(resolvedMeta) : null;
+
         const stackUpdates = [];
         let stackRoom = 0;
 
         if (!isEquip && maxStack > 1) {
           const existingRes = await db.execute({
             sql: `SELECT id, slot_index, quantity, COALESCE(upgrade_level, 0) as upgrade_level,
-                         COALESCE(durability, 100) as durability, COALESCE(max_durability, 100) as max_durability
+                         COALESCE(durability, 100) as durability, COALESCE(max_durability, 100) as max_durability,
+                         metadata
                   FROM inventory WHERE character_id = ? AND item_id = ? ORDER BY slot_index ASC`,
             args: [characterId, itemId]
           });
           for (const row of existingRes.rows) {
             if (stackRoom >= qtyToAdd) break;
             if (Number(row.upgrade_level || 0) > 0 || Number(row.durability) < Number(row.max_durability)) continue;
+            if (normItemId === "pergaminho_conjuncao_esferas") {
+              const rowMeta = parseItemMetadata(row.metadata);
+              if (!rowMeta?.target_boss_code || rowMeta.target_boss_code !== resolvedMeta?.target_boss_code) continue;
+            }
             const curQty = Number(row.quantity || 1);
             const room = maxStack - curQty;
             if (room <= 0) continue;
@@ -572,8 +587,8 @@ export class PersistenceManager {
           const addNow = Math.min(rem, maxStack);
           const invId = `inv_${crypto.randomUUID()}`;
           ops.push({
-            sql: "INSERT INTO inventory (id, character_id, item_id, slot_index, quantity, durability, max_durability, upgrade_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            args: [invId, characterId, itemId, freeSlot, addNow, dur, maxDur, upgLvl]
+            sql: "INSERT INTO inventory (id, character_id, item_id, slot_index, quantity, durability, max_durability, upgrade_level, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            args: [invId, characterId, itemId, freeSlot, addNow, dur, maxDur, upgLvl, metaJson]
           });
           rem -= addNow;
           lastSlot = freeSlot;
@@ -584,7 +599,7 @@ export class PersistenceManager {
           await db.batch(ops, "write");
         }
 
-        return { success: true, slotIndex: lastSlot, newQty: lastQty };
+        return { success: true, slotIndex: lastSlot, newQty: lastQty, metadata: resolvedMeta };
       } catch (err) {
         console.error(`[Inventário] Erro ao adicionar item ${itemId} ao char ${characterId}:`, err.message);
         return { success: false, reason: err.message };
@@ -605,6 +620,7 @@ export class PersistenceManager {
                      COALESCE(inv.durability, 100) as durability,
                      COALESCE(inv.max_durability, 100) as max_durability,
                      COALESCE(inv.upgrade_level, 0) as upgrade_level,
+                     inv.metadata,
                      it.id as item_id, it.code, it.name, it.type, it.description, it.icon, it.value,
                      it.stat_bonus, COALESCE(inv.equipped_slot, it.equip_slot) as equip_slot, it.icon_url, it.rarity, it.use_effect, it.status,
                      it.allowed_heroes, 1 as required_level, COALESCE(it.tradeable, 1) as tradeable
@@ -614,7 +630,18 @@ export class PersistenceManager {
               ORDER BY inv.slot_index ASC`,
         args: [characterId]
       });
-      return res.rows;
+      return (res.rows || []).map((row) => {
+        const parsedMeta = parseItemMetadata(row.metadata);
+        if (row.item_id === "pergaminho_conjuncao_esferas" && parsedMeta?.target_boss_name) {
+          return {
+            ...row,
+            metadata: parsedMeta,
+            base_name: row.name,
+            name: formatConjunctionScrollDisplayName(parsedMeta)
+          };
+        }
+        return parsedMeta ? { ...row, metadata: parsedMeta } : row;
+      });
     } catch (err) {
       console.error(`[Inventário] Erro ao carregar inventário de ${characterId}:`, err.message);
       return [];

@@ -181,10 +181,18 @@
           </div>
 
           <!-- Barra de Proposta de Auto-Colisão (Aprovação Obrigatória) -->
-          <div id="auto-collision-proposal-bar" class="hidden" style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1001; background: #1c150e; border: 2px solid #ecc94b; border-radius: 6px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.85);">
-            <span id="auto-collision-proposal-text" style="font-size: 0.8rem; color: #f6e05e; font-weight: bold;">0 retângulos propostos</span>
-            <button type="button" id="btn-approve-auto-collision" class="tb-btn highlight" style="background: #22543d; border-color: #48bb78; color: #c6f6d5; padding: 4px 10px;">✅ Aprovar (Adicionar)</button>
-            <button type="button" id="btn-discard-auto-collision" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 10px;">✖ Descartar</button>
+          <div id="auto-collision-proposal-bar" class="hidden" style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1001; background: rgba(20, 15, 10, 0.96); border: 2px solid #ecc94b; border-radius: 6px; padding: 8px 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 96%; box-shadow: 0 6px 20px rgba(0,0,0,0.85);">
+            <span id="auto-collision-proposal-text" style="font-size: 0.78rem; color: #f6e05e; font-weight: bold; margin-right: 4px;">0 retângulos propostos</span>
+            <div style="display: inline-flex; gap: 3px; background: #0f0c09; padding: 2px; border-radius: 4px; border: 1px solid #4a3822;">
+              <button type="button" class="tb-btn ac-sens-btn" data-ac-sens="light" style="padding: 3px 8px; font-size: 0.72rem;">Leve</button>
+              <button type="button" class="tb-btn ac-sens-btn active" data-ac-sens="standard" style="padding: 3px 8px; font-size: 0.72rem; border-color: #ecc94b; color: #ecc94b;">Padrão RPG</button>
+              <button type="button" class="tb-btn ac-sens-btn" data-ac-sens="strict" style="padding: 3px 8px; font-size: 0.72rem;">Rígido</button>
+            </div>
+            <button type="button" id="btn-ai-auto-collision" class="tb-btn" style="background: #322659; border-color: #b794f4; color: #e9d8fd; padding: 4px 9px; font-size: 0.74rem;">✨ Analisar com IA Visual (Gemini)</button>
+            <button type="button" id="btn-approve-replace-auto" class="tb-btn highlight" style="background: #22543d; border-color: #48bb78; color: #c6f6d5; padding: 4px 9px; font-size: 0.74rem;">✅ Substituir Auto-Colisões</button>
+            <button type="button" id="btn-approve-replace-all" class="tb-btn" style="background: #744210; border-color: #f6ad55; color: #feebc8; padding: 4px 9px; font-size: 0.74rem;">🔄 Substituir Todas</button>
+            <button type="button" id="btn-approve-auto-collision" class="tb-btn" style="background: #2b4360; border-color: #63b3ed; color: #bee3f8; padding: 4px 9px; font-size: 0.74rem;">➕ Somar</button>
+            <button type="button" id="btn-discard-auto-collision" class="tb-btn" style="background: #5c1d1d; border-color: #fc8181; color: #fed7d7; padding: 4px 9px; font-size: 0.74rem;">✖ Descartar</button>
           </div>
 
           <!-- Mini-Barra Flutuante de Pincel de Clonagem HD (Clone Stamp) -->
@@ -4517,6 +4525,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261217_users_panel1"></script>
+  <script type="module" src="/js/admin.js?v=20261217_smartcol2"></script>
 </body>
 </html>

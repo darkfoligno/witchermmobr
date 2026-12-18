@@ -18,7 +18,7 @@ import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js";
 import { createSpriteManagerModule } from "./admin/spriteManagerTab.js";
 import { createAnimationsModule } from "./admin/animationsTab.js";
 import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js";
-import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261217_smartcol1";
+import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261217_smartcol2";
 import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js";
 import { createNpcsModule } from "./admin/npcsTab.js";
 import { createGmModule } from "./admin/gmTab.js";
@@ -1646,19 +1646,62 @@ function initAdminApp() {
       btn.addEventListener("click", () => setLayer(btn.dataset.layer));
     });
 
-    // Proposta de Auto-Colisão: Aprovar / Descartar
-    document.getElementById("btn-approve-auto-collision")?.addEventListener("click", () => {
+    // Proposta de Auto-Colisão: Sensibilidade, IA Visual, Substituir Auto, Substituir Todas, Somar, Descartar
+    const applyAutoCollisionProposal = (mode) => {
       if (!currentMap || pendingAutoCollisionRects.length === 0) return;
       pushUndoState();
       if (!Array.isArray(currentMap.data.collisions)) currentMap.data.collisions = [];
-      currentMap.data.collisions.push(...pendingAutoCollisionRects);
+      if (mode === "replace_all") {
+        currentMap.data.collisions = [...pendingAutoCollisionRects];
+      } else if (mode === "replace_auto") {
+        currentMap.data.collisions = currentMap.data.collisions.filter((c) => !String(c?.type || "").startsWith("auto_detected"));
+        currentMap.data.collisions.push(...pendingAutoCollisionRects);
+      } else {
+        currentMap.data.collisions.push(...pendingAutoCollisionRects);
+      }
       const added = pendingAutoCollisionRects.length;
       pendingAutoCollisionRects = [];
       document.getElementById("auto-collision-proposal-bar")?.classList.add("hidden");
       renderFullMapCanvas();
       renderMapXRaySidebar();
       saveMapDraft();
-      showToast(`✅ ${added} retângulos de colisão adicionados ao rascunho (existentes preservados).`, "success");
+      showToast(`✅ ${added} retângulos aplicados (${mode === "replace_all" ? "todas substituídas" : mode === "replace_auto" ? "auto-colisões substituídas, manuais preservadas" : "somados às existentes"}).`, "success");
+    };
+
+    document.getElementById("btn-approve-replace-auto")?.addEventListener("click", () => applyAutoCollisionProposal("replace_auto"));
+    document.getElementById("btn-approve-replace-all")?.addEventListener("click", () => applyAutoCollisionProposal("replace_all"));
+    document.getElementById("btn-approve-auto-collision")?.addEventListener("click", () => applyAutoCollisionProposal("add"));
+
+    document.querySelectorAll(".ac-sens-btn").forEach((btn) => {
+      btn.addEventListener("click", () => autoDetectCollisions(btn.dataset.acSens || "standard"));
+    });
+
+    document.getElementById("btn-ai-auto-collision")?.addEventListener("click", async () => {
+      if (!currentMap?.id) return;
+      const btn = document.getElementById("btn-ai-auto-collision");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Analisando com Gemini..."; }
+      try {
+        const res = await fetch(`/api/admin/maps/${encodeURIComponent(currentMap.id)}/ai-auto-collision`, {
+          method: "POST",
+          headers: getHeaders()
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.error || "Erro ao analisar mapa com IA Visual", "error");
+          return;
+        }
+        pendingAutoCollisionRects = data.rects || [];
+        setEditorMode("collision");
+        renderFullMapCanvas();
+        const txt = document.getElementById("auto-collision-proposal-text");
+        const st = data.stats || {};
+        if (txt) txt.textContent = `IA Visual: ${pendingAutoCollisionRects.length} blocos | ${st.freePct ?? "?"}% livre | BFS OK`;
+        showToast(`✨ IA Visual concluiu: ${pendingAutoCollisionRects.length} blocos propostos.`, "success");
+      } catch (e) {
+        showToast("Erro de rede na IA Visual: " + e.message, "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "✨ Analisar com IA Visual (Gemini)"; }
+      }
     });
 
     document.getElementById("btn-discard-auto-collision")?.addEventListener("click", () => {
@@ -2602,11 +2645,18 @@ function initAdminApp() {
     renderFullMapCanvas();
   }
 
-  function autoDetectCollisions() {
+  function autoDetectCollisions(sensitivity = "standard") {
     if (!currentMap) {
       customAlert("Nenhum mapa selecionado!");
       return;
     }
+    const sens = ["light", "standard", "strict"].includes(sensitivity) ? sensitivity : "standard";
+    document.querySelectorAll(".ac-sens-btn").forEach((b) => {
+      const act = b.dataset.acSens === sens;
+      b.classList.toggle("active", act);
+      b.style.borderColor = act ? "#ecc94b" : "";
+      b.style.color = act ? "#ecc94b" : "";
+    });
 
     const w = currentMap.width;
     const h = currentMap.height;
@@ -2639,7 +2689,8 @@ function initAdminApp() {
       heightPx: hPx,
       tileSize: 32,
       mapData: currentMap.data || {},
-      fallbackSpawn: { x: Number(currentMap.spawn_x ?? 5), y: Number(currentMap.spawn_y ?? 7) }
+      fallbackSpawn: { x: Number(currentMap.spawn_x ?? 5), y: Number(currentMap.spawn_y ?? 7) },
+      sensitivity: sens
     });
     const proposed = result.rects;
     const stats = result.stats;

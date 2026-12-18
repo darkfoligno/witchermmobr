@@ -5,6 +5,7 @@ import { saveUploadedMedia, upsertMediaManifest } from "../../storage/mediaStora
 import { MapDataSchema, SafeIdParamSchema, validateWithSchema } from "../../security/schemas.js";
 import { validateBase64Upload, sanitizeSafeKey, safeResolveInside } from "../../security/uploadValidator.js";
 import { resolveSafeSpawn } from "../../game/spawnUtils.js";
+import { validateAndMergeAiRects } from "../../utils/smartCollisionDetector.js";
 
 // =========================================================================
 // HELPER PARA DETECTAR DIMENSÕES DE IMAGENS DE PARALLAX (PNG, WEBP, JPEG)
@@ -1162,6 +1163,91 @@ export function registerMapsRoutes(router, { gameEngine, checkAdminAuth, runHeav
       });
     } catch (err) {
       console.error("[TeleportAll] Erro:", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Auto-Colisão Opcional com IA Visual (Gemini 2.5 Flash)
+  router.post("/maps/:id/ai-auto-collision", checkAdminAuth, async (req, res) => {
+    try {
+      const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+      if (!apiKey) {
+        return res.status(400).json({
+          ok: false,
+          missingKey: true,
+          error: "GEMINI_API_KEY não configurada. Adicione GEMINI_API_KEY no .env ou nas variáveis de ambiente da Square Cloud para usar a IA Visual."
+        });
+      }
+
+      const mapId = req.params.id;
+      const mRes = await db.execute({
+        sql: "SELECT id, name, width, height, spawn_x, spawn_y, draft_data, published_data FROM maps WHERE id = ? LIMIT 1",
+        args: [mapId]
+      });
+      if (mRes.rows.length === 0) return res.status(404).json({ ok: false, error: "Mapa não encontrado." });
+      const row = mRes.rows[0];
+      let mapData = {};
+      try { mapData = JSON.parse(row.draft_data || row.published_data || "{}"); } catch {}
+
+      const wPx = Number(row.width) > 200 ? Number(row.width) : (Number(row.width) * 32 || 1376);
+      const hPx = Number(row.height) > 200 ? Number(row.height) : (Number(row.height) * 32 || 768);
+      const cols = Math.floor(wPx / 32);
+      const rows = Math.floor(hPx / 32);
+
+      const bgClean = String(mapData.bgImage || "").split("?")[0].replace(/^\/+/, "");
+      const bgBase = bgClean ? path.basename(bgClean).replace(/\.[^./\\]+$/, "") : mapId;
+      const candidates = [
+        path.join(rootDir, "public", "assets", "maps", `${mapId}.webp`),
+        path.join(rootDir, "public", "assets", "maps", `${mapId}.png`),
+        path.join(rootDir, "public", "assets", "maps", `${bgBase}.webp`),
+        path.join(rootDir, "public", "assets", "maps", `${bgBase}.png`)
+      ];
+      const imgFile = candidates.find((p) => fs.existsSync(p));
+      if (!imgFile) return res.status(404).json({ ok: false, error: "Imagem do mapa não encontrada no servidor." });
+
+      const mimeType = imgFile.toLowerCase().endsWith(".webp") ? "image/webp" : "image/png";
+      const base64Data = fs.readFileSync(imgFile).toString("base64");
+
+      const prompt = [
+        `Você é um level designer especialista em RPG Maker / MMORPG 2D perspectiva 3/4.`,
+        `Esta imagem tem exatamente ${wPx}x${hPx} px, dividida em uma grade de ${cols} colunas (x: 0..${cols - 1}) por ${rows} linhas (y: 0..${rows - 1}) de tiles 32x32.`,
+        `Identifique APENAS obstáculos sólidos intransponíveis: muros, paredes, casas, moinhos, telhados/bases de construções, ruínas grandes, cercas, árvores/matas densas, penhascos e água profunda.`,
+        `IGNORE estradas, grama, chão aberto, sombras leves e pedrinhas pequenas.`,
+        `Retorne JSON estrito no formato: {"rects":[{"x":0,"y":0,"w":2,"h":2,"label":"muro"}]} onde x,y,w,h estão em COORDENADAS DE TILE.`
+      ].join("\n");
+
+      const gemUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const gemRes = await fetch(gemUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: base64Data } }
+            ]
+          }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.1 }
+        })
+      });
+
+      const gemJson = await gemRes.json();
+      if (!gemRes.ok) {
+        return res.status(502).json({ ok: false, error: `Erro na API Gemini: ${gemJson?.error?.message || gemRes.status}` });
+      }
+
+      const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+      const parsed = JSON.parse(rawText);
+      const aiRects = Array.isArray(parsed) ? parsed : (parsed.rects || []);
+
+      const validated = validateAndMergeAiRects(aiRects, cols, rows, mapData, 32, {
+        x: Number(row.spawn_x ?? 5),
+        y: Number(row.spawn_y ?? 7)
+      });
+
+      res.json({ ok: true, rects: validated.rects, stats: validated.stats });
+    } catch (err) {
+      console.error("[AiAutoCollision] Erro:", err);
       res.status(500).json({ ok: false, error: err.message });
     }
   });

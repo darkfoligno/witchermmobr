@@ -1858,6 +1858,40 @@ const MIGRATIONS = [
       }
       console.log("[Migration 031_saskia_skill1_no_cd_and_pomar_fix] saskia_1 cooldown_ms=0 e pomarbranco limpo.");
     }
+  },
+  {
+    version: "032_oxenfurt_sewer_portals",
+    description: "Adiciona 8 portais de teletransporte direto no mesmo mapa em ruas_e_esgotos_de_oxenfurt.",
+    async up(client) {
+      const mapId = "ruas_e_esgotos_de_oxenfurt";
+      const portals = [
+        { id: "ev_oxenfurt_tp_9_17", name: "Portal (9,17 -> 7,14)", x: 9, y: 17, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 7, y: 14 }] },
+        { id: "ev_oxenfurt_tp_11_13", name: "Portal (11,13 -> 8,12)", x: 11, y: 13, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 8, y: 12 }] },
+        { id: "ev_oxenfurt_tp_9_18", name: "Portal (9,18 -> 6,16)", x: 9, y: 18, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 6, y: 16 }] },
+        { id: "ev_oxenfurt_tp_14_6", name: "Portal (14,6 -> 10,5)", x: 14, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 10, y: 5 }] },
+        { id: "ev_oxenfurt_tp_32_18", name: "Portal (32,18 -> 37,14)", x: 32, y: 18, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 37, y: 14 }] },
+        { id: "ev_oxenfurt_tp_31_14", name: "Portal (31,14 -> 35,11)", x: 31, y: 14, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 35, y: 11 }] },
+        { id: "ev_oxenfurt_tp_30_10", name: "Portal (30,10 -> 33,7)", x: 30, y: 10, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 33, y: 7 }] },
+        { id: "ev_oxenfurt_tp_28_6", name: "Portal (28,6 -> 33,5)", x: 28, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId, x: 33, y: 5 }] }
+      ];
+      const portalIds = new Set(portals.map((p) => p.id));
+      const res = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+      if (res.rows?.length) {
+        const patchMap = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const existing = Array.isArray(d.events) ? d.events.filter((e) => !portalIds.has(e?.id)) : [];
+          d.events = [...existing, ...portals];
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [patchMap(res.rows[0].published_data), patchMap(res.rows[0].draft_data), mapId]
+        });
+      }
+      console.log("[Migration 032_oxenfurt_sewer_portals] 8 portais adicionados em ruas_e_esgotos_de_oxenfurt.");
+    }
   }
 ];
 

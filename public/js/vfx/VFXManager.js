@@ -601,7 +601,7 @@ export class VFXManager {
     this.scene.tweens.add({
       targets: { val: 0 },
       val: 1,
-      duration: 130, // Mais ágil e direto
+      duration: 280,
       onUpdate: (tween) => {
         g.clear();
         progress = tween.getValue();
@@ -708,7 +708,7 @@ export class VFXManager {
     this.scene.tweens.add({
       targets: lightning,
       alpha: 0,
-      duration: 140,
+      duration: 280,
       onComplete: () => lightning.destroy()
     });
   }
@@ -848,7 +848,7 @@ export class VFXManager {
         y: fromY - 12 + Math.sin(spread) * speed,
         scale: 0.1,
         alpha: 0,
-        duration: 220,
+        duration: 280,
         onComplete: () => spark.destroy()
       });
     }
@@ -862,7 +862,7 @@ export class VFXManager {
     this.scene.tweens.add({
       targets: { dist: 6 },
       dist: 45,
-      duration: 200,
+      duration: 280,
       onUpdate: (tween) => {
         wave.clear();
         const d = tween.getValue();
@@ -1096,7 +1096,7 @@ export class VFXManager {
     this.scene.tweens.add({
       targets: { d: 4 },
       d: 48,
-      duration: 200,
+      duration: 280,
       onUpdate: (tween) => {
         blade.clear();
         const d = tween.getValue();
@@ -1265,7 +1265,7 @@ export class VFXManager {
       alpha: 0,
       scaleX: 1.25,
       scaleY: 1.25,
-      duration: 150,
+      duration: 280,
       onComplete: () => flash.destroy()
     });
   }
@@ -1311,17 +1311,21 @@ export class VFXManager {
     const ring = this.scene.add.graphics().setDepth(19);
     this.scene.tweens.add({
       targets: { r: 6 },
-      r: 28,
+      r: 26,
       duration: 340,
       onUpdate: (tween) => {
         ring.clear();
         const r = tween.getValue();
-        ring.lineStyle(2.2, tintColor, Math.max(0, 0.9 - r / 30));
-        ring.strokeEllipse(x, y - 4, r * 1.6, r * 0.9);
+        ring.lineStyle(2, tintColor, Math.max(0, 0.9 - r / 28));
+        ring.strokePoints([
+          { x, y: y - 4 - r * 0.6 },
+          { x: x + r, y: y - 4 },
+          { x, y: y - 4 + r * 0.6 },
+          { x: x - r, y: y - 4 }
+        ], true);
       },
       onComplete: () => ring.destroy()
     });
-    this.createHitSparks(x, y - 16, tintColor);
   }
 
   static PROCEDURAL_PVFX_KEYS = new Set([

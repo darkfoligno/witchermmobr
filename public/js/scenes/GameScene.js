@@ -1,4 +1,5 @@
 import { VFXManager, SKILL_PROCEDURAL_VFX } from "../vfx/VFXManager.js";
+import { PVFX_ALIASES, normalizePvfxEffect, resolvePvfxKey } from "../vfx/VFXNormalizer.js";
 
 export class GameScene extends Phaser.Scene {
   static CONTINUOUS_FLYING_SPRITES = new Set([
@@ -10,14 +11,7 @@ export class GameScene extends Phaser.Scene {
     "dlc_boss_verdum", "dlc_helel", "dlc_corvino", "dlc_matinta_pereira"
   ]);
 
-  static PVFX_ALIASES = {
-    "pvfx:custom/crow-swarm": "pvfx:custom/obsidian-raven",
-    "pvfx:custom/shattered-mirror": "pvfx:custom/shattering-mirror",
-    "pvfx:holy/judgment-beam": "pvfx:holy/divine-beam",
-    "pvfx:melee/heavy-charge": "pvfx:melee/shield-bash",
-    "pvfx:status/poison-cloud": "pvfx:nature/poison-cloud",
-    "pvfx:earth/stone-spikes": "pvfx:impacts/ground-slam"
-  };
+  static PVFX_ALIASES = PVFX_ALIASES;
 
   static HERO_CANON_SCALE = {
     zoltan: 0.80,
@@ -7122,11 +7116,34 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (Number(slot) === 1) {
-        this.playWeaponSwing(this.localPlayerSprite, spriteKey, this.localPlayer.facing, {
-          targetX: aimX !== null ? aimX : worldPoint.x,
-          targetY: aimY !== null ? aimY : worldPoint.y,
-          targetId: activeTargetId
-        });
+        const slot1Meta = window.uiManager?.currentHeroSkills?.[0];
+        const slot1Vfx = resolvePvfxKey(slot1Meta?.animation_id || "");
+        const hasSlot1Pvfx = Boolean(slot1Vfx && (this.pvfxCatalogMap?.has(slot1Vfx) || this.vfx?.hasProceduralPvfx?.(slot1Vfx) || this.anims.exists(slot1Vfx)));
+        if (!hasSlot1Pvfx) {
+          this.playWeaponSwing(this.localPlayerSprite, spriteKey, this.localPlayer.facing, {
+            targetX: aimX !== null ? aimX : worldPoint.x,
+            targetY: aimY !== null ? aimY : worldPoint.y,
+            targetId: activeTargetId
+          });
+        } else if (!this.localPlayerSprite._inBasicLunge) {
+          this.localPlayerSprite._inBasicLunge = true;
+          const baseSx = this.localPlayerSprite.scaleX || 1;
+          const baseSy = this.localPlayerSprite.scaleY || 1;
+          this.tweens.add({
+            targets: this.localPlayerSprite,
+            scaleX: baseSx * 1.06,
+            scaleY: baseSy * 0.95,
+            duration: 65,
+            ease: "Quad.easeOut",
+            yoyo: true,
+            onComplete: () => {
+              if (this.localPlayerSprite && this.localPlayerSprite.active) {
+                this.localPlayerSprite.setScale(baseSx, baseSy);
+                this.localPlayerSprite._inBasicLunge = false;
+              }
+            }
+          });
+        }
       }
     }
 
@@ -7251,8 +7268,19 @@ export class GameScene extends Phaser.Scene {
           }
         });
       }
-    } else if (data.playerId && Number(data.slot) === 1) {
-      // Efeito de arma para outros jogadores atacando
+    }
+    const lowerSkillId = (data.skillId || "").toLowerCase();
+    const isBasicAttack = (Number(data.slot) === 1);
+    const rawImpactX = data.targetX || data.x;
+    const rawImpactY = data.targetY || data.y;
+    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
+    const rawAnimKey = resolvePvfxKey(rawAnimKeyRaw);
+    const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
+    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
+    const hasRpgAnim = Boolean(rawAnimKey && !rawAnimKey.startsWith("pvfx:") && this.anims.exists(rawAnimKey));
+
+    if (data.playerId !== this.localPlayer?.id && data.playerId && isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !hasRpgAnim) {
+      // Fallback de arma apenas quando o Slot 1 não possui pvfx:/anim_
       const otherSprite = this.otherPlayers.get(data.playerId);
       if (otherSprite) {
         this.playWeaponSwing(otherSprite, otherSprite.heroKey || otherSprite.texture?.key, data.facing || "down", {
@@ -7264,15 +7292,6 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 2. Executa Efeitos Visuais Procedurais apenas quando NÃO houver spritesheet/animação real (pvfx: / anim_)
-    const lowerSkillId = (data.skillId || "").toLowerCase();
-    const isBasicAttack = (Number(data.slot) === 1);
-    const rawImpactX = data.targetX || data.x;
-    const rawImpactY = data.targetY || data.y;
-    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
-    const rawAnimKey = GameScene.PVFX_ALIASES[rawAnimKeyRaw] || rawAnimKeyRaw;
-    const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
-    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
-
     if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry) {
       this.vfx.playSkillEffect(data);
     }
@@ -7309,45 +7328,39 @@ export class GameScene extends Phaser.Scene {
       if (typeof vfxCfg === "string") {
         try { vfxCfg = JSON.parse(vfxCfg); } catch { vfxCfg = {}; }
       }
-      const pvTexKey = `pvfx_tex_${rawAnimKey}`;
-      const pvAnimKey = `pvfx_anim_${rawAnimKey}`;
-      const playPvfx = () => {
-        if (!this.add || !this.textures.exists(pvTexKey)) return;
-        const fc = Math.max(1, Number(pvfxEntry.frameCount || 1));
-        if (!this.anims.exists(pvAnimKey)) {
-          this.anims.create({
-            key: pvAnimKey,
-            frames: this.anims.generateFrameNumbers(pvTexKey, { start: 0, end: fc - 1 }),
-            frameRate: Math.max(6, Number(pvfxEntry.fps || 15)),
-            repeat: 0
-          });
-        }
+      const casterSprite = (data.playerId && data.playerId === this.localPlayer?.id)
+        ? this.localPlayerSprite
+        : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
+      const targetSprite = data.targetId
+        ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
+        : null;
+      const norm = normalizePvfxEffect(data, pvfxEntry, casterSprite, targetSprite);
 
-        const frameW = Math.max(16, Number(pvfxEntry.frameWidth || 64));
-        const frameH = Math.max(16, Number(pvfxEntry.frameHeight || 64));
-        const rawPx = Number(pvfxEntry.pivotX);
-        const rawPy = Number(pvfxEntry.pivotY);
-        const pivotX = Number.isFinite(rawPx) ? (rawPx > 1 ? Phaser.Math.Clamp(rawPx / frameW, 0, 1) : rawPx) : 0.5;
-        const pivotY = Number.isFinite(rawPy) ? (rawPy > 1 ? Phaser.Math.Clamp(rawPy / frameH, 0, 1) : rawPy) : 0.5;
-        const casterX = Number(data.fromX ?? data.x ?? rawImpactX);
-        const casterY = Number(data.fromY ?? data.y ?? rawImpactY) - 24;
-        const impactX = Number(rawImpactX);
-        const impactY = Number(rawImpactY) - 24;
-        const skillRange = Number(data.range || 0);
-        const targetMode = String(data.targetMode || "").toLowerCase();
-        const aoeRadius = Number(data.aoeRadius || 0) || skillRange || 96;
-        const facingAngleMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
-        const aimAngle = Number.isFinite(Number(data.angle))
-          ? Number(data.angle)
-          : (Math.hypot(impactX - casterX, impactY - casterY) > 4
-            ? Phaser.Math.Angle.Between(casterX, casterY, impactX, impactY)
-            : (facingAngleMap[data.facing] ?? 0));
+      const playPvfxEntry = (key, entry, opts = {}) => {
+        const texKey = `pvfx_tex_${key}`;
+        const animKey = `pvfx_anim_${key}`;
+        const run = () => {
+          if (!this.add || !this.textures.exists(texKey)) return;
+          const fc = Math.max(1, Number(entry.frameCount || 1));
+          const fps = opts.fps || norm.effectiveFps;
+          const loop = Boolean(opts.loop);
+          const specificAnimKey = `${animKey}_${Math.round(fps)}_${loop ? "loop" : "once"}`;
+          if (!this.anims.exists(specificAnimKey)) {
+            this.anims.create({
+              key: specificAnimKey,
+              frames: this.anims.generateFrameNumbers(texKey, { start: 0, end: fc - 1 }),
+              frameRate: fps,
+              repeat: loop ? -1 : 0
+            });
+          }
 
-        const rawManualScale = Number(vfxCfg.scale);
-        const hasManualScale = Number.isFinite(rawManualScale) && rawManualScale > 0 && rawManualScale !== 1.0;
-        const baseFallbackScale = frameW <= 48 ? 1.35 : 1.0;
+          const spr = this.add.sprite(opts.x ?? norm.startX, opts.y ?? norm.startY, texKey, 0)
+            .setOrigin(opts.originX ?? norm.originX, opts.originY ?? norm.originY)
+            .setScale(opts.scaleX ?? norm.scale, opts.scaleY ?? norm.scaleY)
+            .setRotation(opts.rotation !== undefined ? opts.rotation : norm.rotation)
+            .setFlipY(opts.flipY !== undefined ? opts.flipY : norm.flipY)
+            .setDepth(opts.depth ?? norm.depth);
 
-        const applyTintAlphaAndSpeed = (spr) => {
           if (Number.isFinite(Number(vfxCfg.opacity)) && Number(vfxCfg.opacity) > 0) {
             spr.setAlpha(Math.min(1, Number(vfxCfg.opacity)));
           }
@@ -7355,146 +7368,83 @@ export class GameScene extends Phaser.Scene {
           if (cHex && /^#?[0-9a-f]{6}$/i.test(cHex) && cHex.toLowerCase() !== "#ffffff") {
             spr.setTint(parseInt(cHex.replace("#", ""), 16));
           }
-          if (Number(vfxCfg.duration || 0) > 0 && spr.anims) {
-            const baseDur = (fc / Math.max(1, Number(pvfxEntry.fps || 15))) * 1000;
-            spr.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / Number(vfxCfg.duration)));
+
+          spr.play(specificAnimKey);
+          if (opts.onCreated) opts.onCreated(spr);
+          if (!loop) {
+            spr.on("animationcomplete", () => {
+              if (opts.onDone) opts.onDone();
+              if (spr && spr.scene) spr.destroy();
+            });
           }
         };
 
-        const isProjectileVfx = /-flight$|arrow|dart|bolt/i.test(rawAnimKey);
-        const travelDist = Math.hypot(impactX - casterX, impactY - casterY);
-
-        // 1. Projéteis (single/nearest à distância >= 140px com VFX *-flight ou arrow/dart/bolt)
-        if ((targetMode === "single" || targetMode === "nearest" || !targetMode) && isProjectileVfx && (travelDist >= 140 || skillRange >= 140)) {
-          const spr = this.add.sprite(casterX, casterY, pvTexKey, 0)
-            .setOrigin(0.5, 0.5)
-            .setDepth(130 + Math.floor(Math.max(casterY, impactY)));
-          const projScale = hasManualScale ? (baseFallbackScale * rawManualScale) : Phaser.Math.Clamp(64 / frameW, 0.75, 1.25);
-          spr.setScale(projScale);
-          spr.setRotation(aimAngle);
-          applyTintAlphaAndSpeed(spr);
-          spr.play({ key: pvAnimKey, repeat: -1 });
-          const flightMs = Phaser.Math.Clamp(travelDist * 0.9, 220, 350);
-          this.tweens.add({
-            targets: spr,
-            x: impactX,
-            y: impactY,
-            duration: flightMs,
-            ease: "Linear",
-            onComplete: () => {
-              if (spr && spr.scene) spr.destroy();
-            }
-          });
-          return;
-        }
-
-        // 2. Skills em Linha (line)
-        if (targetMode === "line") {
-          const spr = this.add.sprite(casterX, casterY, pvTexKey, 0)
-            .setOrigin(pivotX, pivotY)
-            .setDepth(125 + Math.floor(casterY));
-          if (hasManualScale) {
-            spr.setScale(baseFallbackScale * rawManualScale);
-          } else {
-            const sx = Phaser.Math.Clamp((skillRange || 130) / frameW, 0.75, 1.55);
-            const sy = Phaser.Math.Clamp(sx * 0.9, 0.75, 1.35);
-            spr.setScale(sx, sy);
-          }
-          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
-            spr.setAngle(Number(vfxCfg.rotation));
-          } else {
-            spr.setRotation(aimAngle);
-          }
-          applyTintAlphaAndSpeed(spr);
-          spr.play(pvAnimKey);
-          spr.on("animationcomplete", () => spr.destroy());
-          return;
-        }
-
-        // 3. AoE em Si Mesmo (aoe_self) e Área no Alvo (area_target)
-        if (targetMode === "aoe_self" || targetMode === "area_target") {
-          const ax = targetMode === "aoe_self" ? casterX : impactX;
-          const ay = targetMode === "aoe_self" ? casterY : impactY;
-          const spr = this.add.sprite(ax, ay, pvTexKey, 0)
-            .setOrigin(0.5, 0.5)
-            .setDepth(120 + Math.floor(ay));
-          if (hasManualScale) {
-            spr.setScale(baseFallbackScale * rawManualScale);
-          } else {
-            spr.setScale(Phaser.Math.Clamp((aoeRadius * 1.6) / frameW, 0.8, 1.8));
-          }
-          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
-            spr.setAngle(Number(vfxCfg.rotation));
-          }
-          applyTintAlphaAndSpeed(spr);
-          spr.play(pvAnimKey);
-          spr.on("animationcomplete", () => spr.destroy());
-          return;
-        }
-
-        // 4. Buffs/Escudos em Si Mesmo (self)
-        if (targetMode === "self") {
-          const casterSpr = (data.playerId && data.playerId === this.localPlayer?.id)
-            ? this.localPlayerSprite
-            : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
-          const bx = casterSpr ? casterSpr.x : casterX;
-          const by = casterSpr ? (casterSpr.y - 20) : casterY;
-          const spr = this.add.sprite(bx, by, pvTexKey, 0)
-            .setOrigin(0.5, 0.5)
-            .setDepth(125 + Math.floor(by));
-          if (hasManualScale) {
-            spr.setScale(baseFallbackScale * rawManualScale);
-          } else {
-            spr.setScale(Phaser.Math.Clamp(64 / frameW, 0.9, 1.15));
-          }
-          if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
-            spr.setAngle(Number(vfxCfg.rotation));
-          }
-          applyTintAlphaAndSpeed(spr);
-          let followFn = null;
-          if (casterSpr) {
-            followFn = () => {
-              if (!spr.scene || !casterSpr.scene) return;
-              spr.setPosition(casterSpr.x, casterSpr.y - 20);
-              spr.setDepth(125 + Math.floor(casterSpr.y));
-            };
-            this.events.on("update", followFn);
-          }
-          spr.play(pvAnimKey);
-          spr.on("animationcomplete", () => {
-            if (followFn) this.events.off("update", followFn);
-            spr.destroy();
-          });
-          return;
-        }
-
-        // 5. Corpo a corpo (single/nearest <= 85px ou fallback compacto)
-        const spr = this.add.sprite(impactX, impactY, pvTexKey, 0)
-          .setOrigin(0.5, 0.5)
-          .setDepth(120 + Math.floor(impactY + 24));
-        if (hasManualScale) {
-          spr.setScale(baseFallbackScale * rawManualScale);
-        } else if ((targetMode === "single" || targetMode === "nearest" || !targetMode) && (skillRange <= 85 || travelDist <= 85)) {
-          spr.setScale(Phaser.Math.Clamp(48 / frameW, 0.7, 1.0));
+        if (this.textures.exists(texKey)) {
+          run();
         } else {
-          spr.setScale(Phaser.Math.Clamp(72 / frameW, 0.8, 1.15));
+          this.load.spritesheet(texKey, entry.url, { frameWidth: entry.frameWidth, frameHeight: entry.frameHeight });
+          this.load.once(`filecomplete-spritesheet-${texKey}`, run);
+          this.load.start();
         }
-        if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
-          spr.setAngle(Number(vfxCfg.rotation));
-        } else if (travelDist > 8) {
-          spr.setRotation(aimAngle);
-        }
-        applyTintAlphaAndSpeed(spr);
-        spr.play(pvAnimKey);
-        spr.on("animationcomplete", () => spr.destroy());
       };
 
-      if (this.textures.exists(pvTexKey)) {
-        playPvfx();
+      if (norm.archetype === "PROJECTILE") {
+        playPvfxEntry(rawAnimKey, pvfxEntry, {
+          x: norm.startX,
+          y: norm.startY,
+          originX: 0.5,
+          originY: 0.5,
+          loop: true,
+          fps: 12,
+          onCreated: (spr) => {
+            this.tweens.add({
+              targets: spr,
+              x: norm.endX,
+              y: norm.endY,
+              duration: norm.flightMs,
+              ease: "Linear",
+              onComplete: () => {
+                if (spr && spr.scene) spr.destroy();
+                if (norm.impactKey) {
+                  const impEntry = this.pvfxCatalogMap?.get(norm.impactKey);
+                  if (impEntry) {
+                    const impNorm = normalizePvfxEffect({ ...data, targetMode: "nearest", range: 160, vfx_key: norm.impactKey }, impEntry, casterSprite, targetSprite);
+                    playPvfxEntry(norm.impactKey, impEntry, {
+                      x: norm.endX,
+                      y: norm.endY,
+                      originX: impNorm.originX,
+                      originY: impNorm.originY,
+                      scaleX: impNorm.scale,
+                      scaleY: impNorm.scaleY,
+                      rotation: 0,
+                      flipY: false,
+                      fps: 12,
+                      depth: impNorm.depth
+                    });
+                  }
+                }
+              }
+            });
+          }
+        });
+      } else if (norm.archetype === "BUFF" && casterSprite) {
+        let followFn = null;
+        const offsetY = norm.startY - casterSprite.y;
+        playPvfxEntry(rawAnimKey, pvfxEntry, {
+          onCreated: (spr) => {
+            followFn = () => {
+              if (!spr.scene || !casterSprite.scene) return;
+              spr.setPosition(casterSprite.x, casterSprite.y + offsetY);
+              spr.setDepth(norm.depth);
+            };
+            this.events.on("update", followFn);
+          },
+          onDone: () => {
+            if (followFn) this.events.off("update", followFn);
+          }
+        });
       } else {
-        this.load.spritesheet(pvTexKey, pvfxEntry.url, { frameWidth: pvfxEntry.frameWidth, frameHeight: pvfxEntry.frameHeight });
-        this.load.once(`filecomplete-spritesheet-${pvTexKey}`, playPvfx);
-        this.load.start();
+        playPvfxEntry(rawAnimKey, pvfxEntry);
       }
     }
 
@@ -7754,24 +7704,29 @@ export class GameScene extends Phaser.Scene {
           if (zoneVfx.startsWith("pvfx:ground/") && this.vfx?.createGroundZoneVisual) {
             this.vfx.createGroundZoneVisual(zoneVfx, cx, cy, r, dur);
           } else {
-            const outer = this.add.circle(cx, cy, r, 0x9f7aea, 0.18).setDepth(92);
-            outer.setStrokeStyle(3, 0xd6bcfa, 0.9);
-            const inner = this.add.circle(cx, cy, Math.round(r * 0.65), 0x805ad5, 0.08).setDepth(92);
-            inner.setStrokeStyle(2, 0xb794f4, 0.75);
+            const rune = this.add.graphics().setDepth(92);
+            rune.lineStyle(2.5, 0xd6bcfa, 0.85);
+            rune.strokePoints([
+              { x: cx, y: cy - r * 0.65 },
+              { x: cx + r, y: cy },
+              { x: cx, y: cy + r * 0.65 },
+              { x: cx - r, y: cy }
+            ], true);
+            rune.lineStyle(1.5, 0xb794f4, 0.65);
+            rune.strokeRect(cx - r * 0.35, cy - r * 0.25, r * 0.7, r * 0.5);
             const yrdenTween = this.tweens.add({
-              targets: [outer, inner],
+              targets: rune,
               alpha: { from: 0.95, to: 0.45 },
               duration: 650,
               yoyo: true,
               repeat: -1
             });
             if (!Array.isArray(this._groundZones)) this._groundZones = [];
-            const entry = { outer, inner, tween: yrdenTween };
+            const entry = { outer: rune, inner: null, tween: yrdenTween };
             this._groundZones.push(entry);
             this.time.delayedCall(dur, () => {
               yrdenTween?.stop?.();
-              outer?.destroy?.();
-              inner?.destroy?.();
+              rune?.destroy?.();
               if (Array.isArray(this._groundZones)) {
                 this._groundZones = this._groundZones.filter((z) => z !== entry);
               }

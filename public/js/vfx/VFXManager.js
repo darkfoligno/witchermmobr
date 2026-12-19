@@ -631,41 +631,18 @@ export class VFXManager {
   // 2. TRISS: BOLA DE FOGO COM RASTRO E EXPLOSÃO LIMPA
   // =========================================================================
   playFireball(fromX, fromY, toX, toY) {
-    // Projétil compacto
+    const angle = Phaser.Math.Angle.Between(fromX, fromY, toX, toY);
     const fireball = this.scene.add.graphics();
     fireball.setDepth(26);
-    fireball.fillStyle(0xffffff, 1);
-    fireball.fillCircle(0, 0, 3);
-    fireball.fillStyle(0xff8800, 0.8);
-    fireball.fillCircle(0, 0, 5);
-    fireball.fillStyle(0xff2200, 0.35);
-    fireball.fillCircle(0, 0, 8);
+    fireball.fillStyle(0xff6b2b, 0.95);
+    fireball.fillTriangle(10, 0, -8, -5, -8, 5);
+    fireball.fillStyle(0xffd700, 0.9);
+    fireball.fillTriangle(6, 0, -5, -2.5, -5, 2.5);
+    fireball.setRotation(angle);
     fireball.setPosition(fromX, fromY - 12);
 
     const dist = Phaser.Math.Distance.Between(fromX, fromY, toX, toY);
-    const duration = Math.max(160, Math.min(380, dist * 1.2));
-
-    // Rastro leve de fogo
-    const trailTimer = this.scene.time.addEvent({
-      delay: 35,
-      repeat: Math.floor(duration / 35),
-      callback: () => {
-        const ember = this.scene.add.image(
-          fireball.x + Phaser.Math.Between(-2, 2),
-          fireball.y + Phaser.Math.Between(-2, 2),
-          "vfx_spark"
-        );
-        ember.setDepth(24);
-        ember.setScale(Phaser.Math.FloatBetween(0.4, 0.7));
-        this.scene.tweens.add({
-          targets: ember,
-          alpha: 0,
-          scale: 0.1,
-          duration: 180,
-          onComplete: () => ember.destroy()
-        });
-      }
-    });
+    const duration = Math.max(150, Math.min(320, dist * 1.1));
 
     this.scene.tweens.add({
       targets: fireball,
@@ -675,8 +652,7 @@ export class VFXManager {
       ease: "Quad.easeIn",
       onComplete: () => {
         fireball.destroy();
-        trailTimer.remove();
-        this.playExplosion(toX, toY - 12, 0xff5500, 20); // Reduzido de 40 para 20
+        this.playExplosion(toX, toY - 12, 0xff5500, 20);
       }
     });
   }
@@ -693,21 +669,6 @@ export class VFXManager {
 
   playAlchemicalInferno(centerX, centerY) {
     this.playExplosion(centerX, centerY, 0xff3300, 26);
-    // Anel de fogo compacto
-    const ring = this.scene.add.graphics();
-    ring.setDepth(20);
-    this.scene.tweens.add({
-      targets: { r: 5 },
-      r: 32,
-      duration: 300,
-      onUpdate: (tween) => {
-        ring.clear();
-        const r = tween.getValue();
-        ring.lineStyle(2, 0xffaa00, 1 - r / 32);
-        ring.strokeCircle(centerX, centerY, r);
-      },
-      onComplete: () => ring.destroy()
-    });
   }
 
   // =========================================================================
@@ -840,7 +801,7 @@ export class VFXManager {
         wave.clear();
         const r = tween.getValue();
         wave.lineStyle(2, 0x00e676, 1 - r / 28);
-        wave.strokeCircle(centerX, centerY, r);
+        wave.strokeRect(centerX - r * 0.7, centerY - r * 0.7, r * 1.4, r * 1.4);
       },
       onComplete: () => wave.destroy()
     });
@@ -852,19 +813,21 @@ export class VFXManager {
   playQuenShield(targetX, targetY) {
     const shield = this.scene.add.graphics();
     shield.setDepth(24);
-
-    let t = 0;
     this.scene.tweens.add({
-      targets: { val: 0 },
-      val: 1,
-      duration: 500,
-      onUpdate: () => {
-        t += 0.12;
+      targets: { p: 0 },
+      p: 1,
+      duration: 420,
+      onUpdate: (tw) => {
+        const v = tw.getValue();
+        const r = 18;
         shield.clear();
-        shield.lineStyle(1.8, 0xffd700, 0.75);
-        shield.fillStyle(0xffd700, 0.08);
-        shield.strokeCircle(targetX, targetY - 14, 18 + Math.sin(t));
-        shield.fillCircle(targetX, targetY - 14, 18 + Math.sin(t));
+        shield.lineStyle(2, 0xffd700, 0.85 * (1 - v * 0.5));
+        shield.strokePoints([
+          { x: targetX, y: targetY - 14 - r },
+          { x: targetX + r, y: targetY - 14 },
+          { x: targetX, y: targetY - 14 + r },
+          { x: targetX - r, y: targetY - 14 }
+        ], true);
       },
       onComplete: () => shield.destroy()
     });
@@ -926,10 +889,12 @@ export class VFXManager {
         pulse += 0.08;
         trap.clear();
         trap.lineStyle(1.8, 0xd500f9, 0.65 + Math.sin(pulse) * 0.2);
-        trap.fillStyle(0x7b1fa2, 0.1);
-        trap.strokeCircle(centerX, centerY, 28);
-        trap.fillCircle(centerX, centerY, 28);
-
+        trap.strokePoints([
+          { x: centerX, y: centerY - 26 },
+          { x: centerX + 26, y: centerY },
+          { x: centerX, y: centerY + 26 },
+          { x: centerX - 26, y: centerY }
+        ], true);
         trap.lineStyle(1, 0xea80fc, 0.5);
         trap.strokeRect(centerX - 10, centerY - 10, 20, 20);
       },
@@ -948,7 +913,8 @@ export class VFXManager {
         spiral.clear();
         const r = tween.getValue();
         spiral.lineStyle(1.8, 0x00e676, 1 - r / 18);
-        spiral.strokeCircle(toX, toY - 16, r);
+        spiral.lineBetween(toX - r, toY - 16, toX + r, toY - 16);
+        spiral.lineBetween(toX, toY - 16 - r, toX, toY - 16 + r);
       },
       onComplete: () => spiral.destroy()
     });
@@ -987,7 +953,7 @@ export class VFXManager {
         shockwave.clear();
         const r = tween.getValue();
         shockwave.lineStyle(2.5, 0xb8860b, 1 - r / 32);
-        shockwave.strokeCircle(centerX, centerY, r);
+        shockwave.strokeRect(centerX - r * 0.75, centerY - r * 0.5, r * 1.5, r);
       },
       onComplete: () => shockwave.destroy()
     });
@@ -1019,14 +985,15 @@ export class VFXManager {
     whirl.setDepth(22);
     this.scene.tweens.add({
       targets: { angle: 0 },
-      angle: 360,
-      duration: 300,
-      onUpdate: () => {
+      angle: Math.PI * 2,
+      duration: 260,
+      onUpdate: (tw) => {
+        const a = tw.getValue();
         whirl.clear();
-        whirl.lineStyle(2, 0xffffff, 0.6);
-        whirl.strokeCircle(centerX, centerY - 14, 22);
-        whirl.lineStyle(1.2, 0xffaa00, 0.7);
-        whirl.strokeCircle(centerX, centerY - 14, 26);
+        whirl.lineStyle(2.5, 0xffaa00, 0.8);
+        whirl.beginPath();
+        whirl.arc(centerX, centerY - 14, 24, a, a + Math.PI * 1.15);
+        whirl.strokePath();
       },
       onComplete: () => whirl.destroy()
     });
@@ -1081,14 +1048,17 @@ export class VFXManager {
     const frost = this.scene.add.graphics();
     frost.setDepth(11);
     frost.lineStyle(1.8, 0x00e5ff, 0.7);
-    frost.fillStyle(0x00b0ff, 0.12);
-    frost.strokeCircle(centerX, centerY, 28);
-    frost.fillCircle(centerX, centerY, 28);
+    frost.strokePoints([
+      { x: centerX, y: centerY - 26 },
+      { x: centerX + 26, y: centerY },
+      { x: centerX, y: centerY + 26 },
+      { x: centerX - 26, y: centerY }
+    ], true);
 
     this.scene.tweens.add({
       targets: frost,
       alpha: 0,
-      duration: 650,
+      duration: 500,
       onComplete: () => frost.destroy()
     });
   }
@@ -1097,22 +1067,6 @@ export class VFXManager {
   // 8. DANDELION: AURA MUSICAL E ACORDES ELEGANTES
   // =========================================================================
   playBardMusicAura(centerX, centerY) {
-    const musicCircle = this.scene.add.graphics();
-    musicCircle.setDepth(11);
-
-    this.scene.tweens.add({
-      targets: { r: 6 },
-      r: 26,
-      duration: 450,
-      onUpdate: (tween) => {
-        musicCircle.clear();
-        const r = tween.getValue();
-        musicCircle.lineStyle(1.8, 0xffd700, 1 - r / 26);
-        musicCircle.strokeCircle(centerX, centerY, r);
-      },
-      onComplete: () => musicCircle.destroy()
-    });
-
     for (let i = 0; i < 3; i++) {
       this.scene.time.delayedCall(i * 100, () => {
         const note = this.scene.add.image(
@@ -1158,22 +1112,6 @@ export class VFXManager {
   }
 
   playBardSoundwaveBurst(toX, toY) {
-    const burst = this.scene.add.graphics();
-    burst.setDepth(24);
-
-    this.scene.tweens.add({
-      targets: { r: 4 },
-      r: 30,
-      duration: 300,
-      onUpdate: (tween) => {
-        burst.clear();
-        const r = tween.getValue();
-        burst.lineStyle(2.5, 0xffd700, 1 - r / 30);
-        burst.strokeCircle(toX, toY, r);
-      },
-      onComplete: () => burst.destroy()
-    });
-
     for (let i = 0; i < 2; i++) {
       const a = (i / 2) * Math.PI * 2;
       const note = this.scene.add.image(toX, toY, i === 0 ? "vfx_note" : "vfx_note_double");
@@ -1303,46 +1241,33 @@ export class VFXManager {
   // =========================================================================
   // UTILITÁRIOS: FAÍSCAS E EXPLOSÕES COMPACTAS E OTIMIZADAS PARA MMO
   // =========================================================================
-  createHitSparks(x, y, color = 0xffe066) {
-    for (let i = 0; i < 2; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const dist = Phaser.Math.Between(4, 10);
-      const spark = this.scene.add.image(x, y, "vfx_spark");
-      spark.setDepth(28);
-      spark.setTint(color);
-      spark.setScale(Phaser.Math.FloatBetween(0.25, 0.4));
-
-      this.scene.tweens.add({
-        targets: spark,
-        x: x + Math.cos(a) * dist,
-        y: y + Math.sin(a) * dist,
-        alpha: 0,
-        scale: 0.08,
-        duration: 110,
-        onComplete: () => spark.destroy()
-      });
-    }
+  createHitSparks(_x, _y, _color = 0xffe066) {
+    // Desativado: evita bolinhas/faíscas amarelas genéricas sobrepostas aos VFX reais
   }
 
   playExplosion(x, y, color = 0xff5500, radius = 22) {
-    const cappedR = Math.min(48, Math.max(16, Number(radius) || 22));
+    const cappedR = Math.min(44, Math.max(14, Number(radius) || 22));
     const flash = this.scene.add.graphics();
     flash.setDepth(27);
-    flash.lineStyle(3, color, 0.85);
-    flash.strokeCircle(x, y, cappedR * 0.55);
-    flash.lineStyle(1.5, 0xffffff, 0.75);
-    flash.strokeCircle(x, y, cappedR * 0.3);
+    flash.lineStyle(2.5, color, 0.85);
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6;
+      flash.lineBetween(
+        x + Math.cos(a) * (cappedR * 0.2),
+        y + Math.sin(a) * (cappedR * 0.2),
+        x + Math.cos(a) * cappedR,
+        y + Math.sin(a) * cappedR
+      );
+    }
 
     this.scene.tweens.add({
       targets: flash,
       alpha: 0,
       scaleX: 1.25,
       scaleY: 1.25,
-      duration: 160,
+      duration: 150,
       onComplete: () => flash.destroy()
     });
-
-    this.createHitSparks(x, y, color);
   }
 
   playSummonMinions(centerX, centerY) {
@@ -1464,23 +1389,32 @@ export class VFXManager {
         { x: cx - r * 0.75, y: cy + r * 0.4 }
       ], true);
     } else {
-      outer.fillEllipse(cx, cy, r * 2, r * 1.25);
+      outer.fillPoints([
+        { x: cx, y: cy - r * 0.62 },
+        { x: cx + r, y: cy },
+        { x: cx, y: cy + r * 0.62 },
+        { x: cx - r, y: cy }
+      ], true);
       outer.lineStyle(2.5, pal.stroke, 0.85);
-      outer.strokeEllipse(cx, cy, r * 2, r * 1.25);
+      outer.strokePoints([
+        { x: cx, y: cy - r * 0.62 },
+        { x: cx + r, y: cy },
+        { x: cx, y: cy + r * 0.62 },
+        { x: cx - r, y: cy }
+      ], true);
     }
 
     const inner = s.add.graphics().setDepth(93);
     if (key === "pvfx:ground/quicksand-vortex") {
       inner.lineStyle(2, pal.stroke, 0.75);
-      inner.strokeEllipse(cx, cy, r * 1.1, r * 0.7);
-      inner.strokeEllipse(cx, cy, r * 0.5, r * 0.32);
+      inner.strokeRect(cx - r * 0.45, cy - r * 0.28, r * 0.9, r * 0.56);
     } else if (key === "pvfx:ground/fire-trail") {
       inner.lineStyle(2, 0xfef08a, 0.85);
       inner.lineBetween(cx - r * 0.6, cy - r * 0.2, cx + r * 0.5, cy + r * 0.2);
       inner.lineBetween(cx - r * 0.3, cy + r * 0.3, cx + r * 0.4, cy - r * 0.3);
     } else {
-      inner.fillStyle(pal.bubble, 0.32);
-      inner.fillEllipse(cx, cy, r * 0.9, r * 0.55);
+      inner.lineStyle(1.5, pal.bubble, 0.45);
+      inner.lineBetween(cx - r * 0.4, cy, cx + r * 0.4, cy);
     }
 
     const tween = s.tweens.add({
@@ -1492,23 +1426,21 @@ export class VFXManager {
     });
 
     const timer = s.time.addEvent({
-      delay: 320,
+      delay: 380,
       loop: true,
       callback: () => {
         if (!s.add || !outer.scene) return;
         const ang = Math.random() * Math.PI * 2;
-        const dist = Math.random() * (r * 0.7);
+        const dist = Math.random() * (r * 0.6);
         const px = cx + Math.cos(ang) * dist;
-        const py = cy + Math.sin(ang) * dist * 0.62;
-        const dot = s.add.circle(px, py, 2.5 + Math.random() * 2.5, pal.bubble, 0.85).setDepth(95);
+        const py = cy + Math.sin(ang) * dist * 0.6;
+        const spark = s.add.rectangle(px, py, 3, 6, pal.bubble, 0.8).setDepth(95);
         s.tweens.add({
-          targets: dot,
-          y: py - (key === "pvfx:ground/quicksand-vortex" ? 2 : 14),
-          x: key === "pvfx:ground/quicksand-vortex" ? cx : px,
-          scale: 0.2,
+          targets: spark,
+          y: py - 12,
           alpha: 0,
-          duration: 360,
-          onComplete: () => dot.destroy()
+          duration: 320,
+          onComplete: () => spark.destroy()
         });
       }
     });
@@ -1557,9 +1489,19 @@ export class VFXManager {
           const v = tw.getValue();
           warn.clear();
           warn.lineStyle(3, 0xff2a2a, 0.55 + Math.sin(v * Math.PI * 6) * 0.35);
-          warn.strokeCircle(tx, ty + 14, radius);
+          warn.strokePoints([
+            { x: tx, y: ty + 14 - radius * 0.65 },
+            { x: tx + radius, y: ty + 14 },
+            { x: tx, y: ty + 14 + radius * 0.65 },
+            { x: tx - radius, y: ty + 14 }
+          ], true);
           warn.fillStyle(0xc53030, 0.14 + v * 0.22);
-          warn.fillCircle(tx, ty + 14, radius * v);
+          warn.fillPoints([
+            { x: tx, y: ty + 14 - radius * v * 0.65 },
+            { x: tx + radius * v, y: ty + 14 },
+            { x: tx, y: ty + 14 + radius * v * 0.65 },
+            { x: tx - radius * v, y: ty + 14 }
+          ], true);
         },
         onComplete: () => {
           warn.destroy();
@@ -1571,21 +1513,7 @@ export class VFXManager {
     }
 
     if (rawKey === "pvfx:explode/acid-burst") {
-      const b = s.add.graphics().setDepth(135);
-      b.lineStyle(3, 0xa3e635, 0.85);
-      b.strokeCircle(tx, ty, 12);
-      s.tweens.add({
-        targets: b,
-        scaleX: 2.0,
-        scaleY: 2.0,
-        alpha: 0,
-        duration: 220,
-        onComplete: () => {
-          b.destroy();
-          this.playExplosion(tx, ty, 0x84cc16, Math.round(radius * 0.75));
-          this.createHitSparks(tx, ty, 0xd9f99d);
-        }
-      });
+      this.playExplosion(tx, ty, 0x84cc16, Math.round(radius * 0.75));
       return true;
     }
 
@@ -1674,7 +1602,6 @@ export class VFXManager {
     }
 
     if (rawKey === "pvfx:water/geyser-eruption") {
-      const pool = s.add.ellipse(tx, ty + 12, radius * 1.1, radius * 0.65, 0x1e3a5f, 0.65).setDepth(132);
       const col = s.add.rectangle(tx, ty + 6, Math.max(20, radius * 0.45), 10, 0x63b3ed, 0.85).setOrigin(0.5, 1).setDepth(136);
       s.tweens.add({
         targets: col,
@@ -1682,7 +1609,6 @@ export class VFXManager {
         alpha: 0.1,
         duration: 420,
         onComplete: () => {
-          pool.destroy();
           col.destroy();
         }
       });
@@ -1742,8 +1668,13 @@ export class VFXManager {
             onUpdate: (tw) => {
               const rr = tw.getValue();
               ring.clear();
-              ring.lineStyle(4, delay === 0 ? 0xf97316 : 0xfacc15, Math.max(0, 1 - rr / radius));
-              ring.strokeCircle(tx, ty + 10, rr);
+              ring.lineStyle(3.5, delay === 0 ? 0xf97316 : 0xfacc15, Math.max(0, 1 - rr / radius));
+              ring.strokePoints([
+                { x: tx, y: ty + 10 - rr * 0.65 },
+                { x: tx + rr, y: ty + 10 },
+                { x: tx, y: ty + 10 + rr * 0.65 },
+                { x: tx - rr, y: ty + 10 }
+              ], true);
             },
             onComplete: () => ring.destroy()
           });
@@ -1762,9 +1693,13 @@ export class VFXManager {
           const rr = tw.getValue();
           sp.clear();
           sp.lineStyle(3, 0x9f1239, Math.max(0, 0.9 - rr / (radius * 1.1)));
-          sp.strokeCircle(tx, ty + 10, rr);
+          sp.beginPath();
+          sp.arc(tx, ty + 10, rr, 0, Math.PI * 1.3);
+          sp.strokePath();
           sp.lineStyle(2, 0x7e22ce, Math.max(0, 0.9 - rr / (radius * 1.1)));
-          sp.strokeCircle(tx, ty + 10, rr * 0.6);
+          sp.beginPath();
+          sp.arc(tx, ty + 10, rr * 0.6, Math.PI * 0.5, Math.PI * 1.8);
+          sp.strokePath();
         },
         onComplete: () => sp.destroy()
       });

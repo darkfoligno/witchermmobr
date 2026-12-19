@@ -1042,8 +1042,8 @@ export class Player {
     this.lastBudgetRefill = now;
     this.lastMoveTime = now;
 
-    const maxBudget = effectiveSpeed * 1.35 + 64;
-    const refillRate = effectiveSpeed * 1.15;
+    const maxBudget = effectiveSpeed * 1.5 + 96;
+    const refillRate = effectiveSpeed * 1.35;
     this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
     const dx = newX - this.x;

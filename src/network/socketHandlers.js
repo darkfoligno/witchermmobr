@@ -936,6 +936,7 @@ export function registerSocketHandlers(io, gameEngine) {
           socket.emit("correct_position", {
             x: currentPlayer.x,
             y: currentPlayer.y,
+            reason: res.speedViolation ? "speed" : (res.collision ? "collision" : "invalid"),
             ...(seq !== undefined ? { seq } : {})
           });
         }

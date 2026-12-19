@@ -667,13 +667,37 @@ export class GameScene extends Phaser.Scene {
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
         const px = Number(pos.x);
         const py = Number(pos.y);
-        const isExplicitTp = pos.reason === "teleport" || pos.reason === "respawn" || pos.reason === "map_change" || Boolean(pos.force);
+        const reason = String(pos.reason || "server");
+        const isExplicitTp = reason === "teleport" || reason === "respawn" || reason === "map_change" || Boolean(pos.force);
         const seq = Number(pos.seq);
-        if (!isExplicitTp && Number.isFinite(seq) && this.isLocalMoving && seq < (this._moveSeq || 0) - 2) {
+        const drift = Math.hypot(px - this.localPlayerSprite.x, py - this.localPlayerSprite.y);
+        const isMovingOrRecent = Boolean(this.isLocalMoving) || (Date.now() - (this._lastLocalMoveAt || 0) < 600);
+
+        const pushDebug = (applied) => {
+          if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
+          window.__moveDebugEvents.push({
+            ts: Date.now(),
+            source: "correct_position",
+            reason,
+            distPx: Math.round(drift * 100) / 100,
+            clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+            serverPos: { x: Math.round(px), y: Math.round(py) },
+            seq: Number.isFinite(seq) ? seq : null,
+            applied
+          });
+          if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
+        };
+
+        if (!isExplicitTp && Number.isFinite(seq) && isMovingOrRecent && seq < (this._moveSeq || 0) - 8) {
+          pushDebug(false);
           return;
         }
-        const drift = Math.hypot(px - this.localPlayerSprite.x, py - this.localPlayerSprite.y);
+        if (!isExplicitTp && reason === "speed" && drift < 96) {
+          pushDebug(false);
+          return;
+        }
         if (!isExplicitTp && drift <= 32) {
+          pushDebug(false);
           return;
         }
         if (isExplicitTp || drift > 140) {
@@ -683,9 +707,13 @@ export class GameScene extends Phaser.Scene {
           this.localPlayerSprite.body?.setVelocity?.(0, 0);
           this.localPlayerSprite.x = px;
           this.localPlayerSprite.y = py;
-        } else if (!this.isLocalMoving) {
+          pushDebug(true);
+        } else if (!isMovingOrRecent) {
           this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, px, 0.28);
           this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, py, 0.28);
+          pushDebug(true);
+        } else {
+          pushDebug(false);
         }
         if (this.localPlayerShadow) this.localPlayerShadow.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y);
         if (this.localPlayerNameText) {
@@ -5642,6 +5670,7 @@ export class GameScene extends Phaser.Scene {
       }
 
       this.isLocalMoving = true;
+      this._lastLocalMoveAt = Date.now();
       this.localPlayerSprite.x = targetX;
       this.localPlayerSprite.y = targetY;
       this.localPlayerNameText.x = targetX;
@@ -6046,16 +6075,41 @@ export class GameScene extends Phaser.Scene {
             this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
           }
           this.syncPlayerAuraVisual?.(this.localPlayerSprite, p.activeAura);
-          // Reconciliação autoritativa com sequência de pacotes (sem rubberbanding ao andar)
+          // Reconciliação autoritativa com janela de drenagem de 600ms (zero puxão durante/logo após movimento)
           const drift = Math.hypot(p.x - this.localPlayerSprite.x, p.y - this.localPlayerSprite.y);
           const isMovingLocally = Boolean(this.mobileMove && (Math.abs(this.mobileMove.normX) > 0.05 || Math.abs(this.mobileMove.normY) > 0.05)) || Boolean(this.isLocalMoving);
+          const inMoveGrace = isMovingLocally || (Date.now() - (this._lastLocalMoveAt || 0) < 600);
           const serverSeq = Number(p.lastMoveSeq);
-          const isStaleSnapshot = isMovingLocally && Number.isFinite(serverSeq) && serverSeq < (this._moveSeq || 0) - 2;
+          const isStaleSnapshot = inMoveGrace && Number.isFinite(serverSeq) && serverSeq < (this._moveSeq || 0) - 8;
           if (!isStaleSnapshot) {
-            if (drift > 140) {
+            if (drift > 180) {
+              if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
+              window.__moveDebugEvents.push({
+                ts: Date.now(),
+                source: "world_update",
+                reason: "desync_gt_180",
+                distPx: Math.round(drift * 100) / 100,
+                clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+                serverPos: { x: Math.round(p.x), y: Math.round(p.y) },
+                seq: Number.isFinite(serverSeq) ? serverSeq : null,
+                applied: true
+              });
+              if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
               this.localPlayerSprite.x = p.x;
               this.localPlayerSprite.y = p.y;
-            } else if (drift >= 32 && !isMovingLocally) {
+            } else if (drift >= 40 && !inMoveGrace) {
+              if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
+              window.__moveDebugEvents.push({
+                ts: Date.now(),
+                source: "world_update",
+                reason: "idle_lerp",
+                distPx: Math.round(drift * 100) / 100,
+                clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+                serverPos: { x: Math.round(p.x), y: Math.round(p.y) },
+                seq: Number.isFinite(serverSeq) ? serverSeq : null,
+                applied: true
+              });
+              if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
               this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.22);
               this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.22);
             }
@@ -7209,17 +7263,18 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 2. Executa Efeitos Visuais Procedurais (Slot 1 básico fica compacto e limpo no padrão MMO!)
+    // 2. Executa Efeitos Visuais Procedurais apenas quando NÃO houver spritesheet/animação real (pvfx: / anim_)
     const lowerSkillId = (data.skillId || "").toLowerCase();
     const isBasicAttack = (Number(data.slot) === 1);
     const rawImpactX = data.targetX || data.x;
     const rawImpactY = data.targetY || data.y;
-    if (this.vfx) {
-      if (isBasicAttack) {
-        // Ataque básico (Slot 1): sem bolinhas genéricas — usa o corte/disparo real do playWeaponSwing ou VFX específico
-      } else {
-        this.vfx.playSkillEffect(data);
-      }
+    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
+    const rawAnimKey = GameScene.PVFX_ALIASES[rawAnimKeyRaw] || rawAnimKeyRaw;
+    const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
+    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
+
+    if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry) {
+      this.vfx.playSkillEffect(data);
     }
 
     // 2.1 Executa a Animação RPG Maker usando vfx_key do servidor (com fallback seguro, Slot 1 rápido e Slot 8 grandioso)
@@ -7245,13 +7300,10 @@ export class GameScene extends Phaser.Scene {
         window.WitcherAudio?.playSfx("attack_sword", 80);
       }
     }
-    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
-    const rawAnimKey = GameScene.PVFX_ALIASES[rawAnimKeyRaw] || rawAnimKeyRaw;
-    if (this.vfx?.hasProceduralPvfx?.(rawAnimKey)) {
+    if (hasProceduralPvfx) {
       this.vfx.playProceduralCustomPvfx(rawAnimKey, { ...data, x: rawImpactX, y: rawImpactY });
       return;
     }
-    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
     if (pvfxEntry) {
       let vfxCfg = data.vfx_config || {};
       if (typeof vfxCfg === "string") {

@@ -379,21 +379,47 @@ export class VFXManager {
     const fromY = data.fromY ?? data.y ?? 0;
     let toX = data.movedPlayer ? (data.x ?? data.targetX ?? fromX) : (data.targetX ?? fromX);
     let toY = data.movedPlayer ? (data.y ?? data.targetY ?? fromY) : (data.targetY ?? fromY);
+
+    // Alinha exatamente sobre o alvo travado (targetId) quando disponível no cliente
+    if (data.targetId && !data.movedPlayer && this.scene) {
+      const targetEnt = this.scene.monsters?.get?.(data.targetId)
+        || this.scene.otherPlayers?.get?.(data.targetId)
+        || (data.targetId === this.scene.localPlayer?.id ? this.scene.localPlayerSprite : null);
+      if (targetEnt && Number.isFinite(targetEnt.x) && Number.isFinite(targetEnt.y)) {
+        toX = targetEnt.x;
+        toY = targetEnt.y;
+      }
+    }
+
     const skillId = (data.skillId || "").toLowerCase();
     const slot = data.slot || parseInt(skillId.split("_")[1] || "1", 10) || 1;
+    const targetMode = String(data.targetMode || "").toLowerCase();
 
-    // Limita alcance visual de habilidades single-target corpo a corpo a 1–2 tiles (32px–64px)
+    // Padronização de alcance visual 2D MMORPG:
+    // - Melee single-target: 32px–48px (ou exato no targetId até 56px)
+    // - Médio / Cones / Linhas: 96px–144px
+    // - Magia longa: máx 160px–192px
     const MELEE_SINGLE_METHODS = new Set(["playSwordSlash", "playSonicBlade", "playHeavyAxeSlam", "playVampireClaw"]);
     const mappedMethod = SKILL_PROCEDURAL_VFX[skillId];
     const isMeleeRange = Boolean(data.isMelee || MELEE_SINGLE_METHODS.has(mappedMethod) || (Number(data.range) > 0 && Number(data.range) <= 96));
-    if (isMeleeRange && !data.movedPlayer) {
-      const maxReach = Math.min(Number(data.range) > 0 ? Number(data.range) : 64, 64);
+    if (!data.movedPlayer) {
       const dx = toX - fromX;
       const dy = toY - fromY;
       const d = Math.hypot(dx, dy);
-      if (d > maxReach && d > 0.001) {
-        toX = Math.round(fromX + (dx / d) * maxReach);
-        toY = Math.round(fromY + (dy / d) * maxReach);
+      if (isMeleeRange) {
+        const allowLockedTarget = data.targetId && d <= 56;
+        const maxReach = allowLockedTarget ? 56 : Math.min(Math.max(Number(data.range) || 48, 32), 48);
+        if (d > maxReach && d > 0.001) {
+          toX = Math.round(fromX + (dx / d) * maxReach);
+          toY = Math.round(fromY + (dy / d) * maxReach);
+        }
+      } else {
+        const isMidRange = targetMode === "cone" || targetMode === "line" || targetMode === "aoe_self" || (Number(data.range) > 0 && Number(data.range) <= 160);
+        const maxReach = isMidRange ? 144 : 192;
+        if (d > maxReach && d > 0.001) {
+          toX = Math.round(fromX + (dx / d) * maxReach);
+          toY = Math.round(fromY + (dy / d) * maxReach);
+        }
       }
     }
 
@@ -1278,40 +1304,41 @@ export class VFXManager {
   // UTILITÁRIOS: FAÍSCAS E EXPLOSÕES COMPACTAS E OTIMIZADAS PARA MMO
   // =========================================================================
   createHitSparks(x, y, color = 0xffe066) {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2; i++) {
       const a = Math.random() * Math.PI * 2;
-      const dist = Phaser.Math.Between(8, 18);
+      const dist = Phaser.Math.Between(4, 10);
       const spark = this.scene.add.image(x, y, "vfx_spark");
       spark.setDepth(28);
       spark.setTint(color);
-      spark.setScale(Phaser.Math.FloatBetween(0.4, 0.7));
+      spark.setScale(Phaser.Math.FloatBetween(0.25, 0.4));
 
       this.scene.tweens.add({
         targets: spark,
         x: x + Math.cos(a) * dist,
         y: y + Math.sin(a) * dist,
         alpha: 0,
-        scale: 0.1,
-        duration: 150,
+        scale: 0.08,
+        duration: 110,
         onComplete: () => spark.destroy()
       });
     }
   }
 
   playExplosion(x, y, color = 0xff5500, radius = 22) {
+    const cappedR = Math.min(48, Math.max(16, Number(radius) || 22));
     const flash = this.scene.add.graphics();
     flash.setDepth(27);
-    flash.fillStyle(0xffffff, 0.9);
-    flash.fillCircle(x, y, radius * 0.35);
-    flash.fillStyle(color, 0.65);
-    flash.fillCircle(x, y, radius * 0.65);
+    flash.lineStyle(3, color, 0.85);
+    flash.strokeCircle(x, y, cappedR * 0.55);
+    flash.lineStyle(1.5, 0xffffff, 0.75);
+    flash.strokeCircle(x, y, cappedR * 0.3);
 
     this.scene.tweens.add({
       targets: flash,
       alpha: 0,
-      scaleX: 1.2,
-      scaleY: 1.2,
-      duration: 180,
+      scaleX: 1.25,
+      scaleY: 1.25,
+      duration: 160,
       onComplete: () => flash.destroy()
     });
 
@@ -1544,15 +1571,18 @@ export class VFXManager {
     }
 
     if (rawKey === "pvfx:explode/acid-burst") {
-      const b = s.add.circle(tx, ty, 10, 0xa3e635, 0.8).setDepth(135);
+      const b = s.add.graphics().setDepth(135);
+      b.lineStyle(3, 0xa3e635, 0.85);
+      b.strokeCircle(tx, ty, 12);
       s.tweens.add({
         targets: b,
-        scale: 2.6,
-        alpha: 0.2,
-        duration: 240,
+        scaleX: 2.0,
+        scaleY: 2.0,
+        alpha: 0,
+        duration: 220,
         onComplete: () => {
           b.destroy();
-          this.playExplosion(tx, ty, 0x84cc16, Math.round(radius * 0.85));
+          this.playExplosion(tx, ty, 0x84cc16, Math.round(radius * 0.75));
           this.createHitSparks(tx, ty, 0xd9f99d);
         }
       });
@@ -1583,16 +1613,16 @@ export class VFXManager {
     }
 
     if (rawKey === "pvfx:proj/mud-glob") {
-      const glob = s.add.circle(cx, cy, 8, 0x5c4033, 0.95).setDepth(135);
-      glob.setStrokeStyle(2, 0x2d1b12, 1);
+      const glob = s.add.rectangle(cx, cy, 12, 8, 0x5c4033, 0.95).setDepth(135).setRotation(angle);
+      glob.setStrokeStyle(1.5, 0x2d1b12, 1);
       s.tweens.add({
         targets: glob,
         x: tx,
         y: ty,
-        duration: 260,
+        duration: 240,
         onComplete: () => {
           glob.destroy();
-          this.playExplosion(tx, ty, 0x744210, 42);
+          this.playExplosion(tx, ty, 0x744210, 36);
         }
       });
       return true;
@@ -1629,15 +1659,16 @@ export class VFXManager {
     }
 
     if (rawKey === "pvfx:proj/boomerang-head") {
-      const orb = s.add.circle(cx, cy, 10, 0xf97316, 0.95).setDepth(136);
-      orb.setStrokeStyle(3, 0xfef08a, 1);
+      const blade = s.add.rectangle(cx, cy, 16, 6, 0xf97316, 0.95).setDepth(136);
+      blade.setStrokeStyle(2, 0xfef08a, 1);
       s.tweens.add({
-        targets: orb,
+        targets: blade,
         x: tx,
         y: ty,
+        angle: 360,
         duration: 240,
         yoyo: true,
-        onComplete: () => orb.destroy()
+        onComplete: () => blade.destroy()
       });
       return true;
     }

@@ -665,18 +665,34 @@ export class GameScene extends Phaser.Scene {
     onSock("correct_position", (pos) => {
       if (this.isDead) return;
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
-        this.clickMoveTarget = null;
-        this.autoWalkTarget = null;
-        this.isLocalMoving = false;
-        this.localPlayerSprite.body?.setVelocity?.(0, 0);
-        this.localPlayerSprite.x = Number(pos.x);
-        this.localPlayerSprite.y = Number(pos.y);
-        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(pos.x, pos.y);
-        if (this.localPlayerNameText) {
-          this.localPlayerNameText.x = pos.x;
-          this.localPlayerNameText.y = pos.y - this.localPlayerSprite.displayHeight - 6;
+        const px = Number(pos.x);
+        const py = Number(pos.y);
+        const isExplicitTp = pos.reason === "teleport" || pos.reason === "respawn" || pos.reason === "map_change" || Boolean(pos.force);
+        const seq = Number(pos.seq);
+        if (!isExplicitTp && Number.isFinite(seq) && this.isLocalMoving && seq < (this._moveSeq || 0) - 2) {
+          return;
         }
-        this.updateSafeZoneHud(pos.x, pos.y);
+        const drift = Math.hypot(px - this.localPlayerSprite.x, py - this.localPlayerSprite.y);
+        if (!isExplicitTp && drift <= 32) {
+          return;
+        }
+        if (isExplicitTp || drift > 140) {
+          this.clickMoveTarget = null;
+          this.autoWalkTarget = null;
+          this.isLocalMoving = false;
+          this.localPlayerSprite.body?.setVelocity?.(0, 0);
+          this.localPlayerSprite.x = px;
+          this.localPlayerSprite.y = py;
+        } else if (!this.isLocalMoving) {
+          this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, px, 0.28);
+          this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, py, 0.28);
+        }
+        if (this.localPlayerShadow) this.localPlayerShadow.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y);
+        if (this.localPlayerNameText) {
+          this.localPlayerNameText.x = this.localPlayerSprite.x;
+          this.localPlayerNameText.y = this.localPlayerSprite.y - this.localPlayerSprite.displayHeight - 6;
+        }
+        this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
       }
     });
     onSock("player_died", (data) => {
@@ -5454,7 +5470,8 @@ export class GameScene extends Phaser.Scene {
       if (freePos) {
         this.localPlayerSprite.x = freePos.x;
         this.localPlayerSprite.y = freePos.y;
-        this.socket.emit("player_move_input", { x: freePos.x, y: freePos.y });
+        this._moveSeq = (this._moveSeq || 0) + 1;
+        this.socket.emit("player_move_input", { x: freePos.x, y: freePos.y, seq: this._moveSeq });
       }
     }
 
@@ -5517,6 +5534,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (dx !== 0 || dy !== 0) {
+        this.clickMoveTarget = null;
+        this.autoWalkTarget = null;
         if (this.followTargetId) {
           this.followTargetId = null;
           this.followTargetName = null;
@@ -5618,7 +5637,8 @@ export class GameScene extends Phaser.Scene {
         this.lastInputTime = now;
         this._lastSentMoveX = targetX;
         this._lastSentMoveY = targetY;
-        this.socket.emit("player_move_input", { x: targetX, y: targetY });
+        this._moveSeq = (this._moveSeq || 0) + 1;
+        this.socket.emit("player_move_input", { x: targetX, y: targetY, seq: this._moveSeq });
       }
 
       this.isLocalMoving = true;
@@ -6026,15 +6046,19 @@ export class GameScene extends Phaser.Scene {
             this.applyHeroAppearance(this.localPlayerSprite, p.sprite, this.localPlayer.facing || "down");
           }
           this.syncPlayerAuraVisual?.(this.localPlayerSprite, p.activeAura);
-          // Reconciliação suave sem rubberbanding em conexões 4G/túnel (só corrige desvios grandes)
+          // Reconciliação autoritativa com sequência de pacotes (sem rubberbanding ao andar)
           const drift = Math.hypot(p.x - this.localPlayerSprite.x, p.y - this.localPlayerSprite.y);
           const isMovingLocally = Boolean(this.mobileMove && (Math.abs(this.mobileMove.normX) > 0.05 || Math.abs(this.mobileMove.normY) > 0.05)) || Boolean(this.isLocalMoving);
-          if (drift > 280) {
-            this.localPlayerSprite.x = p.x;
-            this.localPlayerSprite.y = p.y;
-          } else if (drift > (isMovingLocally ? 95 : 38)) {
-            this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.18);
-            this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.18);
+          const serverSeq = Number(p.lastMoveSeq);
+          const isStaleSnapshot = isMovingLocally && Number.isFinite(serverSeq) && serverSeq < (this._moveSeq || 0) - 2;
+          if (!isStaleSnapshot) {
+            if (drift > 140) {
+              this.localPlayerSprite.x = p.x;
+              this.localPlayerSprite.y = p.y;
+            } else if (drift >= 32 && !isMovingLocally) {
+              this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.22);
+              this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.22);
+            }
           }
         }
         continue;
@@ -7115,33 +7139,26 @@ export class GameScene extends Phaser.Scene {
     // 1. Pose do Conjurador com avanço no sentido correto da mira
     if (data.playerId === this.localPlayer?.id && this.localPlayerSprite && !this.isDead) {
       if (data.castAnim === "lunge" && !data.movedPlayer) {
-        if (Number(data.slot) !== 1) {
-          const facing = this.localPlayer.facing || "down";
-          const origX = this.localPlayerSprite.x;
-          const origY = this.localPlayerSprite.y;
-          let lungeDx = 0;
-          let lungeDy = 0;
-          if (facing === "up") lungeDy = -6;
-          else if (facing === "down") lungeDy = 6;
-          else if (facing === "left") lungeDx = -6;
-          else if (facing === "right") lungeDx = 6;
-
+        if (Number(data.slot) !== 1 && !this.localPlayerSprite._inCastPulse) {
+          this.localPlayerSprite._inCastPulse = true;
+          const baseSx = this.localPlayerSprite.scaleX || 1;
+          const baseSy = this.localPlayerSprite.scaleY || 1;
           this.tweens.add({
             targets: this.localPlayerSprite,
-            x: origX + lungeDx,
-            y: origY + lungeDy,
-            duration: 80,
+            scaleX: baseSx * 1.07,
+            scaleY: baseSy * 0.94,
+            duration: 75,
             yoyo: true,
             onComplete: () => {
               if (this.localPlayerSprite) {
-                this.localPlayerSprite.x = origX;
-                this.localPlayerSprite.y = origY;
+                this.localPlayerSprite.setScale(baseSx, baseSy);
+                this.localPlayerSprite._inCastPulse = false;
               }
             }
           });
         }
       } else if (data.castAnim === "spin") {
-        // Nunca rotaciona o sprite do personagem; faz avanço curto + arco de corte independente na direção do ataque
+        // Nunca rotaciona nem altera x/y do sprite do jogador; arco de corte independente na direção do ataque
         this.localPlayerSprite.angle = 0;
         this.localPlayerSprite.rotation = 0;
         const facing = this.localPlayer.facing || "down";
@@ -7149,20 +7166,6 @@ export class GameScene extends Phaser.Scene {
         const origY = this.localPlayerSprite.y;
         const dx = facing === "left" ? -5 : (facing === "right" ? 5 : 0);
         const dy = facing === "up" ? -5 : (facing === "down" ? 5 : 0);
-        this.tweens.add({
-          targets: this.localPlayerSprite,
-          x: origX + dx,
-          y: origY + dy,
-          duration: 75,
-          yoyo: true,
-          onComplete: () => {
-            if (this.localPlayerSprite) {
-              this.localPlayerSprite.x = origX;
-              this.localPlayerSprite.y = origY;
-              this.localPlayerSprite.angle = 0;
-            }
-          }
-        });
         const slashG = this.add.graphics().setDepth(this.localPlayerSprite.depth + 3);
         const baseDeg = facing === "right" ? 0 : (facing === "down" ? 90 : (facing === "left" ? 180 : 270));
         slashG.lineStyle(4, 0xf6e05e, 0.9);
@@ -7213,30 +7216,7 @@ export class GameScene extends Phaser.Scene {
     const rawImpactY = data.targetY || data.y;
     if (this.vfx) {
       if (isBasicAttack) {
-        // Ataque básico (Slot 1): projétil/golpe compacto e sutil (sem explosão gigante)
-        const sx = data.x || data.fromX || rawImpactX;
-        const sy = (data.y || data.fromY || rawImpactY) - 18;
-        const tx = data.targetX || sx;
-        const ty = (data.targetY || sy) - 18;
-        const isFireBasic = /triss|fire|igni|chama/i.test(`${lowerSkillId} ${data.skillName || ""} ${data.heroId || ""}`);
-        const isArcaneBasic = /yennefer|keira|filippa|fringilla|raio|arcan|magic/i.test(`${lowerSkillId} ${data.skillName || ""} ${data.heroId || ""}`);
-        const isRangedBasic = Math.hypot(tx - sx, ty - sy) > 55 || isFireBasic || isArcaneBasic;
-        if (isRangedBasic) {
-          const color = isFireBasic ? 0xff6b2b : (isArcaneBasic ? 0x9f7aea : 0xf6e05e);
-          const orb = this.add.circle(sx, sy, isFireBasic ? 6 : 5, color, 0.92).setDepth(500);
-          this.tweens.add({
-            targets: orb,
-            x: tx,
-            y: ty,
-            duration: 160,
-            ease: "Linear",
-            onComplete: () => {
-              orb.destroy();
-              const pop = this.add.circle(tx, ty, 9, color, 0.55).setDepth(500);
-              this.tweens.add({ targets: pop, alpha: 0, scale: 1.5, duration: 130, onComplete: () => pop.destroy() });
-            }
-          });
-        }
+        // Ataque básico (Slot 1): sem bolinhas genéricas — usa o corte/disparo real do playWeaponSwing ou VFX específico
       } else {
         this.vfx.playSkillEffect(data);
       }
@@ -7351,9 +7331,6 @@ export class GameScene extends Phaser.Scene {
             ease: "Linear",
             onComplete: () => {
               if (spr && spr.scene) spr.destroy();
-              const popColor = /fire/i.test(rawAnimKey) ? 0xff7733 : (/shadow/i.test(rawAnimKey) ? 0x9f7aea : (/lightning/i.test(rawAnimKey) ? 0x63b3ed : 0xf6e05e));
-              const pop = this.add.circle(impactX, impactY, 10, popColor, 0.65).setDepth(500);
-              this.tweens.add({ targets: pop, alpha: 0, scale: 1.9, duration: 150, onComplete: () => pop.destroy() });
             }
           });
           return;
@@ -7446,9 +7423,9 @@ export class GameScene extends Phaser.Scene {
         if (hasManualScale) {
           spr.setScale(baseFallbackScale * rawManualScale);
         } else if ((targetMode === "single" || targetMode === "nearest" || !targetMode) && (skillRange <= 85 || travelDist <= 85)) {
-          spr.setScale(Phaser.Math.Clamp(64 / frameW, 0.85, 1.1));
+          spr.setScale(Phaser.Math.Clamp(48 / frameW, 0.7, 1.0));
         } else {
-          spr.setScale(Phaser.Math.Clamp(80 / frameW, 0.85, 1.25));
+          spr.setScale(Phaser.Math.Clamp(72 / frameW, 0.8, 1.15));
         }
         if (Number.isFinite(Number(vfxCfg.rotation)) && Number(vfxCfg.rotation) !== 0) {
           spr.setAngle(Number(vfxCfg.rotation));
@@ -8076,20 +8053,23 @@ export class GameScene extends Phaser.Scene {
     const zoltanMult = 1.0;
     const dir = ["up", "left", "down", "right"].includes(facing) ? facing : "down";
 
-    // Impulso direcional rápido do herói (lunge 5px em ~140ms) sincronizado com o golpe
+    // Impulso visual sutil sem alterar x/y (evita conflito com movimento/reconciliação do jogador)
     if (!heroSprite._inBasicLunge) {
       heroSprite._inBasicLunge = true;
-      const nudgeX = dir === "left" ? -5 : (dir === "right" ? 5 : 0);
-      const nudgeY = dir === "up" ? -5 : (dir === "down" ? 5 : 0);
+      const baseSx = heroSprite.scaleX || 1;
+      const baseSy = heroSprite.scaleY || 1;
       this.tweens.add({
         targets: heroSprite,
-        x: heroSprite.x + nudgeX,
-        y: heroSprite.y + nudgeY,
-        duration: 70,
+        scaleX: baseSx * 1.06,
+        scaleY: baseSy * 0.95,
+        duration: 65,
         ease: "Quad.easeOut",
         yoyo: true,
         onComplete: () => {
-          if (heroSprite && heroSprite.active) heroSprite._inBasicLunge = false;
+          if (heroSprite && heroSprite.active) {
+            heroSprite.setScale(baseSx, baseSy);
+            heroSprite._inBasicLunge = false;
+          }
         }
       });
     }
@@ -8247,11 +8227,12 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 4. MAGIA (feiticeiros em ataque básico): projétil arcano sutil sem bolas azuis genéricas
+    // 4. MAGIA (feiticeiros em ataque básico): traço arcano direcional sem bolinhas genéricas
     const boltColor = /triss|fire/i.test(cleanKey) ? 0xff7a2b : 0xc084fc;
-    const bolt = this.add.circle(originX, originY, 4, boltColor, 0.92).setDepth(heroSprite.depth + 4);
+    const angle = Phaser.Math.Angle.Between(originX, originY, tx, ty);
+    const bolt = this.add.rectangle(originX, originY, 16, 3, boltColor, 0.92).setDepth(heroSprite.depth + 4).setRotation(angle);
     const dist = Math.hypot(tx - originX, ty - originY);
-    const travelMs = Math.max(110, Math.min(210, Math.round(dist * 0.65)));
+    const travelMs = Math.max(100, Math.min(190, Math.round(dist * 0.6)));
     this.tweens.add({
       targets: bolt,
       x: tx,

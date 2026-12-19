@@ -1723,6 +1723,7 @@ export class Player {
       transformedSprite: this.transformedSprite,
       x: Math.round(this.x),
       y: Math.round(this.y),
+      lastMoveSeq: Number(this.lastMoveSeq || 0),
       facing: this.facing,
       isMoving: this.isMoving,
       hp: Math.round(this.hp),

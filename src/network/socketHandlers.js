@@ -921,8 +921,13 @@ export function registerSocketHandlers(io, gameEngine) {
       const prevX = currentPlayer.x;
       const prevY = currentPlayer.y;
       const res = currentPlayer.validateAndMove(x, y);
-      if (res.valid && currentPlayer._gatheringActive && Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 4) {
-        gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao se mover.");
+      if (res.valid) {
+        if (Number.isFinite(Number(seq))) {
+          currentPlayer.lastMoveSeq = Number(seq);
+        }
+        if (currentPlayer._gatheringActive && Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 4) {
+          gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao se mover.");
+        }
       }
       if (!res.valid) {
         const now = Date.now();

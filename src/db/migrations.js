@@ -1892,6 +1892,70 @@ const MIGRATIONS = [
       }
       console.log("[Migration 032_oxenfurt_sewer_portals] 8 portais adicionados em ruas_e_esgotos_de_oxenfurt.");
     }
+  },
+  {
+    version: "033_fix_oxenfurt_to_vizima_portals",
+    description: "Desfaz portais de ruas_e_esgotos_de_oxenfurt e adiciona os 8 portais em cripta_real_de_vizima + 2 portais em esgotos_de_vizima.",
+    async up(client) {
+      // 1. Desfaz portais em ruas_e_esgotos_de_oxenfurt
+      const oxRes = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: ["ruas_e_esgotos_de_oxenfurt"] });
+      if (oxRes.rows?.length) {
+        const cleanOx = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          if (Array.isArray(d.events)) {
+            d.events = d.events.filter((e) => !String(e?.id || "").startsWith("ev_oxenfurt_tp_"));
+          }
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [cleanOx(oxRes.rows[0].published_data), cleanOx(oxRes.rows[0].draft_data), "ruas_e_esgotos_de_oxenfurt"]
+        });
+      }
+
+      // Helper para inserir portais sem duplicar
+      const applyPortals = async (mapId, portals) => {
+        const ids = new Set(portals.map((p) => p.id));
+        const res = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+        if (!res.rows?.length) return;
+        const patchMap = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const existing = Array.isArray(d.events) ? d.events.filter((e) => !ids.has(e?.id)) : [];
+          d.events = [...existing, ...portals];
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [patchMap(res.rows[0].published_data), patchMap(res.rows[0].draft_data), mapId]
+        });
+      };
+
+      // 2. 8 portais em cripta_real_de_vizima
+      const criptaId = "cripta_real_de_vizima";
+      await applyPortals(criptaId, [
+        { id: "ev_cripta_vizima_tp_9_17", name: "Portal (9,17 -> 7,14)", x: 9, y: 17, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 7, y: 14 }] },
+        { id: "ev_cripta_vizima_tp_11_13", name: "Portal (11,13 -> 8,12)", x: 11, y: 13, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 8, y: 12 }] },
+        { id: "ev_cripta_vizima_tp_9_18", name: "Portal (9,18 -> 6,16)", x: 9, y: 18, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 6, y: 16 }] },
+        { id: "ev_cripta_vizima_tp_14_6", name: "Portal (14,6 -> 10,5)", x: 14, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 10, y: 5 }] },
+        { id: "ev_cripta_vizima_tp_32_18", name: "Portal (32,18 -> 37,14)", x: 32, y: 18, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 37, y: 14 }] },
+        { id: "ev_cripta_vizima_tp_31_14", name: "Portal (31,14 -> 35,11)", x: 31, y: 14, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 35, y: 11 }] },
+        { id: "ev_cripta_vizima_tp_30_10", name: "Portal (30,10 -> 33,7)", x: 30, y: 10, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 33, y: 7 }] },
+        { id: "ev_cripta_vizima_tp_28_6", name: "Portal (28,6 -> 33,5)", x: 28, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 33, y: 5 }] }
+      ]);
+
+      // 3. 2 portais em esgotos_de_vizima
+      const esgotosId = "esgotos_de_vizima";
+      await applyPortals(esgotosId, [
+        { id: "ev_esgotos_vizima_tp_6_6", name: "Portal (6,6 -> 3,4)", x: 6, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: esgotosId, x: 3, y: 4 }] },
+        { id: "ev_esgotos_vizima_tp_36_6", name: "Portal (36,6 -> 39,3)", x: 36, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: esgotosId, x: 39, y: 3 }] }
+      ]);
+
+      console.log("[Migration 033_fix_oxenfurt_to_vizima_portals] Oxenfurt limpo; 8 portais em cripta_real_de_vizima e 2 em esgotos_de_vizima.");
+    }
   }
 ];
 

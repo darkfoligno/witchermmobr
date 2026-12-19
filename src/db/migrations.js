@@ -1956,6 +1956,49 @@ const MIGRATIONS = [
 
       console.log("[Migration 033_fix_oxenfurt_to_vizima_portals] Oxenfurt limpo; 8 portais em cripta_real_de_vizima e 2 em esgotos_de_vizima.");
     }
+  },
+  {
+    version: "034_vizima_return_portals",
+    description: "Adiciona os portais de volta (1 tile à frente do destino) em cripta_real_de_vizima e esgotos_de_vizima.",
+    async up(client) {
+      const applyPortals = async (mapId, portals) => {
+        const ids = new Set(portals.map((p) => p.id));
+        const res = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: [mapId] });
+        if (!res.rows?.length) return;
+        const patchMap = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const existing = Array.isArray(d.events) ? d.events.filter((e) => !ids.has(e?.id)) : [];
+          d.events = [...existing, ...portals];
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [patchMap(res.rows[0].published_data), patchMap(res.rows[0].draft_data), mapId]
+        });
+      };
+
+      const criptaId = "cripta_real_de_vizima";
+      await applyPortals(criptaId, [
+        { id: "ev_cripta_vizima_ret_7_15", name: "Portal Volta (7,15 -> 10,17)", x: 7, y: 15, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 10, y: 17 }] },
+        { id: "ev_cripta_vizima_ret_8_13", name: "Portal Volta (8,13 -> 11,14)", x: 8, y: 13, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 11, y: 14 }] },
+        { id: "ev_cripta_vizima_ret_6_17", name: "Portal Volta (6,17 -> 10,18)", x: 6, y: 17, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 10, y: 18 }] },
+        { id: "ev_cripta_vizima_ret_10_6", name: "Portal Volta (10,6 -> 14,7)", x: 10, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 14, y: 7 }] },
+        { id: "ev_cripta_vizima_ret_37_15", name: "Portal Volta (37,15 -> 32,19)", x: 37, y: 15, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 32, y: 19 }] },
+        { id: "ev_cripta_vizima_ret_35_12", name: "Portal Volta (35,12 -> 31,15)", x: 35, y: 12, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 31, y: 15 }] },
+        { id: "ev_cripta_vizima_ret_33_8", name: "Portal Volta (33,8 -> 30,11)", x: 33, y: 8, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 30, y: 11 }] },
+        { id: "ev_cripta_vizima_ret_33_6", name: "Portal Volta (33,6 -> 28,7)", x: 33, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: criptaId, x: 28, y: 7 }] }
+      ]);
+
+      const esgotosId = "esgotos_de_vizima";
+      await applyPortals(esgotosId, [
+        { id: "ev_esgotos_vizima_ret_3_5", name: "Portal Volta (3,5 -> 6,7)", x: 3, y: 5, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: esgotosId, x: 6, y: 7 }] },
+        { id: "ev_esgotos_vizima_ret_39_4", name: "Portal Volta (39,4 -> 36,7)", x: 39, y: 4, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: esgotosId, x: 36, y: 7 }] }
+      ]);
+
+      console.log("[Migration 034_vizima_return_portals] Portais de volta adicionados em cripta_real_de_vizima (8) e esgotos_de_vizima (2).");
+    }
   }
 ];
 

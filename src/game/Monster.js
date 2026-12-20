@@ -932,9 +932,9 @@ export class Monster {
           if (player.gmInvisible) continue;
           if (player.hp <= 0 || player.isDead || player.mapId !== this.mapId) continue;
           if (player.buffs?.has("stealth") || player.getEquippedPassives?.().foxStealth) continue;
-          if (player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
+          if (!this.isLocalCowPunisher && player.spawnProtectionUntil && now < player.spawnProtectionUntil) continue;
           if (player.isLoadingMap && player.mapLoadStartedAt > 0 && (now - player.mapLoadStartedAt) <= 15000) continue;
-          if (player.aggroIsolationUntil && now < player.aggroIsolationUntil) continue;
+          if (!this.isLocalCowPunisher && player.aggroIsolationUntil && now < player.aggroIsolationUntil) continue;
           if (!this.ownerPlayerId && this.mapManager?.isInSafeZone(this.mapId, player.x, player.y)) continue;
           // Limite específico para lobos em encruzilhadadopomar: máximo 2 lobos atacando/perseguindo o mesmo jogador
           const isLoboEncruzilhada = this.mapId === "encruzilhadadopomar"
@@ -1906,14 +1906,19 @@ export class Monster {
       const alreadyTargeting = this.targetPlayerId === attackerPlayer.id;
       const maxAggro = getMaxAggroPerPlayer();
       // Se o próprio jogador atacar manualmente um monstro, ele revida normalmente
-      const underCap = true;
-      if (underCap) {
-        if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
-          this.targetPlayerId = attackerPlayer.id;
+      const monCodeLower = String(this.template?.code || this.code || "").toLowerCase();
+      if (monCodeLower === "vaca") {
+        // Vacas são 100% passivas e nunca revidam ataques
+      } else {
+        const underCap = true;
+        if (underCap) {
+          if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
+            this.targetPlayerId = attackerPlayer.id;
+          }
+          this.state = "CHASE";
+          if (!this.combatStartTime) this.combatStartTime = Date.now();
+          if (wasIdle) this.onAcquireAggro(attackerPlayer, { engine: this.gameEngine });
         }
-        this.state = "CHASE";
-        if (!this.combatStartTime) this.combatStartTime = Date.now();
-        if (wasIdle) this.onAcquireAggro(attackerPlayer, { engine: this.gameEngine });
       }
     }
 

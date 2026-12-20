@@ -4109,8 +4109,8 @@ export class GameScene extends Phaser.Scene {
           avatar: page.avatar || defaultAvatar,
           options: resolvedOptions,
           onSelectOption: (opt) => {
-            const act = opt.action || "close";
-            const destPage = opt.target || opt.targetPage;
+            const act = opt.action || (opt.nextPage ? "goto_page" : "close");
+            const destPage = opt.target || opt.targetPage || opt.nextPage;
             if ((act === "goto_page" || act === "page") && destPage) {
               showPage(destPage);
             } else if (act === "open_shop" || act === "shop" || act === "open_npc_shop") {

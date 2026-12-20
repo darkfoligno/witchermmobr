@@ -1940,7 +1940,12 @@
           <p style="color:#cbd5e0;">Carregando catálogo de criaturas...</p>
         </div>
         <footer class="adm-arena-footer">
-          <span class="adm-arena-hint" id="adm-arena-hint">Escolha entre 1 e 3 criaturas para iniciar.</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label for="adm-arena-level-input" style="font-size:0.76rem;color:#f6e05e;font-weight:700;">Nível do Personagem (Teste):</label>
+            <input type="number" id="adm-arena-level-input" class="dev-gm-input" min="1" max="150" value="1" style="width:74px;padding:5px 8px;">
+            <button type="button" id="btn-adm-arena-apply-level" class="witcher-btn" style="padding:6px 10px;font-size:0.74rem;">Aplicar Nível</button>
+            <span class="adm-arena-hint" id="adm-arena-hint">Escolha entre 1 e 3 criaturas para iniciar.</span>
+          </div>
           <button type="button" id="btn-adm-enter-test-arena" class="witcher-btn primary-btn adm-arena-enter-btn" disabled>Entrar na Arena de Testes</button>
         </footer>
       </div>
@@ -1948,6 +1953,9 @@
 
     <!-- Barra Flutuante ADM na Arena de Testes -->
     <div id="adm-test-arena-hud" class="adm-test-arena-hud hidden">
+      <label for="adm-hud-level-input" style="font-size:0.74rem;color:#f6e05e;font-weight:700;">Nível:</label>
+      <input type="number" id="adm-hud-level-input" class="dev-gm-input" min="1" max="150" value="1" style="width:66px;padding:4px 6px;">
+      <button type="button" id="btn-adm-hud-apply-level" class="adm-hud-btn">Aplicar Nível</button>
       <button type="button" id="btn-adm-hud-swap" class="adm-hud-btn">Trocar Monstros</button>
       <button type="button" id="btn-adm-hud-exit" class="adm-hud-btn adm-hud-btn-exit">Voltar à Taverna</button>
     </div>
@@ -2081,7 +2089,7 @@
   <script src="/socket.io/socket.io.js?v=20261217_atlas_fix12"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script type="module" src="/js/main.js?v=20261220_bloco9"></script>
+  <script type="module" src="/js/main.js?v=20261220_fixA"></script>
 
 </body>
 </html>

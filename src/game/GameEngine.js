@@ -1414,11 +1414,13 @@ export class GameEngine {
   }
 
   handleMonsterAttack(monster, player, chosenSkill = null) {
-    if (player.spawnProtectionUntil && Date.now() < player.spawnProtectionUntil) {
-      return;
-    }
-    if (this.mapManager?.isInSafeZone(player.mapId, player.x, player.y)) {
-      return;
+    if (!monster.isLocalCowPunisher) {
+      if (player.spawnProtectionUntil && Date.now() < player.spawnProtectionUntil) {
+        return;
+      }
+      if (this.mapManager?.isInSafeZone(player.mapId, player.x, player.y)) {
+        return;
+      }
     }
     // Tankar golpes do monstro conta como contribuição ativa (para Loot Pessoal de Tanques)
     player.lastCombatTime = Date.now();
@@ -2228,10 +2230,11 @@ export class GameEngine {
               choraMon.isTemporarySummon = true;
               choraMon.noRespawn = true;
               choraMon.behavior = "aggressive";
+              choraMon.isAggressive = true;
               choraMon.aggroRadius = 2400;
               choraMon.chaseRadius = 4000;
               choraMon.targetPlayerId = killerPlayer.id;
-              choraMon.state = "CHASING";
+              choraMon.state = "CHASE";
               this.monsters.set(choraId, choraMon);
 
               if (killerPlayer.socketId) {
@@ -5134,6 +5137,38 @@ export class GameEngine {
       spawnX: safePos.x,
       spawnY: safePos.y,
       spawned
+    };
+  }
+
+  async setAdmPlayerLevel(player, rawLevel) {
+    if (!player || !player.isAdmin) {
+      return { ok: false, error: "Acesso restrito à administração." };
+    }
+    const lvl = Math.max(1, Math.min(150, Math.round(Number(rawLevel))));
+    if (!Number.isFinite(lvl)) {
+      return { ok: false, error: "Nível inválido (use entre 1 e 150)." };
+    }
+    player.level = lvl;
+    player.exp = 0;
+    if (typeof player.recalculateStats === "function") {
+      player.recalculateStats();
+    }
+    player.hp = player.maxHp;
+    player.energy = player.maxEnergy;
+    player.isDead = false;
+    player.markDirty?.("stats");
+    await db.execute({
+      sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ? WHERE id = ?",
+      args: [player.level, player.hp, player.maxHp, player.energy, player.maxEnergy, player.id]
+    }).catch(() => {});
+    return {
+      ok: true,
+      level: player.level,
+      maxHp: player.maxHp,
+      maxEnergy: player.maxEnergy,
+      attack: player.attack,
+      magicAtk: player.magicAtk,
+      defense: player.defense
     };
   }
 

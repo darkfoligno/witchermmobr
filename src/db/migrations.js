@@ -3418,6 +3418,72 @@ const MIGRATIONS = [
 
       console.log("[Migration 044_lugos_pvp_coliseum_and_rankings] Concluída com sucesso.");
     }
+  },
+  {
+    version: "045_fixes_cows_chorabash_lugos_gwent_taverna",
+    description: "Reduz escala da vaca, garante drop de carne, remove portais visuais excessivos da taverna, corrige descrição de 50 cartas Gwent e action goto_page do Lugos.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 045] Backup aviso:", e.message));
+
+      // 1. Vaca menor (~35% menor: 0.2461 -> 0.16), 100% passiva e dropando Carne (food_carne)
+      await client.execute("UPDATE monsters SET scale = 0.16, behavior = 'passive' WHERE id = 'vaca' OR code = 'vaca'");
+      await client.execute(`
+        INSERT OR REPLACE INTO loot_tables (id, monster_id, item_id, drop_chance_percent, min_quantity, max_quantity)
+        VALUES ('lt_vaca_4_food_carne', 'vaca', 'food_carne', 90, 1, 2)
+      `);
+
+      // 2. Taverna: remove os 25 portais visuais mantendo 100% das colisões atrás do palanque
+      const tavRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'taverna'");
+      if (tavRes.rows?.length > 0) {
+        const cleanTavPortals = (raw) => {
+          let d = {};
+          try { d = JSON.parse(raw || "{}"); } catch { return raw; }
+          d.portals = [];
+          return JSON.stringify(d);
+        };
+        const row = tavRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'taverna'",
+          args: [cleanTavPortals(row.published_data), cleanTavPortals(row.draft_data)]
+        });
+      }
+
+      // 3. Cartas de Gwent: corrige "5 unidades" -> "50 unidades" (alinhado com Gaunter O'Dimm >= 50)
+      const gwentRows = (await client.execute("SELECT id, description FROM items WHERE id LIKE 'gwent_%'")).rows || [];
+      for (const g of gwentRows) {
+        const desc = String(g.description || "")
+          .replace(/Junte\s+5\s+unidades/gi, "Junte 50 unidades")
+          .replace(/Junte\s+5\s+cartas/gi, "Junte 50 cartas");
+        if (desc !== g.description) {
+          await client.execute({ sql: "UPDATE items SET description = ? WHERE id = ?", args: [desc, g.id] });
+        }
+      }
+
+      // 4. Lugos Louco: garante action: "goto_page" + targetPage em todas as páginas de diálogo
+      const lugosRes = await client.execute("SELECT dialogue_data FROM npcs WHERE id = 'lugos_louco'");
+      if (lugosRes.rows?.length > 0) {
+        try {
+          const dlg = JSON.parse(lugosRes.rows[0].dialogue_data || "{}");
+          if (Array.isArray(dlg.pages)) {
+            for (const pg of dlg.pages) {
+              if (!Array.isArray(pg.options)) continue;
+              for (const opt of pg.options) {
+                if (opt.nextPage && !opt.action) {
+                  opt.action = "goto_page";
+                  opt.targetPage = opt.nextPage;
+                }
+              }
+            }
+            await client.execute({
+              sql: "UPDATE npcs SET dialogue_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'lugos_louco'",
+              args: [JSON.stringify(dlg)]
+            });
+          }
+        } catch {}
+      }
+
+      console.log("[Migration 045_fixes_cows_chorabash_lugos_gwent_taverna] Concluída com sucesso.");
+    }
   }
 ];
 

@@ -3115,6 +3115,10 @@ export class UIManager {
         img.src = iconUrl;
         img.alt = label;
         img.style.cssText = "width:20px;height:20px;object-fit:contain;display:block;";
+        img.onerror = () => {
+          img.onerror = null;
+          img.src = "/assets/icons/status/shield.svg";
+        };
         const timeSpan = document.createElement("span");
         timeSpan.className = "hud-effect-time";
         timeSpan.textContent = `${sec}s`;
@@ -3426,18 +3430,19 @@ export class UIManager {
     if (buffsContainer && player.buffs) {
       buffsContainer.innerHTML = "";
       if (player.isMeditating) {
-        buffsContainer.innerHTML += `<span class="buff-badge">🧘 Meditando</span>`;
+        buffsContainer.innerHTML += `<span class="buff-badge"><img src="/assets/icons/status/regen.svg" alt="" style="width:13px;height:13px;vertical-align:middle;margin-right:3px;"> Meditando</span>`;
       }
       player.buffs.forEach((b) => {
         const isObj = b && typeof b === "object";
         const key = isObj ? (b.key || b.name || "buff") : String(b);
         const label = isObj ? (b.name || key) : key;
         const isArminhoAura = String(key).startsWith("aura_");
+        const isDebuff = isObj && Boolean(b.isDebuff);
+        const fallbackSvg = isDebuff ? "/assets/icons/status/curse.svg" : "/assets/icons/status/shield.svg";
         const icon = isArminhoAura
           ? `<img src="/assets/icons/witcher3/icon_tw3_misc_013.png" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:3px;">`
-          : (isObj ? (b.icon || (b.isDebuff ? "⚠️" : "✨")) : "✨");
+          : `<img src="${fallbackSvg}" alt="" style="width:13px;height:13px;vertical-align:middle;margin-right:3px;">`;
         const sec = isObj && b.remainingMs ? ` ${Math.ceil(Number(b.remainingMs) / 1000)}s` : "";
-        const isDebuff = isObj && Boolean(b.isDebuff);
         const bg = isDebuff ? "rgba(120,24,24,0.9)" : "rgba(24,52,40,0.88)";
         const brd = isDebuff ? "#fc8181" : "#68d391";
         buffsContainer.innerHTML += `<span class="buff-badge" style="background:${bg}; border:1px solid ${brd}; padding:2px 6px; border-radius:4px; font-size:0.68rem; color:#f7fafc;">${icon} ${escapeHtml(label)}${sec}</span>`;
@@ -9281,7 +9286,42 @@ export class UIManager {
         btn.disabled = true;
         btn.textContent = "Preparando Arena...";
       }
-      this.socket?.emit("adm_enter_test_arena", { monsterCodes: selected.map((x) => x.code) });
+      const lvlInput = document.getElementById("adm-arena-level-input");
+      const rawLvl = lvlInput ? Number(lvlInput.value) : null;
+      this.socket?.emit("adm_enter_test_arena", {
+        monsterCodes: selected.map((x) => x.code),
+        playerLevel: Number.isFinite(rawLvl) && rawLvl >= 1 ? rawLvl : undefined
+      });
+    });
+
+    const applyAdmLevelFromInput = (inputId) => {
+      const el = document.getElementById(inputId);
+      const val = Number(el?.value);
+      if (!Number.isFinite(val) || val < 1 || val > 150) {
+        this.showGameToast?.("Informe um nível válido entre 1 e 150.", "warn");
+        return;
+      }
+      this.socket?.emit("adm_set_test_level", { level: Math.round(val) });
+    };
+
+    document.getElementById("btn-adm-arena-apply-level")?.addEventListener("click", () => {
+      applyAdmLevelFromInput("adm-arena-level-input");
+    });
+    document.getElementById("btn-adm-hud-apply-level")?.addEventListener("click", () => {
+      applyAdmLevelFromInput("adm-hud-level-input");
+    });
+
+    this.socket?.off("adm_set_test_level_result");
+    this.socket?.on("adm_set_test_level_result", (res) => {
+      if (!res?.ok) {
+        this.showGameToast?.(res?.error || "Falha ao atualizar nível.", "error");
+        return;
+      }
+      const modalInp = document.getElementById("adm-arena-level-input");
+      const hudInp = document.getElementById("adm-hud-level-input");
+      if (modalInp) modalInp.value = String(res.level);
+      if (hudInp) hudInp.value = String(res.level);
+      this.showGameToast?.(`Nível atualizado para ${res.level}!`, "success");
     });
 
     document.getElementById("btn-adm-hud-swap")?.addEventListener("click", () => {
@@ -9298,6 +9338,9 @@ export class UIManager {
   openAdmTestArenaModal() {
     const isAdm = Boolean(this._devGmShopData?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
     if (!isAdm) return;
+    const curLvl = Number(this.localPlayerState?.level || 1);
+    const modalInp = document.getElementById("adm-arena-level-input");
+    if (modalInp) modalInp.value = String(curLvl);
     document.getElementById("modal-adm-test-arena")?.classList.remove("hidden");
     this.renderAdmTestArena();
     if (!this._admArenaCatalog?.bosses?.length && !this._admArenaCatalog?.monsters?.length) {
@@ -9311,6 +9354,10 @@ export class UIManager {
     const isAdm = Boolean(this._devGmShopData?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
     const show = isAdm && mapId === "arena_de_testes_adm";
     hud.classList.toggle("hidden", !show);
+    if (show) {
+      const hudInp = document.getElementById("adm-hud-level-input");
+      if (hudInp) hudInp.value = String(Number(this.localPlayerState?.level || 1));
+    }
   }
 
   renderAdmTestArena() {

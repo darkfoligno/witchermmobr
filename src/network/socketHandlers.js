@@ -8195,10 +8195,31 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("adm_test_arena_catalog_result", { ok: true, ...catalog });
     });
 
-    socket.on("adm_enter_test_arena", async ({ monsterCodes } = {}) => {
+    socket.on("adm_set_test_level", async ({ level } = {}) => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin || !currentPlayer) {
+        return socket.emit("adm_set_test_level_result", { ok: false, error: "Acesso restrito à administração." });
+      }
+      const res = await gameEngine.setAdmPlayerLevel(currentPlayer, level);
+      if (res?.ok) {
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("system_event", { category: "system", text: `Nível atualizado para ${res.level}!` });
+      } else {
+        socket.emit("system_event", { category: "system", text: res?.error || "Falha ao atualizar nível." });
+      }
+      socket.emit("adm_set_test_level_result", res);
+    });
+
+    socket.on("adm_enter_test_arena", async ({ monsterCodes, playerLevel } = {}) => {
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
       if (!isAdmin || !currentPlayer) {
         return socket.emit("adm_enter_test_arena_result", { ok: false, error: "Acesso restrito à administração." });
+      }
+      if (playerLevel !== undefined && playerLevel !== null && Number.isFinite(Number(playerLevel))) {
+        const lvlRes = await gameEngine.setAdmPlayerLevel(currentPlayer, playerLevel);
+        if (lvlRes?.ok) {
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+        }
       }
       const res = await gameEngine.admTestArenaEnter(currentPlayer, monsterCodes);
       if (!res?.ok) {

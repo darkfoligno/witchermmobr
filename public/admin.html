@@ -833,6 +833,16 @@
                 <option value="abaya" data-scale="1.2">Abaya</option>
                 <option value="hym" data-scale="2.0">Hym</option>
               </select>
+              <button type="button" id="btn-vfx-vision-align" class="btn-micro" style="background:linear-gradient(180deg,#6b46c1,#553c9a); border-color:#b794f4; color:#fff; padding:3px 9px; font-weight:bold;">Auto-Alinhar com Gemini Vision</button>
+            </div>
+          </div>
+
+          <div id="vfx-vision-confirm-bar" class="hidden" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(43,31,61,0.92); border:1px solid #9f7aea; border-radius:5px; padding:6px 10px;">
+            <div style="font-size:0.73rem; color:#e9d8fd; flex:1; min-width:200px;"><strong>Vision:</strong> <span id="vfx-vision-diagnosis">-</span></div>
+            <div style="display:flex; gap:5px; flex-shrink:0;">
+              <button type="button" id="btn-vfx-vision-approve" class="btn-micro" style="background:#2f855a; border-color:#48bb78; color:#fff; padding:4px 9px; font-weight:bold;">Aprovar &amp; Salvar</button>
+              <button type="button" id="btn-vfx-vision-refine" class="btn-micro" style="background:#2b6cb0; border-color:#63b3ed; color:#fff; padding:4px 9px;">Refinar +1x (Vision)</button>
+              <button type="button" id="btn-vfx-vision-undo" class="btn-micro" style="background:#742a2a; border-color:#fc8181; color:#fff; padding:4px 9px;">Desfazer</button>
             </div>
           </div>
 
@@ -865,6 +875,7 @@
             <button type="button" id="btn-vfx-loop" class="btn-micro" style="background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 10px;">Loop OFF</button>
             <button type="button" id="btn-vfx-gizmo-toggle" class="btn-micro" style="background:#2f855a; border-color:#68d391; color:#fff; padding:4px 10px;">Caixa Visual ON</button>
             <button type="button" id="btn-vfx-reset-pos" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 8px;">Resetar Posições</button>
+            <button type="button" id="btn-vfx-undo" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 8px;" title="Desfazer última alteração (Ctrl+Z)">Desfazer</button>
             <button type="button" id="btn-vfx-pick-path" class="btn-micro hidden" style="background:#22543d; border-color:#48bb78; color:#9ae6b4; padding:4px 9px; font-weight:bold;">Marcar Partida e Chegada</button>
             <input type="checkbox" id="chk-vfx-gizmo" checked class="hidden">
             <input type="range" id="vfx-frame-scrubber" min="0" max="10" value="0" style="flex:1; min-width:70px;">
@@ -1085,6 +1096,11 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
                   <span style="font-size:0.80rem; font-weight:bold; color:#e9d8fd;">ASSISTENTE GEMINI VFX</span>
                   <span id="vfx-gemini-status-badge" style="font-size:0.68rem; padding:2px 7px; border-radius:10px; background:#2d3748; color:#e2e8f0; font-weight:bold;">Verificando...</span>
+                </div>
+                <div style="background:rgba(18,13,26,0.75); border:1px solid #6b46c1; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:5px;">
+                  <div style="font-size:0.71rem; color:#d6bcfa; font-weight:bold;">Auto-Alinhamento Visual 4 Direções (2x2)</div>
+                  <input type="text" id="vfx-vision-note" placeholder="Observação opcional (ex: deixe a espada mais perto da mão)" style="width:100%; box-sizing:border-box; padding:5px 7px; background:#120d1a; border:1px solid #553c9a; color:#f7fafc; border-radius:4px; font-size:0.72rem;">
+                  <button type="button" id="btn-vfx-vision-align-tab" class="btn-micro" style="width:100%; padding:7px 8px; background:linear-gradient(180deg,#805ad5,#553c9a); border-color:#d6bcfa; color:#fff; font-weight:bold;">Auto-Alinhar com Gemini Vision</button>
                 </div>
                 <div id="vfx-gemini-missing-hint" class="hidden" style="font-size:0.70rem; color:#fbd38d; background:rgba(120,53,15,0.45); border:1px solid #d69e2e; border-radius:4px; padding:5px 7px;"></div>
                 <div>
@@ -4889,7 +4905,7 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261220_vfxCleanUI"></script>
-  <script type="module" src="/js/admin.js?v=20261220_vfxCleanUI"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261220_vfxVisionStudio"></script>
+  <script type="module" src="/js/admin.js?v=20261220_vfxVisionStudio"></script>
 </body>
 </html>

@@ -92,6 +92,7 @@ export function createAnimationsModule(ctx) {
   let dirOverrides = {};
   let editSingleDir = false;
   let baseFormCache = null;
+  const undoStack = [];
 
   const QUICK_GALLERY_TAGS = [
     "fire", "slash", "sword", "axe", "dagger", "shield", "ice", "lightning",
@@ -2065,6 +2066,52 @@ export function createAnimationsModule(ctx) {
     switchTestFacing("right");
   });
 
+  function pushUndoSnapshot() {
+    const vals = readFormValues();
+    undoStack.push({
+      formVals: JSON.parse(JSON.stringify(vals)),
+      directionalMode,
+      nativeFacing,
+      leftMirrorMode,
+      dirForward,
+      dirSide,
+      dirTorsoY,
+      dirPerspectiveY,
+      dirAngle,
+      behindHero,
+      flipY,
+      dirOverrides: JSON.parse(JSON.stringify(dirOverrides || {}))
+    });
+    if (undoStack.length > 25) undoStack.shift();
+  }
+
+  function undoLastChange() {
+    const snap = undoStack.pop();
+    if (!snap) {
+      showToast("Nada para desfazer.", "info");
+      return;
+    }
+    directionalMode = snap.directionalMode;
+    nativeFacing = snap.nativeFacing;
+    leftMirrorMode = snap.leftMirrorMode;
+    dirForward = snap.dirForward;
+    dirSide = snap.dirSide;
+    dirTorsoY = snap.dirTorsoY;
+    dirPerspectiveY = snap.dirPerspectiveY;
+    dirAngle = snap.dirAngle;
+    behindHero = snap.behindHero;
+    flipY = snap.flipY;
+    dirOverrides = snap.dirOverrides || {};
+    editSingleDir = Boolean(dirOverrides[heroFacing]);
+    applyFormValues(snap.formVals);
+    baseFormCache = snap.formVals;
+    syncDirectionalUI();
+    playOnce();
+    showToast("Alteração desfeita.", "info");
+  }
+
+  document.getElementById("btn-vfx-undo")?.addEventListener("click", undoLastChange);
+
   window.addEventListener("keydown", (ev) => {
     if (!walkTestMode) return;
     const tabEl = document.getElementById("tab-animations");
@@ -2073,6 +2120,11 @@ export function createAnimationsModule(ctx) {
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
     const k = String(ev.key || "").toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && k === "z") {
+      ev.preventDefault();
+      undoLastChange();
+      return;
+    }
     if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
       ev.preventDefault();
       pressedKeys.add(k);
@@ -2583,6 +2635,252 @@ export function createAnimationsModule(ctx) {
     document.getElementById("modal-vfx-hero-optimize")?.classList.add("hidden");
     showToast(`${savedCount} skills atualizadas — DB OK • Cache OK • Jogo Sincronizado`, "success");
     await loadAnimations({ preserveSelection: true });
+  });
+
+  function captureVfxVisionDiagnosticBase64() {
+    const cvs = document.createElement("canvas");
+    cvs.width = 512;
+    cvs.height = 512;
+    const c = cvs.getContext("2d");
+    c.fillStyle = "#1a1d24";
+    c.fillRect(0, 0, 512, 512);
+
+    const vals = readFormValues();
+    const fullOv = buildFullOverrideObject(vals);
+    const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
+    const vfxMeta = pendingRedraw || currentAnim;
+    const zoom = 2.5;
+    const step10 = 10 * zoom; // 25px por 10px reais
+    const quads = [
+      { dir: "down",  label: "DOWN",  qx: 0,   qy: 0,   row: 0 },
+      { dir: "left",  label: "LEFT",  qx: 256, qy: 0,   row: 1 },
+      { dir: "right", label: "RIGHT", qx: 0,   qy: 256, row: 2 },
+      { dir: "up",    label: "UP",    qx: 256, qy: 256, row: 3 }
+    ];
+    const dirVec = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] };
+    const isTargetOrigin = vals.originMode === "target" || vals.originMode === "ground" || vals.originMode === "projectile";
+
+    for (const q of quads) {
+      c.save();
+      c.beginPath();
+      c.rect(q.qx, q.qy, 256, 256);
+      c.clip();
+
+      const feetX = q.qx + 128;
+      const feetY = q.qy + 158;
+
+      // Grade milimetrada 10px (forte a cada 20px)
+      for (let gx = feetX % step10; gx < q.qx + 256; gx += step10) {
+        if (gx < q.qx) continue;
+        const idx = Math.round((gx - feetX) / step10);
+        c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)";
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(gx, q.qy); c.lineTo(gx, q.qy + 256); c.stroke();
+      }
+      for (let gy = feetY % step10; gy < q.qy + 256; gy += step10) {
+        if (gy < q.qy) continue;
+        const idx = Math.round((gy - feetY) / step10);
+        c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)";
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(q.qx, gy); c.lineTo(q.qx + 256, gy); c.stroke();
+      }
+
+      const rDir = window.VfxDirectionSync
+        ? window.VfxDirectionSync.resolve({ override: fullOv, manifestEntry: vfxMeta || {}, facing: q.dir, originMode: vals.originMode })
+        : { offsetX: vals.offsetX, offsetY: vals.offsetY, rotation: vals.rotation, flipX: vals.flipX, flipY: false, scaleX: vals.scaleX, scaleY: vals.scaleY, startFrame: vals.startFrame, endFrame: vals.endFrame, behindHero: false, useFeetAnchor: false };
+
+      const dv = dirVec[q.dir] || [0, 1];
+      const tgtDistPx = Math.min(48, Math.max(24, Math.round((vals.range || 85) * 0.45)));
+      const tgtX = feetX + dv[0] * tgtDistPx * zoom;
+      const tgtY = feetY + dv[1] * tgtDistPx * zoom;
+
+      const drawHeroQ = () => {
+        if (!simHeroImg.complete || simHeroImg.naturalWidth <= 0) return;
+        const hfw = Math.floor(simHeroImg.naturalWidth / 4);
+        const hfh = Math.floor(simHeroImg.naturalHeight / 4);
+        const dh = TARGET_GERALT_PX * zoom;
+        const dw = hfw * (dh / Math.max(1, hfh));
+        c.drawImage(simHeroImg, 0, q.row * hfh, hfw, hfh, Math.round(feetX - dw / 2), Math.round(feetY - dh), Math.round(dw), Math.round(dh));
+      };
+      const drawTargetQ = () => {
+        if (!isTargetOrigin || !simMonsterImg.complete || simMonsterImg.naturalWidth <= 0) return;
+        const mfw = Math.floor(simMonsterImg.naturalWidth / 4);
+        const mfh = Math.floor(simMonsterImg.naturalHeight / 4);
+        const dh = 46 * zoom;
+        const dw = mfw * (dh / Math.max(1, mfh));
+        c.drawImage(simMonsterImg, 0, 0, mfw, mfh, Math.round(tgtX - dw / 2), Math.round(tgtY - dh), Math.round(dw), Math.round(dh));
+      };
+      const drawVfxQ = () => {
+        if (!vfxSource || !vfxMeta) return;
+        const fw = Math.max(1, vfxMeta.frameWidth || 192);
+        const fh = Math.max(1, vfxMeta.frameHeight || 192);
+        const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
+        const msF = rDir.startFrame;
+        const meF = Math.max(msF, rDir.endFrame);
+        const fIdx = isPlaying ? Math.max(msF, Math.min(meF, curFrameIdx)) : Math.round((msF + meF) / 2);
+        const col = fIdx % cols;
+        const row = Math.floor(fIdx / cols);
+        const maxDim = Math.max(fw, fh);
+        const fillRatio = Math.max(0.35, Math.min(1.0, Number(vfxMeta.visualFillRatio || 0.75)));
+        const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
+        const tScaleX = (vals.basePx * fillComp * rDir.scaleX) / maxDim;
+        const tScaleY = (vals.basePx * fillComp * rDir.scaleY) / maxDim;
+        const dw = fw * tScaleX * zoom;
+        const dh = fh * tScaleY * zoom;
+
+        let fx = feetX;
+        let fy = feetY - TARGET_GERALT_PX * 0.34 * zoom;
+        if (rDir.useFeetAnchor) {
+          fx = feetX;
+          fy = feetY;
+        } else if (vals.originMode === "caster_ground") {
+          fx = feetX;
+          fy = feetY;
+        } else if (vals.originMode === "front") {
+          fx = feetX + dv[0] * 28 * zoom;
+          fy = feetY - TARGET_GERALT_PX * 0.34 * zoom + dv[1] * 20 * zoom;
+        } else if (isTargetOrigin) {
+          fx = tgtX;
+          fy = vals.originMode === "ground" ? tgtY : (tgtY - 46 * 0.34 * zoom);
+        }
+        const cx = fx + rDir.offsetX * zoom;
+        const cy = fy + rDir.offsetY * zoom;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate((rDir.rotation * Math.PI) / 180);
+        if (rDir.flipX || rDir.flipY) c.scale(rDir.flipX ? -1 : 1, rDir.flipY ? -1 : 1);
+        c.drawImage(vfxSource, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
+        c.restore();
+      };
+
+      drawTargetQ();
+      if (rDir.behindHero) { drawVfxQ(); drawHeroQ(); }
+      else { drawHeroQ(); drawVfxQ(); }
+
+      // Cruz vermelha nos pes (0,0) e ponto ciano no tronco (0, torsoY)
+      c.strokeStyle = "#f56565";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(feetX - 6, feetY); c.lineTo(feetX + 6, feetY);
+      c.moveTo(feetX, feetY - 6); c.lineTo(feetX, feetY + 6);
+      c.stroke();
+
+      const torsoCanvasY = feetY + Number(dirTorsoY || -26) * zoom;
+      c.fillStyle = "#4fd1c5";
+      c.beginPath(); c.arc(feetX, torsoCanvasY, 3.5, 0, Math.PI * 2); c.fill();
+
+      // Rotulo do quadrante
+      c.fillStyle = "rgba(0,0,0,0.65)";
+      c.fillRect(q.qx + 4, q.qy + 4, 152, 18);
+      c.font = "bold 11px monospace";
+      c.fillStyle = "#ecc94b";
+      c.textAlign = "left";
+      c.fillText(`${q.label} (1 grid = 10px)`, q.qx + 8, q.qy + 17);
+      c.restore();
+    }
+
+    // Divisorias 2x2
+    c.strokeStyle = "#4a5568";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(256, 0); c.lineTo(256, 512);
+    c.moveTo(0, 256); c.lineTo(512, 256);
+    c.stroke();
+    return cvs.toDataURL("image/png");
+  }
+
+  function applyVisionPatch(patch = {}) {
+    if (!patch || typeof patch !== "object") return;
+    pushUndoSnapshot();
+    const cur = readFormValues();
+    if (["none", "auto4", "sheet4x4"].includes(patch.directionalMode)) directionalMode = patch.directionalMode;
+    if (["down", "left", "right", "up"].includes(patch.nativeFacing)) nativeFacing = patch.nativeFacing;
+    if (["flipX", "rotate180"].includes(patch.leftMirrorMode)) leftMirrorMode = patch.leftMirrorMode;
+    if (patch.forward !== undefined) dirForward = Math.round(Number(patch.forward));
+    if (patch.side !== undefined) dirSide = Math.round(Number(patch.side));
+    if (patch.torsoY !== undefined) dirTorsoY = Math.round(Number(patch.torsoY));
+    if (patch.perspectiveY !== undefined) dirPerspectiveY = Number(patch.perspectiveY);
+    if (patch.angle !== undefined) dirAngle = Math.round(Number(patch.angle));
+    if (patch.behindHero !== undefined) behindHero = Boolean(patch.behindHero);
+    dirOverrides = (patch.dirOverrides && typeof patch.dirOverrides === "object")
+      ? JSON.parse(JSON.stringify(patch.dirOverrides))
+      : {};
+    editSingleDir = Boolean(dirOverrides[heroFacing]);
+
+    applyFormValues({
+      ...cur,
+      scaleX: patch.scaleX ?? cur.scaleX,
+      scaleY: patch.scaleY ?? cur.scaleY,
+      scale: patch.scaleX && patch.scaleY ? (Number(patch.scaleX) + Number(patch.scaleY)) / 2 : (patch.scale ?? cur.scale),
+      originMode: patch.originMode ?? cur.originMode
+    });
+    baseFormCache = readFormValues();
+    syncDirectionalUI();
+    playOnce();
+  }
+
+  async function runGeminiVisionAlign() {
+    if (!currentAnim) return;
+    const b1 = document.getElementById("btn-vfx-vision-align");
+    const b2 = document.getElementById("btn-vfx-vision-align-tab");
+    const bRef = document.getElementById("btn-vfx-vision-refine");
+    const setBusy = (busy) => {
+      [b1, b2].forEach((b) => {
+        if (!b) return;
+        b.disabled = busy;
+        b.textContent = busy ? "Analisando 4 direções..." : "Auto-Alinhar com Gemini Vision";
+      });
+      if (bRef) bRef.disabled = busy;
+    };
+    setBusy(true);
+    try {
+      const imageBase64 = captureVfxVisionDiagnosticBase64();
+      const vals = readFormValues();
+      const res = await apiFetch("/api/admin/vfx/gemini-vision-align", {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({
+          imageBase64,
+          heroClass: activeSkill?.hero_id || selectedHeroId || "geralt",
+          skillCode: activeSkill?.code || activeMonsterRef?.skillKey || "",
+          skillName: activeSkill?.name || activeMonsterRef?.skillName || currentAnim.name,
+          skillDescription: activeSkill?.description || "",
+          targetMode: activeSkill?.target_mode || "nearest",
+          range: vals.range,
+          animId: currentAnim.id,
+          animMeta: {
+            frameWidth: currentAnim.frameWidth,
+            frameHeight: currentAnim.frameHeight,
+            cols: currentAnim.cols,
+            rows: currentAnim.rows
+          },
+          currentOverride: buildFullOverrideObject(vals),
+          userNote: document.getElementById("vfx-vision-note")?.value || ""
+        })
+      });
+      if (!res?.ok || !res.patch) throw new Error(res?.error || "Gemini Vision não retornou alinhamento.");
+      applyVisionPatch(res.patch);
+      const diagEl = document.getElementById("vfx-vision-diagnosis");
+      if (diagEl) diagEl.textContent = `${res.diagnosis || "Alinhamento aplicado."} (${res.model || "gemini-2.5-flash"})`;
+      document.getElementById("vfx-vision-confirm-bar")?.classList.remove("hidden");
+      showToast("Gemini Vision alinhou as 4 direções! Confira ao vivo.", "info");
+    } catch (err) {
+      await customAlert("Gemini Vision Align", err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  document.getElementById("btn-vfx-vision-align")?.addEventListener("click", runGeminiVisionAlign);
+  document.getElementById("btn-vfx-vision-align-tab")?.addEventListener("click", runGeminiVisionAlign);
+  document.getElementById("btn-vfx-vision-refine")?.addEventListener("click", runGeminiVisionAlign);
+  document.getElementById("btn-vfx-vision-approve")?.addEventListener("click", async () => {
+    await saveCurrentVfx();
+    document.getElementById("vfx-vision-confirm-bar")?.classList.add("hidden");
+  });
+  document.getElementById("btn-vfx-vision-undo")?.addEventListener("click", () => {
+    undoLastChange();
+    document.getElementById("vfx-vision-confirm-bar")?.classList.add("hidden");
   });
 
   loadSimMap("pomarbranco");

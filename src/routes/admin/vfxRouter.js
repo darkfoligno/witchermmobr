@@ -534,7 +534,7 @@ function sanitizeVfxOverride(raw = {}) {
   return { ok: true, value: Object.keys(out).length > 0 ? out : null };
 }
 
-async function callGeminiJson(promptText) {
+async function callGeminiJson(promptText, extraParts = [], temperature = 0.2) {
   const { apiKey, envVarName } = getGeminiApiKey();
   if (!apiKey) {
     return {
@@ -546,6 +546,7 @@ async function callGeminiJson(promptText) {
   }
   const models = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
   let lastErr = "Falha ao consultar Gemini.";
+  const parts = [{ text: promptText }, ...(Array.isArray(extraParts) ? extraParts : [])];
   for (const modelName of models) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -553,8 +554,8 @@ async function callGeminiJson(promptText) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.2 }
+          contents: [{ parts }],
+          generationConfig: { responseMimeType: "application/json", temperature }
         })
       });
       const json = await res.json().catch(() => ({}));
@@ -1059,6 +1060,84 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         message: `DB OK • Cache OK • Jogo Sincronizado (${row.name})`,
         monsterId: mid,
         vfx: check.id
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/vfx/gemini-vision-align", checkAdminAuth, async (req, res) => {
+    try {
+      const {
+        imageBase64,
+        heroClass,
+        skillCode,
+        skillName,
+        skillDescription,
+        targetMode,
+        range,
+        animId,
+        animMeta,
+        currentOverride,
+        userNote
+      } = req.body || {};
+
+      const rawB64 = String(imageBase64 || "").trim();
+      const b64Match = rawB64.match(/^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/);
+      const cleanB64 = b64Match ? b64Match[1] : rawB64;
+      if (!cleanB64 || cleanB64.length < 100) {
+        return res.status(400).json({ ok: false, error: "imageBase64 diagnóstica obrigatória." });
+      }
+
+      const prompt = [
+        "Você é o Diretor Técnico de VFX de um MMORPG 2D top-down (The Witcher, estilo 3/4 com herói de ~60px de altura).",
+        "Analise visualmente a imagem diagnóstica 2x2 (512x512, 4 quadrantes 256x256: DOWN, LEFT, RIGHT, UP) com zoom 2.5x.",
+        "RÉGUA DA GRADE: cada quadrado fino = 10px reais do jogo (linha mais forte = 20px). Cruz vermelha = pés (0,0). Ponto ciano = tronco (0, torsoY).",
+        `Skill: heroClass=${heroClass || "?"}, code=${skillCode || "?"}, name=${skillName || "?"}, targetMode=${targetMode || "nearest"}, range=${range || 85}, animId=${animId || "?"}.`,
+        skillDescription ? `Descrição: ${skillDescription}` : "",
+        animMeta ? `AnimMeta: frameWidth=${animMeta.frameWidth || 192}, frameHeight=${animMeta.frameHeight || 192}, cols=${animMeta.cols || 1}, rows=${animMeta.rows || 1}` : "",
+        `Estado atual (JSON): ${JSON.stringify(currentOverride || {})}`,
+        userNote ? `OBSERVAÇÃO DO DONO DO JOGO: "${String(userNote).trim()}"` : "",
+        "INSTRUÇÕES DE CORREÇÃO VISUAL:",
+        "1) Orientação & Espelho: verifique se a lâmina/corte/efeito está apontando para o lado errado ou de ponta-cabeça em DOWN, LEFT, RIGHT, UP. Ajuste nativeFacing ('right'|'left'|'down'|'up'), leftMirrorMode ('flipX'|'rotate180') e angle (-180..180).",
+        "2) Encaixe na Mão/Corpo: se o golpe está cobrindo o rosto/peito ou flutuando longe demais, ajuste forward (-80..120), side (-80..80), torsoY (-70..10) e perspectiveY (0.5..1.2) usando a grade de 10px como régua exata.",
+        "3) Tamanho proporcional ao herói de 60px: ajuste scaleX e scaleY (0.25..2.5) para ficar natural de MMORPG 2D (nunca gigante nem minúsculo).",
+        "4) Camada e Ajuste Fino Isolado: use directionalMode='sheet4x4' se a folha for 4x4 direcional (4 linhas x 4 colunas), ou 'auto4' para efeitos de 1 direção. Coloque dirOverrides.up.behindHero=true quando em UP o golpe sai por trás/cima do herói. Só preencha dirOverrides (down/left/right/up) se um quadrante específico ainda precisar de ajuste fino isolado após o ajuste canônico.",
+        "Retorne JSON ESTRITO no formato:",
+        "{\"diagnosis\":\"resumo curto em PT-BR do que estava desalinhado\",\"patch\":{\"directionalMode\":\"auto4\",\"nativeFacing\":\"right\",\"leftMirrorMode\":\"flipX\",\"forward\":24,\"side\":0,\"torsoY\":-26,\"perspectiveY\":0.85,\"angle\":0,\"scaleX\":1.0,\"scaleY\":1.0,\"originMode\":\"front\",\"behindHero\":false,\"dirOverrides\":{}}}"
+      ].filter(Boolean).join("\n");
+
+      const gem = await callGeminiJson(
+        prompt,
+        [{ inlineData: { mimeType: "image/png", data: cleanB64 } }],
+        0.15
+      );
+      if (!gem.ok) {
+        return res.status(gem.status || 500).json({ ok: false, missingKey: gem.missingKey, error: gem.error });
+      }
+
+      const raw = gem.data || {};
+      const p = (raw.patch && typeof raw.patch === "object") ? { ...raw.patch } : {};
+      // Clamp preventivo antes da sanitização estrita
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, Number(v)));
+      if (p.scaleX !== undefined) p.scaleX = clamp(p.scaleX, 0.2, 3.0);
+      if (p.scaleY !== undefined) p.scaleY = clamp(p.scaleY, 0.2, 3.0);
+      if (p.forward !== undefined) p.forward = clamp(p.forward, -120, 160);
+      if (p.side !== undefined) p.side = clamp(p.side, -120, 120);
+      if (p.torsoY !== undefined) p.torsoY = clamp(p.torsoY, -100, 40);
+      if (p.perspectiveY !== undefined) p.perspectiveY = clamp(p.perspectiveY, 0.5, 1.2);
+      if (p.angle !== undefined) p.angle = clamp(p.angle, -180, 180);
+
+      const ov = sanitizeVfxOverride(p);
+      if (!ov.ok) {
+        return res.status(400).json({ ok: false, error: `Patch do Gemini inválido: ${ov.error}` });
+      }
+
+      res.json({
+        ok: true,
+        model: gem.model,
+        diagnosis: String(raw.diagnosis || "Alinhamento visual calculado pelo Gemini Vision."),
+        patch: ov.value || {}
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

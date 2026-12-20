@@ -3693,6 +3693,20 @@ const MIGRATIONS = [
 
       console.log(`[Migration 048_unified_painted_vfx_heroes_and_monsters] 208 skills e ${monUpdated} monstros atualizados.`);
     }
+  },
+  {
+    version: "049_steel_slash_global_melee",
+    description: "Substitui anim_30FPS_FA01_01_Slash por anim_steel_slash (aço neutro prateado sem azul) em todas as skills físicas de espada/machado.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_049_steel_slash");
+      const res = await client.execute({
+        sql: `UPDATE skills
+              SET animation_id = 'anim_steel_slash'
+              WHERE animation_id = 'anim_30FPS_FA01_01_Slash'`,
+        args: []
+      });
+      console.log(`[Migration 049_steel_slash_global_melee] ${res.rowsAffected ?? 0} skills atualizadas para anim_steel_slash.`);
+    }
   }
 ];
 

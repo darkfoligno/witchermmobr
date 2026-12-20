@@ -677,6 +677,11 @@ export class GameScene extends Phaser.Scene {
     this.socket.emit("request_map_chests");
     this.socket.emit("request_world_sync");
     onSock("skill_executed", (data) => this.handleSkillExecuted(data));
+    onSock("skill_cast_failed", (d) => {
+      if (this._predictedSkillVfx && d?.slot !== undefined) {
+        this._predictedSkillVfx.delete(`slot_${Number(d.slot)}`);
+      }
+    });
     onSock("combat_event", (evt) => this.handleCombatEvent(evt));
     onSock("player_fishing_start", (data) => {
       if (!data) return;
@@ -7452,6 +7457,42 @@ export class GameScene extends Phaser.Scene {
 
     this._lastSkillCastAt = Date.now();
     const actualSlot = targetSkillSlot || window.uiManager?.hotbarSlotSkillMapping?.[slot] || slot;
+
+    // Disparo Instantâneo (t = 0ms) para TODOS os 8 Slots (1..8) se válido no cliente
+    const heroSkills = window.uiManager?.currentHeroSkills || [];
+    const skillMeta = heroSkills.find(s => Number(s.slot || s.slot_index) === Number(actualSlot)) || heroSkills[Number(slot) - 1] || null;
+    const activeFx = Array.isArray(this.localPlayer?.activeEffects) ? this.localPlayer.activeEffects : [];
+    const isBlockedByCc = activeFx.some(ef => ["freeze", "stun", "paralyze", "sleep", "time_stop", "silence"].includes(String(ef.key || ef.k || "").toLowerCase()));
+    const cdUntil = this._clientSkillCooldownUntil?.get?.(Number(actualSlot)) || 0;
+    const hasEnergy = Number(this.localPlayer?.energy ?? 9999) >= Number(skillMeta?.energy_cost || 0);
+
+    if (skillMeta && skillMeta.animation_id && !isBlockedByCc && Date.now() >= cdUntil && hasEnergy) {
+      if (!this._predictedSkillVfx) this._predictedSkillVfx = new Map();
+      const skillCode = String(skillMeta.id || skillMeta.code || `slot_${actualSlot}`);
+      const nowPred = Date.now();
+      this._predictedSkillVfx.set(skillCode, nowPred);
+      this._predictedSkillVfx.set(`slot_${Number(actualSlot)}`, nowPred);
+      const predTargetX = aimX !== null ? aimX : worldPoint.x;
+      const predTargetY = aimY !== null ? aimY : worldPoint.y;
+      this.playSkillVfxPayload({
+        playerId: this.localPlayer?.id,
+        slot: Number(actualSlot),
+        skillId: skillCode,
+        skillName: skillMeta.name,
+        vfx_key: skillMeta.animation_id,
+        animationId: skillMeta.animation_id,
+        range: skillMeta.range,
+        aoeRadius: skillMeta.aoe_radius,
+        targetMode: skillMeta.target_mode,
+        x: this.localPlayerSprite?.x ?? predTargetX,
+        y: this.localPlayerSprite?.y ?? predTargetY,
+        targetX: predTargetX,
+        targetY: predTargetY,
+        targetId: activeTargetId,
+        facing: this.localPlayer?.facing || "down"
+      });
+    }
+
     this.socket.emit("player_cast_skill", {
       slot: Number(actualSlot),
       targetData: {
@@ -7465,11 +7506,27 @@ export class GameScene extends Phaser.Scene {
   }
 
   handleSkillExecuted(data) {
-    // 0. Notifica a HUD para iniciar o Cooldown visual no slot
+    // 0. Notifica a HUD para iniciar o Cooldown visual no slot e registra cooldown local para predição
+    let skipPredictedVfx = false;
     if (data.playerId === this.localPlayer?.id) {
+      const cdMs = Number(data.cooldownMs || 1000);
+      if (!this._clientSkillCooldownUntil) this._clientSkillCooldownUntil = new Map();
+      this._clientSkillCooldownUntil.set(Number(data.slot), Date.now() + cdMs);
       window.dispatchEvent(new CustomEvent("skill_cooldown_start", {
-        detail: { slot: data.slot, cooldownMs: data.cooldownMs || 1000 }
+        detail: { slot: data.slot, cooldownMs: cdMs }
       }));
+      if (this._predictedSkillVfx) {
+        const sc = String(data.skillId || "");
+        const sk = `slot_${Number(data.slot)}`;
+        const nowTs = Date.now();
+        const t1 = sc ? this._predictedSkillVfx.get(sc) : 0;
+        const t2 = this._predictedSkillVfx.get(sk) || 0;
+        if ((t1 && (nowTs - t1) < 800) || (t2 && (nowTs - t2) < 800)) {
+          skipPredictedVfx = true;
+        }
+        if (sc) this._predictedSkillVfx.delete(sc);
+        this._predictedSkillVfx.delete(sk);
+      }
     }
 
     // 0.5 Sincroniza deslocamento instantâneo (Dash / Blink / Salto / Recuo) validado pelo servidor
@@ -7574,33 +7631,14 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const lowerSkillId = (data.skillId || "").toLowerCase();
-    const isBasicAttack = (Number(data.slot) === 1);
     const rawImpactX = data.targetX || data.x;
     const rawImpactY = data.targetY || data.y;
-    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_slash";
-    const rawAnimKey = resolvePvfxKey(rawAnimKeyRaw);
-    const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
-    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
-    const hasRpgAnim = Boolean(rawAnimKey && !rawAnimKey.startsWith("pvfx:") && this.anims.exists(rawAnimKey));
 
-    if (data.playerId !== this.localPlayer?.id && data.playerId && isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !hasRpgAnim) {
-      // Fallback de arma apenas quando o Slot 1 não possui pvfx:/anim_
-      const otherSprite = this.otherPlayers.get(data.playerId);
-      if (otherSprite) {
-        this.playWeaponSwing(otherSprite, otherSprite.heroKey || otherSprite.texture?.key, data.facing || "down", {
-          targetX: data.targetX || data.x,
-          targetY: data.targetY || data.y,
-          targetId: data.targetId
-        });
-      }
+    if (!skipPredictedVfx) {
+      this.playSkillVfxPayload(data);
     }
 
-    // 2. Executa Efeitos Visuais Procedurais apenas quando NÃO houver spritesheet/animação real (pvfx: / anim_)
-    if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !String(rawAnimKey).startsWith("anim_")) {
-      this.vfx.playSkillEffect(data);
-    }
-
-    // 2.1 Executa a Animação RPG Maker usando vfx_key do servidor (com fallback seguro, Slot 1 rápido e Slot 8 grandioso)
+    // 2.1 Áudio de combate (autorizado pelo servidor)
     if (data.playerId === this.localPlayer?.id) {
       const sfxTxt = `${lowerSkillId} ${data.skillName || ""} ${data.vfx_key || ""}`;
       if (/heal|cura|regen|bencao|milagre|curativo|tenda|sutura/.test(sfxTxt)) {
@@ -7623,15 +7661,40 @@ export class GameScene extends Phaser.Scene {
         window.WitcherAudio?.playSfx("attack_sword", 80);
       }
     }
+
+    // 3. Processamento de Eventos de Dano e Números Flutuantes (Fase 5 - 5.6: Limpeza visual)
+    this._runSkillEventsVisual(data, rawImpactX, rawImpactY);
+  }
+
+  playSkillVfxPayload(data) {
+    if (!data || !this.add) return;
+    const isBasicAttack = (Number(data.slot) === 1);
+    const rawImpactX = data.targetX || data.x;
+    const rawImpactY = data.targetY || data.y;
+    const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_steel_slash";
+    const rawAnimKey = resolvePvfxKey(rawAnimKeyRaw);
+    const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
+    const pvfxEntry = rawAnimKey.startsWith("pvfx:") ? (this.pvfxCatalogMap?.get(rawAnimKey) || this.pvfxCatalogMap?.get(rawAnimKeyRaw)) : null;
+    const hasRpgAnim = Boolean(rawAnimKey && !rawAnimKey.startsWith("pvfx:") && this.anims.exists(rawAnimKey));
+
+    if (data.playerId !== this.localPlayer?.id && data.playerId && isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !hasRpgAnim) {
+      const otherSprite = this.otherPlayers.get(data.playerId);
+      if (otherSprite) {
+        this.playWeaponSwing(otherSprite, otherSprite.heroKey || otherSprite.texture?.key, data.facing || "down", {
+          targetX: rawImpactX,
+          targetY: rawImpactY,
+          targetId: data.targetId
+        });
+      }
+    }
+    if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !String(rawAnimKey).startsWith("anim_")) {
+      this.vfx.playSkillEffect(data);
+    }
     if (hasProceduralPvfx) {
       this.vfx.playProceduralCustomPvfx(rawAnimKey, { ...data, x: rawImpactX, y: rawImpactY });
       return;
     }
     if (pvfxEntry) {
-      let vfxCfg = data.vfx_config || {};
-      if (typeof vfxCfg === "string") {
-        try { vfxCfg = JSON.parse(vfxCfg); } catch { vfxCfg = {}; }
-      }
       const casterSprite = (data.playerId && data.playerId === this.localPlayer?.id)
         ? this.localPlayerSprite
         : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
@@ -7639,7 +7702,6 @@ export class GameScene extends Phaser.Scene {
         ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
         : null;
       const norm = normalizePvfxEffect(data, pvfxEntry, casterSprite, targetSprite);
-
       const playPvfxEntry = (key, entry, opts = {}) => {
         const texKey = `pvfx_tex_${key}`;
         const animKey = `pvfx_anim_${key}`;
@@ -7657,75 +7719,48 @@ export class GameScene extends Phaser.Scene {
               repeat: loop ? -1 : 0
             });
           }
-
-          const spr = this.add.sprite(opts.x ?? norm.startX, opts.y ?? norm.startY, texKey, 0)
-            .setOrigin(opts.originX ?? norm.originX, opts.originY ?? norm.originY)
-            .setScale(opts.scaleX ?? norm.scale, opts.scaleY ?? norm.scaleY)
-            .setRotation(opts.rotation !== undefined ? opts.rotation : norm.rotation)
-            .setFlipY(opts.flipY !== undefined ? opts.flipY : norm.flipY)
-            .setDepth(opts.depth ?? norm.depth);
-
-          if (Number.isFinite(Number(vfxCfg.opacity)) && Number(vfxCfg.opacity) > 0) {
-            spr.setAlpha(Math.min(1, Number(vfxCfg.opacity)));
+          const spr = this.add.sprite(opts.x ?? norm.startX, opts.y ?? norm.startY, texKey, 0);
+          spr.setOrigin(opts.originX ?? norm.originX, opts.originY ?? norm.originY);
+          spr.setScale(opts.scaleX ?? norm.scale, opts.scaleY ?? norm.scaleY);
+          spr.setRotation(opts.rotation ?? norm.rotation);
+          spr.setFlipY(Boolean(opts.flipY ?? norm.flipY));
+          spr.setDepth(opts.depth ?? norm.depth);
+          if (opts.tint) spr.setTint(opts.tint);
+          if (this.anims.exists(specificAnimKey) && fc > 1) {
+            spr.play(specificAnimKey);
+            if (!loop) spr.once("animationcomplete", () => { opts.onDone?.(); spr.destroy(); });
+          } else {
+            this.time.delayedCall(Math.max(160, opts.durationMs || 280), () => { opts.onDone?.(); spr.destroy(); });
           }
-          const cHex = String(vfxCfg.color || "").trim();
-          if (cHex && /^#?[0-9a-f]{6}$/i.test(cHex) && cHex.toLowerCase() !== "#ffffff") {
-            spr.setTint(parseInt(cHex.replace("#", ""), 16));
-          }
-
-          spr.play(specificAnimKey);
-          if (opts.onCreated) opts.onCreated(spr);
-          if (!loop) {
-            spr.on("animationcomplete", () => {
-              if (opts.onDone) opts.onDone();
-              if (spr && spr.scene) spr.destroy();
-            });
-          }
+          opts.onCreated?.(spr);
+          return spr;
         };
-
-        if (this.textures.exists(texKey)) {
-          run();
-        } else {
-          this.load.spritesheet(texKey, entry.url, { frameWidth: entry.frameWidth, frameHeight: entry.frameHeight });
+        if (this.textures.exists(texKey)) return run();
+        if (entry?.url) {
+          this.load.spritesheet(texKey, entry.url, { frameWidth: entry.frameWidth || 128, frameHeight: entry.frameHeight || 128 });
           this.load.once(`filecomplete-spritesheet-${texKey}`, run);
-          this.load.start();
+          if (!this.load.isLoading()) this.load.start();
         }
       };
-
-      if (norm.archetype === "PROJECTILE") {
+      if (norm.archetype === "PROJECTILE" && norm.travelDist > 12) {
+        const speedPxPerSec = Math.max(460, norm.travelDist * 4.5);
+        const travelMs = Math.max(120, Math.min(340, Math.round((norm.travelDist / speedPxPerSec) * 1000)));
         playPvfxEntry(rawAnimKey, pvfxEntry, {
-          x: norm.startX,
-          y: norm.startY,
-          originX: 0.5,
-          originY: 0.5,
-          loop: true,
-          fps: 12,
+          x: norm.startX, y: norm.startY, originX: 0.5, originY: 0.5,
+          scaleX: norm.scale, scaleY: norm.scaleY, rotation: norm.rotation, flipY: norm.flipY, loop: true,
           onCreated: (spr) => {
             this.tweens.add({
-              targets: spr,
-              x: norm.endX,
-              y: norm.endY,
-              duration: norm.flightMs,
-              ease: "Linear",
+              targets: spr, x: norm.endX, y: norm.endY, duration: travelMs, ease: "Linear",
               onComplete: () => {
-                if (spr && spr.scene) spr.destroy();
-                if (norm.impactKey) {
-                  const impEntry = this.pvfxCatalogMap?.get(norm.impactKey);
-                  if (impEntry) {
-                    const impNorm = normalizePvfxEffect({ ...data, targetMode: "nearest", range: 160, vfx_key: norm.impactKey }, impEntry, casterSprite, targetSprite);
-                    playPvfxEntry(norm.impactKey, impEntry, {
-                      x: norm.endX,
-                      y: norm.endY,
-                      originX: impNorm.originX,
-                      originY: impNorm.originY,
-                      scaleX: impNorm.scale,
-                      scaleY: impNorm.scaleY,
-                      rotation: 0,
-                      flipY: false,
-                      fps: 12,
-                      depth: impNorm.depth
-                    });
-                  }
+                spr.destroy();
+                const impKey = norm.impactKey;
+                const impEntry = impKey ? this.pvfxCatalogMap?.get(impKey) : null;
+                if (impEntry) {
+                  const impNorm = normalizePvfxEffect({ ...data, targetX: norm.endX, targetY: norm.endY }, impEntry, casterSprite, targetSprite);
+                  playPvfxEntry(impKey, impEntry, {
+                    x: norm.endX, y: norm.endY, originX: impNorm.originX, originY: impNorm.originY,
+                    scaleX: impNorm.scale, scaleY: impNorm.scaleY, rotation: 0, flipY: false, fps: 12, depth: impNorm.depth
+                  });
                 }
               }
             });
@@ -7743,146 +7778,225 @@ export class GameScene extends Phaser.Scene {
             };
             this.events.on("update", followFn);
           },
-          onDone: () => {
-            if (followFn) this.events.off("update", followFn);
-          }
+          onDone: () => { if (followFn) this.events.off("update", followFn); }
         });
       } else {
         playPvfxEntry(rawAnimKey, pvfxEntry);
       }
+      return;
     }
 
-    if (!pvfxEntry && !hasProceduralPvfx) {
-      const animKey = String(rawAnimKey || "anim_slash").startsWith("anim_")
-        ? rawAnimKey
-        : `anim_${rawAnimKey}`;
-      const animCleanKey = animKey.replace(/^anim_/, "");
-      const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
+    const animKey = String(rawAnimKey || "anim_steel_slash").startsWith("anim_") ? rawAnimKey : `anim_${rawAnimKey}`;
+    const animCleanKey = animKey.replace(/^anim_/, "");
+    const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
 
-      const renderPaintedAnim = (resolvedKey) => {
+    const renderPaintedAnim = (resolvedKey) => {
+      if (!this.add || !this.textures.exists(resolvedKey)) return;
+      const meta = window.ANIMATIONS_MANIFEST?.[resolvedKey.replace(/^anim_/, "")] || animMeta || {};
+      const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
+      const startFrame = Math.max(0, Number(meta.startFrame ?? 0));
+      const endFrame = Math.max(startFrame, Number(meta.endFrame ?? (totalFrames - 1)));
+      const fps = Number(meta.fps) || 20;
+      if (!this.anims.exists(resolvedKey)) {
+        this.anims.create({
+          key: resolvedKey,
+          frames: this.anims.generateFrameNumbers(resolvedKey, { start: startFrame, end: endFrame }),
+          frameRate: fps,
+          repeat: 0
+        });
+      }
+
+      let caster = null;
+      if (data.playerId) {
+        caster = (data.playerId === this.localPlayer?.id)
+          ? this.localPlayerSprite
+          : (this.otherPlayers?.get(data.playerId) || this.monsters?.get(data.playerId));
+      }
+      let target = null;
+      if (data.targetId) {
+        target = this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId);
+        if (!target && this.localPlayer?.id === data.targetId) target = this.localPlayerSprite;
+      }
+
+      const casterH = caster?.displayHeight || 60;
+      const targetH = target?.displayHeight || 60;
+      const casterX = Number(caster?.x ?? data.x ?? rawImpactX);
+      const casterY = Number(caster?.y ?? data.y ?? rawImpactY);
+      const tgtX = Number(target?.x ?? rawImpactX);
+      const tgtY = Number(target?.y ?? rawImpactY);
+
+      const cleanLower = resolvedKey.replace(/^anim_/, "");
+      const tMode = String(data.targetMode || "").toLowerCase();
+      const rangeVal = Number(data.range || 0);
+      const isMelee = (rangeVal > 0 && rangeVal <= 105)
+        || /^(Slash|Claw|Hit|Stick|steel_slash|30FPS_FA01_01|30FPS_FA01_02|30FPS_FA01_03)/i.test(cleanLower);
+      const isGroundFeet = /^(Earth|Meteor|Explosion|Magic|Holy5)/i.test(cleanLower);
+      const isUltimateBig = /^(Meteor|Explosion2|Holy5|Darkness5|Thunder5|Earth5|Wind5|Light4|Special3)$/i.test(cleanLower)
+        || Number(data.aoeRadius || 0) >= 110;
+      const isSelfBuff = tMode === "self";
+      const isAoeSelf = tMode === "aoe_self";
+      const isAoeArea = tMode === "area_target";
+      const isRangedLine = !isSelfBuff && !isAoeSelf && !isAoeArea && !isMelee && (rangeVal > 105 || tMode === "projectile" || tMode === "line");
+
+      const facing = data.facing || this.localPlayer?.facing || "down";
+      const dxAim = tgtX - casterX;
+      const dyAim = tgtY - casterY;
+      const aimDist = Math.hypot(dxAim, dyAim);
+      const hasDistinctTarget = Boolean(target && aimDist > 4);
+
+      const fw = Math.max(1, Number(meta.frameWidth || 192));
+      const fh = Math.max(1, Number(meta.frameHeight || 192));
+      const maxDim = Math.max(fw, fh);
+      const fillRatio = Math.max(0.35, Math.min(1.0, Number(meta.visualFillRatio || 0.75)));
+      const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
+      let baseDesiredPx = 96;
+      if (isUltimateBig) baseDesiredPx = 138;
+      else if (isMelee || isBasicAttack) baseDesiredPx = 76;
+      const targetScale = (baseDesiredPx * fillComp) / maxDim;
+
+      const flipLeft = (cleanLower !== "30FPS_FA01_02_Thrust") && isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4));
+      const optOffX = Number(meta.anchorOffsetX || 0) * fw * targetScale * (flipLeft ? -1 : 1);
+      const optOffY = Number(meta.anchorOffsetY || 0) * fh * targetScale;
+
+      const spawnImpact = () => {
         if (!this.add || !this.textures.exists(resolvedKey)) return;
-        const meta = window.ANIMATIONS_MANIFEST?.[resolvedKey.replace(/^anim_/, "")] || animMeta || {};
-        const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
-        const fps = Number(meta.fps) || 20;
-        if (!this.anims.exists(resolvedKey)) {
-          this.anims.create({
-            key: resolvedKey,
-            frames: this.anims.generateFrameNumbers(resolvedKey, { start: 0, end: totalFrames - 1 }),
-            frameRate: fps,
-            repeat: 0
-          });
-        }
+        const curCx = Number(caster?.x ?? casterX);
+        const curCy = Number(caster?.y ?? casterY);
+        const curTx = Number(target?.x ?? tgtX);
+        const curTy = Number(target?.y ?? tgtY);
 
-        let caster = null;
-        if (data.playerId) {
-          caster = (data.playerId === this.localPlayer?.id)
-            ? this.localPlayerSprite
-            : (this.otherPlayers?.get(data.playerId) || this.monsters?.get(data.playerId));
-        }
-        let target = null;
-        if (data.targetId) {
-          target = this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId);
-          if (!target && this.localPlayer?.id === data.targetId) target = this.localPlayerSprite;
-        }
+        let anchorSprite = null;
+        let anchorOffX = 0;
+        let anchorOffY = -targetH * 0.34;
+        let fx = curTx;
+        let fy = curTy - targetH * 0.34;
 
-        const casterH = caster?.displayHeight || 60;
-        const targetH = target?.displayHeight || 60;
-        const casterX = Number(caster?.x ?? data.x ?? rawImpactX);
-        const casterY = Number(caster?.y ?? data.y ?? rawImpactY);
-        const tgtX = Number(target?.x ?? rawImpactX);
-        const tgtY = Number(target?.y ?? rawImpactY);
-
-        const cleanLower = resolvedKey.replace(/^anim_/, "");
-        const tMode = String(data.targetMode || "").toLowerCase();
-        const isMelee = Number(data.range || 0) <= 95
-          || /^(Slash|Claw|Hit|Stick|30FPS_FA01_01|30FPS_FA01_02|30FPS_FA01_03)/i.test(cleanLower);
-        const isGroundFeet = /^(Earth|Meteor|Explosion|Magic|Holy5)/i.test(cleanLower);
-        const isUltimateBig = /^(Meteor|Explosion2|Holy5|Darkness5|Thunder5|Earth5|Wind5|Light4|Special3)$/i.test(cleanLower)
-          || Number(data.aoeRadius || 0) >= 110;
-        const isSelfBuff = tMode === "self";
-        const isAoe = tMode === "aoe_self" || tMode === "area_target";
-
-        const facing = data.facing || this.localPlayer?.facing || "down";
-        const dxAim = tgtX - casterX;
-        const dyAim = tgtY - casterY;
-        const hasDistinctTarget = Boolean(target && Math.hypot(dxAim, dyAim) > 4);
-
-        let finalX = tgtX;
-        let finalY = tgtY - targetH * 0.35;
-
-        if (isSelfBuff) {
-          finalX = casterX;
-          finalY = isGroundFeet ? casterY : (casterY - casterH * 0.34);
-        } else if (isAoe) {
-          const ax = tMode === "aoe_self" ? casterX : tgtX;
-          const ay = tMode === "aoe_self" ? casterY : tgtY;
-          finalX = ax;
-          finalY = isGroundFeet ? ay : (ay - targetH * 0.28);
+        if (isSelfBuff || isAoeSelf) {
+          anchorSprite = caster;
+          anchorOffX = 0;
+          anchorOffY = isGroundFeet ? 0 : -casterH * 0.34;
+          fx = curCx;
+          fy = curCy + anchorOffY;
+        } else if (isAoeArea) {
+          fx = curTx;
+          fy = isGroundFeet ? curTy : (curTy - targetH * 0.28);
         } else if (isMelee) {
-          if (hasDistinctTarget) {
-            finalX = tgtX;
-            finalY = tgtY - targetH * 0.34;
+          if (hasDistinctTarget && target?.active !== false) {
+            anchorSprite = target;
+            anchorOffX = 0;
+            anchorOffY = -targetH * 0.34;
+            fx = curTx;
+            fy = curTy + anchorOffY;
           } else {
             const dirX = facing === "right" ? 1 : (facing === "left" ? -1 : 0);
             const dirY = facing === "down" ? 1 : (facing === "up" ? -1 : 0);
-            finalX = casterX + dirX * 30;
-            finalY = (casterY - casterH * 0.34) + dirY * 22;
+            anchorSprite = caster;
+            anchorOffX = dirX * 28;
+            anchorOffY = -casterH * 0.34 + dirY * 20;
+            fx = curCx + anchorOffX;
+            fy = curCy + anchorOffY;
           }
-        } else if (isGroundFeet) {
-          finalX = tgtX;
-          finalY = tgtY;
+        } else {
+          if (target && target.active !== false) {
+            anchorSprite = target;
+            anchorOffX = 0;
+            anchorOffY = isGroundFeet ? 0 : -targetH * 0.34;
+          }
+          fx = curTx;
+          fy = isGroundFeet ? curTy : (curTy - targetH * 0.34);
         }
 
-        const animSprite = this.add.sprite(finalX, finalY, resolvedKey, 0);
+        const animSprite = this.add.sprite(fx - optOffX, fy - optOffY, resolvedKey, startFrame);
         animSprite.setOrigin(0.5, 0.5);
-        const vfxDepth = Math.max(caster?.depth || 100, target?.depth || 100, 100 + Math.floor(finalY)) + 6;
-        animSprite.setDepth(vfxDepth);
+        animSprite.setBlendMode(Phaser.BlendModes.NORMAL);
+        animSprite.setScale(targetScale);
+        animSprite.setDepth(Math.max(caster?.depth || 100, target?.depth || 100, 100 + Math.floor(fy)) + 6);
 
-        // Rotação: 0 para artes pintadas (perspectiva 3/4 fixa); flipX para cortes/garras à esquerda; atan2 só em 02_Thrust
         if (cleanLower === "30FPS_FA01_02_Thrust") {
           const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
-          const rad = hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0);
-          animSprite.setRotation(rad);
+          animSprite.setRotation(hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0));
         } else {
           animSprite.setRotation(0);
-          if (isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4))) {
-            animSprite.setFlipX(true);
+          if (flipLeft) animSprite.setFlipX(true);
+        }
+
+        let followFn = null;
+        if (anchorSprite) {
+          followFn = () => {
+            if (!animSprite.scene || !anchorSprite.scene || anchorSprite.active === false) return;
+            const nx = anchorSprite.x + anchorOffX - optOffX;
+            const ny = anchorSprite.y + anchorOffY - optOffY;
+            animSprite.setPosition(nx, ny);
+            animSprite.setDepth(Math.max(anchorSprite.depth || 100, 100 + Math.floor(anchorSprite.y)) + 6);
+          };
+          this.events.on("update", followFn);
+        }
+
+        const cleanup = () => {
+          if (followFn) {
+            this.events.off("update", followFn);
+            followFn = null;
           }
-        }
-
-        // Escala proporcional ao herói (60px)
-        const fw = Math.max(1, Number(meta.frameWidth || animSprite.width || 192));
-        const fh = Math.max(1, Number(meta.frameHeight || animSprite.height || 192));
-        const maxDim = Math.max(fw, fh);
-        let desiredPx = 96; // Magia single / Cura / Buff / Escudo / Debuff (86-108px)
-        if (isUltimateBig) {
-          desiredPx = 138; // Ultimate / AoE grande (120-156px)
-        } else if (isMelee || isBasicAttack) {
-          desiredPx = 76; // Slot 1 / Melee / Corte / Garra / Estocada (68-84px)
-        }
-        const targetScale = desiredPx / maxDim;
-        animSprite.setScale(targetScale);
-
+          if (animSprite.scene) animSprite.destroy();
+        };
+        animSprite.once("animationcomplete", cleanup);
+        animSprite.once("destroy", () => {
+          if (followFn) {
+            this.events.off("update", followFn);
+            followFn = null;
+          }
+        });
         animSprite.play(resolvedKey);
-        animSprite.on("animationcomplete", () => animSprite.destroy());
       };
 
-      if (this.textures.exists(animKey)) {
-        renderPaintedAnim(animKey);
-      } else if (animMeta?.url || animMeta?.file) {
-        const url = animMeta.url || animMeta.file;
-        const fw = Number(animMeta.frameWidth || 192);
-        const fh = Number(animMeta.frameHeight || 192);
-        this.load.spritesheet(animKey, url, { frameWidth: fw, frameHeight: fh });
-        this.load.once(`filecomplete-spritesheet-${animKey}`, () => renderPaintedAnim(animKey));
-        if (!this.load.isLoading()) {
-          this.load.start();
-        }
-      } else if (this.textures.exists("anim_30FPS_FA01_01_Slash")) {
-        renderPaintedAnim("anim_30FPS_FA01_01_Slash");
+      if (isRangedLine && aimDist > 64) {
+        const sx = casterX;
+        const sy = casterY - casterH * 0.35;
+        const ex = tgtX;
+        const ey = tgtY - targetH * 0.35;
+        const ang = Math.atan2(ey - sy, ex - sx);
+        const travelMs = Math.max(130, Math.min(200, Math.round(aimDist * 0.45)));
+        const boltColor = /fire|igni|meteor|explosion/i.test(cleanLower) ? 0xff7b39
+          : (/ice|glacial/i.test(cleanLower) ? 0x63d2ff
+          : (/thunder|lightning/i.test(cleanLower) ? 0xf6e05e
+          : (/dark|curse|absorb/i.test(cleanLower) ? 0xa855f7
+          : (/holy|heal|light|cure|recovery/i.test(cleanLower) ? 0x9ae6b4 : 0x63b3ed))));
+        const bolt = this.add.rectangle(sx, sy, 22, 4, boltColor, 0.92);
+        bolt.setRotation(ang);
+        bolt.setDepth(Math.max(caster?.depth || 100, target?.depth || 100) + 8);
+        this.tweens.add({
+          targets: bolt,
+          x: ex,
+          y: ey,
+          duration: travelMs,
+          ease: "Linear",
+          onComplete: () => {
+            bolt.destroy();
+            spawnImpact();
+          }
+        });
+      } else {
+        spawnImpact();
       }
-    }
+    };
 
+    if (this.textures.exists(animKey)) {
+      renderPaintedAnim(animKey);
+    } else if (animMeta?.url || animMeta?.file) {
+      const url = animMeta.url || animMeta.file;
+      const fw = Number(animMeta.frameWidth || 192);
+      const fh = Number(animMeta.frameHeight || 192);
+      this.load.spritesheet(animKey, url, { frameWidth: fw, frameHeight: fh });
+      this.load.once(`filecomplete-spritesheet-${animKey}`, () => renderPaintedAnim(animKey));
+      if (!this.load.isLoading()) this.load.start();
+    } else if (this.textures.exists("anim_steel_slash")) {
+      renderPaintedAnim("anim_steel_slash");
+    } else if (this.textures.exists("anim_30FPS_FA01_01_Slash")) {
+      renderPaintedAnim("anim_30FPS_FA01_01_Slash");
+    }
+  }
+
+  _runSkillEventsVisual(data, rawImpactX, rawImpactY) {
     // 3. Processamento de Eventos de Dano e Números Flutuantes (Fase 5 - 5.6: Limpeza visual)
     if (data.events && data.events.length > 0) {
       const isLocalCaster = !data.casterId || data.casterId === this.localPlayer?.id || data.playerId === this.localPlayer?.id;

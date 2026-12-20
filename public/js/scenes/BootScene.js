@@ -127,6 +127,11 @@ export class BootScene extends Phaser.Scene {
         frameWidth: meta.frameWidth || meta.cell_w || 96,
         frameHeight: meta.frameHeight || meta.cell_h || 96,
         totalFrames: meta.frames || meta.totalFrames || meta.frame_count || 10,
+        startFrame: Number(meta.startFrame ?? 0),
+        endFrame: Number(meta.endFrame ?? Math.max(0, (meta.frames || meta.frame_count || 10) - 1)),
+        anchorOffsetX: Number(meta.anchorOffsetX || 0),
+        anchorOffsetY: Number(meta.anchorOffsetY || 0),
+        visualFillRatio: Number(meta.visualFillRatio || 0.75),
         fps: Number(meta.fps) || 20,
         scale: meta.scale || ((meta.frameWidth || meta.cell_w) >= 192 ? 0.42 : 0.65)
       };
@@ -144,9 +149,9 @@ export class BootScene extends Phaser.Scene {
       });
     }
 
-    // Pré-carrega pack leve 30FPS_FA01_* no boot; demais anim_* são carregadas sob demanda em GameScene
+    // Pré-carrega pack leve 30FPS_FA01_* e steel_slash no boot; demais anim_* são carregadas sob demanda em GameScene
     for (const [key, meta] of Object.entries(animManifest)) {
-      if (!animNames.includes(key) && key.startsWith("30FPS_FA01_")) {
+      if (!animNames.includes(key) && (key.startsWith("30FPS_FA01_") || key === "steel_slash")) {
         this.load.spritesheet(`anim_${key}`, meta.url || meta.file || `/assets/animations/${key}.webp`, {
           frameWidth: meta.frameWidth,
           frameHeight: meta.frameHeight
@@ -428,11 +433,12 @@ export class BootScene extends Phaser.Scene {
       const animKey = `anim_${anim}`;
       if (this.textures.exists(animKey)) {
         const metric = animMetrics[anim] || { totalFrames: 10 };
-        const endFrame = Math.max(0, (metric.totalFrames || 10) - 1);
+        const startFrame = Math.max(0, Number(metric.startFrame ?? 0));
+        const endFrame = Math.max(startFrame, Number(metric.endFrame ?? Math.max(0, (metric.totalFrames || 10) - 1)));
         if (!this.anims.exists(animKey)) {
           this.anims.create({
             key: animKey,
-            frames: this.anims.generateFrameNumbers(animKey, { start: 0, end: endFrame }),
+            frames: this.anims.generateFrameNumbers(animKey, { start: startFrame, end: endFrame }),
             frameRate: Number(metric.fps) || 20,
             repeat: 0
           });

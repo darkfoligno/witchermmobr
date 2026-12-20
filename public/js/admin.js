@@ -1992,7 +1992,7 @@ function initAdminApp() {
     try {
       const res = await fetch("/api/admin/entities/scale", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", ...getAdminHeaders() },
+        headers: { "Content-Type": "application/json", ...getHeaders() },
         body: JSON.stringify({
           kind: isNpc ? "npc" : "monster",
           entityId,

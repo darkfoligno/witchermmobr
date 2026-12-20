@@ -1697,7 +1697,33 @@ function initAdminApp() {
             drawPortalAt(px, py, px + py);
           }
         }
+      } else if (Array.isArray(ev?.actions) && ev.actions.some((a) => a?.type === "mirror_random_teleport")) {
+        const mx = Number(ev.x || 0) * 32 + 16;
+        const my = Number(ev.y || 0) * 32 + 16;
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = "rgba(186, 230, 253, 0.35)";
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.fillRect(-9, -9, 18, 18);
+        ctx.strokeRect(-9, -9, 18, 18);
+        ctx.restore();
       }
+    }
+    const previewSlime = Array.isArray(d.slimeTiles) ? d.slimeTiles : [];
+    for (const st of previewSlime) {
+      const sx = Number(st.x || 0) * 32 + 16;
+      const sy = Number(st.y || 0) * 32 + 16;
+      ctx.save();
+      ctx.fillStyle = "rgba(34, 197, 94, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 2, 13, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#86efac";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 2. Pontos de Pesca (brilho animado na água)

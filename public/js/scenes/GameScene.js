@@ -1,5 +1,6 @@
 import { VFXManager, SKILL_PROCEDURAL_VFX } from "../vfx/VFXManager.js";
 import { PVFX_ALIASES, normalizePvfxEffect, resolvePvfxKey } from "../vfx/VFXNormalizer.js";
+import { WeatherParallaxManager } from "../vfx/WeatherParallaxManager.js";
 
 export class GameScene extends Phaser.Scene {
   static CONTINUOUS_FLYING_SPRITES = new Set([
@@ -678,6 +679,25 @@ export class GameScene extends Phaser.Scene {
         }
       } else if (res?.text && !res?.ok) {
         window.uiManager?.showNotification?.(res.text, "warning");
+      }
+    });
+    onSock("slime_root_started", (data) => {
+      const dur = Math.max(1000, Number(data?.durationMs || 5000));
+      const endsAt = Number(data?.endsAt || (Date.now() + dur));
+      this.slimeRootUntil = endsAt;
+      window.__slimeRootUntil = endsAt;
+      this.clickMoveTarget = null;
+      this.autoAttackTargetId = null;
+      this.startSlimeRootUi(dur);
+    });
+    onSock("slime_root_ended", () => {
+      this.slimeRootUntil = 0;
+      window.__slimeRootUntil = 0;
+      this.stopSlimeRootUi();
+    });
+    onSock("mirror_teleport_flash", (data) => {
+      if (data && Number.isFinite(Number(data.x)) && Number.isFinite(Number(data.y))) {
+        this.playMirrorFlash(Number(data.x), Number(data.y));
       }
     });
     onSock("correct_position", (pos) => {
@@ -2552,20 +2572,66 @@ export class GameScene extends Phaser.Scene {
       this._pomarVisuals = [];
     }
     this._pomarPortalPos = null;
+    this.weatherParallax?.destroy?.();
+    this.stopSlimeRootUi?.();
+    this.slimeRootUntil = 0;
+    window.__slimeRootUntil = 0;
   }
 
   renderPomarBrancoPortal(map, mapScale = 1.0) {
     this.clearPomarBrancoEffects();
     if (!map || !this.add) return;
 
+    this._pomarVisuals = [];
+    this._pomarTimers = [];
+    this._activeMapEvents = Array.isArray(map.events)
+      ? map.events
+      : (Array.isArray(map.data?.events) ? map.data.events : []);
+
+    if (!this.weatherParallax) {
+      this.weatherParallax = new WeatherParallaxManager(this);
+    }
+    this.weatherParallax.initForMap(map);
+
+    // Poças de gosma pegajosa em Callejan (dlc_callejan)
+    const slimeTiles = Array.isArray(map.data?.slimeTiles)
+      ? map.data.slimeTiles
+      : (map.id === "dlc_callejan"
+        ? [
+            { x: 7, y: 10 }, { x: 7, y: 11 }, { x: 7, y: 13 }, { x: 9, y: 15 }, { x: 10, y: 16 }, { x: 12, y: 7 },
+            { x: 16, y: 13 }, { x: 17, y: 13 }, { x: 24, y: 13 }, { x: 25, y: 13 }, { x: 26, y: 13 }, { x: 29, y: 17 },
+            { x: 31, y: 16 }, { x: 34, y: 13 }, { x: 34, y: 10 }, { x: 32, y: 9 }, { x: 33, y: 9 }
+          ]
+        : []);
+    if (slimeTiles.length > 0) {
+      const slimeGfx = this.add.graphics().setDepth(5);
+      for (const st of slimeTiles) {
+        const sx = Math.round((Number(st.x) * 32 + 16) * mapScale);
+        const sy = Math.round((Number(st.y) * 32 + 16) * mapScale);
+        slimeGfx.fillStyle(0x14532d, 0.55);
+        slimeGfx.fillEllipse(sx, sy + 2 * mapScale, 28 * mapScale, 18 * mapScale);
+        slimeGfx.fillStyle(0x4ade80, 0.45);
+        slimeGfx.fillEllipse(sx - 2 * mapScale, sy, 20 * mapScale, 12 * mapScale);
+        slimeGfx.fillStyle(0xbbf7d0, 0.55);
+        slimeGfx.fillCircle(sx + 4 * mapScale, sy - 2 * mapScale, 2.5 * mapScale);
+        slimeGfx.fillCircle(sx - 5 * mapScale, sy + 2 * mapScale, 2.0 * mapScale);
+      }
+      this.tweens.add({
+        targets: slimeGfx,
+        alpha: { from: 0.78, to: 1.0 },
+        duration: 1200,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+      this._pomarVisuals.push(slimeGfx);
+    }
+
     const customPortals = Array.isArray(map.portals)
       ? map.portals
       : (Array.isArray(map.data?.portals) ? map.data.portals : []);
 
     if (map.id !== "pomarbranco" && customPortals.length === 0) return;
-
-    this._pomarVisuals = [];
-    this._pomarTimers = [];
 
     if (map.id === "pomarbranco") {
       const signX = Math.round((24 * 32 + 16) * mapScale);
@@ -5478,6 +5544,10 @@ export class GameScene extends Phaser.Scene {
 
   performUnstuckJump() {
     if (!this.localPlayerSprite || this.isDead || this._isJumpingUnstuck) return;
+    if (this.slimeRootUntil && Date.now() < this.slimeRootUntil) {
+      window.uiManager?.showNotification?.("Você está preso na gosma! Aguarde a paralisia acabar.", "warning");
+      return;
+    }
     const now = Date.now();
     if (now - (this._lastUnstuckJumpMs || 0) < 2000) return;
 
@@ -5597,7 +5667,8 @@ export class GameScene extends Phaser.Scene {
       vignetteEl.classList.toggle("time-stop-filter", hasFx("time_stop"));
     }
 
-    const isImmobilized = hasFx("freeze", "stun", "paralyze", "sleep", "root", "fear", "time_stop");
+    const isImmobilized = hasFx("freeze", "stun", "paralyze", "sleep", "root", "fear", "time_stop")
+      || Boolean(this.slimeRootUntil && Date.now() < this.slimeRootUntil);
 
     if (!isNpcDialogOpen && !isImmobilized) {
       if (this.unstuckKey && Phaser.Input.Keyboard.JustDown(this.unstuckKey)) {
@@ -6629,6 +6700,25 @@ export class GameScene extends Phaser.Scene {
   handleWorldClick(worldX, worldY, screenX, screenY) {
     if (this._isLoadingMapAssets || this.isMapTransitioning) return;
     if (this._hasOpenHtmlModal()) return;
+
+    // Clique em Espelho Invisível (Casa das Lágrimas) dispara interação mesmo se tiver colisão no tile
+    const mapEvs = this._activeMapEvents || this.currentMapData?.events || this.currentMap?.events || [];
+    if (Array.isArray(mapEvs) && mapEvs.length > 0 && this.localPlayerSprite) {
+      const mScale = Number(this.currentMapScale || 1.0);
+      for (const ev of mapEvs) {
+        const acts = ev?.thenActions || ev?.actions || [];
+        if (acts.some((a) => a?.type === "mirror_random_teleport")) {
+          const ex = ((Number(ev.x) || 0) * 32 + 16) * mScale;
+          const ey = ((Number(ev.y) || 0) * 32 + 16) * mScale;
+          if (Math.hypot(worldX - ex, worldY - ey) <= 40 * mScale && Math.hypot(this.localPlayerSprite.x - ex, this.localPlayerSprite.y - ey) <= 180 * mScale) {
+            this.socket?.emit("tile_interact", { eventId: ev.id, tileX: ev.x, tileY: ev.y });
+            return;
+          }
+        }
+      }
+    }
+
+    if (this.slimeRootUntil && Date.now() < this.slimeRootUntil) return;
     // -1. Modo de mira de bomba: clique/toque arremessa a bomba exatamente em (worldX, worldY)
     if (this._bombAimItem) {
       const bomb = this._bombAimItem;
@@ -8010,6 +8100,74 @@ export class GameScene extends Phaser.Scene {
     if (this.localPlayerSprite && !this.isDead) {
       this.localPlayerSprite.clearTint?.();
     }
+  }
+
+  startSlimeRootUi(durationMs = 5000) {
+    this.stopSlimeRootUi();
+    let box = document.getElementById("slime-root-bar");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "slime-root-bar";
+      box.style.cssText = "position:fixed;bottom:145px;left:50%;transform:translateX(-50%);z-index:9510;background:rgba(12,24,14,0.94);border:2px solid #4ade80;border-radius:6px;padding:8px 14px;min-width:240px;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,0.78);pointer-events:none;font-family:'Cinzel',Georgia,serif;";
+      box.innerHTML = `
+        <div id="slime-root-label" style="color:#86efac;font-size:12px;font-weight:bold;margin-bottom:4px;">Preso na gosma: 5s</div>
+        <div style="width:100%;height:8px;background:#0f1f14;border:1px solid #22543d;border-radius:4px;overflow:hidden;">
+          <div id="slime-root-fill" style="width:100%;height:100%;background:linear-gradient(90deg,#22c55e,#86efac);transition:width 0.1s linear;"></div>
+        </div>
+      `;
+      document.body.appendChild(box);
+    }
+    box.style.display = "block";
+    if (this.localPlayerSprite && this.add) {
+      this._slimeFeetPuddle = this.add.ellipse(this.localPlayerSprite.x, this.localPlayerSprite.y + 4, 34, 16, 0x22c55e, 0.55)
+        .setDepth((this.localPlayerSprite.depth || 100) - 1);
+      this.localPlayerSprite.setTint(0x86efac);
+    }
+    const startAt = Date.now();
+    const label = document.getElementById("slime-root-label");
+    const fill = document.getElementById("slime-root-fill");
+    this._slimeRootTimer = setInterval(() => {
+      const elapsed = Date.now() - startAt;
+      const remMs = Math.max(0, durationMs - elapsed);
+      const remSec = Math.max(0, Math.ceil(remMs / 1000));
+      const pct = Math.max(0, Math.min(100, (remMs / durationMs) * 100));
+      if (label) label.textContent = `Preso na gosma: ${remSec}s`;
+      if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+      if (this._slimeFeetPuddle && this.localPlayerSprite) {
+        this._slimeFeetPuddle.setPosition(this.localPlayerSprite.x, this.localPlayerSprite.y + 4);
+      }
+      if (remMs <= 0) this.stopSlimeRootUi();
+    }, 100);
+  }
+
+  stopSlimeRootUi() {
+    if (this._slimeRootTimer) {
+      clearInterval(this._slimeRootTimer);
+      this._slimeRootTimer = null;
+    }
+    const box = document.getElementById("slime-root-bar");
+    if (box) box.style.display = "none";
+    if (this._slimeFeetPuddle) {
+      try { this._slimeFeetPuddle.destroy(); } catch {}
+      this._slimeFeetPuddle = null;
+    }
+    if (this.localPlayerSprite && !this.isDead) {
+      this.localPlayerSprite.clearTint?.();
+    }
+  }
+
+  playMirrorFlash(x, y) {
+    if (!this.add) return;
+    const flash = this.add.ellipse(x, y - 16, 48, 64, 0xbae6fd, 0.72).setDepth(9000);
+    this.tweens.add({
+      targets: flash,
+      alpha: 0,
+      scaleX: 1.5,
+      scaleY: 1.5,
+      duration: 450,
+      ease: "Quad.easeOut",
+      onComplete: () => { try { flash.destroy(); } catch {} }
+    });
   }
 
   handleEventActions(data) {

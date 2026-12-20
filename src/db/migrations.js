@@ -2831,6 +2831,140 @@ const MIGRATIONS = [
 
       console.log("[Migration 040_pomar_stores_vesemir_cap5_and_cow_event] Concluída com sucesso.");
     }
+  },
+  {
+    version: "041_map_portals_hazards_aeschna",
+    description: "Portais bidirecionais em Undvik, Boss Aeschna em (9,10) nas Dunas de Ofieri, 17 poças de gosma em Callejan e 3 espelhos invisíveis + portal de retorno em Casa das Lágrimas.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 041] Backup aviso:", e.message));
+
+      const clearCollisionTiles = (collisions, tiles, mapW = 43, mapH = 24) => {
+        if (!Array.isArray(collisions)) return [];
+        const tileSet = new Set(tiles.map(([tx, ty]) => `${tx},${ty}`));
+        return collisions.filter((c) => {
+          if (!c) return false;
+          const isPx = Number(c.w || c.width) >= 32 || Number(c.x) >= mapW || Number(c.y) >= mapH;
+          const x0 = isPx ? Math.floor(Number(c.x) / 32) : Math.floor(Number(c.x));
+          const y0 = isPx ? Math.floor(Number(c.y) / 32) : Math.floor(Number(c.y));
+          const cw = Math.max(1, Math.ceil((isPx ? Number(c.w || c.width || 32) : Number(c.w || 1) * 32) / 32));
+          const ch = Math.max(1, Math.ceil((isPx ? Number(c.h || c.height || 32) : Number(c.h || 1) * 32) / 32));
+          for (let dx = 0; dx < cw; dx++) {
+            for (let dy = 0; dy < ch; dy++) {
+              if (tileSet.has(`${x0 + dx},${y0 + dy}`)) return false;
+            }
+          }
+          return true;
+        });
+      };
+
+      // 1. Undvik (undvik_skellige): portais bidirecionais (33,11)->(38,7) e (37,6)->(32,11)
+      const undRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'undvik_skellige'");
+      if (undRes.rows.length > 0) {
+        const patchUndvik = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const w = Number(d.width) || 43, h = Number(d.height) || 24;
+          d.collisions = clearCollisionTiles(d.collisions, [[33, 11], [38, 7], [37, 6], [32, 11]], w, h);
+          const evs = Array.isArray(d.events) ? d.events.filter((e) => e?.id !== "ev_undvik_p1" && e?.id !== "ev_undvik_p2") : [];
+          evs.push(
+            { id: "ev_undvik_p1", name: "Portal (33,11)", x: 33, y: 11, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: "undvik_skellige", x: 38, y: 7 }] },
+            { id: "ev_undvik_p2", name: "Portal Retorno (37,6)", x: 37, y: 6, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: "undvik_skellige", x: 32, y: 11 }] }
+          );
+          d.events = evs;
+          return JSON.stringify(d);
+        };
+        const r = undRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'undvik_skellige'",
+          args: [patchUndvik(r.published_data), patchUndvik(r.draft_data)]
+        });
+      }
+
+      // 2. Dunas da Costa de Ofieri (dunas_da_costa_de_ofieri): Boss aeschna em (9, 10)
+      const dunasRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'dunas_da_costa_de_ofieri'");
+      if (dunasRes.rows.length > 0) {
+        const patchDunas = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const w = Number(d.width) || 43, h = Number(d.height) || 24;
+          d.collisions = clearCollisionTiles(d.collisions, [[9, 10]], w, h);
+          if (!Array.isArray(d.spawns)) d.spawns = [];
+          const otherSpawns = d.spawns.filter((s) => String(s?.monsterId || "").toLowerCase() !== "aeschna");
+          const prevAeschna = d.spawns.find((s) => String(s?.monsterId || "").toLowerCase() === "aeschna");
+          const respawn = Math.min(600, Math.max(180, Number(prevAeschna?.respawnTime || 533)));
+          otherSpawns.push({
+            ...(prevAeschna || { id: "spawn_dunas_ofieri_boss1", monsterId: "aeschna", count: 1, moveMode: "roam", roamRadius: 2, radius: 2, behavior: "passive" }),
+            tileX: 9,
+            tileY: 10,
+            x: 9,
+            y: 10,
+            respawnTime: respawn
+          });
+          d.spawns = otherSpawns;
+          return JSON.stringify(d);
+        };
+        const r = dunasRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'dunas_da_costa_de_ofieri'",
+          args: [patchDunas(r.published_data), patchDunas(r.draft_data)]
+        });
+      }
+
+      // 3. Callejan (dlc_callejan): 17 tiles de gosma paralisante de 5s
+      const SLIME_TILES_CALLEJAN = [
+        [7, 10], [7, 11], [7, 13], [9, 15], [10, 16], [12, 7],
+        [16, 13], [17, 13], [24, 13], [25, 13], [26, 13], [29, 17],
+        [31, 16], [34, 13], [34, 10], [32, 9], [33, 9]
+      ];
+      const calRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'dlc_callejan'");
+      if (calRes.rows.length > 0) {
+        const patchCallejan = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          d.slimeTiles = SLIME_TILES_CALLEJAN.map(([x, y]) => ({ x, y }));
+          return JSON.stringify(d);
+        };
+        const r = calRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'dlc_callejan'",
+          args: [patchCallejan(r.published_data), patchCallejan(r.draft_data)]
+        });
+      }
+
+      // 4. Casa das Lágrimas (dlc_casa_das_lagrimas): 3 espelhos invisíveis + portal de retorno em (22, 3)
+      const casaRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'dlc_casa_das_lagrimas'");
+      if (casaRes.rows.length > 0) {
+        const MIRROR_TARGETS = [{ x: 19, y: 8 }, { x: 19, y: 7 }, { x: 21, y: 6 }, { x: 22, y: 5 }];
+        const patchCasa = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const w = Number(d.width) || 43, h = Number(d.height) || 24;
+          d.collisions = clearCollisionTiles(d.collisions, [[19, 8], [19, 7], [21, 6], [22, 5], [22, 3], [5, 7]], w, h);
+          const evs = Array.isArray(d.events)
+            ? d.events.filter((e) => !String(e?.id || "").startsWith("ev_casa_mirror_") && e?.id !== "ev_casa_return_portal")
+            : [];
+          evs.push(
+            { id: "ev_casa_mirror_1", name: "Espelho Oculto (4,16)", x: 4, y: 16, width: 1, height: 1, trigger: 1, invisible: true, actions: [{ type: "mirror_random_teleport", targets: MIRROR_TARGETS }] },
+            { id: "ev_casa_mirror_2", name: "Espelho Oculto (8,4)", x: 8, y: 4, width: 1, height: 1, trigger: 1, invisible: true, actions: [{ type: "mirror_random_teleport", targets: MIRROR_TARGETS }] },
+            { id: "ev_casa_mirror_3", name: "Espelho Oculto (41,15)", x: 41, y: 15, width: 1, height: 1, trigger: 1, invisible: true, actions: [{ type: "mirror_random_teleport", targets: MIRROR_TARGETS }] },
+            { id: "ev_casa_return_portal", name: "Portal de Retorno (22,3)", x: 22, y: 3, width: 1, height: 1, trigger: 1, actions: [{ type: "teleport", mapId: "dlc_casa_das_lagrimas", x: 5, y: 7 }] }
+          );
+          d.events = evs;
+          return JSON.stringify(d);
+        };
+        const r = casaRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'dlc_casa_das_lagrimas'",
+          args: [patchCasa(r.published_data), patchCasa(r.draft_data)]
+        });
+      }
+
+      console.log("[Migration 041_map_portals_hazards_aeschna] Concluída com sucesso.");
+    }
   }
 ];
 

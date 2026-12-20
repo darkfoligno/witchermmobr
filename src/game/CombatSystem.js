@@ -144,6 +144,13 @@ export class CombatSystem {
 
     // Bloqueia ataques ofensivos dentro de Zona Segura (exceto Arena drakkar ou habilidades de suporte puro)
     const effLower = String(skill.effect_type || "").toLowerCase();
+    const isSlimeRooted = Boolean(player.slimeRootUntil && Date.now() < player.slimeRootUntil);
+    const isMoveSkill = effLower === "dash" || effLower === "blink" || effLower === "multi_blink_crit"
+      || String(skill.target_mode || "").toLowerCase() === "dash"
+      || /dash|blink|investida|salto|teleporte/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
+    if (isSlimeRooted && isMoveSkill) {
+      return { success: false, reason: "Você está preso na gosma e não pode se mover!" };
+    }
     const isFriendlySkill = PURE_SUPPORT_EFFECTS.has(effLower) || /medit/i.test(String(skill.name || ""));
     if (!isFriendlySkill && !player._inBaraoDuel && player.mapId !== "drakkar" && this.engine.mapManager?.isInSafeZone?.(player.mapId, player.x, player.y)) {
       return { success: false, reason: "🛡️ Combate bloqueado em Zona Segura." };

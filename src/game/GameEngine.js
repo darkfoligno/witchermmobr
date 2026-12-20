@@ -1209,6 +1209,7 @@ export class GameEngine {
         player.update(dt);
         WitcherItemEffects.onTick(player, dt / 1000);
         this.processSupportHealChannel(player);
+        this.processMapTileHazardsAndPortals(player, now);
       } catch (err) {
         console.error(`[GameEngine] Erro no tick do jogador ${player?.id}:`, err.message);
       }
@@ -1676,6 +1677,96 @@ export class GameEngine {
     sum.attack = Math.max(18, Math.round((ownerPlayer.magicAtk || ownerPlayer.attack || 35) * 0.85));
     this.monsters.set(instId, sum);
     return sum;
+  }
+
+  processMapTileHazardsAndPortals(player, now = Date.now()) {
+    if (!player) return;
+    if (player.slimeRootUntil && now >= player.slimeRootUntil) {
+      player.slimeRootUntil = 0;
+      player.slimeImmunityUntil = now + 2500;
+      if (player.socketId) {
+        this.io?.to(player.socketId).emit("slime_root_ended");
+      }
+    }
+    if (player.isDead || player.hp <= 0) return;
+
+    const map = this.mapManager?.getMap?.(player.mapId);
+    if (!map) return;
+    const mapScale = Number(map.mapScale || map.data?.map_scale || 1.0);
+    const tx = Math.floor(player.x / (32 * mapScale));
+    const ty = Math.floor(player.y / (32 * mapScale));
+
+    // 1. Gosma paralisante de 5s em Callejan (dlc_callejan)
+    if (player.mapId === "dlc_callejan" && !player.slimeRootUntil && !(player.slimeImmunityUntil && now < player.slimeImmunityUntil)) {
+      const slimeList = Array.isArray(map.data?.slimeTiles) && map.data.slimeTiles.length > 0
+        ? map.data.slimeTiles
+        : [
+            { x: 7, y: 10 }, { x: 7, y: 11 }, { x: 7, y: 13 }, { x: 9, y: 15 }, { x: 10, y: 16 }, { x: 12, y: 7 },
+            { x: 16, y: 13 }, { x: 17, y: 13 }, { x: 24, y: 13 }, { x: 25, y: 13 }, { x: 26, y: 13 }, { x: 29, y: 17 },
+            { x: 31, y: 16 }, { x: 34, y: 13 }, { x: 34, y: 10 }, { x: 32, y: 9 }, { x: 33, y: 9 }
+          ];
+      if (slimeList.some((st) => Number(st.x) === tx && Number(st.y) === ty)) {
+        player.slimeRootUntil = now + 5000;
+        player.isMoving = false;
+        if (player.socketId) {
+          this.io?.to(player.socketId).emit("slime_root_started", { durationMs: 5000, endsAt: player.slimeRootUntil });
+        }
+        return;
+      }
+    }
+
+    // 2. Portais de toque no mesmo mapa e Espelhos Invisíveis (undvik_skellige / dlc_casa_das_lagrimas)
+    if (player._portalCooldownUntil && now < player._portalCooldownUntil) return;
+    if (player.slimeRootUntil && now < player.slimeRootUntil) return;
+    const events = Array.isArray(map.events) ? map.events : (Array.isArray(map.data?.events) ? map.data.events : []);
+    for (const ev of events) {
+      if (!ev || Number(ev.trigger) !== 1 || ev.confirmText) continue;
+      const acts = ev.thenActions || ev.actions || ev.commands || [];
+      for (const act of acts) {
+        if (!act) continue;
+        if ((act.type === "teleport" || act.code === "TRANSFER_PLAYER") && (!act.mapId || act.mapId === player.mapId)) {
+          const ex = Number(ev.x) || 0;
+          const ey = Number(ev.y) || 0;
+          const ew = Math.max(1, Number(ev.width) || 1);
+          const eh = Math.max(1, Number(ev.height) || 1);
+          if (tx >= ex && tx < ex + ew && ty >= ey && ty < ey + eh) {
+            const destX = Math.round(((Number(act.x) || 15) * 32 + 16) * mapScale);
+            const destY = Math.round(((Number(act.y) || 15) * 32 + 16) * mapScale);
+            player._portalCooldownUntil = now + 800;
+            player.x = destX;
+            player.y = destY;
+            player.isMoving = false;
+            player.resetMovementBudget?.();
+            if (player.socketId) {
+              this.io?.to(player.socketId).emit("event_actions", { actions: [{ type: "teleport", x: destX, y: destY }] });
+            }
+            return;
+          }
+        } else if (act.type === "mirror_random_teleport") {
+          const mx = ((Number(ev.x) || 0) * 32 + 16) * mapScale;
+          const my = ((Number(ev.y) || 0) * 32 + 16) * mapScale;
+          const dist = Math.hypot(player.x - mx, player.y - my);
+          if (dist <= 46 * mapScale) {
+            const targets = Array.isArray(act.targets) && act.targets.length > 0
+              ? act.targets
+              : [{ x: 19, y: 8 }, { x: 19, y: 7 }, { x: 21, y: 6 }, { x: 22, y: 5 }];
+            const chosen = targets[Math.floor(Math.random() * targets.length)];
+            const destX = Math.round((Number(chosen.x) * 32 + 16) * mapScale);
+            const destY = Math.round((Number(chosen.y) * 32 + 16) * mapScale);
+            player._portalCooldownUntil = now + 900;
+            player.x = destX;
+            player.y = destY;
+            player.isMoving = false;
+            player.resetMovementBudget?.();
+            if (player.socketId) {
+              this.io?.to(player.socketId).emit("event_actions", { actions: [{ type: "teleport", x: destX, y: destY }] });
+              this.io?.to(player.socketId).emit("mirror_teleport_flash", { x: destX, y: destY });
+            }
+            return;
+          }
+        }
+      }
+    }
   }
 
   cleanupLocalCowPunisher(playerId) {

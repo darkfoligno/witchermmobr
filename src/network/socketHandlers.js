@@ -916,6 +916,10 @@ export function registerSocketHandlers(io, gameEngine) {
     safeOn("player_move_input", (targetPos = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
       if (currentPlayer.isLoadingMap && currentPlayer.mapLoadStartedAt > 0 && (Date.now() - currentPlayer.mapLoadStartedAt) <= 15000) return;
+      if (currentPlayer.slimeRootUntil && Date.now() < currentPlayer.slimeRootUntil) {
+        socket.emit("correct_position", { x: currentPlayer.x, y: currentPlayer.y, reason: "slime_root" });
+        return;
+      }
 
       const { x, y, seq } = targetPos || {};
       const prevX = currentPlayer.x;
@@ -1049,6 +1053,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // Salto de emergência para destravar colisão (bloqueado em combate/Arena/World Boss/Barão + cooldown 10s)
     safeOn("player_unstuck_jump", () => {
       if (!currentPlayer || currentPlayer.hp <= 0 || currentPlayer.isDead) return;
+      if (currentPlayer.slimeRootUntil && Date.now() < currentPlayer.slimeRootUntil) {
+        return socket.emit("system_event", { category: "system", text: "Você está preso na gosma! Aguarde a paralisia acabar." });
+      }
       if (
         currentPlayer.arenaRoomId ||
         currentPlayer._inBaraoDuel ||
@@ -1332,6 +1339,9 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("player_unstuck", async () => {
       if (!currentPlayer) return;
       const now = Date.now();
+      if (currentPlayer.slimeRootUntil && now < currentPlayer.slimeRootUntil) {
+        return socket.emit("system_event", { category: "system", text: "Você está preso na gosma! Aguarde a paralisia acabar." });
+      }
       const cdLeft = Math.max(0, Number(currentPlayer._lastUnstuckAt || 0) + 10000 - now);
       if (cdLeft > 0) {
         return socket.emit("system_event", { category: "system", text: `⏳ Aguarde ${Math.ceil(cdLeft / 1000)}s para destravar novamente.` });
@@ -3837,6 +3847,24 @@ export function registerSocketHandlers(io, gameEngine) {
               socket.emit("system_event", { category: "reward", text: `+${addExp} EXP obtida pelo evento!` });
             }
             clientActions.push({ type: "reward_received", gold: addGold, exp: addExp });
+          } else if (act.type === "mirror_random_teleport") {
+            const nowM = Date.now();
+            if (currentPlayer._portalCooldownUntil && nowM < currentPlayer._portalCooldownUntil) continue;
+            const targets = Array.isArray(act.targets) && act.targets.length > 0
+              ? act.targets
+              : [{ x: 19, y: 8 }, { x: 19, y: 7 }, { x: 21, y: 6 }, { x: 22, y: 5 }];
+            const chosen = targets[Math.floor(Math.random() * targets.length)];
+            const curMapInfo = gameEngine.mapManager.getMap(currentPlayer.mapId);
+            const mScale = Number(curMapInfo?.mapScale || 1.0);
+            const px = Math.round((Number(chosen.x) * 32 + 16) * mScale);
+            const py = Math.round((Number(chosen.y) * 32 + 16) * mScale);
+            currentPlayer._portalCooldownUntil = nowM + 900;
+            currentPlayer.x = px;
+            currentPlayer.y = py;
+            currentPlayer.isMoving = false;
+            currentPlayer.resetMovementBudget?.();
+            clientActions.push({ type: "teleport", x: px, y: py });
+            socket.emit("mirror_teleport_flash", { x: px, y: py });
           } else if (act.type === "teleport" || act.code === "TRANSFER_PLAYER") {
             const destMap = act.mapId || currentPlayer.mapId;
             const destTx = act.x !== undefined ? act.x : 15;

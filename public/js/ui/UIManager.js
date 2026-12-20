@@ -630,6 +630,10 @@ export class UIManager {
       btnUnstuck.dataset.bound = "1";
       btnUnstuck.addEventListener("click", () => {
         const now = Date.now();
+        if (window.__slimeRootUntil && now < window.__slimeRootUntil) {
+          this.showGameToast("Você está preso na gosma! Aguarde a paralisia acabar.", "warning");
+          return;
+        }
         if (this._unstuckCdUntil && now < this._unstuckCdUntil) {
           const left = Math.ceil((this._unstuckCdUntil - now) / 1000);
           this.showGameToast(`⏳ Aguarde ${left}s para destravar novamente.`, "warning");

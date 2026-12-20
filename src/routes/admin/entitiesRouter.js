@@ -937,4 +937,88 @@ export function registerEntitiesRoutes(router, { gameEngine, checkAdminAuth }) {
     }
   });
 
+  // Redimensionar inimigo ou NPC diretamente no Editor de Mapas (valida e persiste no banco + memória ao vivo)
+  router.patch("/entities/scale", checkAdminAuth, async (req, res) => {
+    try {
+      const { kind, entityId, mapId, spawnId, tileX, tileY, scale } = req.body || {};
+      const k = String(kind || "").toLowerCase();
+      if (k !== "monster" && k !== "npc") {
+        return res.status(400).json({ ok: false, error: "Tipo inválido (use 'monster' ou 'npc')." });
+      }
+      const eid = String(entityId || "").trim();
+      if (!eid) {
+        return res.status(400).json({ ok: false, error: "ID da entidade é obrigatório." });
+      }
+      const numScale = Number(scale);
+      const minScale = k === "npc" ? 0.5 : 0.05;
+      const maxScale = k === "npc" ? 5.0 : 8.0;
+      if (!Number.isFinite(numScale) || numScale < minScale || numScale > maxScale) {
+        return res.status(400).json({ ok: false, error: `Escala inválida. Permitido entre ${minScale} e ${maxScale}.` });
+      }
+      const cleanScale = Math.round(numScale * 1000) / 1000;
+
+      if (k === "monster") {
+        await db.execute({
+          sql: "UPDATE monsters SET scale = ? WHERE id = ? OR code = ?",
+          args: [cleanScale, eid, eid]
+        });
+        await gameData.loadAll();
+        if (gameEngine?.monsters) {
+          for (const mon of gameEngine.monsters.values()) {
+            if (mon && (mon.templateId === eid || mon.code === eid || mon.template?.id === eid || mon.template?.code === eid)) {
+              mon.scale = cleanScale;
+              if (mon.template) mon.template.scale = cleanScale;
+            }
+          }
+        }
+      } else {
+        await db.execute({
+          sql: "UPDATE npcs SET scale = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [cleanScale, eid]
+        }).catch(() => {});
+      }
+
+      if (mapId) {
+        const mRes = await db.execute({ sql: "SELECT draft_data, published_data FROM maps WHERE id = ? LIMIT 1", args: [String(mapId)] });
+        if (mRes.rows?.length > 0) {
+          const patchSpawns = (rawStr) => {
+            let obj = {};
+            try { obj = JSON.parse(rawStr || "{}"); } catch { return rawStr; }
+            if (Array.isArray(obj.spawns)) {
+              for (const sp of obj.spawns) {
+                if (!sp) continue;
+                const sameId = spawnId && sp.id === spawnId;
+                const sameEntity = (k === "monster" ? sp.monsterId === eid : sp.npcId === eid);
+                const sameTile = Number.isFinite(Number(tileX)) && Number.isFinite(Number(tileY))
+                  && Number(sp.tileX ?? sp.x) === Number(tileX)
+                  && Number(sp.tileY ?? sp.y) === Number(tileY);
+                if (sameId || (sameEntity && sameTile) || (sameEntity && !spawnId && !Number.isFinite(Number(tileX)))) {
+                  sp.scale = cleanScale;
+                  if (k === "npc") sp.visualScale = cleanScale;
+                }
+              }
+            }
+            return JSON.stringify(obj);
+          };
+          const row = mRes.rows[0];
+          await db.execute({
+            sql: "UPDATE maps SET draft_data = ?, published_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [patchSpawns(row.draft_data), patchSpawns(row.published_data), String(mapId)]
+          });
+          if (typeof gameEngine?.mapManager?.reloadMap === "function") {
+            await gameEngine.mapManager.reloadMap(String(mapId)).catch(() => {});
+          }
+          if (k === "npc" && typeof gameEngine?.mapManager?.loadNpcsFromDB === "function") {
+            await gameEngine.mapManager.loadNpcsFromDB().catch(() => {});
+          }
+        }
+      }
+
+      res.json({ ok: true, kind: k, entityId: eid, scale: cleanScale });
+    } catch (err) {
+      console.error("[PATCH /api/admin/entities/scale] Erro:", err);
+      res.status(500).json({ ok: false, error: err?.message || "Erro ao salvar escala." });
+    }
+  });
+
 }

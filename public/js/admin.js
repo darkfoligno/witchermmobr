@@ -1572,6 +1572,8 @@ function initAdminApp() {
   let selectedChestZoneIdx = -1;
   let customZoneDragState = null;
   let entityDragState = null;
+  let spawnResizeHandleRect = null;
+  let spawnResizeDragState = null;
   let pendingAutoCollisionRects = [];
   let hoverAutoCollisionIdx = -1;
   let collisionEraseDragVisited = null;
@@ -1794,6 +1796,7 @@ function initAdminApp() {
     // 5. NPCs, Monstros e Bosses com escala real e cache-busting
     const facingRowMap = { down: 0, left: 1, right: 2, up: 3 };
     const spawns = d.spawns || [];
+    spawnResizeHandleRect = null;
     for (const sp of spawns) {
       const tx = Number.isFinite(Number(sp.tileX))
         ? Number(sp.tileX)
@@ -1803,12 +1806,15 @@ function initAdminApp() {
         : (Number(sp.y) > 100 ? Math.floor(Number(sp.y) / 32) : Number(sp.y || 0));
       const cx = (tx * 32) + 16;
       const cy = (ty * 32) + 28;
+      let drawnH = 44;
+      let drawnW = 36;
       if (sp.npcId) {
         const tpl = (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId);
         const sprKey = sp.sprite || tpl?.sprite || sp.npcId;
         const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`, true);
         const npcScale = Number(sp.scale || tpl?.scale || (String(sprKey || "").toLowerCase() === "nargor" ? 4.0 : 1.0));
         const targetH = Math.round(44 * Math.max(0.5, Math.min(5.0, npcScale)));
+        drawnH = targetH;
         if (img) {
           const isGrid4x4 = img.naturalWidth >= 96 && img.naturalHeight >= 96 && img.naturalWidth !== img.naturalHeight * 1;
           const cols = isGrid4x4 ? (img.naturalWidth === 96 ? 3 : 4) : 1;
@@ -1818,6 +1824,7 @@ function initAdminApp() {
           const col = cols > 1 ? (Math.floor(now / 260) % cols) : 0;
           const row = rows > 1 ? (facingRowMap[sp.facing] ?? 0) : 0;
           const dw = Math.round((fw / Math.max(1, fh)) * targetH);
+          drawnW = Math.max(24, dw);
           ctx.drawImage(img, col * fw, row * fh, fw, fh, cx - dw / 2, cy - targetH, dw, targetH);
         }
         ctx.save();
@@ -1839,6 +1846,7 @@ function initAdminApp() {
           ? Math.round(60 * (canonPct / 100))
           : (tpl?.is_boss ? 86 : (codeLow === "lugubre" ? 72 : 54));
         const targetH = dbScale > 0 ? Math.max(28, Math.min(240, Math.round(256 * dbScale))) : Math.max(28, Math.min(240, baseH));
+        drawnH = targetH;
         if (img) {
           const cols = img.naturalWidth >= 96 ? 4 : 1;
           const rows = img.naturalHeight >= 96 ? 4 : 1;
@@ -1846,6 +1854,7 @@ function initAdminApp() {
           const fh = img.naturalHeight / rows;
           const col = cols > 1 ? (Math.floor(now / 220) % cols) : 0;
           const dw = Math.round((fw / Math.max(1, fh)) * targetH);
+          drawnW = Math.max(24, dw);
           ctx.drawImage(img, col * fw, 0, fw, fh, cx - dw / 2, cy - targetH, dw, targetH);
         } else {
           ctx.save();
@@ -1870,8 +1879,179 @@ function initAdminApp() {
         ctx.fillText(label, cx, cy - targetH - 6);
         ctx.restore();
       }
+      if (selectedMapEntity?.data === sp) {
+        const bx = cx - drawnW / 2;
+        const by = cy - drawnH;
+        const hx = bx + drawnW;
+        const hy = by;
+        ctx.save();
+        ctx.strokeStyle = "#f6e05e";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(bx, by, drawnW, drawnH);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#f6e05e";
+        ctx.strokeStyle = "#140f0b";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(hx - 5, hy - 5, 10, 10);
+        ctx.strokeRect(hx - 5, hy - 5, 10, 10);
+        ctx.restore();
+        spawnResizeHandleRect = {
+          x: hx,
+          y: hy,
+          origH: drawnH,
+          kind: sp.npcId ? "npc" : "monster",
+          sp
+        };
+      }
     }
   }
+
+  let _activeResizeSpawn = null;
+  function getEntityEffectiveScale(sp) {
+    if (!sp) return 1;
+    if (sp.npcId) {
+      const tpl = (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId);
+      const val = Number(sp.visualScale ?? sp.scale ?? tpl?.scale ?? 1.0);
+      return Number.isFinite(val) && val > 0 ? val : 1.0;
+    }
+    const tpl = (monstersCache || []).find((m) => m.id === sp.monsterId || m.code === sp.monsterId);
+    const val = Number(sp.scale || sp.size_scale || tpl?.scale || 0.25);
+    return Number.isFinite(val) && val > 0 ? val : 0.25;
+  }
+
+  function applyLiveEntityScale(sp, newScale, syncInputs = true) {
+    if (!sp) return;
+    const isNpc = Boolean(sp.npcId);
+    const minS = isNpc ? 0.5 : 0.05;
+    const maxS = isNpc ? 5.0 : 8.0;
+    const clamped = Math.round(Math.max(minS, Math.min(maxS, Number(newScale))) * 1000) / 1000;
+    sp.scale = clamped;
+    if (isNpc) sp.visualScale = clamped;
+    const pxH = isNpc ? Math.round(44 * Math.max(0.5, Math.min(5.0, clamped))) : Math.max(28, Math.min(240, Math.round(256 * clamped)));
+    if (syncInputs) {
+      const slider = document.getElementById("resize-bar-slider");
+      const inp = document.getElementById("resize-bar-input");
+      const pxLbl = document.getElementById("resize-bar-px-label");
+      if (slider) slider.value = String(Math.min(Number(slider.max), Math.max(Number(slider.min), clamped)));
+      if (inp) inp.value = String(clamped);
+      if (pxLbl) pxLbl.textContent = `${pxH}px`;
+    }
+    renderMapEventsOverlay();
+  }
+
+  function openEntityResizeBar(sp) {
+    const bar = document.getElementById("map-entity-resize-bar");
+    if (!bar || !sp) return;
+    _activeResizeSpawn = sp;
+    const isNpc = Boolean(sp.npcId);
+    const tpl = isNpc
+      ? (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId)
+      : (monstersCache || []).find((m) => m.id === sp.monsterId || m.code === sp.monsterId);
+    const titleEl = document.getElementById("resize-bar-entity-title");
+    const slider = document.getElementById("resize-bar-slider");
+    const inp = document.getElementById("resize-bar-input");
+    if (titleEl) {
+      titleEl.textContent = `${isNpc ? "NPC" : "Inimigo"}: ${sp.name || tpl?.name || sp.npcId || sp.monsterId}`;
+    }
+    if (slider) {
+      slider.min = isNpc ? "0.5" : "0.10";
+      slider.max = isNpc ? "5.0" : "1.50";
+      slider.step = isNpc ? "0.05" : "0.01";
+    }
+    if (inp) {
+      inp.min = isNpc ? "0.5" : "0.05";
+      inp.max = isNpc ? "5.0" : "8.0";
+      inp.step = isNpc ? "0.05" : "0.01";
+    }
+    const curScale = getEntityEffectiveScale(sp);
+    applyLiveEntityScale(sp, curScale, true);
+    bar.classList.remove("hidden");
+  }
+
+  function closeEntityResizeBar() {
+    _activeResizeSpawn = null;
+    document.getElementById("map-entity-resize-bar")?.classList.add("hidden");
+  }
+
+  async function saveSelectedEntityScale() {
+    const sp = _activeResizeSpawn;
+    if (!sp || !currentMap) return;
+    const isNpc = Boolean(sp.npcId);
+    const entityId = isNpc ? sp.npcId : sp.monsterId;
+    const inp = document.getElementById("resize-bar-input");
+    const numScale = Number(inp?.value ?? sp.scale);
+    const minS = isNpc ? 0.5 : 0.05;
+    const maxS = isNpc ? 5.0 : 8.0;
+    if (!Number.isFinite(numScale) || numScale < minS || numScale > maxS) {
+      showToast(`Escala inválida! Use um valor entre ${minS} e ${maxS}.`, "error");
+      return;
+    }
+    const btn = document.getElementById("btn-resize-bar-save");
+    if (btn) { btn.disabled = true; btn.textContent = "Salvando..."; }
+    try {
+      const res = await fetch("/api/admin/entities/scale", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getAdminHeaders() },
+        body: JSON.stringify({
+          kind: isNpc ? "npc" : "monster",
+          entityId,
+          mapId: currentMap.id,
+          spawnId: sp.id || null,
+          tileX: Number(sp.tileX ?? sp.x),
+          tileY: Number(sp.tileY ?? sp.y),
+          scale: numScale
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        showToast(json?.error || "Erro ao salvar tamanho no banco.", "error");
+        return;
+      }
+      applyLiveEntityScale(sp, json.scale, true);
+      if (isNpc) {
+        const npcRow = (npcsCache || []).find((n) => n.id === entityId);
+        if (npcRow) npcRow.scale = json.scale;
+      } else {
+        const monRow = (monstersCache || []).find((m) => m.id === entityId || m.code === entityId);
+        if (monRow) monRow.scale = json.scale;
+      }
+      await saveMapDraft();
+      showToast(`Tamanho (${json.scale}) salvo no banco e atualizado no mapa!`, "success");
+    } catch (err) {
+      showToast(`Falha ao salvar tamanho: ${err?.message || err}`, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Salvar Tamanho"; }
+    }
+  }
+
+  document.getElementById("resize-bar-slider")?.addEventListener("input", (e) => {
+    if (!_activeResizeSpawn) return;
+    applyLiveEntityScale(_activeResizeSpawn, Number(e.target.value), true);
+  });
+  document.getElementById("resize-bar-input")?.addEventListener("input", (e) => {
+    if (!_activeResizeSpawn) return;
+    const v = Number(e.target.value);
+    if (Number.isFinite(v) && v > 0) {
+      applyLiveEntityScale(_activeResizeSpawn, v, false);
+      const isNpc = Boolean(_activeResizeSpawn.npcId);
+      const pxH = isNpc ? Math.round(44 * Math.max(0.5, Math.min(5.0, v))) : Math.max(28, Math.min(240, Math.round(256 * v)));
+      const pxLbl = document.getElementById("resize-bar-px-label");
+      const slider = document.getElementById("resize-bar-slider");
+      if (pxLbl) pxLbl.textContent = `${pxH}px`;
+      if (slider) slider.value = String(Math.min(Number(slider.max), Math.max(Number(slider.min), v)));
+    }
+  });
+  document.getElementById("btn-resize-bar-save")?.addEventListener("click", () => saveSelectedEntityScale());
+  document.getElementById("btn-resize-bar-close")?.addEventListener("click", () => closeEntityResizeBar());
+  document.getElementById("btn-resize-bar-props")?.addEventListener("click", () => {
+    if (!_activeResizeSpawn) return;
+    const sp = _activeResizeSpawn;
+    const tx = Number(sp.tileX ?? sp.x ?? 0);
+    const ty = Number(sp.tileY ?? sp.y ?? 0);
+    if (sp.monsterId) openSpawnMonsterModal(tx, ty, sp);
+    else openSpawnNpcModal(tx, ty, sp);
+  });
 
   function toggleInGamePreviewMode() {
     isInGamePreviewMode = !isInGamePreviewMode;
@@ -2373,6 +2553,16 @@ function initAdminApp() {
           return;
         }
 
+        if (spawnResizeDragState && currentMap) {
+          const st = spawnResizeDragState;
+          const newH = Math.max(24, Math.min(260, st.origH + (st.startPy - py)));
+          const minS = st.kind === "npc" ? 0.5 : 0.1;
+          const maxS = st.kind === "npc" ? 5.0 : 1.5;
+          const rawS = st.kind === "npc" ? (newH / 44) : (newH / 256);
+          const cleanS = Math.round(Math.max(minS, Math.min(maxS, rawS)) * 100) / 100;
+          applyLiveEntityScale(st.sp, cleanS, true);
+          return;
+        }
         // Arraste ativo de colisão HD (criar, mover ou redimensionar)
         if (entityDragState && currentMap) {
           const dx = px - entityDragState.startPx;
@@ -2721,6 +2911,16 @@ function initAdminApp() {
         renderFullMapCanvas();
         return;
       } else if (editorMode === "events") {
+        if (spawnResizeHandleRect && Math.hypot(px - spawnResizeHandleRect.x, py - spawnResizeHandleRect.y) <= 12) {
+          pushUndoState();
+          spawnResizeDragState = {
+            sp: spawnResizeHandleRect.sp,
+            kind: spawnResizeHandleRect.kind,
+            origH: spawnResizeHandleRect.origH,
+            startPy: py
+          };
+          return;
+        }
         // 1. Procura se clicou em um evento existente
         const existingEvent = currentMap.data.events?.find((ev) => {
           const ew = ev.width || 1;
@@ -2740,11 +2940,11 @@ function initAdminApp() {
           if (existingSpawn.monsterId) {
             selectedMapEntity = { type: "monster", data: existingSpawn };
             renderMapEventsOverlay();
-            openSpawnMonsterModal(tileX, tileY, existingSpawn);
+            openEntityResizeBar(existingSpawn);
           } else {
             selectedMapEntity = { type: "npc", data: existingSpawn };
             renderMapEventsOverlay();
-            openSpawnNpcModal(tileX, tileY, existingSpawn);
+            openEntityResizeBar(existingSpawn);
           }
         } else if (existingSpot) {
           selectedMapEntity = existingSpot;
@@ -2762,6 +2962,7 @@ function initAdminApp() {
         } else {
           // Clicou no vazio: desseleciona e abre o seletor com as 3 opções
           selectedMapEntity = null;
+          closeEntityResizeBar();
           renderMapEventsOverlay();
           openEntityPickerAt(tileX, tileY);
         }
@@ -3201,6 +3402,11 @@ function initAdminApp() {
         } else {
           renderMapEventsOverlay();
         }
+        return;
+      }
+      if (spawnResizeDragState && currentMap) {
+        spawnResizeDragState = null;
+        markMapDirty();
         return;
       }
       if (entityDragState && currentMap) {

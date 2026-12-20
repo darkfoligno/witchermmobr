@@ -190,6 +190,17 @@
               <div id="editor-mouse-reticle" class="editor-reticle"></div>
             </div>
           </div>
+
+          <!-- Barra Flutuante de Redimensionamento em Tempo Real (Monstros & NPCs) -->
+          <div id="map-entity-resize-bar" class="hidden" style="position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 1005; background: rgba(20, 15, 10, 0.96); border: 2px solid #d4af37; border-radius: 8px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; box-shadow: 0 8px 24px rgba(0,0,0,0.88); pointer-events: auto;">
+            <span id="resize-bar-entity-title" style="color: #f6e05e; font-weight: 700; font-size: 0.82rem; font-family: 'Cinzel', serif;">Entidade</span>
+            <input type="range" id="resize-bar-slider" min="0.1" max="5" step="0.01" value="1" style="width: 130px; accent-color: #d4af37; cursor: pointer;">
+            <input type="number" id="resize-bar-input" min="0.05" max="8" step="0.01" value="1" style="width: 72px; padding: 4px 6px; background: #0d0906; color: #f7fafc; border: 1px solid #5a4228; border-radius: 4px; font-size: 0.8rem;">
+            <span id="resize-bar-px-label" style="color: #9ae6b4; font-size: 0.76rem; font-weight: 600; min-width: 48px;">60px</span>
+            <button type="button" id="btn-resize-bar-save" class="btn-action" style="background: #2f855a; border: 1px solid #48bb78; color: #f0fff4; font-size: 0.76rem; padding: 5px 10px; font-weight: 700; border-radius: 4px; cursor: pointer;">Salvar Tamanho</button>
+            <button type="button" id="btn-resize-bar-props" class="btn-action" style="background: #2b5c8f; border: 1px solid #63b3ed; color: #ebf8ff; font-size: 0.76rem; padding: 5px 10px; border-radius: 4px; cursor: pointer;">Propriedades</button>
+            <button type="button" id="btn-resize-bar-close" style="background: transparent; border: none; color: #ecc94b; font-size: 1.15rem; cursor: pointer; padding: 0 4px;">&times;</button>
+          </div>
           </div>
 
           <!-- Painel Flutuante de Ação da Área Selecionada (Multi-Tile) -->

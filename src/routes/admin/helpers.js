@@ -166,6 +166,7 @@ async function ensureAuditTable() {
 export function createAdminValidationAndAuditMiddleware() {
   ensureAuditTable().catch(() => {});
 
+  const EmptyOrOptionalObj = z.object({}).passthrough();
   const VfxImagePayloadSchema = z.object({
     imageBase64: z.string().max(7_500_000).optional()
   }).passthrough();

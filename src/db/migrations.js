@@ -3159,6 +3159,265 @@ const MIGRATIONS = [
       });
       console.log("[Migration 043_adm_test_arena_map] Mapa arena_de_testes_adm criado/atualizado com sucesso.");
     }
+  },
+  {
+    version: "044_lugos_pvp_coliseum_and_rankings",
+    description: "Cadastra Lugos Louco (15,21 Pomar Branco), Passe de Batalha, mapa arena_pvp_beauclair e tabelas pvp_pass_purchases / pvp_coliseum_stats.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 044] Backup aviso:", e.message));
+
+      // 1. Cadastrar NPC Lugos Louco
+      const lugosDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Aço, sangue e honra de Skellige! O que traz você diante de Lugos Louco, forasteiro?",
+            options: [
+              { text: "Quem é você?", nextPage: "page_who" },
+              { text: "Como faço para desafiar outro jogador para um PVP?", nextPage: "page_how_pvp" },
+              { text: "Ver Salas / Criar Sala de PVP", action: "open_lugos_pvp_rooms" },
+              { text: "Quero Comprar Passe de Batalha", nextPage: "page_pass" },
+              { text: "Quero ver o Ranking de Personagens", nextPage: "page_rank_chars" },
+              { text: "Quero ver o Ranking de PVP", nextPage: "page_rank_pvp" },
+              { text: "Quero ver o Ranking de PVE", nextPage: "page_rank_pve" },
+              { text: "Sair", action: "close" }
+            ]
+          },
+          {
+            id: "page_who",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Lugos Louco, Jarl de Faroe! Filho de Skellige, senhor destas terras e homem que não deve explicações a qualquer estrangeiro. Alguns me chamam de louco, outros de cruel... pouco me importa. Enquanto houver sangue nas veias dos meus guerreiros, haverá aço cruzando aço sob meu comando. Agora diga, forasteiro: veio prestar respeito ou está procurando alguém que lhe ensine a lutar?",
+            options: [{ text: "Voltar", nextPage: "page_intro" }]
+          },
+          {
+            id: "page_how_pvp",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "HA! Finalmente alguém interessado em resolver suas diferenças com aço, e não com palavras! Escolha um jogador e envie-lhe um convite para um duelo individual. Se ele aceitar, ambos serão levados para uma arena reservada em Beauclair, onde ninguém poderá interferir na batalha. Terão cinco minutos para provar quem é o melhor. Mas preste atenção: o tempo só começa quando o primeiro golpe acertar seu adversário! Não haverá troca de combatentes, poções ou consumíveis. Se alguém se render, perder toda a vitalidade ou terminar o tempo com menos vida, será declarado derrotado. E não se preocupe, depois do combate ambos retornarão ao Pomar Branco. Que vença o mais forte!",
+            options: [{ text: "Voltar", nextPage: "page_intro" }]
+          },
+          {
+            id: "page_pass",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Ah, o Passe de Batalha! Até mesmo os guerreiros mais ambiciosos precisam de recompensas para continuar afiando suas lâminas. Aqui você poderá adquirir seu passe e acompanhar sua progressão, desbloqueando recompensas conforme conquista experiência e completa os desafios da temporada. Não espere que os prêmios caiam do céu, forasteiro. Em Skellige, conquista-se tudo com esforço!",
+            options: [
+              { text: "Comprar Passe de Batalha (150 Coroas)", action: "open_lugos_battle_pass" },
+              { text: "Voltar", nextPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_chars",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Quer descobrir quais guerreiros estão no topo da cadeia alimentar? Muito bem! Consulte o Ranking de Personagens e veja quem alcançou maior destaque entre os combatentes. Ali estão os nomes daqueles que construíram sua reputação através de suas conquistas e evolução. Estude seus nomes, forasteiro. Talvez um dia o seu também esteja gravado entre eles!",
+            options: [
+              { text: "Abrir Ranking de Personagens", action: "open_ranking_characters" },
+              { text: "Voltar", nextPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_pvp",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "HA! Agora estamos falando de verdadeiros guerreiros! No Ranking de PVP você encontrará aqueles que não temem enfrentar outros combatentes. Vitórias, derrotas e conquistas determinam quem merece ocupar os primeiros lugares. Não adianta contar histórias sobre suas façanhas nas tavernas: aqui, somente seus resultados falam por você. Quer seu nome no topo? Então vá lutar!",
+            options: [
+              { text: "Abrir Ranking de PVP", action: "open_ranking_pvp" },
+              { text: "Voltar", nextPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_pve",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Nem toda batalha exige enfrentar outro homem, forasteiro. Alguns preferem caçar monstros, enfrentar criaturas amaldiçoadas e sobreviver aos horrores que espreitam nas terras selvagens. No Ranking de PVE você encontrará os caçadores que mais se destacaram em suas jornadas contra as criaturas deste mundo. Uma boa maneira de descobrir quem realmente merece ser chamado de matador de monstros!",
+            options: [
+              { text: "Abrir Ranking de PVE", action: "open_ranking_pve" },
+              { text: "Voltar", nextPage: "page_intro" }
+            ]
+          }
+        ]
+      };
+
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO npcs
+          (id, name, title, sprite, scale, facing, avatar_url, interaction_radius, is_active, has_collision, role_type, behavior, dialogue_data, shop_items, quest_ids, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'dialogue', 'fixed', ?, '[]', '[]', CURRENT_TIMESTAMP)`,
+        args: [
+          "lugos_louco",
+          "Lugos Louco",
+          "Jarl de Faroe — Coliseu PVP",
+          "lugosmaluco",
+          0.24,
+          "down",
+          "/sprites_padronizados/lugosmaluco.png",
+          64,
+          JSON.stringify(lugosDialogue)
+        ]
+      });
+
+      // 2. Posicionar Lugos Louco parado em (15, 21) de pomarbranco e liberar arredores
+      const pomarRes = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = 'pomarbranco'" });
+      if (pomarRes.rows?.length > 0) {
+        const freeTiles = new Set(["15,21", "14,21", "16,21", "15,20", "15,22"]);
+        const patchPomar = (rawStr) => {
+          let data = {};
+          try { data = JSON.parse(rawStr || "{}"); } catch { return rawStr; }
+          const spawns = Array.isArray(data.spawns) ? data.spawns.filter((s) => s && s.npcId !== "lugos_louco") : [];
+          spawns.push({
+            id: "spawn_npc_lugos_louco",
+            type: "npc",
+            npcId: "lugos_louco",
+            name: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            sprite: "lugosmaluco",
+            scale: 0.24,
+            tileX: 15,
+            tileY: 21,
+            x: 15,
+            y: 21,
+            facing: "down",
+            behavior: "fixed",
+            movement: "fixed",
+            stationary: true,
+            wanderRadius: 0
+          });
+          data.spawns = spawns;
+          if (Array.isArray(data.collisions)) {
+            data.collisions = data.collisions.filter((c) => {
+              const cx = Number(c.tileX ?? c.x);
+              const cy = Number(c.tileY ?? c.y);
+              if (Number(c.width || c.w || 1) <= 2 && Number(c.height || c.h || 1) <= 2 && cx < 120 && cy < 120) {
+                return !freeTiles.has(`${cx},${cy}`);
+              }
+              return true;
+            });
+          }
+          return JSON.stringify(data);
+        };
+        const row = pomarRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'pomarbranco'",
+          args: [patchPomar(row.published_data), patchPomar(row.draft_data)]
+        });
+      }
+
+      // 3. Cadastrar Item passe_batalha_pvp (150 Coroas)
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO items
+          (id, code, name, type, description, value, icon, rarity, max_stack, tradeable, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active')`,
+        args: [
+          "passe_batalha_pvp",
+          "passe_batalha_pvp",
+          "Passe de Batalha",
+          "key",
+          "Passe oficial do Coliseu de Beauclair. Necessário para criar ou entrar em salas de duelo PVP 1v1 com Lugos Louco.",
+          150,
+          "scroll",
+          "rare",
+          99
+        ]
+      });
+
+      // 4. Clonar arena_do_torneio_de_beauclair -> arena_pvp_beauclair
+      const srcRes = await client.execute({
+        sql: "SELECT * FROM maps WHERE id = ?",
+        args: ["arena_do_torneio_de_beauclair"]
+      });
+      if (srcRes.rows?.length > 0) {
+        const src = srcRes.rows[0];
+        let srcData = {};
+        try { srcData = JSON.parse(src.published_data || src.draft_data || "{}"); } catch {}
+        const arenaData = {
+          ...srcData,
+          id: "arena_pvp_beauclair",
+          name: "Coliseu de Beauclair (PVP 1v1)",
+          isTestOnly: true,
+          isPvpArenaTemplate: true,
+          isInstanceTemplate: true,
+          isHuntEventMap: false,
+          playerSpawn: { x: 256, y: 384, tileX: 8, tileY: 12 },
+          safeZones: [],
+          spawns: [],
+          npcs: [],
+          chests: [],
+          chestZones: [],
+          fishingSpots: [],
+          miningNodes: [],
+          huntSpawnTiles: [],
+          events: [],
+          collisions: Array.isArray(srcData.collisions) ? srcData.collisions : []
+        };
+        const arenaJson = JSON.stringify(arenaData);
+        await client.execute({
+          sql: `INSERT INTO maps
+            (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version, is_test_only, updated_at, is_default_spawn, bgm_url, map_scale)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, CURRENT_TIMESTAMP, 0, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name,
+              width = excluded.width,
+              height = excluded.height,
+              spawn_x = excluded.spawn_x,
+              spawn_y = excluded.spawn_y,
+              ambient_theme = excluded.ambient_theme,
+              draft_data = excluded.draft_data,
+              published_data = excluded.published_data,
+              is_test_only = 1,
+              bgm_url = excluded.bgm_url,
+              map_scale = excluded.map_scale,
+              updated_at = CURRENT_TIMESTAMP`,
+          args: [
+            "arena_pvp_beauclair",
+            "Coliseu de Beauclair (PVP 1v1)",
+            Number(src.width || 1376),
+            Number(src.height || 768),
+            256,
+            384,
+            src.ambient_theme || "toussaint_arena",
+            arenaJson,
+            arenaJson,
+            src.bgm_url || "/assets/audio/bgm/bgmcapitulo3.ogg",
+            Number(src.map_scale || 1.35)
+          ]
+        });
+      }
+
+      // 5. Tabelas persistentes: pvp_pass_purchases e pvp_coliseum_stats
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS pvp_pass_purchases (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id TEXT NOT NULL,
+          brt_day TEXT NOT NULL,
+          quantity INTEGER DEFAULT 1,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await client.execute("CREATE INDEX IF NOT EXISTS idx_pvp_pass_user_day ON pvp_pass_purchases(user_id, brt_day)");
+
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS pvp_coliseum_stats (
+          user_id TEXT PRIMARY KEY,
+          username TEXT NOT NULL,
+          wins INTEGER DEFAULT 0,
+          losses INTEGER DEFAULT 0,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+
+      console.log("[Migration 044_lugos_pvp_coliseum_and_rankings] Concluída com sucesso.");
+    }
   }
 ];
 

@@ -98,6 +98,8 @@ export class GameEngine {
       _tickTimer: null
     };
     this.conjunctionInstances = new Map(); // instanceId -> { id, invokerId, invokerName, memberIds, bossInstanceId, bossName, bossLevel, bossDefeated, surrenderVotes, createdAt }
+    this.pvpRooms = new Map(); // roomId -> { id, instanceMapId, hostId, ..., guestId, ..., status, timerStarted, firstHitAt, endsAt }
+    this.pvpInvites = new Map(); // inviteId -> { id, roomId, fromId, fromName, toId, expiresAt }
     this.bestiaryKillsCache = new Map(); // `${accId || charId}:${monCodeLow}` -> maxKills
   }
 
@@ -1051,6 +1053,11 @@ export class GameEngine {
     this.juniorEventInterval = setInterval(() => {
       this.spawnJuniorEvent();
     }, 30 * 60 * 1000);
+
+    // 9. Tick de 1s do Coliseu PVP 1v1 (cronômetro e limpeza de convites expirados)
+    this.pvpTickInterval = setInterval(() => {
+      this.tickPvpDuels(Date.now());
+    }, 1000);
   }
 
   stop() {
@@ -1061,6 +1068,7 @@ export class GameEngine {
     if (this.brasiliaSchedulerInterval) clearInterval(this.brasiliaSchedulerInterval);
     if (this.afkCheckInterval) clearInterval(this.afkCheckInterval);
     if (this.chestSpawnInterval) clearInterval(this.chestSpawnInterval);
+    if (this.pvpTickInterval) clearInterval(this.pvpTickInterval);
   }
 
   getChestsForMap(mapId) {
@@ -5127,5 +5135,483 @@ export class GameEngine {
       spawnY: safePos.y,
       spawned
     };
+  }
+
+  // =====================================================================
+  // COLISEU PVP 1v1 DE LUGOS LOUCO (PASSE DE BATALHA, SALAS & RANKINGS)
+  // =====================================================================
+  getBrtEffectiveDayKey(date = new Date()) {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+    const y = Number(parts.year);
+    const m = Number(parts.month);
+    const d = Number(parts.day);
+    const hh = Number(parts.hour) % 24;
+    const mm = Number(parts.minute);
+    if (hh === 0 && mm < 1) {
+      const prev = new Date(Date.UTC(y, m - 1, d) - 86400000);
+      return prev.toISOString().slice(0, 10);
+    }
+    return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+
+  getPlayerBattlePassCount(player) {
+    if (!player || !Array.isArray(player.inventory)) return 0;
+    return player.inventory
+      .filter((i) => (i.item_id === "passe_batalha_pvp" || i.code === "passe_batalha_pvp") && Number(i.quantity || 0) > 0)
+      .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+  }
+
+  async getPlayerBattlePassStatus(player, nowDate = new Date()) {
+    const brtDay = this.getBrtEffectiveDayKey(nowDate);
+    const userId = String(player?.userId || player?.id || "");
+    let boughtToday = 0;
+    if (userId) {
+      const r = await db.execute({
+        sql: "SELECT COALESCE(SUM(quantity), 0) AS total FROM pvp_pass_purchases WHERE user_id = ? AND brt_day = ?",
+        args: [userId, brtDay]
+      }).catch(() => ({ rows: [{ total: 0 }] }));
+      boughtToday = Number(r.rows?.[0]?.total || 0);
+    }
+    return {
+      passes: this.getPlayerBattlePassCount(player),
+      boughtToday,
+      dailyLimit: 5,
+      price: 150,
+      brtDay
+    };
+  }
+
+  async buyBattlePass(player, nowDate = new Date()) {
+    if (!player) return { ok: false, error: "Jogador não autenticado." };
+    const status = await this.getPlayerBattlePassStatus(player, nowDate);
+    if (status.boughtToday >= 5) {
+      return {
+        ok: false,
+        error: "Limite diário atingido: você já comprou 5 Passes de Batalha hoje (reseta às 00:01 BRT).",
+        status
+      };
+    }
+    if (Number(player.gold || 0) < 150) {
+      return {
+        ok: false,
+        error: "Coroas insuficientes! Cada Passe de Batalha custa 150 Coroas.",
+        status
+      };
+    }
+    player.gold = Math.max(0, Number(player.gold || 0) - 150);
+    await db.execute({ sql: "UPDATE characters SET gold = ? WHERE id = ?", args: [player.gold, player.id] });
+
+    const existing = (player.inventory || []).find((i) => i.item_id === "passe_batalha_pvp" || i.code === "passe_batalha_pvp");
+    if (existing) {
+      existing.quantity = Number(existing.quantity || 0) + 1;
+      await db.execute({ sql: "UPDATE inventory SET quantity = ? WHERE id = ?", args: [existing.quantity, existing.id] });
+    } else {
+      const newId = crypto.randomUUID();
+      const usedSlots = new Set((player.inventory || []).map((i) => Number(i.slot_index)).filter((n) => Number.isFinite(n) && n >= 0));
+      let nextSlot = 0;
+      while (usedSlots.has(nextSlot)) nextSlot++;
+      await db.execute({
+        sql: "INSERT INTO inventory (id, character_id, item_id, quantity, slot_index, equipped) VALUES (?, ?, 'passe_batalha_pvp', 1, ?, 0)",
+        args: [newId, player.id, nextSlot]
+      });
+      if (!Array.isArray(player.inventory)) player.inventory = [];
+      player.inventory.push({
+        id: newId,
+        character_id: player.id,
+        item_id: "passe_batalha_pvp",
+        code: "passe_batalha_pvp",
+        name: "Passe de Batalha",
+        type: "key",
+        rarity: "rare",
+        quantity: 1,
+        slot_index: nextSlot,
+        equipped: 0
+      });
+    }
+
+    const userId = String(player.userId || player.id);
+    await db.execute({
+      sql: "INSERT INTO pvp_pass_purchases (user_id, brt_day, quantity) VALUES (?, ?, 1)",
+      args: [userId, status.brtDay]
+    });
+
+    const nextStatus = await this.getPlayerBattlePassStatus(player, nowDate);
+    return { ok: true, gold: player.gold, status: nextStatus };
+  }
+
+  async consumeBattlePass(player) {
+    if (!player || !Array.isArray(player.inventory)) return false;
+    const row = player.inventory.find((i) => (i.item_id === "passe_batalha_pvp" || i.code === "passe_batalha_pvp") && Number(i.quantity || 0) > 0);
+    if (!row) return false;
+    row.quantity = Number(row.quantity) - 1;
+    if (row.quantity <= 0) {
+      player.inventory = player.inventory.filter((i) => i.id !== row.id);
+      await db.execute({ sql: "DELETE FROM inventory WHERE id = ?", args: [row.id] }).catch(() => {});
+    } else {
+      await db.execute({ sql: "UPDATE inventory SET quantity = ? WHERE id = ?", args: [row.quantity, row.id] }).catch(() => {});
+    }
+    return true;
+  }
+
+  listOpenPvpRooms() {
+    const rooms = [];
+    for (const r of this.pvpRooms.values()) {
+      if (r.status === "waiting") {
+        rooms.push({
+          id: r.id,
+          hostId: r.hostId,
+          hostName: r.hostName,
+          hostHero: r.hostHero,
+          hostLevel: r.hostLevel,
+          hasPassword: Boolean(r.password),
+          createdAt: r.createdAt
+        });
+      }
+    }
+    return rooms;
+  }
+
+  listPvpOnlineCandidates(excludePlayerId) {
+    const list = [];
+    for (const p of this.players.values()) {
+      if (!p || p.id === excludePlayerId || p.hp <= 0) continue;
+      if (p.pvpDuelRoomId || p.arenaRoomId || String(p.mapId || "").startsWith("inst_conj_")) continue;
+      list.push({
+        id: p.id,
+        name: p.name,
+        heroId: p.heroId,
+        level: Number(p.level || 1),
+        mapId: p.mapId
+      });
+    }
+    return list;
+  }
+
+  createPvpRoom(hostPlayer, { password = "" } = {}) {
+    if (!hostPlayer) return { ok: false, error: "Jogador inválido." };
+    if (hostPlayer.pvpDuelRoomId || hostPlayer.arenaRoomId || String(hostPlayer.mapId || "").startsWith("inst_conj_")) {
+      return { ok: false, error: "Você já está em uma arena ou instância ativa." };
+    }
+    if (this.getPlayerBattlePassCount(hostPlayer) < 1) {
+      return { ok: false, error: "Você precisa de pelo menos 1 Passe de Batalha para criar uma sala PVP." };
+    }
+    const roomId = crypto.randomUUID().slice(0, 8);
+    const instanceMapId = `pvp_beauclair_${roomId}`;
+    const room = {
+      id: roomId,
+      instanceMapId,
+      hostId: hostPlayer.id,
+      hostUserId: String(hostPlayer.userId || hostPlayer.id),
+      hostName: hostPlayer.name,
+      hostHero: hostPlayer.heroId,
+      hostLevel: Number(hostPlayer.level || 1),
+      guestId: null,
+      guestUserId: null,
+      guestName: null,
+      guestHero: null,
+      guestLevel: null,
+      password: String(password || "").trim(),
+      status: "waiting",
+      timerStarted: false,
+      firstHitAt: null,
+      endsAt: null,
+      durationSec: 300,
+      createdAt: Date.now()
+    };
+    this.pvpRooms.set(roomId, room);
+    hostPlayer.pvpDuelRoomId = roomId;
+    return {
+      ok: true,
+      room,
+      spawnX: 256,
+      spawnY: 384
+    };
+  }
+
+  async joinPvpRoom(guestPlayer, roomId, { password = "" } = {}) {
+    const room = this.pvpRooms.get(roomId);
+    if (!room || room.status !== "waiting") {
+      return { ok: false, error: "Sala não encontrada ou duelo já iniciado." };
+    }
+    if (!guestPlayer || room.hostId === guestPlayer.id) {
+      return { ok: false, error: "Você não pode entrar na própria sala como oponente." };
+    }
+    if (guestPlayer.pvpDuelRoomId || guestPlayer.arenaRoomId || String(guestPlayer.mapId || "").startsWith("inst_conj_")) {
+      return { ok: false, error: "Você já está em outra arena ou instância." };
+    }
+    if (room.password && String(password || "").trim() !== room.password) {
+      return { ok: false, error: "Senha incorreta para entrar nesta sala." };
+    }
+    const host = this.players.get(room.hostId);
+    if (!host) {
+      this.pvpRooms.delete(roomId);
+      return { ok: false, error: "O criador da sala desconectou." };
+    }
+    if (this.getPlayerBattlePassCount(host) < 1) {
+      return { ok: false, error: "O criador da sala não possui mais Passe de Batalha." };
+    }
+    if (this.getPlayerBattlePassCount(guestPlayer) < 1) {
+      return { ok: false, error: "Você precisa de 1 Passe de Batalha para participar do duelo." };
+    }
+
+    await this.consumeBattlePass(host);
+    await this.consumeBattlePass(guestPlayer);
+
+    room.guestId = guestPlayer.id;
+    room.guestUserId = String(guestPlayer.userId || guestPlayer.id);
+    room.guestName = guestPlayer.name;
+    room.guestHero = guestPlayer.heroId;
+    room.guestLevel = Number(guestPlayer.level || 1);
+    room.status = "fighting";
+    room.timerStarted = false;
+    room.firstHitAt = null;
+    room.endsAt = null;
+    guestPlayer.pvpDuelRoomId = roomId;
+
+    host.hp = host.maxHp;
+    host.energy = host.maxEnergy;
+    host.isDead = false;
+    guestPlayer.hp = guestPlayer.maxHp;
+    guestPlayer.energy = guestPlayer.maxEnergy;
+    guestPlayer.isDead = false;
+
+    return {
+      ok: true,
+      room,
+      host,
+      guest: guestPlayer,
+      guestSpawnX: 1120,
+      guestSpawnY: 384
+    };
+  }
+
+  cancelEmptyPvpRoom(player) {
+    if (!player?.pvpDuelRoomId) return { ok: false };
+    const room = this.pvpRooms.get(player.pvpDuelRoomId);
+    player.pvpDuelRoomId = null;
+    if (!room) return { ok: true };
+    if (room.status === "waiting" && room.hostId === player.id) {
+      this.pvpRooms.delete(room.id);
+      return { ok: true, room };
+    }
+    return { ok: false };
+  }
+
+  getPvpDuelStatePayload(room) {
+    if (!room) return null;
+    const host = this.players.get(room.hostId);
+    const guest = room.guestId ? this.players.get(room.guestId) : null;
+    const remainingSec = room.timerStarted && room.endsAt
+      ? Math.max(0, Math.ceil((room.endsAt - Date.now()) / 1000))
+      : room.durationSec;
+    return {
+      roomId: room.id,
+      instanceMapId: room.instanceMapId,
+      status: room.status,
+      timerStarted: Boolean(room.timerStarted),
+      remainingSec,
+      host: {
+        id: room.hostId,
+        name: room.hostName,
+        heroId: room.hostHero,
+        level: room.hostLevel,
+        hp: Number(host?.hp ?? 0),
+        maxHp: Number(host?.maxHp ?? 100)
+      },
+      guest: guest || room.guestId ? {
+        id: room.guestId,
+        name: room.guestName,
+        heroId: room.guestHero,
+        level: room.guestLevel,
+        hp: Number(guest?.hp ?? 0),
+        maxHp: Number(guest?.maxHp ?? 100)
+      } : null
+    };
+  }
+
+  broadcastPvpDuelState(room) {
+    if (!room) return;
+    const payload = this.getPvpDuelStatePayload(room);
+    const hostSock = this.io?.sockets?.sockets?.get(this.players.get(room.hostId)?.socketId);
+    const guestSock = room.guestId ? this.io?.sockets?.sockets?.get(this.players.get(room.guestId)?.socketId) : null;
+    hostSock?.emit("pvp_duel_state", payload);
+    guestSock?.emit("pvp_duel_state", payload);
+  }
+
+  onPvpDuelHit(attacker, defender, dealt = 0) {
+    if (!attacker || !defender || dealt <= 0) return;
+    const roomId = attacker.pvpDuelRoomId || defender.pvpDuelRoomId;
+    if (!roomId) return;
+    const room = this.pvpRooms.get(roomId);
+    if (!room || room.status !== "fighting") return;
+    if (!room.timerStarted) {
+      room.timerStarted = true;
+      room.firstHitAt = Date.now();
+      room.endsAt = room.firstHitAt + (room.durationSec || 300) * 1000;
+    }
+    this.broadcastPvpDuelState(room);
+  }
+
+  tickPvpDuels(now = Date.now()) {
+    for (const [invId, inv] of this.pvpInvites.entries()) {
+      if (now >= inv.expiresAt) this.pvpInvites.delete(invId);
+    }
+    for (const room of Array.from(this.pvpRooms.values())) {
+      if (room.status !== "fighting") continue;
+      if (room.timerStarted && room.endsAt && now >= room.endsAt) {
+        const host = this.players.get(room.hostId);
+        const guest = this.players.get(room.guestId);
+        const hostHp = Number(host?.hp ?? 0);
+        const guestHp = Number(guest?.hp ?? 0);
+        let winnerId = room.hostId;
+        if (guestHp > hostHp) winnerId = room.guestId;
+        else if (guestHp === hostHp) {
+          const hPct = host?.maxHp ? hostHp / host.maxHp : 0;
+          const gPct = guest?.maxHp ? guestHp / guest.maxHp : 0;
+          if (gPct > hPct) winnerId = room.guestId;
+        }
+        this.finishPvpDuel(room.id, winnerId, "timeout").catch(() => {});
+      } else if (room.timerStarted) {
+        this.broadcastPvpDuelState(room);
+      }
+    }
+  }
+
+  async finishPvpDuel(roomId, winnerId, reason = "ko") {
+    const room = this.pvpRooms.get(roomId);
+    if (!room || room.status === "ended") return null;
+    room.status = "ended";
+    this.pvpRooms.delete(roomId);
+
+    const host = this.players.get(room.hostId);
+    const guest = room.guestId ? this.players.get(room.guestId) : null;
+    const isHostWinner = String(winnerId) === String(room.hostId);
+    const winUserId = isHostWinner ? room.hostUserId : room.guestUserId;
+    const winName = isHostWinner ? room.hostName : room.guestName;
+    const loseUserId = isHostWinner ? room.guestUserId : room.hostUserId;
+    const loseName = isHostWinner ? room.guestName : room.hostName;
+
+    if (winUserId) {
+      await db.execute({
+        sql: `INSERT INTO pvp_coliseum_stats (user_id, username, wins, losses, updated_at)
+              VALUES (?, ?, 1, 0, CURRENT_TIMESTAMP)
+              ON CONFLICT(user_id) DO UPDATE SET username = excluded.username, wins = wins + 1, updated_at = CURRENT_TIMESTAMP`,
+        args: [String(winUserId), String(winName || "Guerreiro")]
+      }).catch(() => {});
+    }
+    if (loseUserId) {
+      await db.execute({
+        sql: `INSERT INTO pvp_coliseum_stats (user_id, username, wins, losses, updated_at)
+              VALUES (?, ?, 0, 1, CURRENT_TIMESTAMP)
+              ON CONFLICT(user_id) DO UPDATE SET username = excluded.username, losses = losses + 1, updated_at = CURRENT_TIMESTAMP`,
+        args: [String(loseUserId), String(loseName || "Guerreiro")]
+      }).catch(() => {});
+    }
+
+    const resultPayload = {
+      roomId: room.id,
+      reason,
+      winnerId: isHostWinner ? room.hostId : room.guestId,
+      winnerName: winName || "Vencedor",
+      loserId: isHostWinner ? room.guestId : room.hostId,
+      loserName: loseName || "Perdedor"
+    };
+
+    for (const p of [host, guest]) {
+      if (!p) continue;
+      p.pvpDuelRoomId = null;
+      p.hp = p.maxHp;
+      p.energy = p.maxEnergy;
+      p.isDead = false;
+      const sock = this.io?.sockets?.sockets?.get(p.socketId);
+      sock?.emit("pvp_duel_ended", resultPayload);
+      if (typeof this._returnPlayerToPomar === "function") {
+        await this._returnPlayerToPomar(p).catch(() => {});
+      } else {
+        p.mapId = "pomarbranco";
+        p.x = 480;
+        p.y = 704;
+      }
+    }
+    return resultPayload;
+  }
+
+  async getColiseumRankings(type = "characters") {
+    if (type === "pvp") {
+      const r = await db.execute(
+        "SELECT user_id, username, wins, losses FROM pvp_coliseum_stats ORDER BY wins DESC, losses ASC, updated_at ASC LIMIT 25"
+      ).catch(() => ({ rows: [] }));
+      return (r.rows || []).map((row, idx) => ({
+        pos: idx + 1,
+        username: row.username || "Guerreiro",
+        wins: Number(row.wins || 0),
+        losses: Number(row.losses || 0)
+      }));
+    }
+
+    if (type === "pve") {
+      const [charRes, mapsRes] = await Promise.all([
+        db.execute(`
+          SELECT c.id, c.name, c.level, c.map_id, c.flags, u.username
+          FROM characters c
+          LEFT JOIN users u ON u.id = c.user_id
+          ORDER BY c.level DESC
+          LIMIT 100
+        `).catch(() => ({ rows: [] })),
+        db.execute("SELECT id, name, published_data FROM maps").catch(() => ({ rows: [] }))
+      ]);
+      const mapInfo = new Map();
+      for (const m of (mapsRes.rows || [])) {
+        let ch = 1;
+        try {
+          const pd = JSON.parse(m.published_data || "{}");
+          ch = Number(pd.chapter || (String(m.id).startsWith("dlc_") ? 6 : 1));
+        } catch {}
+        mapInfo.set(m.id, { name: m.name || m.id, chapter: ch });
+      }
+      const rows = (charRes.rows || []).map((c) => {
+        let flags = {};
+        try { flags = JSON.parse(c.flags || "{}"); } catch {}
+        const unlocked = Array.isArray(flags.unlocked_maps) ? flags.unlocked_maps : [];
+        const curId = c.map_id || "pomarbranco";
+        let maxChap = mapInfo.get(curId)?.chapter || 1;
+        for (const mid of unlocked) {
+          const ch = mapInfo.get(mid)?.chapter || 1;
+          if (ch > maxChap) maxChap = ch;
+        }
+        return {
+          username: c.username || c.name || "Caçador",
+          chapter: maxChap,
+          mapName: mapInfo.get(curId)?.name || curId,
+          level: Number(c.level || 1)
+        };
+      });
+      rows.sort((a, b) => b.chapter - a.chapter || b.level - a.level);
+      return rows.slice(0, 25).map((r, idx) => ({ pos: idx + 1, ...r }));
+    }
+
+    // default: "characters" (Top 10 por level)
+    const r = await db.execute(`
+      SELECT c.name AS char_name, c.level, u.username
+      FROM characters c
+      LEFT JOIN users u ON u.id = c.user_id
+      ORDER BY c.level DESC, c.experience DESC
+      LIMIT 10
+    `).catch(() => ({ rows: [] }));
+    return (r.rows || []).map((row, idx) => ({
+      pos: idx + 1,
+      username: row.username || row.char_name || "Aventureiro",
+      characterName: row.char_name || "Geralt",
+      level: Number(row.level || 1)
+    }));
   }
 }

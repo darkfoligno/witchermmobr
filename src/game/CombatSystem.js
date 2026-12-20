@@ -74,6 +74,9 @@ export class CombatSystem {
   isFriendlyTarget(attacker, target) {
     if (!attacker || !target) return false;
     if (attacker.id === target.id) return true;
+    if (attacker.pvpDuelRoomId || target.pvpDuelRoomId) {
+      return false;
+    }
     // Arena 3v3: checa Arena ANTES de partyId
     if (attacker.arenaRoomId || target.arenaRoomId) {
       return Boolean(attacker.arenaRoomId && attacker.arenaRoomId === target.arenaRoomId && attacker.arenaTeam === target.arenaTeam);
@@ -84,15 +87,31 @@ export class CombatSystem {
     return false;
   }
 
+  _isPvpEnabledForPlayer(player) {
+    if (!player) return false;
+    if (player.mapId === "drakkar" && player.arenaRoomId) return true;
+    if (String(player.mapId || "").startsWith("pvp_beauclair_") && player.pvpDuelRoomId) {
+      const room = this.engine?.pvpRooms?.get?.(player.pvpDuelRoomId);
+      return Boolean(room && room.status === "fighting");
+    }
+    return false;
+  }
+
   _isEnemyPlayerTarget(attacker, other) {
+    if (!attacker || !other || other.id === attacker.id || other.isDead || other.hp <= 0) return false;
+    if (attacker.pvpDuelRoomId && other.pvpDuelRoomId && attacker.pvpDuelRoomId === other.pvpDuelRoomId) {
+      const room = this.engine?.pvpRooms?.get?.(attacker.pvpDuelRoomId);
+      return Boolean(
+        room &&
+        room.status === "fighting" &&
+        String(attacker.mapId || "") === room.instanceMapId &&
+        String(other.mapId || "") === room.instanceMapId
+      );
+    }
     return Boolean(
       attacker?.mapId === "drakkar" &&
       attacker?.arenaRoomId &&
-      other &&
-      other.id !== attacker.id &&
       other.mapId === "drakkar" &&
-      !other.isDead &&
-      other.hp > 0 &&
       !this.isFriendlyTarget(attacker, other)
     );
   }
@@ -388,7 +407,7 @@ export class CombatSystem {
         if (distCand <= baseSkillRange + 40) {
           lockedTarget = candidate;
         }
-      } else if (player.mapId === "drakkar" && player.arenaRoomId) {
+      } else if (this._isPvpEnabledForPlayer(player)) {
         for (const pCand of this.engine.players.values()) {
           if (String(pCand.id) === String(td.targetId) && this._isEnemyPlayerTarget(player, pCand)) {
             if (Math.hypot(pCand.x - player.x, pCand.y - player.y) <= baseSkillRange + 40) {
@@ -434,7 +453,7 @@ export class CombatSystem {
         if (mon.ownerPlayerId && mon.ownerPlayerId !== player.id) continue;
         scoreCandidate(mon);
       }
-      if (player.mapId === "drakkar" && player.arenaRoomId) {
+      if (this._isPvpEnabledForPlayer(player)) {
         for (const other of this.engine.players.values()) {
           if (this._isEnemyPlayerTarget(player, other)) scoreCandidate(other);
         }
@@ -1210,12 +1229,19 @@ export class CombatSystem {
         y: mon.y,
         effect: eff
       });
+      if (dealt > 0 && player.pvpDuelRoomId && mon.pvpDuelRoomId === player.pvpDuelRoomId) {
+        this.engine.onPvpDuelHit?.(player, mon, dealt);
+      }
       if (dealt > 0 && player._arenaMods?.lifestealPct > 0) {
         player.heal(Math.max(1, Math.round(dealt * (player._arenaMods.lifestealPct / 100))));
       }
       if (pvpRes?.isDead || mon.hp <= 0) {
-        this.engine.arenaManager?.onPlayerKilledInArena?.(mon, player.arenaTeam);
-        this.engine.handlePlayerDeath?.(mon);
+        if (mon.pvpDuelRoomId) {
+          this.engine.finishPvpDuel?.(mon.pvpDuelRoomId, player.id, "ko");
+        } else {
+          this.engine.arenaManager?.onPlayerKilledInArena?.(mon, player.arenaTeam);
+          this.engine.handlePlayerDeath?.(mon);
+        }
       }
       return dealt;
     }
@@ -2368,7 +2394,7 @@ export class CombatSystem {
         }
       }
     }
-    if (player.mapId === "drakkar" && player.arenaRoomId) {
+    if (this._isPvpEnabledForPlayer(player)) {
       for (const other of this.engine.players.values()) {
         if (!this._isEnemyPlayerTarget(player, other)) continue;
         const mx = other.x - player.x;
@@ -2412,7 +2438,7 @@ export class CombatSystem {
         inRange.push(mon);
       }
     }
-    if (player.mapId === "drakkar" && player.arenaRoomId) {
+    if (this._isPvpEnabledForPlayer(player)) {
       for (const other of this.engine.players.values()) {
         if (this._isEnemyPlayerTarget(player, other) && Math.hypot(other.x - ox, other.y - oy) <= range) {
           inRange.push(other);

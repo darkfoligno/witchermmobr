@@ -3352,6 +3352,7 @@ export class GameScene extends Phaser.Scene {
     this._lastInSafeZone = null;
     this.currentMapId = map.id;
     window.witcherUI?.syncAdmTestArenaHud?.(map.id);
+    window.witcherUI?.syncPvpDuelHudForMap?.(map.id);
     this.renderPomarBrancoPortal(map, mapScale);
     this.renderMapGatherables(map, mapScale);
     this.currentMapScale = mapScale;
@@ -4139,6 +4140,16 @@ export class GameScene extends Phaser.Scene {
               window.dispatchEvent(new CustomEvent("open_dev_gm_shop_modal", {
                 detail: { tab: act === "open_dev_gm_vip" ? "vip" : "skins" }
               }));
+            } else if (act === "open_lugos_pvp_rooms") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.dispatchEvent(new CustomEvent("open_lugos_pvp_rooms_modal"));
+            } else if (act === "open_lugos_battle_pass") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.dispatchEvent(new CustomEvent("open_lugos_battle_pass_modal"));
+            } else if (act === "open_ranking_characters" || act === "open_ranking_pvp" || act === "open_ranking_pve") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              const rankType = act === "open_ranking_pvp" ? "pvp" : (act === "open_ranking_pve" ? "pve" : "characters");
+              window.dispatchEvent(new CustomEvent("open_lugos_ranking_modal", { detail: { type: rankType } }));
             } else if (act === "open_url" && opt.url) {
               window.open(opt.url, "_blank", "noopener,noreferrer");
             } else if ((act === "accept_quest" || act === "quest") && opt.questId) {

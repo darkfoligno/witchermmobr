@@ -10559,3 +10559,127 @@ body:not(.is-mobile-ui) .btn-toggle-top-menu.collapsed-state {
   border-color: #c53030;
   background: linear-gradient(180deg, #9b2c2c, #63171b);
 }
+.pvp-invite-popup {
+  position: fixed;
+  top: 76px;
+  right: 18px;
+  z-index: 10020;
+  width: min(360px, 92vw);
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 2px solid #d4af37;
+  background: linear-gradient(180deg, rgba(31, 22, 14, 0.98), rgba(14, 10, 7, 0.98));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.85);
+}
+.pvp-invite-title {
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #f6e05e;
+  margin-bottom: 6px;
+}
+.pvp-invite-text {
+  font-size: 0.84rem;
+  color: #e2e8f0;
+  margin-bottom: 12px;
+  line-height: 1.35;
+}
+.pvp-invite-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.pvp-duel-hud {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9520;
+  width: min(760px, 95vw);
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 175, 55, 0.65);
+  background: linear-gradient(180deg, rgba(26, 18, 12, 0.95), rgba(12, 9, 6, 0.96));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.8);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pvp-duel-fighters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.pvp-fighter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pvp-fighter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f6e05e;
+}
+.pvp-fighter-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  overflow: hidden;
+}
+.pvp-fighter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #9b2c2c, #e53e3e);
+  transition: width 0.2s ease;
+}
+.pvp-duel-center {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pvp-duel-timer {
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #fefcbf;
+}
+.pvp-ranking-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.pvp-ranking-table th,
+.pvp-ranking-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.18);
+  text-align: left;
+}
+.pvp-ranking-table th {
+  font-family: "Cinzel", Georgia, serif;
+  color: #f6e05e;
+  background: rgba(20, 14, 9, 0.85);
+}
+.pvp-ranking-table td {
+  color: #e2e8f0;
+}
+.pvp-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pvp-room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  background: rgba(20, 14, 9, 0.9);
+  flex-wrap: wrap;
+}

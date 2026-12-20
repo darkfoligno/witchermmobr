@@ -6462,6 +6462,7 @@ export class UIManager {
     }
 
     this.initAdmTestArenaUI();
+    this.initLugosColiseumUI();
 
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
@@ -9407,5 +9408,373 @@ export class UIManager {
         }
       });
     });
+  }
+
+  initLugosColiseumUI() {
+    if (this._lugosColiseumBound) return;
+    this._lugosColiseumBound = true;
+    this._lugosPvpTab = "rooms";
+    this._lugosRankTab = "characters";
+    this._lugosPassStatus = { passes: 0, boughtToday: 0, dailyLimit: 5, price: 150 };
+    this._lugosPvpData = { rooms: [], candidates: [], passStatus: this._lugosPassStatus };
+    this._activePvpInviteId = null;
+
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+    this._escLugos = esc;
+
+    window.addEventListener("open_lugos_pvp_rooms_modal", () => {
+      document.getElementById("modal-lugos-pvp")?.classList.remove("hidden");
+      this.socket?.emit("pvp_rooms_list");
+    });
+
+    window.addEventListener("open_lugos_battle_pass_modal", () => {
+      document.getElementById("modal-lugos-battle-pass")?.classList.remove("hidden");
+      this.socket?.emit("lugos_get_pass_status");
+    });
+
+    window.addEventListener("open_lugos_ranking_modal", (e) => {
+      const t = e?.detail?.type || "characters";
+      this._lugosRankTab = t;
+      document.getElementById("modal-lugos-rankings")?.classList.remove("hidden");
+      this.socket?.emit("lugos_get_rankings", { type: t });
+    });
+
+    document.getElementById("btn-close-lugos-pvp")?.addEventListener("click", () => {
+      document.getElementById("modal-lugos-pvp")?.classList.add("hidden");
+    });
+    document.getElementById("btn-close-lugos-pass")?.addEventListener("click", () => {
+      document.getElementById("modal-lugos-battle-pass")?.classList.add("hidden");
+    });
+    document.getElementById("btn-close-lugos-rankings")?.addEventListener("click", () => {
+      document.getElementById("modal-lugos-rankings")?.classList.add("hidden");
+    });
+    document.getElementById("btn-pvp-shortcut-buy-pass")?.addEventListener("click", () => {
+      document.getElementById("modal-lugos-battle-pass")?.classList.remove("hidden");
+      this.socket?.emit("lugos_get_pass_status");
+    });
+
+    document.querySelectorAll("[data-pvptab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._lugosPvpTab = btn.dataset.pvptab || "rooms";
+        this.renderLugosPvpRoomsModal();
+      });
+    });
+
+    document.querySelectorAll("[data-ranktab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._lugosRankTab = btn.dataset.ranktab || "characters";
+        this.socket?.emit("lugos_get_rankings", { type: this._lugosRankTab });
+      });
+    });
+
+    this.socket?.off("lugos_pass_status");
+    this.socket?.on("lugos_pass_status", (status) => {
+      this._lugosPassStatus = status || this._lugosPassStatus;
+      this.renderLugosBattlePassModal();
+    });
+
+    this.socket?.off("lugos_buy_pass_result");
+    this.socket?.on("lugos_buy_pass_result", (res) => {
+      if (res?.status) this._lugosPassStatus = res.status;
+      this.renderLugosBattlePassModal();
+      if (!document.getElementById("modal-lugos-pvp")?.classList.contains("hidden")) {
+        this.socket?.emit("pvp_rooms_list");
+      }
+      if (res?.ok) {
+        this.showGameToast?.("Passe de Batalha adquirido!", "success");
+      } else {
+        this.showGameToast?.(res?.error || "Não foi possível comprar o Passe.", "error");
+      }
+    });
+
+    this.socket?.off("lugos_rankings_data");
+    this.socket?.on("lugos_rankings_data", ({ type, rows } = {}) => {
+      this._lugosRankTab = type || this._lugosRankTab;
+      this.renderLugosRankingsModal(rows || []);
+    });
+
+    this.socket?.off("pvp_rooms_list_data");
+    this.socket?.on("pvp_rooms_list_data", (data) => {
+      this._lugosPvpData = data || { rooms: [], candidates: [], passStatus: this._lugosPassStatus };
+      if (data?.passStatus) this._lugosPassStatus = data.passStatus;
+      this.renderLugosPvpRoomsModal();
+    });
+
+    this.socket?.off("pvp_room_error");
+    this.socket?.on("pvp_room_error", (msg) => {
+      this.showGameToast?.(msg || "Erro no Coliseu PVP.", "error");
+    });
+
+    this.socket?.off("pvp_room_joined");
+    this.socket?.on("pvp_room_joined", () => {
+      document.getElementById("modal-lugos-pvp")?.classList.add("hidden");
+    });
+
+    this.socket?.off("pvp_duel_started");
+    this.socket?.on("pvp_duel_started", () => {
+      document.getElementById("modal-lugos-pvp")?.classList.add("hidden");
+      document.getElementById("modal-pvp-invite-popup")?.classList.add("hidden");
+    });
+
+    this.socket?.off("pvp_duel_invite");
+    this.socket?.on("pvp_duel_invite", ({ inviteId, fromName } = {}) => {
+      this._activePvpInviteId = inviteId;
+      const pop = document.getElementById("modal-pvp-invite-popup");
+      const txt = document.getElementById("pvp-invite-text");
+      if (txt) txt.textContent = `${fromName || "Um guerreiro"} te desafiou para um duelo 1 VS 1 na Arena de Beauclair`;
+      pop?.classList.remove("hidden");
+      clearTimeout(this._pvpInviteHideTimer);
+      this._pvpInviteHideTimer = setTimeout(() => {
+        pop?.classList.add("hidden");
+      }, 30000);
+    });
+
+    document.getElementById("btn-pvp-invite-accept")?.addEventListener("click", () => {
+      if (!this._activePvpInviteId) return;
+      document.getElementById("modal-pvp-invite-popup")?.classList.add("hidden");
+      this.socket?.emit("pvp_respond_invite", { inviteId: this._activePvpInviteId, accept: true });
+      this._activePvpInviteId = null;
+    });
+
+    document.getElementById("btn-pvp-invite-decline")?.addEventListener("click", () => {
+      if (!this._activePvpInviteId) return;
+      document.getElementById("modal-pvp-invite-popup")?.classList.add("hidden");
+      this.socket?.emit("pvp_respond_invite", { inviteId: this._activePvpInviteId, accept: false });
+      this._activePvpInviteId = null;
+    });
+
+    this.socket?.off("pvp_duel_state");
+    this.socket?.on("pvp_duel_state", (state) => {
+      this.renderPvpDuelHud(state);
+    });
+
+    this.socket?.off("pvp_duel_ended");
+    this.socket?.on("pvp_duel_ended", (res) => {
+      document.getElementById("pvp-duel-hud")?.classList.add("hidden");
+      this.syncPvpDuelHudForMap("pomarbranco");
+      if (res) {
+        const reasonMap = { ko: "Nocaute", surrender: "Rendição", disconnect: "Desconexão", timeout: "Tempo Esgotado" };
+        const reasonLabel = reasonMap[res.reason] || "Fim do Duelo";
+        this.showGameToast?.(`${res.winnerName} venceu ${res.loserName} no Coliseu (${reasonLabel})!`, "success");
+      }
+    });
+
+    document.getElementById("btn-pvp-surrender")?.addEventListener("click", () => {
+      this.socket?.emit("pvp_surrender");
+    });
+  }
+
+  syncPvpDuelHudForMap(mapId) {
+    const inPvp = String(mapId || "").startsWith("pvp_beauclair_");
+    const hud = document.getElementById("pvp-duel-hud");
+    if (hud && !inPvp) hud.classList.add("hidden");
+    const switchBtn = document.getElementById("btn-switch-hero") || document.getElementById("btn-open-hero-switch");
+    if (switchBtn) {
+      switchBtn.disabled = inPvp;
+      switchBtn.style.opacity = inPvp ? "0.4" : "";
+      switchBtn.style.pointerEvents = inPvp ? "none" : "";
+    }
+  }
+
+  renderPvpDuelHud(state) {
+    const hud = document.getElementById("pvp-duel-hud");
+    const fightersEl = document.getElementById("pvp-duel-fighters");
+    const timerEl = document.getElementById("pvp-duel-timer");
+    const actionsEl = document.getElementById("pvp-duel-actions");
+    if (!hud || !state) return;
+    const esc = this._escLugos || ((s) => String(s || ""));
+    hud.classList.remove("hidden");
+
+    const renderFighter = (f, labelFallback) => {
+      if (!f) {
+        return `<div class="pvp-fighter-box"><div class="pvp-fighter-label"><span>${esc(labelFallback)}</span><span>--</span></div><div class="pvp-fighter-bar"><div class="pvp-fighter-fill" style="width:0%"></div></div></div>`;
+      }
+      const pct = f.maxHp > 0 ? Math.max(0, Math.min(100, Math.round((f.hp / f.maxHp) * 100))) : 0;
+      return `<div class="pvp-fighter-box">
+        <div class="pvp-fighter-label"><span>${esc(f.name)} (Nv. ${Number(f.level || 1)})</span><span>${Number(f.hp || 0)} / ${Number(f.maxHp || 0)}</span></div>
+        <div class="pvp-fighter-bar"><div class="pvp-fighter-fill" style="width:${pct}%"></div></div>
+      </div>`;
+    };
+    if (fightersEl) {
+      fightersEl.innerHTML = renderFighter(state.host, "Desafiante") + renderFighter(state.guest, "Aguardando Oponente...");
+    }
+    if (timerEl) {
+      if (state.status === "waiting") {
+        timerEl.textContent = "Aguardando oponente entrar na sala...";
+      } else if (!state.timerStarted) {
+        timerEl.textContent = "Aguardando primeiro golpe... (05:00)";
+      } else {
+        const sec = Math.max(0, Number(state.remainingSec || 0));
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        timerEl.textContent = `Tempo Restante: ${mm}:${ss}`;
+      }
+    }
+    if (actionsEl) {
+      const btn = document.getElementById("btn-pvp-surrender");
+      if (btn) {
+        const span = btn.querySelector("span");
+        if (span) span.textContent = state.status === "waiting" ? "Fechar Sala e Voltar ao Pomar Branco" : "Render-se";
+      }
+    }
+  }
+
+  renderLugosBattlePassModal() {
+    const body = document.getElementById("lugos-pass-body");
+    if (!body) return;
+    const st = this._lugosPassStatus || { passes: 0, boughtToday: 0, dailyLimit: 5, price: 150 };
+    const canBuy = Number(st.boughtToday || 0) < Number(st.dailyLimit || 5);
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="dev-gm-card" style="padding:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="color:#cbd5e0;">Passes no Inventário:</span>
+            <b style="color:#f6e05e;font-size:1.05rem;">${Number(st.passes || 0)}</b>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="color:#cbd5e0;">Compras hoje (reseta às 00:01 BRT):</span>
+            <b style="color:${canBuy ? "#9ae6b4" : "#fc8181"};">${Number(st.boughtToday || 0)}/${Number(st.dailyLimit || 5)}</b>
+          </div>
+        </div>
+        <button type="button" id="btn-confirm-buy-battle-pass" class="witcher-btn primary-btn" style="padding:10px;" ${canBuy ? "" : "disabled"}>
+          ${canBuy ? "Comprar Passe de Batalha (150 Coroas)" : "Limite Diário Atingido (5/5)"}
+        </button>
+      </div>
+    `;
+    document.getElementById("btn-confirm-buy-battle-pass")?.addEventListener("click", () => {
+      this.socket?.emit("lugos_buy_battle_pass");
+    });
+  }
+
+  renderLugosPvpRoomsModal() {
+    const esc = this._escLugos || ((s) => String(s || ""));
+    const tab = this._lugosPvpTab || "rooms";
+    document.querySelectorAll("[data-pvptab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pvptab === tab);
+    });
+    const st = this._lugosPassStatus || { passes: 0 };
+    const pill = document.getElementById("pvp-pass-count-pill");
+    if (pill) pill.textContent = `Passes: ${Number(st.passes || 0)}`;
+
+    const body = document.getElementById("lugos-pvp-body");
+    if (!body) return;
+
+    if (tab === "create") {
+      body.innerHTML = `
+        <div class="dev-gm-grid">
+          <div class="dev-gm-card">
+            <h4 style="margin:0;color:#f6e05e;">Criar Sala Aberta</h4>
+            <p style="font-size:12px;color:#cbd5e0;">Qualquer jogador pode entrar para duelar com você na Arena de Beauclair. Requer 1 Passe de Batalha.</p>
+            <button type="button" id="btn-pvp-create-open" class="witcher-btn primary-btn" style="margin-top:auto;">Criar Sala Aberta</button>
+          </div>
+          <div class="dev-gm-card">
+            <h4 style="margin:0;color:#f6e05e;">Criar Sala com Senha</h4>
+            <p style="font-size:12px;color:#cbd5e0;">Proteja a sala com uma senha para duelar apenas com quem você convidar.</p>
+            <input type="text" id="pvp-create-pass-input" class="dev-gm-input" placeholder="Digite a senha da sala...">
+            <button type="button" id="btn-pvp-create-locked" class="witcher-btn primary-btn" style="margin-top:auto;">Criar Sala com Senha</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("btn-pvp-create-open")?.addEventListener("click", () => {
+        this.socket?.emit("pvp_create_room", { password: "" });
+      });
+      document.getElementById("btn-pvp-create-locked")?.addEventListener("click", () => {
+        const pw = document.getElementById("pvp-create-pass-input")?.value || "";
+        if (!pw.trim()) return this.showGameToast?.("Informe uma senha para criar sala privada.", "warn");
+        this.socket?.emit("pvp_create_room", { password: pw });
+      });
+      return;
+    }
+
+    if (tab === "invite") {
+      const candidates = this._lugosPvpData?.candidates || [];
+      if (!candidates.length) {
+        body.innerHTML = `<p style="color:#cbd5e0;">Nenhum oponente disponível online no momento.</p>`;
+        return;
+      }
+      body.innerHTML = `<div class="pvp-room-list">
+        ${candidates.map((c) => `
+          <div class="pvp-room-row">
+            <div>
+              <b style="color:#f6e05e;">${esc(c.name)}</b>
+              <div style="font-size:12px;color:#cbd5e0;">Herói: ${esc(c.heroId)} &bull; Nv. ${Number(c.level || 1)}</div>
+            </div>
+            <button type="button" class="witcher-btn primary-btn btn-pvp-invite-player" data-pid="${esc(c.id)}">Desafiar</button>
+          </div>
+        `).join("")}
+      </div>`;
+      body.querySelectorAll(".btn-pvp-invite-player").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this.socket?.emit("pvp_send_invite", { targetPlayerId: btn.dataset.pid });
+        });
+      });
+      return;
+    }
+
+    // tab === "rooms"
+    const rooms = this._lugosPvpData?.rooms || [];
+    if (!rooms.length) {
+      body.innerHTML = `<p style="color:#cbd5e0;">Nenhuma sala aberta no momento. Crie uma sala ou convide um oponente!</p>`;
+      return;
+    }
+    body.innerHTML = `<div class="pvp-room-list">
+      ${rooms.map((r) => `
+        <div class="pvp-room-row">
+          <div>
+            <b style="color:#f6e05e;">Sala de ${esc(r.hostName)}</b>
+            <div style="font-size:12px;color:#cbd5e0;">Herói: ${esc(r.hostHero)} &bull; Nv. ${Number(r.hostLevel || 1)} &bull; ${r.hasPassword ? "Com Senha" : "Aberta"}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${r.hasPassword ? `<input type="password" class="dev-gm-input pvp-join-pw" data-rid="${esc(r.id)}" placeholder="Senha..." style="width:130px;">` : ""}
+            <button type="button" class="witcher-btn primary-btn btn-pvp-join-room" data-rid="${esc(r.id)}">Entrar</button>
+          </div>
+        </div>
+      `).join("")}
+    </div>`;
+    body.querySelectorAll(".btn-pvp-join-room").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rid = btn.dataset.rid;
+        const pwInput = body.querySelector(`.pvp-join-pw[data-rid="${rid}"]`);
+        this.socket?.emit("pvp_join_room", { roomId: rid, password: pwInput?.value || "" });
+      });
+    });
+  }
+
+  renderLugosRankingsModal(rows = []) {
+    const esc = this._escLugos || ((s) => String(s || ""));
+    const tab = this._lugosRankTab || "characters";
+    document.querySelectorAll("[data-ranktab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.ranktab === tab);
+    });
+    const titleEl = document.getElementById("lugos-ranking-title");
+    if (titleEl) {
+      titleEl.textContent = tab === "pvp"
+        ? "RANKING DE PVP — COLISEU"
+        : (tab === "pve" ? "RANKING DE PVE — CAÇADORES" : "RANKING DE PERSONAGENS (TOP 10)");
+    }
+    const body = document.getElementById("lugos-rankings-body");
+    if (!body) return;
+    if (!rows.length) {
+      body.innerHTML = `<p style="color:#cbd5e0;">Nenhum registro encontrado ainda neste ranking.</p>`;
+      return;
+    }
+    if (tab === "pvp") {
+      body.innerHTML = `<table class="pvp-ranking-table">
+        <thead><tr><th>Posição</th><th>Nome do Usuário</th><th>Vitórias</th><th>Derrotas</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td>#${r.pos}</td><td>${esc(r.username)}</td><td>${r.wins}</td><td>${r.losses}</td></tr>`).join("")}</tbody>
+      </table>`;
+      return;
+    }
+    if (tab === "pve") {
+      body.innerHTML = `<table class="pvp-ranking-table">
+        <thead><tr><th>Posição</th><th>Nome do Usuário</th><th>Capítulo</th><th>Mapa Atual</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td>#${r.pos}</td><td>${esc(r.username)}</td><td>Capítulo ${r.chapter}</td><td>${esc(r.mapName)}</td></tr>`).join("")}</tbody>
+      </table>`;
+      return;
+    }
+    body.innerHTML = `<table class="pvp-ranking-table">
+      <thead><tr><th>Posição</th><th>Nome do Usuário</th><th>Personagem</th><th>Level</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>#${r.pos}</td><td>${esc(r.username)}</td><td>${esc(r.characterName)}</td><td>${r.level}</td></tr>`).join("")}</tbody>
+    </table>`;
   }
 }

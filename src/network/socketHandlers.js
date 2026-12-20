@@ -1145,10 +1145,14 @@ export function registerSocketHandlers(io, gameEngine) {
       return true;
     };
 
-    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false, allowLeaveConjunction = false, preferredTile = null } = {}) => {
+    const doFastTravel = async (targetMapId, { bypassCombatCheck = false, bypassUnlockCheck = false, allowLeaveConjunction = false, allowPvpInstance = false, preferredTile = null } = {}) => {
       if (!currentPlayer) return;
       if (!allowLeaveConjunction && String(currentPlayer.mapId || "").startsWith("inst_conj_")) {
         socket.emit("fast_travel_error", "Você está em uma Instância de Conjunção. Derrote o Boss ou vote na bandeira de desistência para sair.");
+        return;
+      }
+      if (!allowPvpInstance && (currentPlayer.pvpDuelRoomId || String(currentPlayer.mapId || "").startsWith("pvp_beauclair_"))) {
+        socket.emit("fast_travel_error", "Você está em um duelo na Arena PVP! Use Render-se ou finalize o duelo para sair.");
         return;
       }
       if (currentPlayer.hp <= 0 || currentPlayer.isDead) {
@@ -1190,8 +1194,8 @@ export function registerSocketHandlers(io, gameEngine) {
         return;
       }
       const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
-      // 1.6 Mapas de teste (is_test_only) só podem ser acessados por administradores
-      if (targetMap.isTestOnly && !isAdmin) {
+      // 1.6 Mapas de teste (is_test_only) só podem ser acessados por administradores (exceto instância PVP autorizada)
+      if (targetMap.isTestOnly && !isAdmin && !allowPvpInstance) {
         socket.emit("fast_travel_error", "Este mapa é restrito à área de testes da administração.");
         return;
       }
@@ -1564,6 +1568,9 @@ export function registerSocketHandlers(io, gameEngine) {
     // 5.3 Trocar de Herói In-Game com Cooldown de 10 Segundos protegido por withPlayerLock
     safeOn("switch_hero_in_game", async ({ heroId } = {}) => {
       if (!currentPlayer) return;
+      if (currentPlayer.pvpDuelRoomId || String(currentPlayer.mapId || "").startsWith("pvp_beauclair_")) {
+        return socket.emit("switch_hero_error", "Não é possível trocar de personagem na Arena PVP!");
+      }
       if (currentPlayer.arenaRoomId) {
         return socket.emit("switch_hero_error", "⚔️ Não é possível trocar de herói durante uma partida na Arena 3v3 de Drakkar!");
       }
@@ -2549,6 +2556,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     socket.on("use_item", async ({ inventoryId, targetX, targetY } = {}) => {
       if (!currentPlayer || currentPlayer.hp <= 0) return;
+      if (currentPlayer.pvpDuelRoomId || String(currentPlayer.mapId || "").startsWith("pvp_beauclair_")) {
+        return socket.emit("system_event", { category: "system", text: "Itens, poções e consumíveis são proibidos na Arena PVP!" });
+      }
       return withPlayerLock(currentPlayer.id, async () => {
       try {
         const itemRow = (currentPlayer.inventory || []).find((i) => i.id === inventoryId);
@@ -8212,6 +8222,205 @@ export function registerSocketHandlers(io, gameEngine) {
       await doFastTravel("taverna", { bypassCombatCheck: true, bypassUnlockCheck: true });
     });
 
+    // === LUGOS LOUCO: PASSE DE BATALHA, RANKINGS & SALAS PVP 1v1 ===
+    const attachReturnToPomar = (p, travelFn) => {
+      if (!p) return;
+      p._returnToPomarFn = async () => {
+        await travelFn("pomarbranco", {
+          bypassCombatCheck: true,
+          bypassUnlockCheck: true,
+          allowPvpInstance: true,
+          preferredTile: { x: 15, y: 22 }
+        });
+      };
+    };
+
+    const emitInventoryAndStats = () => {
+      if (!currentPlayer) return;
+      socket.emit("self_stats", currentPlayer.toSelfStats());
+      socket.emit("inventory_sync", currentPlayer.inventory || []);
+    };
+
+    socket.on("lugos_get_pass_status", async () => {
+      if (!currentPlayer) return;
+      const status = await gameEngine.getPlayerBattlePassStatus(currentPlayer);
+      socket.emit("lugos_pass_status", status);
+    });
+
+    socket.on("lugos_buy_battle_pass", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const res = await gameEngine.buyBattlePass(currentPlayer);
+        if (res.ok) emitInventoryAndStats();
+        socket.emit("lugos_buy_pass_result", res);
+      });
+    });
+
+    socket.on("lugos_get_rankings", async ({ type = "characters" } = {}) => {
+      if (!currentPlayer) return;
+      const rows = await gameEngine.getColiseumRankings(type);
+      socket.emit("lugos_rankings_data", { type, rows });
+    });
+
+    socket.on("pvp_rooms_list", async () => {
+      if (!currentPlayer) return;
+      const passStatus = await gameEngine.getPlayerBattlePassStatus(currentPlayer);
+      socket.emit("pvp_rooms_list_data", {
+        rooms: gameEngine.listOpenPvpRooms(),
+        candidates: gameEngine.listPvpOnlineCandidates(currentPlayer.id),
+        passStatus
+      });
+    });
+
+    socket.on("pvp_create_room", async ({ password = "" } = {}) => {
+      if (!currentPlayer) return;
+      attachReturnToPomar(currentPlayer, doFastTravel);
+      const res = gameEngine.createPvpRoom(currentPlayer, { password });
+      if (!res.ok) {
+        return socket.emit("pvp_room_error", res.error);
+      }
+      await doFastTravel(res.room.instanceMapId, {
+        bypassCombatCheck: true,
+        bypassUnlockCheck: true,
+        allowPvpInstance: true,
+        preferredTile: { x: 8, y: 12 }
+      });
+      socket.emit("pvp_room_joined", { roomId: res.room.id, role: "host", instanceMapId: res.room.instanceMapId });
+      gameEngine.broadcastPvpDuelState(res.room);
+    });
+
+    socket.on("pvp_cancel_room", async () => {
+      if (!currentPlayer) return;
+      const res = gameEngine.cancelEmptyPvpRoom(currentPlayer);
+      if (res.ok) {
+        await doFastTravel("pomarbranco", {
+          bypassCombatCheck: true,
+          bypassUnlockCheck: true,
+          allowPvpInstance: true,
+          preferredTile: { x: 15, y: 22 }
+        });
+        socket.emit("pvp_room_cancelled", { ok: true });
+      }
+    });
+
+    const enterExistingPvpRoomAsGuest = async (roomId, password = "") => {
+      if (!currentPlayer) return;
+      attachReturnToPomar(currentPlayer, doFastTravel);
+      const res = await gameEngine.joinPvpRoom(currentPlayer, roomId, { password });
+      if (!res.ok) {
+        return socket.emit("pvp_room_error", res.error);
+      }
+      const host = res.host;
+      if (host && !host._returnToPomarFn) {
+        host._returnToPomarFn = async () => {
+          host.mapId = "pomarbranco";
+          host.x = 480;
+          host.y = 704;
+        };
+      }
+      await doFastTravel(res.room.instanceMapId, {
+        bypassCombatCheck: true,
+        bypassUnlockCheck: true,
+        allowPvpInstance: true,
+        preferredTile: { x: 34, y: 12 }
+      });
+      emitInventoryAndStats();
+      const hostSock = io.sockets.sockets.get(host?.socketId);
+      if (hostSock) {
+        hostSock.emit("self_stats", host.toSelfStats());
+        hostSock.emit("inventory_sync", host.inventory || []);
+        hostSock.emit("pvp_duel_started", { roomId: res.room.id });
+      }
+      socket.emit("pvp_duel_started", { roomId: res.room.id });
+      gameEngine.broadcastPvpDuelState(res.room);
+    };
+
+    socket.on("pvp_join_room", async ({ roomId, password = "" } = {}) => {
+      await enterExistingPvpRoomAsGuest(roomId, password);
+    });
+
+    socket.on("pvp_send_invite", async ({ targetPlayerId } = {}) => {
+      if (!currentPlayer || !targetPlayerId) return;
+      const target = gameEngine.players.get(targetPlayerId);
+      if (!target) {
+        return socket.emit("pvp_room_error", "Oponente não está mais online.");
+      }
+      if (target.pvpDuelRoomId || target.arenaRoomId || String(target.mapId || "").startsWith("inst_conj_")) {
+        return socket.emit("pvp_room_error", "Este jogador já está em outra arena ou instância.");
+      }
+      if (gameEngine.getPlayerBattlePassCount(currentPlayer) < 1) {
+        return socket.emit("pvp_room_error", "Você precisa de 1 Passe de Batalha para desafiar outro jogador.");
+      }
+      let room = currentPlayer.pvpDuelRoomId ? gameEngine.pvpRooms.get(currentPlayer.pvpDuelRoomId) : null;
+      if (!room) {
+        attachReturnToPomar(currentPlayer, doFastTravel);
+        const created = gameEngine.createPvpRoom(currentPlayer, { password: "" });
+        if (!created.ok) return socket.emit("pvp_room_error", created.error);
+        room = created.room;
+        await doFastTravel(room.instanceMapId, {
+          bypassCombatCheck: true,
+          bypassUnlockCheck: true,
+          allowPvpInstance: true,
+          preferredTile: { x: 8, y: 12 }
+        });
+        socket.emit("pvp_room_joined", { roomId: room.id, role: "host", instanceMapId: room.instanceMapId });
+        gameEngine.broadcastPvpDuelState(room);
+      }
+      const inviteId = crypto.randomUUID().slice(0, 8);
+      gameEngine.pvpInvites.set(inviteId, {
+        id: inviteId,
+        roomId: room.id,
+        fromId: currentPlayer.id,
+        fromName: currentPlayer.name,
+        toId: target.id,
+        expiresAt: Date.now() + 30000
+      });
+      const targetSock = io.sockets.sockets.get(target.socketId);
+      targetSock?.emit("pvp_duel_invite", {
+        inviteId,
+        roomId: room.id,
+        fromId: currentPlayer.id,
+        fromName: currentPlayer.name
+      });
+      socket.emit("system_event", { category: "system", text: `Convite de duelo enviado para ${target.name}.` });
+    });
+
+    socket.on("pvp_respond_invite", async ({ inviteId, accept = false } = {}) => {
+      if (!currentPlayer || !inviteId) return;
+      const inv = gameEngine.pvpInvites.get(inviteId);
+      gameEngine.pvpInvites.delete(inviteId);
+      if (!inv || inv.toId !== currentPlayer.id || Date.now() > inv.expiresAt) {
+        return socket.emit("pvp_room_error", "Convite de duelo expirado ou inválido.");
+      }
+      const fromPlayer = gameEngine.players.get(inv.fromId);
+      const fromSock = fromPlayer ? io.sockets.sockets.get(fromPlayer.socketId) : null;
+      if (!accept) {
+        fromSock?.emit("system_event", { category: "system", text: `${currentPlayer.name} recusou o convite de duelo.` });
+        return;
+      }
+      await enterExistingPvpRoomAsGuest(inv.roomId, "");
+    });
+
+    socket.on("pvp_surrender", async () => {
+      if (!currentPlayer?.pvpDuelRoomId) return;
+      const room = gameEngine.pvpRooms.get(currentPlayer.pvpDuelRoomId);
+      if (!room) return;
+      if (room.status === "waiting" && room.hostId === currentPlayer.id) {
+        gameEngine.cancelEmptyPvpRoom(currentPlayer);
+        await doFastTravel("pomarbranco", {
+          bypassCombatCheck: true,
+          bypassUnlockCheck: true,
+          allowPvpInstance: true,
+          preferredTile: { x: 15, y: 22 }
+        });
+        return;
+      }
+      if (room.status === "fighting") {
+        const winnerId = String(room.hostId) === String(currentPlayer.id) ? room.guestId : room.hostId;
+        await gameEngine.finishPvpDuel(room.id, winnerId, "surrender");
+      }
+    });
+
     // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)
     socket.on("gm_command", async (payload = {}) => {
       const isAdmin = Boolean(authenticatedUser?.isAdmin && currentPlayer?.isAdmin);
@@ -8239,6 +8448,18 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!currentPlayer) {
         await gameEngine.removePlayer(socket.id).catch((err) => console.error("[Disconnect]", err));
         return;
+      }
+
+      if (currentPlayer.pvpDuelRoomId) {
+        const pvpRoom = gameEngine.pvpRooms.get(currentPlayer.pvpDuelRoomId);
+        if (pvpRoom) {
+          if (pvpRoom.status === "waiting") {
+            gameEngine.cancelEmptyPvpRoom(currentPlayer);
+          } else if (pvpRoom.status === "fighting") {
+            const winnerId = String(pvpRoom.hostId) === String(currentPlayer.id) ? pvpRoom.guestId : pvpRoom.hostId;
+            await gameEngine.finishPvpDuel(pvpRoom.id, winnerId, "disconnect").catch(() => {});
+          }
+        }
       }
 
       const combatLogSec = Number(gameEngine.combatLogSeconds || 10);

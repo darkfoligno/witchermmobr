@@ -7886,16 +7886,19 @@ export class GameScene extends Phaser.Scene {
       let baseDesiredPx = 96;
       if (isUltimateBig) baseDesiredPx = 138;
       else if (isMelee || isBasicAttack) baseDesiredPx = 76;
-      const scaleMult = Number(ov.scale || meta.scale || 1.0);
-      const targetScale = ((baseDesiredPx * fillComp) / maxDim) * (Number.isFinite(scaleMult) && scaleMult > 0 ? scaleMult : 1.0);
+      const scaleMultX = Number(ov.scaleX ?? ov.scale ?? meta.scale ?? 1.0);
+      const scaleMultY = Number(ov.scaleY ?? ov.scale ?? meta.scale ?? 1.0);
+      const targetScaleX = ((baseDesiredPx * fillComp) / maxDim) * (Number.isFinite(scaleMultX) && scaleMultX > 0 ? scaleMultX : 1.0);
+      const targetScaleY = ((baseDesiredPx * fillComp) / maxDim) * (Number.isFinite(scaleMultY) && scaleMultY > 0 ? scaleMultY : 1.0);
+      const targetScale = (targetScaleX + targetScaleY) / 2;
 
       const flipLeft = ov.flipX !== undefined
         ? Boolean(ov.flipX)
         : ((cleanLower !== "30FPS_FA01_02_Thrust") && isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4)));
-      const optOffX = Number(meta.anchorOffsetX || 0) * fw * targetScale * (flipLeft ? -1 : 1);
-      const optOffY = Number(meta.anchorOffsetY || 0) * fh * targetScale;
-      const userOffX = Number(ov.offsetX ?? meta.defaultOffsetX ?? 0);
-      const userOffY = Number(ov.offsetY ?? meta.defaultOffsetY ?? 0);
+      const optOffX = Number(meta.anchorOffsetX || 0) * fw * targetScaleX * (flipLeft ? -1 : 1);
+      const optOffY = Number(meta.anchorOffsetY || 0) * fh * targetScaleY;
+      const userOffX = Number(ov.endOffsetX ?? ov.offsetX ?? meta.defaultOffsetX ?? 0);
+      const userOffY = Number(ov.endOffsetY ?? ov.offsetY ?? meta.defaultOffsetY ?? 0);
 
       const spawnImpact = () => {
         if (!this.add || !this.textures.exists(resolvedKey)) return;
@@ -7960,7 +7963,7 @@ export class GameScene extends Phaser.Scene {
         const animSprite = this.add.sprite(fx - optOffX + userOffX, fy - optOffY + userOffY, resolvedKey, startFrame);
         animSprite.setOrigin(0.5, 0.5);
         animSprite.setBlendMode(String(ov.blendMode || "").toUpperCase() === "ADD" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
-        animSprite.setScale(targetScale);
+        animSprite.setScale(targetScaleX, targetScaleY);
         animSprite.setDepth(Math.max(caster?.depth || 100, target?.depth || 100, 100 + Math.floor(fy)) + 6);
         if (ov.tint && /^#[0-9a-fA-F]{6}$/.test(String(ov.tint))) {
           animSprite.setTint(parseInt(String(ov.tint).slice(1), 16));
@@ -8005,10 +8008,10 @@ export class GameScene extends Phaser.Scene {
       };
 
       if (isRangedLine && aimDist > 64) {
-        const sx = casterX;
-        const sy = casterY - casterH * 0.35;
-        const ex = tgtX;
-        const ey = tgtY - targetH * 0.35;
+        const sx = casterX + Number(ov.startOffsetX || 0);
+        const sy = casterY + (ov.startOffsetY !== undefined ? Number(ov.startOffsetY) : (-casterH * 0.35));
+        const ex = tgtX + Number(ov.endOffsetX || 0);
+        const ey = tgtY + (ov.endOffsetY !== undefined ? Number(ov.endOffsetY) : (-targetH * 0.35));
         const ang = Math.atan2(ey - sy, ex - sx);
         const travelMs = Math.max(130, Math.min(200, Math.round(aimDist * 0.45)));
         const boltColor = (ov.trailColor && /^#[0-9a-fA-F]{6}$/.test(String(ov.trailColor)))

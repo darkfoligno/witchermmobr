@@ -44,19 +44,112 @@ function resolveSpriteUrl(rootDir, rawKey, fallbackUrl = null) {
   return "/sprites_padronizados/geralt.webp";
 }
 
+function resolveSpriteAbsPath(rootDir, rawKey) {
+  const clean = String(rawKey || "").trim().toLowerCase().replace(/^hero_/, "");
+  if (!clean) return null;
+  for (const ext of [".webp", ".png"]) {
+    const p = path.join(rootDir, "public", "sprites_padronizados", `${clean}${ext}`);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function readImageDimensions(absPath) {
+  try {
+    const buf = fs.readFileSync(absPath);
+    // PNG header
+    if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    // WebP RIFF header
+    if (buf.length >= 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+      const chunk = buf.toString("ascii", 12, 16);
+      if (chunk === "VP8X" && buf.length >= 30) {
+        const w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+        const h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+        return { width: w, height: h };
+      }
+      if (chunk === "VP8L" && buf.length >= 25) {
+        const bits = buf.readUInt32LE(21);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+      if (chunk === "VP8 " && buf.length >= 30) {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      }
+    }
+  } catch {}
+  return { width: 960, height: 576 };
+}
+
 function readAnimationsManifest(rootDir) {
   const mPath = path.join(rootDir, "public", "assets", "animations", "manifest.json");
   try {
-    const raw = JSON.parse(fs.readFileSync(mPath, "utf8"));
-    const clean = {};
-    for (const [k, v] of Object.entries(raw || {})) {
-      if (String(k).startsWith("60FPS_")) continue;
-      clean[k] = v;
-    }
-    return { path: mPath, data: clean };
+    return { path: mPath, data: JSON.parse(fs.readFileSync(mPath, "utf8")) || {} };
   } catch {
     return { path: mPath, data: {} };
   }
+}
+
+function scanAllAnimations(rootDir) {
+  const { path: mPath, data: manifest } = readAnimationsManifest(rootDir);
+  const animDir = path.join(rootDir, "public", "assets", "animations");
+  const combined = { ...manifest };
+
+  if (fs.existsSync(animDir)) {
+    const files = fs.readdirSync(animDir).filter((f) => /\.(webp|png)$/i.test(f));
+    const dedup = new Map();
+    for (const f of files) {
+      const base = f.replace(/\.(webp|png)$/i, "");
+      if (!dedup.has(base) || f.toLowerCase().endsWith(".webp")) {
+        dedup.set(base, f);
+      }
+    }
+
+    for (const [base, fname] of dedup.entries()) {
+      if (combined[base]) continue;
+      const abs = path.join(animDir, fname);
+      const { width, height } = readImageDimensions(abs);
+      let fw = 192;
+      let fh = 192;
+      if (["arcane", "lightning", "meditate"].includes(base) && width === 480 && height === 192) {
+        fw = 96;
+        fh = 192;
+      } else if (width % 192 === 0 && height % 192 === 0) {
+        fw = 192;
+        fh = 192;
+      } else if (width % 96 === 0 && height % 96 === 0) {
+        fw = 96;
+        fh = 96;
+      } else {
+        fw = width;
+        fh = height;
+      }
+      const cols = Math.max(1, Math.floor(width / fw));
+      const rows = Math.max(1, Math.floor(height / fh));
+      const total = cols * rows;
+      combined[base] = {
+        url: `/assets/animations/${fname}`,
+        file: `/assets/animations/${fname}`,
+        frameWidth: fw,
+        frameHeight: fh,
+        cell_w: fw,
+        cell_h: fh,
+        cols,
+        rows,
+        columns: cols,
+        frames: total,
+        frame_count: total,
+        startFrame: 0,
+        endFrame: Math.max(0, total - 1),
+        anchorOffsetX: 0,
+        anchorOffsetY: 0,
+        visualFillRatio: 0.75,
+        fps: base.startsWith("60FPS_") ? 30 : (base.startsWith("30FPS_") ? 26 : 20)
+      };
+    }
+  }
+
+  return { path: mPath, manifestOnDisk: manifest, data: combined };
 }
 
 function readPvfxCatalog(rootDir) {
@@ -71,11 +164,8 @@ function readPvfxCatalog(rootDir) {
 function validateAnimationAsset(rootDir, animId) {
   const raw = String(animId || "").trim();
   if (!raw) return { ok: false, error: "animation_id vazio." };
-  if (raw.includes("60FPS_")) {
-    return { ok: false, error: "Animações 60FPS_ estão desativadas." };
-  }
 
-  const { data: manifest } = readAnimationsManifest(rootDir);
+  const { path: mPath, manifestOnDisk, data: manifest } = scanAllAnimations(rootDir);
   const pvfx = readPvfxCatalog(rootDir);
 
   if (raw.startsWith("pvfx:")) {
@@ -92,12 +182,17 @@ function validateAnimationAsset(rootDir, animId) {
   const clean = raw.replace(/^anim_/, "");
   const meta = manifest[clean];
   if (!meta) {
-    return { ok: false, error: `Animação '${raw}' não existe em manifest.json.` };
+    return { ok: false, error: `Animação '${raw}' não existe em public/assets/animations/.` };
   }
   const rel = String(meta.file || meta.url || "").replace(/^\/+/, "");
   const abs = path.join(rootDir, "public", rel);
   if (!rel || !fs.existsSync(abs)) {
-    return { ok: false, error: `Arquivo .webp de '${raw}' ausente no disco (${rel}).` };
+    return { ok: false, error: `Arquivo de '${raw}' ausente no disco (${rel}).` };
+  }
+  // Garante que fique registrado no manifest.json se veio do scan de pasta
+  if (!manifestOnDisk[clean]) {
+    manifestOnDisk[clean] = meta;
+    try { fs.writeFileSync(mPath, JSON.stringify(manifestOnDisk, null, 2), "utf8"); } catch {}
   }
   return { ok: true, id: `anim_${clean}`, cleanKey: clean, isPvfx: false, meta, absPath: abs };
 }
@@ -108,42 +203,66 @@ function sanitizeVfxOverride(raw = {}) {
     return { ok: false, error: "vfx_override deve ser um objeto JSON." };
   }
   const out = {};
-  if (raw.scale !== undefined && raw.scale !== null && raw.scale !== "") {
-    const v = Number(raw.scale);
-    if (!Number.isFinite(v) || v < 0.15 || v > 3.0) {
-      return { ok: false, error: "Escala inválida (permitido: 0.15 a 3.0)." };
+  const clampScale = (val, label) => {
+    const v = Number(val);
+    if (!Number.isFinite(v) || v < 0.15 || v > 4.0) {
+      return { err: `${label} inválida (permitido: 0.15 a 4.0).` };
     }
-    out.scale = Math.round(v * 100) / 100;
+    return { val: Math.round(v * 100) / 100 };
+  };
+
+  if (raw.scale !== undefined && raw.scale !== null && raw.scale !== "") {
+    const r = clampScale(raw.scale, "Escala");
+    if (r.err) return { ok: false, error: r.err };
+    out.scale = r.val;
+  }
+  if (raw.scaleX !== undefined && raw.scaleX !== null && raw.scaleX !== "") {
+    const r = clampScale(raw.scaleX, "Largura (scaleX)");
+    if (r.err) return { ok: false, error: r.err };
+    out.scaleX = r.val;
+  }
+  if (raw.scaleY !== undefined && raw.scaleY !== null && raw.scaleY !== "") {
+    const r = clampScale(raw.scaleY, "Altura (scaleY)");
+    if (r.err) return { ok: false, error: r.err };
+    out.scaleY = r.val;
   }
   if (raw.fps !== undefined && raw.fps !== null && raw.fps !== "") {
     const v = Number(raw.fps);
     if (!Number.isFinite(v) || v < 6 || v > 60) {
-      return { ok: false, error: "FPS inválido (permitido: 6 a 60)." };
+      return { ok: false, error: "Velocidade (FPS) inválida (permitido: 6 a 60)." };
     }
     out.fps = Math.round(v);
   }
   if (raw.startFrame !== undefined && raw.startFrame !== null && raw.startFrame !== "") {
-    const v = Math.max(0, Math.round(Number(raw.startFrame) || 0));
-    out.startFrame = v;
+    out.startFrame = Math.max(0, Math.round(Number(raw.startFrame) || 0));
   }
   if (raw.endFrame !== undefined && raw.endFrame !== null && raw.endFrame !== "") {
     const v = Math.max(0, Math.round(Number(raw.endFrame) || 0));
     out.endFrame = out.startFrame !== undefined ? Math.max(out.startFrame, v) : v;
   }
-  if (raw.offsetX !== undefined && raw.offsetX !== null && raw.offsetX !== "") {
-    const v = Number(raw.offsetX);
-    if (!Number.isFinite(v) || v < -200 || v > 200) {
-      return { ok: false, error: "Offset X inválido (permitido: -200 a 200)." };
+
+  const checkOffset = (val, label, lim = 300) => {
+    const v = Number(val);
+    if (!Number.isFinite(v) || v < -lim || v > lim) {
+      return { err: `${label} inválido (permitido: -${lim} a ${lim}).` };
     }
-    out.offsetX = Math.round(v);
-  }
-  if (raw.offsetY !== undefined && raw.offsetY !== null && raw.offsetY !== "") {
-    const v = Number(raw.offsetY);
-    if (!Number.isFinite(v) || v < -200 || v > 200) {
-      return { ok: false, error: "Offset Y inválido (permitido: -200 a 200)." };
+    return { val: Math.round(v) };
+  };
+  for (const [k, lbl] of [
+    ["offsetX", "Offset X"],
+    ["offsetY", "Offset Y"],
+    ["startOffsetX", "Partida X"],
+    ["startOffsetY", "Partida Y"],
+    ["endOffsetX", "Chegada X"],
+    ["endOffsetY", "Chegada Y"]
+  ]) {
+    if (raw[k] !== undefined && raw[k] !== null && raw[k] !== "") {
+      const r = checkOffset(raw[k], lbl, 300);
+      if (r.err) return { ok: false, error: r.err };
+      out[k] = r.val;
     }
-    out.offsetY = Math.round(v);
   }
+
   if (raw.rotation !== undefined && raw.rotation !== null && raw.rotation !== "") {
     const v = Number(raw.rotation);
     if (!Number.isFinite(v) || v < -360 || v > 360) {
@@ -161,7 +280,7 @@ function sanitizeVfxOverride(raw = {}) {
   if (raw.trailColor !== undefined && raw.trailColor !== null && String(raw.trailColor).trim() !== "") {
     const tc = String(raw.trailColor).trim();
     if (!/^#[0-9a-fA-F]{6}$/.test(tc)) {
-      return { ok: false, error: "Cor de rastro (trailColor) inválida. Use formato #RRGGBB." };
+      return { ok: false, error: "Cor de rastro inválida." };
     }
     out.trailColor = tc.toLowerCase();
   }
@@ -173,23 +292,17 @@ function sanitizeVfxOverride(raw = {}) {
     }
     if (om !== "auto") out.originMode = om;
   }
-  if (raw.flipX !== undefined && raw.flipX !== null) {
-    out.flipX = Boolean(raw.flipX);
-  }
-  if (raw.autoAim !== undefined && raw.autoAim !== null) {
-    out.autoAim = Boolean(raw.autoAim);
-  }
+  if (raw.flipX !== undefined && raw.flipX !== null) out.flipX = Boolean(raw.flipX);
+  if (raw.autoAim !== undefined && raw.autoAim !== null) out.autoAim = Boolean(raw.autoAim);
   if (raw.blendMode !== undefined && raw.blendMode !== null && raw.blendMode !== "") {
     const bm = String(raw.blendMode).toUpperCase();
     if (bm === "NORMAL" || bm === "ADD") out.blendMode = bm;
   }
-  if (raw.followTarget !== undefined && raw.followTarget !== null) {
-    out.followTarget = Boolean(raw.followTarget);
-  }
+  if (raw.followTarget !== undefined && raw.followTarget !== null) out.followTarget = Boolean(raw.followTarget);
   if (raw.range !== undefined && raw.range !== null && raw.range !== "") {
     const r = Number(raw.range);
-    if (!Number.isFinite(r) || r < 20 || r > 1200) {
-      return { ok: false, error: "Alcance inválido (permitido: 20 a 1200)." };
+    if (!Number.isFinite(r) || r < 0 || r > 1200) {
+      return { ok: false, error: "Alcance inválido (permitido: 0 a 1200)." };
     }
     out.range = Math.round(r);
   }
@@ -243,7 +356,7 @@ async function callGeminiJson(promptText) {
 
 export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir }) {
   async function buildUsageSnapshot() {
-    const { data: manifest } = readAnimationsManifest(rootDir);
+    const { data: manifest } = scanAllAnimations(rootDir);
     const pvfx = readPvfxCatalog(rootDir);
     const [heroesRes, skillsRes, monstersRes, mapsRes] = await Promise.all([
       db.execute("SELECT id, name, sprite_key, sprite_url FROM hero_classes ORDER BY name ASC"),
@@ -333,20 +446,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
             vfx_override: skObj.vfx_override || null
           };
           monSkillsList.push(item);
-          monsterBehaviors.push({
-            id: m.id,
-            name: m.name,
-            sprite: mSprite,
-            spriteUrl: mSpriteUrl,
-            scale: Number(m.scale || 1.0),
-            isBoss: Number(m.is_boss || 0) === 1,
-            sourceType: "monster_skill",
-            skillKey: skKey,
-            ruleName: skObj.name || skKey,
-            range: Number(skObj.range || 85),
-            vfx: vfxId,
-            vfx_override: skObj.vfx_override || null
-          });
+          monsterBehaviors.push(item);
           ensureBucket(vfxId).monsters.push({ id: m.id, name: m.name, sprite: mSprite, ruleName: skObj.name || skKey, skillKey: skKey, sourceType: "monster_skill", vfx: vfxId });
         }
       }
@@ -476,7 +576,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       let manifestEntry = null;
       if (!check.isPvfx) {
-        const { path: mPath, data: manifest } = readAnimationsManifest(rootDir);
+        const { path: mPath, data: manifest } = scanAllAnimations(rootDir);
         const entry = manifest[check.cleanKey];
         if (cleanVals.fps !== undefined) entry.fps = cleanVals.fps;
         if (cleanVals.scale !== undefined) entry.scale = cleanVals.scale;
@@ -553,10 +653,14 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const prevSkill = sRes.rows[0];
 
       let nextAnimId = prevSkill.animation_id;
+      let cleanKey = null;
+      let manifestEntry = null;
       if (animation_id !== undefined && animation_id !== null && String(animation_id).trim() !== "") {
         const check = validateAnimationAsset(rootDir, animation_id);
         if (!check.ok) return res.status(400).json({ ok: false, error: check.error });
         nextAnimId = check.id;
+        cleanKey = check.cleanKey || null;
+        manifestEntry = check.meta || null;
       }
 
       const ovCheck = sanitizeVfxOverride(vfx_override);
@@ -564,7 +668,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const cleanOv = ovCheck.value;
 
       const nextRange = (range !== undefined && range !== null && range !== "")
-        ? Math.max(20, Math.min(1200, Math.round(Number(range) || prevSkill.range || 85)))
+        ? Math.max(0, Math.min(1200, Math.round(Number(range) ?? prevSkill.range ?? 85)))
         : Number(prevSkill.range || 85);
 
       const upd = await db.execute({
@@ -582,6 +686,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         heroId: prevSkill.hero_id,
         slot: Number(prevSkill.slot || 1),
         animation_id: nextAnimId,
+        cleanKey,
+        manifestEntry,
         range: nextRange,
         vfx_override: cleanOv,
         timestamp: Date.now()
@@ -664,7 +770,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
   router.post("/vfx/gemini-suggest", checkAdminAuth, async (req, res) => {
     try {
       const { skillId, hero_class, name, description, target_mode, range, aoe_radius, current_animation_id, userPrompt } = req.body || {};
-      const { data: manifest } = readAnimationsManifest(rootDir);
+      const { data: manifest } = scanAllAnimations(rootDir);
       const paintedKeys = Object.keys(manifest).map((k) => `anim_${k}`);
       const allAllowed = [...paintedKeys, ...CUSTOM_GEMINI_SPRITES, ...PRESERVED_PROJECTILES];
 
@@ -725,7 +831,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         return res.status(404).json({ ok: false, error: `Nenhuma skill encontrada para '${heroId}'.` });
       }
 
-      const { data: manifest } = readAnimationsManifest(rootDir);
+      const { data: manifest } = scanAllAnimations(rootDir);
       const paintedKeys = Object.keys(manifest).map((k) => `anim_${k}`);
       const allAllowed = [...paintedKeys, ...CUSTOM_GEMINI_SPRITES, ...PRESERVED_PROJECTILES];
 
@@ -802,26 +908,56 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         });
       }
 
-      const { animation_id, skillName, heroName, userPrompt } = req.body || {};
-      const chk = validateAnimationAsset(rootDir, animation_id || "anim_steel_slash");
-      if (!chk.ok) return res.status(400).json({ ok: false, error: chk.error });
+      const { animation_id, skillName, heroName, heroClass, referenceMode = "vfx", userPrompt } = req.body || {};
+      const refMode = ["vfx", "hero", "both"].includes(String(referenceMode)) ? String(referenceMode) : "vfx";
 
-      const meta = chk.isPvfx ? chk.entry : chk.meta;
+      const chk = validateAnimationAsset(rootDir, animation_id || "anim_steel_slash");
+      const meta = chk.ok ? (chk.isPvfx ? chk.entry : chk.meta) : { cols: 5, rows: 3, frameWidth: 192, frameHeight: 192, startFrame: 0, endFrame: 11, fps: 24 };
       const cols = Math.max(1, Number(meta?.cols || meta?.columns || 5));
       const rows = Math.max(1, Number(meta?.rows || Math.ceil(Number(meta?.frames || meta?.frameCount || 10) / cols)));
       const fw = Math.max(32, Number(meta?.frameWidth || 192));
       const fh = Math.max(32, Number(meta?.frameHeight || 192));
-      const imgBuf = fs.readFileSync(chk.absPath);
-      const mimeType = chk.absPath.toLowerCase().endsWith(".png") ? "image/png" : "image/webp";
+
+      const parts = [];
+      let modeContext = "";
+      if (refMode === "vfx") {
+        if (!chk.ok) return res.status(400).json({ ok: false, error: chk.error });
+        const imgBuf = fs.readFileSync(chk.absPath);
+        const mimeType = chk.absPath.toLowerCase().endsWith(".png") ? "image/png" : "image/webp";
+        parts.push({ inlineData: { mimeType, data: imgBuf.toString("base64") } });
+        modeContext = "Reference image provided: the current VFX spritesheet. Redraw and restyle this VFX spritesheet while keeping its grid timing.";
+      } else if (refMode === "hero") {
+        const heroAbs = resolveSpriteAbsPath(rootDir, heroClass || "geralt");
+        if (!heroAbs) return res.status(400).json({ ok: false, error: `Spritesheet do herói '${heroClass}' não encontrada no disco.` });
+        const hBuf = fs.readFileSync(heroAbs);
+        const hMime = heroAbs.toLowerCase().endsWith(".png") ? "image/png" : "image/webp";
+        parts.push({ inlineData: { mimeType: hMime, data: hBuf.toString("base64") } });
+        modeContext = `Reference image provided: the playable hero spritesheet (${heroName || heroClass}). Create a brand new skill VFX spritesheet matching this hero's weapon, outfit, colors, and combat identity (draw ONLY the VFX effect frames, NOT the hero character itself).`;
+      } else {
+        const heroAbs = resolveSpriteAbsPath(rootDir, heroClass || "geralt");
+        if (chk.ok) {
+          const imgBuf = fs.readFileSync(chk.absPath);
+          const mimeType = chk.absPath.toLowerCase().endsWith(".png") ? "image/png" : "image/webp";
+          parts.push({ inlineData: { mimeType, data: imgBuf.toString("base64") } });
+        }
+        if (heroAbs) {
+          const hBuf = fs.readFileSync(heroAbs);
+          const hMime = heroAbs.toLowerCase().endsWith(".png") ? "image/png" : "image/webp";
+          parts.push({ inlineData: { mimeType: hMime, data: hBuf.toString("base64") } });
+        }
+        modeContext = `Two reference images provided: the current VFX spritesheet and the hero spritesheet (${heroName || heroClass}). Adapt and restyle the VFX animation to match the hero's palette, weapon, and theme (draw ONLY the VFX frames).`;
+      }
 
       const redrawPrompt = [
-        "Redraw and restyle this 2D game VFX spritesheet while keeping the EXACT grid layout and frame timing.",
-        `Grid layout: EXACTLY ${cols} columns by ${rows} rows (each cell ${fw}x${fh}px, centered inside each cell, zero overlap across cell borders).`,
+        modeContext,
+        `Grid layout: EXACTLY ${cols} columns by ${rows} rows (each cell ${fw}x${fh}px, effect centered inside each cell, zero overlap across cell borders).`,
         "Background MUST be solid pure chroma-key green #00FF00 (RGB 0, 255, 0) with NO grid lines, NO text, NO numbers, NO watermarks.",
         "Art style: 2D dark-fantasy painted RPG VFX (The Witcher aesthetic), crisp readable silhouette.",
-        skillName ? `Skill: ${skillName} (${heroName || "Witcher"}).` : "",
+        skillName ? `Skill: ${skillName} (${heroName || heroClass || "Witcher"}).` : "",
         userPrompt ? `User instruction: ${String(userPrompt).trim()}` : "Enhance visual impact, clarity, and dark-fantasy polish."
       ].filter(Boolean).join("\n");
+
+      parts.unshift({ text: redrawPrompt });
 
       let lastErr = "Nenhum modelo de imagem Gemini disponível retornou imagem.";
       for (const modelName of IMAGE_GEMINI_MODELS) {
@@ -831,12 +967,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              contents: [{
-                parts: [
-                  { text: redrawPrompt },
-                  { inlineData: { mimeType, data: imgBuf.toString("base64") } }
-                ]
-              }],
+              contents: [{ parts }],
               generationConfig: {
                 responseModalities: ["IMAGE", "TEXT"],
                 temperature: 0.35
@@ -851,12 +982,13 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
             }
             continue;
           }
-          const parts = gemJson?.candidates?.[0]?.content?.parts || [];
-          const imgPart = parts.find((p) => p?.inlineData?.data);
+          const respParts = gemJson?.candidates?.[0]?.content?.parts || [];
+          const imgPart = respParts.find((p) => p?.inlineData?.data);
           if (imgPart?.inlineData?.data) {
             return res.json({
               ok: true,
               model: modelName,
+              referenceMode: refMode,
               imageBase64: imgPart.inlineData.data,
               mimeType: imgPart.inlineData.mimeType || "image/png",
               cols,
@@ -905,7 +1037,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const absOut = path.join(rootDir, "public", "assets", "animations", fileName);
       fs.writeFileSync(absOut, Buffer.from(b64, "base64"));
 
-      const { path: mPath, data: manifest } = readAnimationsManifest(rootDir);
+      const { path: mPath, manifestOnDisk } = scanAllAnimations(rootDir);
       const manifestEntry = {
         url: `/assets/animations/${fileName}`,
         file: `/assets/animations/${fileName}`,
@@ -925,8 +1057,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         visualFillRatio: 0.75,
         fps: safeFps
       };
-      manifest[cleanKey] = manifestEntry;
-      fs.writeFileSync(mPath, JSON.stringify(manifest, null, 2), "utf8");
+      manifestOnDisk[cleanKey] = manifestEntry;
+      fs.writeFileSync(mPath, JSON.stringify(manifestOnDisk, null, 2), "utf8");
 
       const animId = `anim_${cleanKey}`;
       if (skillId) {

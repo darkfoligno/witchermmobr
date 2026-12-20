@@ -3707,6 +3707,21 @@ const MIGRATIONS = [
       });
       console.log(`[Migration 049_steel_slash_global_melee] ${res.rowsAffected ?? 0} skills atualizadas para anim_steel_slash.`);
     }
+  },
+  {
+    version: "050_skill_vfx_overrides",
+    description: "Adiciona coluna vfx_override na tabela skills para variações visuais individuais por skill/herói.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_050_skill_vfx_overrides");
+      const info = await client.execute("PRAGMA table_info(skills)");
+      const cols = new Set(info.rows.map((r) => String(r.name)));
+      if (!cols.has("vfx_override")) {
+        await client.execute("ALTER TABLE skills ADD COLUMN vfx_override TEXT DEFAULT NULL");
+        console.log("[Migration 050_skill_vfx_overrides] Coluna vfx_override adicionada em skills.");
+      } else {
+        console.log("[Migration 050_skill_vfx_overrides] Coluna vfx_override já existente.");
+      }
+    }
   }
 ];
 

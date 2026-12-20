@@ -1809,12 +1809,17 @@ export function registerSocketHandlers(io, gameEngine) {
         if (result.movedPlayer) {
           currentPlayer.resetMovementBudget();
         }
+        const skillMetaObj = result.skillId ? gameData.skillsById?.get(result.skillId) : null;
         io.to(currentPlayer.mapId).emit("skill_executed", {
           playerId: currentPlayer.id,
           slot,
           skillId: result.skillId,
           skillName: result.skillName,
           animationId: result.animationId,
+          vfx_override: skillMetaObj?.vfx_override || null,
+          targetMode: skillMetaObj?.target_mode || null,
+          range: skillMetaObj?.range ?? null,
+          aoeRadius: skillMetaObj?.aoe_radius ?? null,
           castAnim: result.castAnim,
           cooldownMs: result.cooldownMs,
           fromX: result.fromX ?? fromX,

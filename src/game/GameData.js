@@ -26,11 +26,20 @@ export class GameData {
       this.skills.clear();
       this.skillsById.clear();
       for (const s of skillsRes.rows) {
-        if (!this.skills.has(s.hero_id)) {
-          this.skills.set(s.hero_id, []);
+        let parsedOverride = null;
+        if (s.vfx_override) {
+          if (typeof s.vfx_override === "string") {
+            try { parsedOverride = JSON.parse(s.vfx_override); } catch { parsedOverride = null; }
+          } else if (typeof s.vfx_override === "object") {
+            parsedOverride = s.vfx_override;
+          }
         }
-        this.skills.get(s.hero_id).push(s);
-        this.skillsById.set(s.id, s);
+        const enriched = { ...s, vfx_override: parsedOverride };
+        if (!this.skills.has(enriched.hero_id)) {
+          this.skills.set(enriched.hero_id, []);
+        }
+        this.skills.get(enriched.hero_id).push(enriched);
+        this.skillsById.set(enriched.id, enriched);
       }
 
       // 3. Monstros

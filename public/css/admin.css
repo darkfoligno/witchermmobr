@@ -2583,8 +2583,17 @@ html, body.rpg-maker-desktop {
   box-sizing: border-box;
 }
 .vfx-col-center {
-  overflow-y: auto;
+  overflow: hidden;
+  min-height: 0;
   gap: 8px;
+}
+.vfx-ministrip {
+  height: 118px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  width: 100%;
+  flex-shrink: 0;
 }
 .vfx-col-right {
   padding: 0;

@@ -1317,9 +1317,15 @@ export function createAnimationsModule(ctx) {
             originMode: vals.originMode
           })
         : resolvedDir;
+      const badgeEl = document.getElementById(`vfx-mini-badge-${mDir}`);
+      if (badgeEl) {
+        const isManual = Boolean(dirOverrides?.[mDir]) || directionalMode === "none";
+        badgeEl.textContent = isManual ? "MANUAL" : "AUTO";
+        badgeEl.style.color = isManual ? "#fbd38d" : "#9ae6b4";
+      }
       const mx = mW * 0.5;
-      const my = mH * 0.78;
-      const mScale = 0.55;
+      const my = mH * 0.80;
+      const mScale = 0.85;
       const drawMiniHero = () => {
         if (!simHeroImg.complete || simHeroImg.naturalWidth <= 0) return;
         const hfw = Math.floor(simHeroImg.naturalWidth / 4);
@@ -3048,11 +3054,14 @@ export function createAnimationsModule(ctx) {
     const b2 = document.getElementById("btn-vfx-vision-align-tab");
     const bRef = document.getElementById("btn-vfx-vision-refine");
     const setBusy = (busy) => {
-      [b1, b2].forEach((b) => {
-        if (!b) return;
-        b.disabled = busy;
-        b.textContent = busy ? "Analisando 4 direções..." : "Auto-Alinhar com Gemini Vision";
-      });
+      if (b1) {
+        b1.disabled = busy;
+        b1.textContent = busy ? "Analisando 4 direções..." : "Refinar com Gemini Vision";
+      }
+      if (b2) {
+        b2.disabled = busy;
+        b2.textContent = busy ? "Analisando 4 direções..." : "Auto-Alinhar (4 Direções + Frames)";
+      }
       if (bRef) bRef.disabled = busy;
     };
     setBusy(true);
@@ -3130,6 +3139,191 @@ export function createAnimationsModule(ctx) {
     const bar = document.getElementById("vfx-vision-confirm-bar");
     if (bar) { bar.classList.add("hidden"); bar.style.display = "none"; }
   });
+
+  // ResizeObserver no palco central para preencher 100% da área sem distorção nem buraco preto
+  const stageWrap = document.getElementById("vfx-stage-wrap");
+  const stageCanvas = document.getElementById("anim-test-canvas");
+  if (stageWrap && stageCanvas && typeof ResizeObserver !== "undefined") {
+    const syncCanvasSize = () => {
+      const w = Math.max(480, Math.floor(stageWrap.clientWidth));
+      const h = Math.max(320, Math.floor(stageWrap.clientHeight));
+      if (stageCanvas.width !== w || stageCanvas.height !== h) {
+        const prevW = stageCanvas.width || 800;
+        const prevH = stageCanvas.height || 440;
+        stageCanvas.width = w;
+        stageCanvas.height = h;
+        vfxOrigin.x = Math.max(30, Math.min(w - 30, Math.round((vfxOrigin.x / prevW) * w)));
+        vfxOrigin.y = Math.max(60, Math.min(h - 20, Math.round((vfxOrigin.y / prevH) * h)));
+        vfxTarget.x = Math.max(30, Math.min(w - 30, Math.round((vfxTarget.x / prevW) * w)));
+        vfxTarget.y = Math.max(60, Math.min(h - 20, Math.round((vfxTarget.y / prevH) * h)));
+      }
+    };
+    new ResizeObserver(syncCanvasSize).observe(stageWrap);
+    syncCanvasSize();
+  }
+
+  function measureVfxPixels(vfxSource, vfxMeta, startF, endF) {
+    const fw = Math.max(1, vfxMeta?.frameWidth || 192);
+    const fh = Math.max(1, vfxMeta?.frameHeight || 192);
+    if (!vfxSource) return { contentWidth: fw * 0.65, contentHeight: fh * 0.65, nativeGuess: "right" };
+    try {
+      const cols = Math.max(1, vfxMeta?.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
+      const cvs = document.createElement("canvas");
+      cvs.width = fw;
+      cvs.height = fh;
+      const c2 = cvs.getContext("2d", { willReadFrequently: true });
+      let minX = fw, minY = fh, maxX = -1, maxY = -1;
+      let leftMass = 0, rightMass = 0, topMass = 0, botMass = 0;
+      const midF = Math.round((startF + endF) / 2);
+      for (const f of [startF, midF, endF]) {
+        c2.clearRect(0, 0, fw, fh);
+        c2.drawImage(vfxSource, (f % cols) * fw, Math.floor(f / cols) * fh, fw, fh, 0, 0, fw, fh);
+        const d = c2.getImageData(0, 0, fw, fh).data;
+        for (let y = 0; y < fh; y += 2) {
+          for (let x = 0; x < fw; x += 2) {
+            const a = d[(y * fw + x) * 4 + 3];
+            if (a > 20) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+              if (x < fw * 0.45) leftMass++;
+              else if (x > fw * 0.55) rightMass++;
+              if (y < fh * 0.45) topMass++;
+              else if (y > fh * 0.55) botMass++;
+            }
+          }
+        }
+      }
+      if (maxX <= minX || maxY <= minY) return { contentWidth: fw * 0.65, contentHeight: fh * 0.65, nativeGuess: "right" };
+      let nativeGuess = "right";
+      const hDiff = Math.abs(rightMass - leftMass);
+      const vDiff = Math.abs(botMass - topMass);
+      if (hDiff >= vDiff) nativeGuess = rightMass >= leftMass ? "right" : "left";
+      else nativeGuess = botMass >= topMass ? "down" : "up";
+      return {
+        contentWidth: Math.max(8, maxX - minX + 1),
+        contentHeight: Math.max(8, maxY - minY + 1),
+        nativeGuess
+      };
+    } catch {
+      return { contentWidth: fw * 0.65, contentHeight: fh * 0.65, nativeGuess: "right" };
+    }
+  }
+
+  function autoFitCurrentSkillVfx() {
+    if (!currentAnim) return;
+    pushUndoSnapshot();
+    const cur = readFormValues();
+    const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
+    const vfxMeta = pendingRedraw || currentAnim;
+    const fw = Math.max(1, vfxMeta.frameWidth || 192);
+    const fh = Math.max(1, vfxMeta.frameHeight || 192);
+    const maxDim = Math.max(fw, fh);
+    const fillRatio = Math.max(0.35, Math.min(1.0, Number(vfxMeta.visualFillRatio || 0.75)));
+    const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
+
+    const { contentHeight, nativeGuess } = measureVfxPixels(vfxSource, vfxMeta, cur.startFrame, cur.endFrame);
+    const fracH = Math.max(0.25, Math.min(1.0, contentHeight / fh));
+    const tMode = String(activeSkill?.target_mode || "").toLowerCase();
+    const nameId = `${activeSkill?.name || ""} ${activeSkill?.code || ""} ${currentAnim.id || ""}`.toLowerCase();
+
+    const isSheet4x4 = Number(vfxMeta.cols) === 4 && Number(vfxMeta.rows) === 4 && /gemini/i.test(currentAnim.name || currentAnim.id || "");
+    const isSelfBuff = tMode === "self";
+    const isAoe = tMode === "aoe_self" || tMode === "area_target" || Number(activeSkill?.aoe_radius || 0) >= 80;
+    const isMelee = !isSelfBuff && !isAoe && (Number(activeSkill?.slot) === 1 || Number(cur.range || 85) <= 105 || /slash|sword|espada|axe|machado|dagger|adaga|claw|thrust|cut/.test(nameId));
+
+    const basePx = (isMelee || Number(activeSkill?.slot) === 1) ? 76 : 96;
+    const calcScaleForTargetPx = (targetVisualPx) => {
+      // visualPx ~= (basePx * fillComp * scale / maxDim) * contentHeight
+      const raw = (targetVisualPx * maxDim) / Math.max(12, basePx * fillComp * contentHeight);
+      return Math.max(0.25, Math.min(2.5, Math.round(raw * 100) / 100));
+    };
+
+    let desiredVisualPx = 54;
+    let nextOrigin = cur.originMode;
+    let nextRange = cur.range;
+    let nextFps = cur.fps;
+    let labelMode = "Auto 4 Direções";
+
+    dirOverrides = {};
+    frameTweaks = {};
+    editSingleDir = false;
+    editSingleFrame = false;
+
+    if (isSheet4x4) {
+      directionalMode = "sheet4x4";
+      desiredVisualPx = 74;
+      dirTorsoY = -26;
+      nextOrigin = "front";
+      nextRange = Math.max(cur.range || 0, 72);
+      labelMode = "Folha 4x4";
+    } else if (isMelee) {
+      directionalMode = "auto4";
+      nativeFacing = nativeGuess || "right";
+      leftMirrorMode = "flipX";
+      dirForward = 22;
+      dirSide = 0;
+      dirTorsoY = -26;
+      dirPerspectiveY = 0.85;
+      dirAngle = 0;
+      desiredVisualPx = Math.round(52 * Math.min(1.12, Math.max(0.92, 0.7 / fracH)));
+      desiredVisualPx = Math.max(48, Math.min(58, desiredVisualPx));
+      nextOrigin = "front";
+      nextRange = Math.max(cur.range || 0, 72);
+      nextFps = (cur.endFrame - cur.startFrame + 1) > 8 ? 26 : 22;
+      labelMode = "Auto 4 Direções";
+    } else if (isSelfBuff) {
+      directionalMode = "none";
+      desiredVisualPx = 72;
+      nextOrigin = "caster";
+      cur.offsetX = 0;
+      cur.offsetY = -24;
+      labelMode = "Buff / Self";
+    } else {
+      directionalMode = "none";
+      desiredVisualPx = isAoe ? 124 : 96;
+      nextOrigin = tMode === "aoe_self" ? "caster" : "target";
+      cur.offsetX = 0;
+      cur.offsetY = -22;
+      nextRange = Math.max(cur.range || 0, 180);
+      labelMode = isAoe ? "AoE" : "Magia / Ranged";
+    }
+
+    const nextScale = calcScaleForTargetPx(desiredVisualPx);
+    applyFormValues({
+      ...cur,
+      scale: nextScale,
+      scaleX: nextScale,
+      scaleY: nextScale,
+      originMode: nextOrigin,
+      range: nextRange,
+      fps: nextFps,
+      offsetX: directionalMode === "none" ? cur.offsetX : 0,
+      offsetY: directionalMode === "none" ? cur.offsetY : 0,
+      rotation: 0
+    });
+    baseFormCache = readFormValues();
+    syncDirectionalUI();
+    updateFrameCounter();
+
+    if (!isSelfBuff) {
+      const dist = Math.max(48, Math.min(240, Math.round(nextRange * 0.75)));
+      const dirVec = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] }[heroFacing] || [1, 0];
+      const cvs = document.getElementById("anim-test-canvas");
+      const maxW = cvs?.width || 800;
+      const maxH = cvs?.height || 440;
+      vfxTarget = {
+        x: Math.max(30, Math.min(maxW - 30, vfxOrigin.x + dirVec[0] * dist)),
+        y: Math.max(60, Math.min(maxH - 20, vfxOrigin.y + dirVec[1] * dist))
+      };
+    }
+
+    playOnce();
+    showToast(`Auto-encaixe aplicado (${labelMode} • ~${desiredVisualPx}px visuais). Teste com WASD + Espaço e clique em Salvar.`, "success");
+  }
+
+  document.getElementById("btn-vfx-autofit")?.addEventListener("click", autoFitCurrentSkillVfx);
 
   loadSimMap("pomarbranco");
   loadSimHeroSprite("/sprites_padronizados/geralt.webp");

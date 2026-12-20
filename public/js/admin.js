@@ -1974,7 +1974,15 @@ function initAdminApp() {
     document.getElementById("map-entity-resize-bar")?.classList.add("hidden");
   }
 
-  async function saveSelectedEntityScale() {
+  let _autoSaveResizeTimer = null;
+  function scheduleAutoSaveEntityScale() {
+    clearTimeout(_autoSaveResizeTimer);
+    _autoSaveResizeTimer = setTimeout(() => {
+      saveSelectedEntityScale(true);
+    }, 420);
+  }
+
+  async function saveSelectedEntityScale(silent = false) {
     const sp = _activeResizeSpawn;
     if (!sp || !currentMap) return;
     const isNpc = Boolean(sp.npcId);
@@ -1984,50 +1992,83 @@ function initAdminApp() {
     const minS = isNpc ? 0.5 : 0.05;
     const maxS = isNpc ? 5.0 : 8.0;
     if (!Number.isFinite(numScale) || numScale < minS || numScale > maxS) {
-      showToast(`Escala inválida! Use um valor entre ${minS} e ${maxS}.`, "error");
+      if (!silent) showToast(`Escala inválida! Use um valor entre ${minS} e ${maxS}.`, "error");
       return;
     }
+    const cleanScale = Math.round(numScale * 1000) / 1000;
     const btn = document.getElementById("btn-resize-bar-save");
-    if (btn) { btn.disabled = true; btn.textContent = "Salvando..."; }
+    if (btn && !silent) { btn.disabled = true; btn.textContent = "Salvando..."; }
     try {
-      const res = await fetch("/api/admin/entities/scale", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...getHeaders() },
-        body: JSON.stringify({
-          kind: isNpc ? "npc" : "monster",
-          entityId,
-          mapId: currentMap.id,
-          spawnId: sp.id || null,
-          tileX: Number(sp.tileX ?? sp.x),
-          tileY: Number(sp.tileY ?? sp.y),
-          scale: numScale
-        })
-      });
-      const json = await res.json();
-      if (!res.ok || !json?.ok) {
-        showToast(json?.error || "Erro ao salvar tamanho no banco.", "error");
-        return;
-      }
-      applyLiveEntityScale(sp, json.scale, true);
       if (isNpc) {
-        const npcRow = (npcsCache || []).find((n) => n.id === entityId);
-        if (npcRow) npcRow.scale = json.scale;
+        const npcRow = (npcsCache || []).find((n) => n.id === entityId || n.sprite === entityId);
+        if (npcRow) {
+          const payload = { ...npcRow, scale: cleanScale };
+          const res = await fetch("/api/admin/npcs", {
+            method: "POST",
+            headers: getHeaders(),
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+          if (!res.ok || !data?.ok) {
+            showToast(data?.error || `Erro ao salvar NPC (HTTP ${res.status})`, "error");
+            return;
+          }
+          npcRow.scale = cleanScale;
+          const npcIdInp = document.getElementById("npc-id")?.value;
+          if (npcIdInp === npcRow.id) {
+            const npcScaleEl = document.getElementById("npc-scale");
+            if (npcScaleEl) npcScaleEl.value = String(cleanScale);
+            if (typeof updateNpcScaleComparator === "function") updateNpcScaleComparator();
+          }
+        }
       } else {
         const monRow = (monstersCache || []).find((m) => m.id === entityId || m.code === entityId);
-        if (monRow) monRow.scale = json.scale;
+        if (monRow) {
+          const payload = { ...monRow, scale: cleanScale };
+          const res = await fetch("/api/admin/monsters", {
+            method: "POST",
+            headers: getHeaders(),
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+          if (!res.ok || !data?.ok) {
+            showToast(data?.error || `Erro ao salvar monstro (HTTP ${res.status})`, "error");
+            return;
+          }
+          monRow.scale = cleanScale;
+          const mIdInp = document.getElementById("m-id")?.value;
+          if (mIdInp === monRow.id || mIdInp === monRow.code) {
+            const mScaleEl = document.getElementById("m-scale");
+            if (mScaleEl) mScaleEl.value = String(cleanScale);
+            if (typeof updateMonsterScaleComparator === "function") updateMonsterScaleComparator();
+          }
+          if (typeof renderFilteredMonsters === "function") renderFilteredMonsters();
+        }
       }
+
+      // Atualiza também todos os spawns equivalentes no mapa aberto e salva rascunho
+      for (const s of (currentMap.data?.spawns || [])) {
+        if ((isNpc && s.npcId === entityId) || (!isNpc && (s.monsterId === entityId || s === sp))) {
+          s.scale = cleanScale;
+          if (isNpc) s.visualScale = cleanScale;
+        }
+      }
+      applyLiveEntityScale(sp, cleanScale, true);
       await saveMapDraft();
-      showToast(`Tamanho (${json.scale}) salvo no banco e atualizado no mapa!`, "success");
+      if (!silent) {
+        showToast(`Escala (${cleanScale}) salva e sincronizada com ${isNpc ? "NPCs" : "Monstros & Fauna"}!`, "success");
+      }
     } catch (err) {
       showToast(`Falha ao salvar tamanho: ${err?.message || err}`, "error");
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Salvar Tamanho"; }
+      if (btn && !silent) { btn.disabled = false; btn.textContent = "Salvar Tamanho"; }
     }
   }
 
   document.getElementById("resize-bar-slider")?.addEventListener("input", (e) => {
     if (!_activeResizeSpawn) return;
     applyLiveEntityScale(_activeResizeSpawn, Number(e.target.value), true);
+    scheduleAutoSaveEntityScale();
   });
   document.getElementById("resize-bar-input")?.addEventListener("input", (e) => {
     if (!_activeResizeSpawn) return;
@@ -2040,6 +2081,7 @@ function initAdminApp() {
       const slider = document.getElementById("resize-bar-slider");
       if (pxLbl) pxLbl.textContent = `${pxH}px`;
       if (slider) slider.value = String(Math.min(Number(slider.max), Math.max(Number(slider.min), v)));
+      scheduleAutoSaveEntityScale();
     }
   });
   document.getElementById("btn-resize-bar-save")?.addEventListener("click", () => saveSelectedEntityScale());
@@ -3407,6 +3449,7 @@ function initAdminApp() {
       if (spawnResizeDragState && currentMap) {
         spawnResizeDragState = null;
         markMapDirty();
+        saveSelectedEntityScale(true);
         return;
       }
       if (entityDragState && currentMap) {

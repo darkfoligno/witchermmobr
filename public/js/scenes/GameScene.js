@@ -3351,6 +3351,7 @@ export class GameScene extends Phaser.Scene {
     this._syncSafeZonesFromMap(map, mapScale);
     this._lastInSafeZone = null;
     this.currentMapId = map.id;
+    window.witcherUI?.syncAdmTestArenaHud?.(map.id);
     this.renderPomarBrancoPortal(map, mapScale);
     this.renderMapGatherables(map, mapScale);
     this.currentMapScale = mapScale;

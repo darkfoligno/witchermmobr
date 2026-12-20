@@ -6196,6 +6196,9 @@ export class UIManager {
 
     const renderDevGmShop = (data) => {
       this._devGmShopData = data;
+      const isAdm = Boolean(data?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
+      const arenaTabBtn = document.getElementById("btn-dev-gm-arena-tab");
+      if (arenaTabBtn) arenaTabBtn.classList.toggle("hidden", !isAdm);
       const florinsEl = document.getElementById("dev-gm-florins-bal");
       const vipBadge = document.getElementById("dev-gm-vip-badge");
       const body = document.getElementById("dev-gm-shop-body");
@@ -6203,17 +6206,17 @@ export class UIManager {
       if (florinsEl) florinsEl.textContent = String(Number(data?.florins || 0));
       if (vipBadge) {
         if (data?.vipActive) {
-          vipBadge.textContent = `👑 VIP: Ativo — ${data.vipDaysRemaining}d`;
+          vipBadge.textContent = `VIP: Ativo — ${data.vipDaysRemaining}d`;
           vipBadge.classList.remove("vip-off");
           vipBadge.classList.add("vip-on");
         } else {
-          vipBadge.textContent = "👑 VIP: Inativo";
+          vipBadge.textContent = "VIP: Inativo";
           vipBadge.classList.remove("vip-on");
           vipBadge.classList.add("vip-off");
         }
       }
       const tab = this._devGmActiveTab || "skins";
-      document.querySelectorAll(".dev-gm-tab-btn").forEach((b) => {
+      document.querySelectorAll(".dev-gm-tab-btn[data-devtab]").forEach((b) => {
         b.classList.toggle("active", b.dataset.devtab === tab);
       });
 
@@ -6442,13 +6445,23 @@ export class UIManager {
       document.getElementById("btn-close-dev-gm-shop")?.addEventListener("click", () => {
         document.getElementById("modal-dev-gm-shop")?.classList.add("hidden");
       });
-      document.querySelectorAll(".dev-gm-tab-btn").forEach((b) => {
+      document.querySelectorAll(".dev-gm-tab-btn[data-devtab]").forEach((b) => {
         b.addEventListener("click", () => {
-          this._devGmActiveTab = b.dataset.devtab || "skins";
+          const nextTab = b.dataset.devtab || "skins";
+          if (nextTab === "test_arena") {
+            const isAdm = Boolean(this._devGmShopData?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
+            if (!isAdm) return;
+            document.getElementById("modal-dev-gm-shop")?.classList.add("hidden");
+            this.openAdmTestArenaModal();
+            return;
+          }
+          this._devGmActiveTab = nextTab;
           if (this._devGmShopData) renderDevGmShop(this._devGmShopData);
         });
       });
     }
+
+    this.initAdmTestArenaUI();
 
     this.socket.off("quest_completed");
     this.socket.on("quest_completed", ({ questId, rewardGold, rewardExp } = {}) => {
@@ -9199,5 +9212,200 @@ export class UIManager {
       }
       if (emojiEl) emojiEl.style.display = "none";
     }
+  }
+
+  initAdmTestArenaUI() {
+    if (this._admTestArenaBound) return;
+    this._admTestArenaBound = true;
+    this._admArenaTab = "bosses";
+    this._admArenaSelected = [];
+    this._admArenaCatalog = { bosses: [], monsters: [] };
+
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+
+    this.socket?.off("adm_test_arena_catalog_result");
+    this.socket?.on("adm_test_arena_catalog_result", (res) => {
+      if (!res?.ok) {
+        this.showGameToast?.(res?.error || "Falha ao carregar catálogo da Arena de Testes.", "error");
+        return;
+      }
+      this._admArenaCatalog = {
+        bosses: Array.isArray(res.bosses) ? res.bosses : [],
+        monsters: Array.isArray(res.monsters) ? res.monsters : []
+      };
+      this.renderAdmTestArena();
+    });
+
+    this.socket?.off("adm_enter_test_arena_result");
+    this.socket?.on("adm_enter_test_arena_result", (res) => {
+      const btn = document.getElementById("btn-adm-enter-test-arena");
+      if (btn) {
+        btn.disabled = (this._admArenaSelected?.length || 0) < 1;
+        btn.textContent = "Entrar na Arena de Testes";
+      }
+      if (!res?.ok) {
+        this.showGameToast?.(res?.error || "Falha ao entrar na Arena de Testes.", "error");
+        return;
+      }
+      document.getElementById("modal-adm-test-arena")?.classList.add("hidden");
+      document.getElementById("modal-dev-gm-shop")?.classList.add("hidden");
+      this.syncAdmTestArenaHud("arena_de_testes_adm");
+    });
+
+    document.getElementById("btn-close-adm-test-arena")?.addEventListener("click", () => {
+      document.getElementById("modal-adm-test-arena")?.classList.add("hidden");
+    });
+
+    document.querySelectorAll(".adm-arena-tabs .dev-gm-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._admArenaTab = btn.dataset.arenatab || "bosses";
+        this.renderAdmTestArena();
+      });
+    });
+
+    document.getElementById("adm-arena-search")?.addEventListener("input", () => {
+      this.renderAdmTestArena();
+    });
+
+    document.getElementById("btn-adm-arena-clear")?.addEventListener("click", () => {
+      this._admArenaSelected = [];
+      this.renderAdmTestArena();
+    });
+
+    document.getElementById("btn-adm-enter-test-arena")?.addEventListener("click", () => {
+      const selected = Array.isArray(this._admArenaSelected) ? this._admArenaSelected : [];
+      if (selected.length < 1 || selected.length > 3) return;
+      const btn = document.getElementById("btn-adm-enter-test-arena");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Preparando Arena...";
+      }
+      this.socket?.emit("adm_enter_test_arena", { monsterCodes: selected.map((x) => x.code) });
+    });
+
+    document.getElementById("btn-adm-hud-swap")?.addEventListener("click", () => {
+      this.openAdmTestArenaModal();
+    });
+
+    document.getElementById("btn-adm-hud-exit")?.addEventListener("click", () => {
+      this.socket?.emit("adm_leave_test_arena");
+    });
+
+    this._escHtmlArena = esc;
+  }
+
+  openAdmTestArenaModal() {
+    const isAdm = Boolean(this._devGmShopData?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
+    if (!isAdm) return;
+    document.getElementById("modal-adm-test-arena")?.classList.remove("hidden");
+    this.renderAdmTestArena();
+    if (!this._admArenaCatalog?.bosses?.length && !this._admArenaCatalog?.monsters?.length) {
+      this.socket?.emit("adm_test_arena_catalog");
+    }
+  }
+
+  syncAdmTestArenaHud(mapId) {
+    const hud = document.getElementById("adm-test-arena-hud");
+    if (!hud) return;
+    const isAdm = Boolean(this._devGmShopData?.isAdmin || this.isAdminAccount || this.localPlayerState?.isAdmin);
+    const show = isAdm && mapId === "arena_de_testes_adm";
+    hud.classList.toggle("hidden", !show);
+  }
+
+  renderAdmTestArena() {
+    const esc = this._escHtmlArena || ((s) => String(s || ""));
+    const tab = this._admArenaTab || "bosses";
+    document.querySelectorAll(".adm-arena-tabs .dev-gm-tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.arenatab === tab);
+    });
+
+    const selected = Array.isArray(this._admArenaSelected) ? this._admArenaSelected : [];
+    const pill = document.getElementById("adm-arena-count-pill");
+    if (pill) pill.textContent = `Selecionados: ${selected.length}/3`;
+
+    const enterBtn = document.getElementById("btn-adm-enter-test-arena");
+    if (enterBtn) {
+      enterBtn.disabled = selected.length < 1 || selected.length > 3;
+      enterBtn.textContent = "Entrar na Arena de Testes";
+    }
+
+    const hintEl = document.getElementById("adm-arena-hint");
+    if (hintEl) {
+      hintEl.textContent = selected.length === 0
+        ? "Escolha entre 1 e 3 criaturas para iniciar."
+        : `${selected.length} criatura(s) pronta(s) para invocação na Arena de Testes.`;
+    }
+
+    const slotsEl = document.getElementById("adm-arena-slots");
+    if (slotsEl) {
+      slotsEl.innerHTML = [0, 1, 2].map((idx) => {
+        const item = selected[idx];
+        if (!item) {
+          return `<div class="adm-arena-slot"><span>Slot ${idx + 1}: Vazio</span></div>`;
+        }
+        return `<div class="adm-arena-slot filled">
+          <span><b>${esc(item.name)}</b> (Nv. ${Number(item.level || 1)})</span>
+          <button type="button" class="adm-arena-slot-remove" data-slot-idx="${idx}">Remover</button>
+        </div>`;
+      }).join("");
+      slotsEl.querySelectorAll(".adm-arena-slot-remove").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.slotIdx);
+          this._admArenaSelected.splice(idx, 1);
+          this.renderAdmTestArena();
+        });
+      });
+    }
+
+    const gridEl = document.getElementById("adm-arena-grid");
+    if (!gridEl) return;
+    const list = tab === "bosses" ? (this._admArenaCatalog?.bosses || []) : (this._admArenaCatalog?.monsters || []);
+    const q = String(document.getElementById("adm-arena-search")?.value || "").trim().toLowerCase();
+    const filtered = q
+      ? list.filter((m) => m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q))
+      : list;
+
+    if (!list.length) {
+      gridEl.innerHTML = `<p style="color:#cbd5e0;">Carregando catálogo de criaturas...</p>`;
+      return;
+    }
+    if (!filtered.length) {
+      gridEl.innerHTML = `<p style="color:#cbd5e0;">Nenhuma criatura encontrada para "${esc(q)}".</p>`;
+      return;
+    }
+
+    const selCodes = new Set(selected.map((x) => x.code));
+    gridEl.innerHTML = `<div class="adm-arena-grid">
+      ${filtered.map((m) => {
+        const isSel = selCodes.has(m.code);
+        const spr = encodeURIComponent(m.sprite_key || m.code);
+        return `<div class="adm-arena-card ${isSel ? "selected" : ""}" data-code="${esc(m.code)}">
+          <div class="dev-gm-skin-preview" style="background-image:url('/sprites_padronizados/${spr}.webp'), url('/sprites_padronizados/${spr}.png');"></div>
+          <div class="adm-arena-card-name">${esc(m.name)}</div>
+          <div class="adm-arena-card-meta">Nv. ${Number(m.level || 1)} &bull; ${m.is_boss ? "Boss" : "Monstro"}</div>
+        </div>`;
+      }).join("")}
+    </div>`;
+
+    gridEl.querySelectorAll(".adm-arena-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const code = card.dataset.code;
+        const foundIdx = this._admArenaSelected.findIndex((x) => x.code === code);
+        if (foundIdx >= 0) {
+          this._admArenaSelected.splice(foundIdx, 1);
+          this.renderAdmTestArena();
+          return;
+        }
+        if (this._admArenaSelected.length >= 3) {
+          this.showGameToast?.("Limite máximo de 3 criaturas por sessão na Arena de Testes.", "warn");
+          return;
+        }
+        const entry = filtered.find((x) => x.code === code);
+        if (entry) {
+          this._admArenaSelected.push(entry);
+          this.renderAdmTestArena();
+        }
+      });
+    });
   }
 }

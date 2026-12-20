@@ -5290,7 +5290,8 @@ export function registerSocketHandlers(io, gameEngine) {
           priceFlorins: 5
         })),
         pendingPicpayRequest: pendingReq.rows?.[0] || null,
-        username: currentPlayer.username || currentPlayer.name
+        username: currentPlayer.username || currentPlayer.name,
+        isAdmin: Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin)
       });
     }
 
@@ -8173,6 +8174,42 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!res?.ok) {
         socket.emit("system_event", { category: "system", text: res?.reason || "Falha ao invocar Filho da Puta Júnior." });
       }
+    });
+
+    socket.on("adm_test_arena_catalog", async () => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin || !currentPlayer) {
+        return socket.emit("adm_test_arena_catalog_result", { ok: false, error: "Acesso restrito à administração." });
+      }
+      const catalog = await gameEngine.getAdmTestArenaCatalog();
+      socket.emit("adm_test_arena_catalog_result", { ok: true, ...catalog });
+    });
+
+    socket.on("adm_enter_test_arena", async ({ monsterCodes } = {}) => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin || !currentPlayer) {
+        return socket.emit("adm_enter_test_arena_result", { ok: false, error: "Acesso restrito à administração." });
+      }
+      const res = await gameEngine.admTestArenaEnter(currentPlayer, monsterCodes);
+      if (!res?.ok) {
+        socket.emit("adm_enter_test_arena_result", { ok: false, error: res?.error || "Falha ao iniciar Arena de Testes." });
+        socket.emit("system_event", { category: "system", text: res?.error || "Falha ao iniciar Arena de Testes." });
+        return;
+      }
+      await doFastTravel("arena_de_testes_adm", {
+        bypassCombatCheck: true,
+        bypassUnlockCheck: true,
+        preferredTile: { x: res.spawnX, y: res.spawnY }
+      });
+      socket.emit("adm_enter_test_arena_result", { ok: true, spawned: res.spawned });
+      const names = (res.spawned || []).map((s) => s.name).join(", ");
+      socket.emit("system_event", { category: "system", text: `Arena de Testes iniciada com: ${names}` });
+    });
+
+    socket.on("adm_leave_test_arena", async () => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin || !currentPlayer) return;
+      await doFastTravel("taverna", { bypassCombatCheck: true, bypassUnlockCheck: true });
     });
 
     // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)

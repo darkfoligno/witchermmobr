@@ -914,6 +914,7 @@ app.get("/api/maps/ready", async (req, res) => {
             ambient_theme: mp.ambientTheme || "temeria_forest",
             published_data: JSON.stringify(mp.data || {}),
             is_default_spawn: mp.isDefaultSpawn ? 1 : 0,
+            is_test_only: mp.isTestOnly ? 1 : 0,
             map_scale: mp.mapScale || 1.0
           });
         }
@@ -950,12 +951,12 @@ app.get("/api/maps/ready", async (req, res) => {
       let activeReadDb = db;
       let result = null;
       try {
-        result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
+        result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale, is_test_only FROM maps");
       } catch (dbErr) {
         console.warn("[GET /api/maps/ready] Falha ao consultar DB principal (tentando local.db/memória):", dbErr?.message || dbErr);
         try {
           activeReadDb = createClient({ url: "file:database/local.db" });
-          result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale FROM maps");
+          result = await activeReadDb.execute("SELECT id, name, width, height, ambient_theme, published_data, is_default_spawn, map_scale, is_test_only FROM maps");
         } catch (localErr) {
           console.warn("[GET /api/maps/ready] Fallback local.db indisponível:", localErr?.message || localErr);
         }
@@ -1009,6 +1010,7 @@ app.get("/api/maps/ready", async (req, res) => {
             ambient_theme: mp.ambientTheme || "temeria_forest",
             published_data: JSON.stringify(mp.data || {}),
             is_default_spawn: mp.isDefaultSpawn ? 1 : 0,
+            is_test_only: mp.isTestOnly ? 1 : 0,
             map_scale: mp.mapScale || 1.0
           });
         }
@@ -1059,6 +1061,7 @@ app.get("/api/maps/ready", async (req, res) => {
 
         let pData = {};
         try { pData = JSON.parse(m.published_data || "{}"); } catch (e) {}
+        if (pData?.isTestOnly || Number(m.is_test_only || 0) === 1 || m.id === "arena_de_testes_adm") continue;
         const rawSpawns = Array.isArray(pData.spawns) ? pData.spawns.filter((s) => s && s.monsterId) : [];
         const uniqueMonsterKeys = [...new Set(rawSpawns.map((s) => s.monsterId))];
         const uniqueMonsters = uniqueMonsterKeys.map((k) => monsterByKey.get(k)?.name || k);

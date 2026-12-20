@@ -50,7 +50,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=20261218_mobfix1">
+  <link rel="stylesheet" href="/css/style.css?v=20261220_bloco8">
   <link rel="stylesheet" href="/css/mobile-hud.css?v=20261218_mobfix1">
   <script src="/js/i18n.js?v=20261211_switch1"></script>
 </head>
@@ -1885,26 +1885,71 @@
         <header class="dev-gm-header">
           <img src="/assets/portraits/npc_dev_gm_bust.png" alt="Dev (GM)" class="dev-gm-portrait" />
           <div class="dev-gm-title-wrap">
-            <h2 class="dev-gm-title">👑 LOJA DE FLORINS &amp; PLANO VIP — DEV (GM)</h2>
+            <h2 class="dev-gm-title">LOJA DE FLORINS &amp; PLANO VIP — DEV (GM)</h2>
             <span class="dev-gm-subtitle">Apoie o servidor e desbloqueie cosméticos, heróis e utilidades exclusivas</span>
           </div>
           <div class="dev-gm-pills">
-            <span class="dev-gm-pill" title="Saldo de Florins">💠 <span id="dev-gm-florins-bal">0</span> Florins</span>
-            <span class="dev-gm-pill vip-off" id="dev-gm-vip-badge">👑 VIP: Inativo</span>
+            <span class="dev-gm-pill" title="Saldo de Florins"><span id="dev-gm-florins-bal">0</span> Florins</span>
+            <span class="dev-gm-pill vip-off" id="dev-gm-vip-badge">VIP: Inativo</span>
           </div>
           <button class="modal-close-btn" id="btn-close-dev-gm-shop">&times;</button>
         </header>
         <div class="dev-gm-tabs">
-          <button type="button" class="dev-gm-tab-btn active" data-devtab="skins">🎭 Skins</button>
-          <button type="button" class="dev-gm-tab-btn" data-devtab="boosters">⚡ Boosters &amp; Itens</button>
-          <button type="button" class="dev-gm-tab-btn" data-devtab="gwent">🃏 Cartas de Gwent</button>
-          <button type="button" class="dev-gm-tab-btn" data-devtab="heroes">⚔️ Heróis VIP</button>
-          <button type="button" class="dev-gm-tab-btn" data-devtab="vip">💳 Assinar VIP</button>
+          <button type="button" class="dev-gm-tab-btn active" data-devtab="skins">Skins</button>
+          <button type="button" class="dev-gm-tab-btn" data-devtab="boosters">Boosters &amp; Itens</button>
+          <button type="button" class="dev-gm-tab-btn" data-devtab="gwent">Cartas de Gwent</button>
+          <button type="button" class="dev-gm-tab-btn" data-devtab="heroes">Heróis VIP</button>
+          <button type="button" class="dev-gm-tab-btn" data-devtab="vip">Assinar VIP</button>
+          <button type="button" class="dev-gm-tab-btn hidden" id="btn-dev-gm-arena-tab" data-devtab="test_arena">Arena de Testes</button>
         </div>
         <div class="modal-body" id="dev-gm-shop-body" style="padding:14px 16px; overflow-y:auto; flex:1;">
           <p style="color:#cbd5e0;">Carregando loja do Dev (GM)...</p>
         </div>
       </div>
+    </div>
+
+    <!-- Modal Arena de Testes (Exclusivo ADM) -->
+    <div id="modal-adm-test-arena" class="witcher-modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="witcher-window medieval-panel dev-gm-window adm-arena-window">
+        <div class="panel-header-corner tl"></div>
+        <div class="panel-header-corner tr"></div>
+        <div class="panel-header-corner bl"></div>
+        <div class="panel-header-corner br"></div>
+        <header class="dev-gm-header">
+          <img src="/assets/portraits/npc_dev_gm_bust.png" alt="Dev (GM)" class="dev-gm-portrait" />
+          <div class="dev-gm-title-wrap">
+            <h2 class="dev-gm-title">ARENA DE TESTES (ADM)</h2>
+            <span class="dev-gm-subtitle">Selecione de 1 a 3 criaturas (Bosses ou Monstros) para invocar na arena isolada</span>
+          </div>
+          <div class="dev-gm-pills">
+            <span class="dev-gm-pill" id="adm-arena-count-pill">Selecionados: 0/3</span>
+          </div>
+          <button class="modal-close-btn" id="btn-close-adm-test-arena">&times;</button>
+        </header>
+        <div class="adm-arena-toolbar">
+          <div class="adm-arena-tabs">
+            <button type="button" class="dev-gm-tab-btn active" data-arenatab="bosses">Bosses</button>
+            <button type="button" class="dev-gm-tab-btn" data-arenatab="monsters">Monstros</button>
+          </div>
+          <input type="text" id="adm-arena-search" class="dev-gm-input adm-arena-search" placeholder="Buscar criatura por nome ou código...">
+          <button type="button" id="btn-adm-arena-clear" class="witcher-btn adm-arena-clear-btn">Limpar Seleção</button>
+        </div>
+        <div class="adm-arena-slots" id="adm-arena-slots"></div>
+        <div class="modal-body adm-arena-grid-wrap" id="adm-arena-grid">
+          <p style="color:#cbd5e0;">Carregando catálogo de criaturas...</p>
+        </div>
+        <footer class="adm-arena-footer">
+          <span class="adm-arena-hint" id="adm-arena-hint">Escolha entre 1 e 3 criaturas para iniciar.</span>
+          <button type="button" id="btn-adm-enter-test-arena" class="witcher-btn primary-btn adm-arena-enter-btn" disabled>Entrar na Arena de Testes</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Barra Flutuante ADM na Arena de Testes -->
+    <div id="adm-test-arena-hud" class="adm-test-arena-hud hidden">
+      <button type="button" id="btn-adm-hud-swap" class="adm-hud-btn">Trocar Monstros</button>
+      <button type="button" id="btn-adm-hud-exit" class="adm-hud-btn adm-hud-btn-exit">Voltar à Taverna</button>
     </div>
 
   </div>
@@ -1929,7 +1974,7 @@
   <script src="/socket.io/socket.io.js?v=20261217_atlas_fix12"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script type="module" src="/js/main.js?v=20261218_mobfix1"></script>
+  <script type="module" src="/js/main.js?v=20261220_bloco8"></script>
 
 </body>
 </html>

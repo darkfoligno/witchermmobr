@@ -3053,6 +3053,112 @@ const MIGRATIONS = [
 
       console.log("[Migration 042_hym_slorvag_and_junior_event] Concluída com sucesso.");
     }
+  },
+  {
+    version: "043_adm_test_arena_map",
+    description: "Clona arena_do_torneio_de_beauclair para arena_de_testes_adm (exclusivo ADM, isTestOnly=true).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 043] Backup aviso:", e.message));
+      const srcRes = await client.execute({
+        sql: "SELECT * FROM maps WHERE id = ?",
+        args: ["arena_do_torneio_de_beauclair"]
+      });
+      if (!srcRes.rows || srcRes.rows.length === 0) {
+        console.warn("[Migration 043_adm_test_arena_map] Mapa fonte arena_do_torneio_de_beauclair não encontrado.");
+        return;
+      }
+      const src = srcRes.rows[0];
+      let srcData = {};
+      try { srcData = JSON.parse(src.published_data || src.draft_data || "{}"); } catch {}
+
+      const playerSpawn = srcData.playerSpawn && Number.isFinite(Number(srcData.playerSpawn.x))
+        ? { ...srcData.playerSpawn }
+        : { x: Number(src.spawn_x || 176), y: Number(src.spawn_y || 240), tileX: 5, tileY: 7 };
+
+      const safeZones = Array.isArray(srcData.safeZones) && srcData.safeZones.length > 0
+        ? srcData.safeZones
+        : [{
+            id: "sz_adm_spawn",
+            name: "Safe Zone ADM",
+            x: Math.max(0, Number(playerSpawn.x || 176) - 64),
+            y: Math.max(0, Number(playerSpawn.y || 240) - 64),
+            width: 128,
+            height: 128,
+            shape: "rect"
+          }];
+
+      const exitEvent = {
+        id: "evt_adm_arena_exit_taverna",
+        name: "Voltar à Taverna",
+        type: "teleport",
+        x: 96,
+        y: 224,
+        tileX: 3,
+        tileY: 7,
+        width: 32,
+        height: 32,
+        targetMapId: "taverna",
+        targetX: 608,
+        targetY: 512,
+        targetTileX: 19,
+        targetTileY: 16,
+        promptText: "Retornar à Taverna?"
+      };
+
+      const cloneData = {
+        ...srcData,
+        id: "arena_de_testes_adm",
+        name: "Arena de Testes (ADM)",
+        isTestOnly: true,
+        isInstanceTemplate: false,
+        isHuntEventMap: false,
+        playerSpawn,
+        safeZones,
+        spawns: [],
+        npcs: [],
+        chests: [],
+        chestZones: [],
+        fishingSpots: [],
+        miningNodes: [],
+        huntSpawnTiles: [],
+        events: [exitEvent],
+        collisions: Array.isArray(srcData.collisions) ? srcData.collisions : []
+      };
+      const jsonStr = JSON.stringify(cloneData);
+
+      await client.execute({
+        sql: `INSERT INTO maps
+          (id, name, width, height, spawn_x, spawn_y, ambient_theme, draft_data, published_data, version, is_test_only, updated_at, is_default_spawn, bgm_url, map_scale)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, CURRENT_TIMESTAMP, 0, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            width = excluded.width,
+            height = excluded.height,
+            spawn_x = excluded.spawn_x,
+            spawn_y = excluded.spawn_y,
+            ambient_theme = excluded.ambient_theme,
+            draft_data = excluded.draft_data,
+            published_data = excluded.published_data,
+            is_test_only = 1,
+            bgm_url = excluded.bgm_url,
+            map_scale = excluded.map_scale,
+            updated_at = CURRENT_TIMESTAMP`,
+        args: [
+          "arena_de_testes_adm",
+          "Arena de Testes (ADM)",
+          Number(src.width || 1376),
+          Number(src.height || 768),
+          Number(playerSpawn.x || src.spawn_x || 176),
+          Number(playerSpawn.y || src.spawn_y || 240),
+          src.ambient_theme || "toussaint_arena",
+          jsonStr,
+          jsonStr,
+          src.bgm_url || "/assets/audio/bgm/bgmcapitulo3.ogg",
+          Number(src.map_scale || 1.35)
+        ]
+      });
+      console.log("[Migration 043_adm_test_arena_map] Mapa arena_de_testes_adm criado/atualizado com sucesso.");
+    }
   }
 ];
 

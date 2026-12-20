@@ -4973,4 +4973,159 @@ export class GameEngine {
       return { checked: false, error: err.message };
     }
   }
+
+  async getAdmTestArenaCatalog() {
+    const excluded = new Set(["ovelha", "porco", "vaca", "geels_reflexo", "udalryk"]);
+    const rows = [];
+    if (gameData.monsters && gameData.monsters.size > 0) {
+      for (const m of gameData.monsters.values()) {
+        if (m) rows.push(m);
+      }
+    } else {
+      const res = await db.execute("SELECT id, code, name, level, sprite_key, scale, is_boss, tier FROM monsters ORDER BY level ASC, name ASC").catch(() => ({ rows: [] }));
+      for (const r of (res.rows || [])) rows.push(r);
+    }
+    const seen = new Set();
+    const bosses = [];
+    const monsters = [];
+    for (const m of rows) {
+      const code = String(m.code || m.id || "").trim();
+      const lower = code.toLowerCase();
+      if (!code || seen.has(lower) || excluded.has(lower)) continue;
+      seen.add(lower);
+      const tier = String(m.tier || "").toLowerCase();
+      const isBoss = Boolean(m.is_boss) || tier === "boss" || tier === "miniboss" || tier === "world_boss";
+      const entry = {
+        code,
+        name: String(m.name || code),
+        level: Number(m.level || 1),
+        sprite_key: String(m.sprite_key || code),
+        scale: Number(m.scale || 1),
+        is_boss: isBoss,
+        tier: tier || (isBoss ? "boss" : "normal")
+      };
+      if (isBoss) bosses.push(entry);
+      else monsters.push(entry);
+    }
+    bosses.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+    monsters.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+    return { bosses, monsters };
+  }
+
+  async admTestArenaEnter(player, monsterCodes = []) {
+    if (!player || !player.isAdmin) {
+      return { ok: false, error: "Acesso restrito à administração." };
+    }
+    const codes = Array.isArray(monsterCodes)
+      ? monsterCodes.map((c) => String(c || "").trim()).filter(Boolean).slice(0, 3)
+      : [];
+    if (codes.length < 1 || codes.length > 3) {
+      return { ok: false, error: "Selecione entre 1 e 3 criaturas para a Arena de Testes." };
+    }
+    const targetMapId = "arena_de_testes_adm";
+    let arenaMap = this.mapManager?.getMap(targetMapId);
+    if (!arenaMap && typeof this.mapManager?.reloadMap === "function") {
+      arenaMap = await this.mapManager.reloadMap(targetMapId).catch(() => null);
+    }
+    if (!arenaMap) {
+      return { ok: false, error: "Mapa arena_de_testes_adm não encontrado no servidor." };
+    }
+
+    // Remove quaisquer monstros anteriores da arena de testes
+    for (const [instId, m] of this.monsters.entries()) {
+      if (m && m.mapId === targetMapId) {
+        this.monsters.delete(instId);
+      }
+    }
+
+    const resolveTpl = async (code) => {
+      let tpl = gameData.monsters?.get?.(code) || gameData.monsters?.get?.(code.toLowerCase());
+      if (!tpl && gameData.monsters) {
+        for (const v of gameData.monsters.values()) {
+          if (String(v?.code || "").toLowerCase() === code.toLowerCase() || String(v?.id || "").toLowerCase() === code.toLowerCase()) {
+            tpl = v;
+            break;
+          }
+        }
+      }
+      if (!tpl) {
+        const res = await db.execute({ sql: "SELECT * FROM monsters WHERE code = ? OR id = ? LIMIT 1", args: [code, code] }).catch(() => ({ rows: [] }));
+        tpl = res.rows?.[0] || null;
+      }
+      return tpl;
+    };
+
+    const mapW = Number(arenaMap.width || 1376);
+    const mapH = Number(arenaMap.height || 768);
+    const cx = Math.round(mapW * 0.54);
+    const cy = Math.round(mapH * 0.5);
+    const offsets = [
+      [-120, 0],
+      [0, -76],
+      [120, 0]
+    ];
+
+    const spawned = [];
+    const now = Date.now();
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i];
+      const tpl = await resolveTpl(code);
+      if (!tpl) {
+        return { ok: false, error: `Criatura não encontrada no banco: ${code}` };
+      }
+      const [ox, oy] = offsets[i] || [0, 0];
+      const rawX = cx + ox;
+      const rawY = cy + oy;
+      const pos = this.mapManager?.findNearestWalkable
+        ? this.mapManager.findNearestWalkable(targetMapId, rawX, rawY, 14, { avoidSafeZone: true })
+        : { x: rawX, y: rawY };
+      const instId = `adm_test_${targetMapId}_${now}_${i}`;
+      const mon = new Monster(
+        instId,
+        tpl.code || tpl.id || code,
+        pos.x,
+        pos.y,
+        targetMapId,
+        tpl,
+        this.mapManager,
+        {
+          isTemporarySummon: true,
+          summonExpiresAt: now + 24 * 60 * 60 * 1000,
+          gameEngine: this
+        }
+      );
+      mon.spawnX = pos.x;
+      mon.spawnY = pos.y;
+      mon.homeX = pos.x;
+      mon.homeY = pos.y;
+      this.monsters.set(instId, mon);
+      spawned.push({
+        instanceId: instId,
+        code: tpl.code || tpl.id || code,
+        name: tpl.name || code,
+        level: Number(tpl.level || 1),
+        x: pos.x,
+        y: pos.y
+      });
+    }
+
+    let spawnX = Number(arenaMap.spawnX || 176);
+    let spawnY = Number(arenaMap.spawnY || 240);
+    if (Array.isArray(arenaMap.safeZones) && arenaMap.safeZones.length > 0) {
+      const sz = arenaMap.safeZones[0];
+      spawnX = Math.round(Number(sz.x || 0) + Number(sz.width || 0) * 0.5);
+      spawnY = Math.round(Number(sz.y || 0) + Number(sz.height || 0) * 0.5);
+    }
+    const safePos = this.mapManager?.findNearestWalkableTile
+      ? this.mapManager.findNearestWalkableTile(targetMapId, spawnX, spawnY)
+      : { x: spawnX, y: spawnY };
+
+    return {
+      ok: true,
+      mapId: targetMapId,
+      spawnX: safePos.x,
+      spawnY: safePos.y,
+      spawned
+    };
+  }
 }

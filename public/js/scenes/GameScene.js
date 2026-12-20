@@ -464,7 +464,7 @@ export class GameScene extends Phaser.Scene {
     if (this.cameras?.main) {
       this.cameras.main.setViewport(0, 0, vw, vh);
       if (this.localPlayerSprite) {
-        this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
+        this.cameras.main.startFollow(this.localPlayerSprite, false, 0.14, 0.14);
         this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
       }
     }
@@ -510,7 +510,7 @@ export class GameScene extends Phaser.Scene {
     this.applyHeroAppearance(this.localPlayerSprite, initialSprite, localPlayerData.facing || "down");
     this.localPlayerSprite.setDepth(initLocalDepth);
     if (this.cameras?.main) {
-      this.cameras.main.startFollow(this.localPlayerSprite, true, 0.12, 0.12);
+      this.cameras.main.startFollow(this.localPlayerSprite, false, 0.12, 0.12);
       this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
     }
 
@@ -532,7 +532,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 2.1 Câmera Dinâmica Cinematográfica com Interpolação Suave
-    this.cameras.main.startFollow(this.localPlayerSprite, true, 0.075, 0.075);
+    this.cameras.main.startFollow(this.localPlayerSprite, false, 0.075, 0.075);
     this.cameras.main.setFollowOffset(0, -35);
     this.cameras.main.setDeadzone(30, 24);
     this.camLookAhead = { x: 0, y: 0 };
@@ -709,7 +709,9 @@ export class GameScene extends Phaser.Scene {
         const isExplicitTp = reason === "teleport" || reason === "respawn" || reason === "map_change" || Boolean(pos.force);
         const seq = Number(pos.seq);
         const drift = Math.hypot(px - this.localPlayerSprite.x, py - this.localPlayerSprite.y);
-        const isMovingOrRecent = Boolean(this.isLocalMoving) || (Date.now() - (this._lastLocalMoveAt || 0) < 600);
+        const isMovingOrRecent = Boolean(this.isLocalMoving)
+          || (Date.now() - (this._lastLocalMoveAt || 0) < 550)
+          || (Date.now() - (this._lastSkillCastAt || 0) < 550);
 
         const pushDebug = (applied) => {
           if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
@@ -730,7 +732,7 @@ export class GameScene extends Phaser.Scene {
           pushDebug(false);
           return;
         }
-        if (!isExplicitTp && reason === "speed" && drift < 96) {
+        if (!isExplicitTp && reason === "speed" && (isMovingOrRecent || drift < 160)) {
           pushDebug(false);
           return;
         }
@@ -1655,7 +1657,7 @@ export class GameScene extends Phaser.Scene {
           const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 390);
           this.scale?.resize?.(vw, vh);
           this.cameras.main.setViewport(0, 0, vw, vh);
-          this.cameras.main.startFollow(this.localPlayerSprite, true, 0.14, 0.14);
+          this.cameras.main.startFollow(this.localPlayerSprite, false, 0.14, 0.14);
           this.cameras.main.setFollowOffset(0, -35);
           this.cameras.main.setDeadzone(30, 24);
           this.cameras.main.centerOn(data.player.x, data.player.y);
@@ -2297,7 +2299,21 @@ export class GameScene extends Phaser.Scene {
     } else {
       cam.setZoom(this.currentZoom);
     }
+    this.syncCameraBounds();
     window.dispatchEvent(new CustomEvent("game_zoom_updated", { detail: { zoom: this.currentZoom, minZoom: minZ, maxZoom: maxZ } }));
+  }
+
+  syncCameraBounds() {
+    const cam = this.cameras?.main;
+    if (!cam || !this.mapWidthPx || !this.mapHeightPx) return;
+    const zoom = cam.zoom || this.currentZoom || 1;
+    const vpW = (cam.width || this.scale?.width || window.innerWidth) / zoom;
+    const vpH = (cam.height || this.scale?.height || window.innerHeight) / zoom;
+    const bx = this.mapWidthPx <= vpW ? -Math.round((vpW - this.mapWidthPx) * 0.5) : 0;
+    const bw = this.mapWidthPx <= vpW ? Math.round(vpW) : this.mapWidthPx;
+    const by = this.mapHeightPx <= vpH ? -Math.round((vpH - this.mapHeightPx) * 0.5) : 0;
+    const bh = this.mapHeightPx <= vpH ? Math.round(vpH) : this.mapHeightPx;
+    cam.setBounds(bx, by, bw, bh);
   }
 
   calculateMinZoom() {
@@ -2316,7 +2332,6 @@ export class GameScene extends Phaser.Scene {
 
   handleResize(gameSize) {
     if (this.mapWidthPx && this.mapHeightPx) {
-      this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
       if (this.physics && this.physics.world) {
         this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
       }
@@ -2325,6 +2340,7 @@ export class GameScene extends Phaser.Scene {
         if (this.setGameZoom) this.setGameZoom(minZ, false);
         else this.cameras.main.setZoom(minZ);
       }
+      this.syncCameraBounds();
     }
     if (this.localPlayerSprite && this.cameras.main) {
       this.cameras.main.centerOn(this.localPlayerSprite.x, this.localPlayerSprite.y);
@@ -2336,7 +2352,6 @@ export class GameScene extends Phaser.Scene {
     this.mapWidthPx = wPx;
     this.mapHeightPx = hPx;
 
-    this.cameras.main.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
     if (this.physics && this.physics.world) {
       this.physics.world.setBounds(0, 0, this.mapWidthPx, this.mapHeightPx);
     }
@@ -2346,6 +2361,7 @@ export class GameScene extends Phaser.Scene {
       if (this.setGameZoom) this.setGameZoom(minZ, false);
       else this.cameras.main.setZoom(minZ);
     }
+    this.syncCameraBounds();
   }
 
   _isPermanentTexture(key) {
@@ -3533,7 +3549,7 @@ export class GameScene extends Phaser.Scene {
 
     // Reativa o acompanhamento suave da câmera no jogador e calibra o zoom padrão
     if (this.localPlayerSprite) {
-      this.cameras.main.startFollow(this.localPlayerSprite, true, 0.1, 0.1);
+      this.cameras.main.startFollow(this.localPlayerSprite, false, 0.1, 0.1);
       this.cameras.main.setFollowOffset(0, -35);
       this.cameras.main.setDeadzone(30, 24);
     }
@@ -4534,8 +4550,7 @@ export class GameScene extends Phaser.Scene {
                     onSelectOption: (wOpt) => {
                       if (!wOpt.wish) return showPage("page_intro");
                       this.socket?.once("gaunter_wish_result", (res) => {
-                        this.cameras.main.shake(320, 0.01);
-                        this.cameras.main.flash(450, 210, 40, 40);
+                        this.cameras.main.flash(350, 210, 40, 40);
                         if (this.localPlayerSprite) {
                           this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 60, "DESEJO REALIZADO...", "#ffd700", true);
                         }
@@ -6234,16 +6249,18 @@ export class GameScene extends Phaser.Scene {
           // Reconciliação autoritativa com janela de drenagem de 600ms (zero puxão durante/logo após movimento)
           const drift = Math.hypot(p.x - this.localPlayerSprite.x, p.y - this.localPlayerSprite.y);
           const isMovingLocally = Boolean(this.mobileMove && (Math.abs(this.mobileMove.normX) > 0.05 || Math.abs(this.mobileMove.normY) > 0.05)) || Boolean(this.isLocalMoving);
-          const inMoveGrace = isMovingLocally || (Date.now() - (this._lastLocalMoveAt || 0) < 600);
+          const inMoveGrace = isMovingLocally
+            || (Date.now() - (this._lastLocalMoveAt || 0) < 550)
+            || (Date.now() - (this._lastSkillCastAt || 0) < 550);
           const serverSeq = Number(p.lastMoveSeq);
           const isStaleSnapshot = inMoveGrace && Number.isFinite(serverSeq) && serverSeq < (this._moveSeq || 0) - 8;
           if (!isStaleSnapshot) {
-            if (drift > 180) {
+            if (drift > 240) {
               if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
               window.__moveDebugEvents.push({
                 ts: Date.now(),
                 source: "world_update",
-                reason: "desync_gt_180",
+                reason: "desync_gt_240",
                 distPx: Math.round(drift * 100) / 100,
                 clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
                 serverPos: { x: Math.round(p.x), y: Math.round(p.y) },
@@ -6253,7 +6270,7 @@ export class GameScene extends Phaser.Scene {
               if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
               this.localPlayerSprite.x = p.x;
               this.localPlayerSprite.y = p.y;
-            } else if (drift >= 40 && !inMoveGrace) {
+            } else if (drift >= 24 && !inMoveGrace) {
               if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
               window.__moveDebugEvents.push({
                 ts: Date.now(),
@@ -7344,6 +7361,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    this._lastSkillCastAt = Date.now();
     const actualSlot = targetSkillSlot || window.uiManager?.hotbarSlotSkillMapping?.[slot] || slot;
     this.socket.emit("player_cast_skill", {
       slot: Number(actualSlot),

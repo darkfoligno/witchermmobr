@@ -3484,6 +3484,49 @@ const MIGRATIONS = [
 
       console.log("[Migration 045_fixes_cows_chorabash_lugos_gwent_taverna] Concluída com sucesso.");
     }
+  },
+  {
+    version: "046_clean_hero_vfx_and_slot1",
+    description: "Substitui combos exagerados de Slot 1 por golpes únicos limpos e corrige animações incoerentes/inválidas de Geralt, Iorveth, Saskia e Vivienne.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 046] Backup aviso:", e.message));
+
+      const updates = [
+        // Slot 1 limpos (sem sword-combo / quickdraw-slash / rapier-flurry)
+        ["geralt_1", "pvfx:melee/dagger-slash"],
+        ["eskel_1", "pvfx:melee/dagger-slash"],
+        ["ciri_1", "pvfx:melee/dagger-slash"],
+        ["cerys_1", "pvfx:melee/dagger-slash"],
+        ["saskia_1", "pvfx:melee/dagger-slash"],
+        ["olgierd_1", "pvfx:melee/dagger-slash"],
+        ["vlodimir_1", "pvfx:melee/spear-thrust"],
+        ["vivienne_1", "pvfx:wind/wind-blade"],
+        // Geralt Aard
+        ["geralt_3", "pvfx:wind/shock-cone"],
+        // Iorveth flechas, marca e chuva verde
+        ["iorveth_1", "pvfx:projectiles/arrow-flight"],
+        ["iorveth_2", "pvfx:projectiles/arrow-flight"],
+        ["iorveth_3", "pvfx:projectiles/arrow-flight"],
+        ["iorveth_6", "pvfx:status/target-mark"],
+        ["iorveth_7", "pvfx:nature/leaf-storm"],
+        ["iorveth_8", "pvfx:projectiles/holy-lance-flight"],
+        // Saskia & Vivienne chaves inválidas corrigidas
+        ["saskia_2", "pvfx:fire/fire-breath"],
+        ["saskia_7", "pvfx:fire/meteor-strike"],
+        ["vivienne_4", "pvfx:status/charm-hearts"],
+        ["vivienne_5", "pvfx:holy/holy-cast"],
+        ["vivienne_8", "pvfx:wind/tornado"]
+      ];
+
+      for (const [skillId, animId] of updates) {
+        await client.execute({
+          sql: "UPDATE skills SET animation_id = ? WHERE id = ?",
+          args: [animId, skillId]
+        });
+      }
+
+      console.log(`[Migration 046_clean_hero_vfx_and_slot1] ${updates.length} skills atualizadas com sucesso.`);
+    }
   }
 ];
 

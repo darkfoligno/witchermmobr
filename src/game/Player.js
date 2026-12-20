@@ -978,6 +978,22 @@ export class Player {
     return key === "vlodimir";
   }
 
+  getEffectiveSpeedMult() {
+    let speedMult = 1.0;
+    if (this.buffs?.has("speed_boost") || this.buffs?.has("speed_buff")) {
+      const spdSt = gameData.getStatusEffect?.("speed_boost");
+      speedMult += spdSt?.speed_mult ? (Number(spdSt.speed_mult) - 1.0) : 0.38;
+    }
+    if (this.buffs?.has("stealth")) {
+      speedMult += 0.20;
+    }
+    if (this.buffs?.has("slow") || this.buffs?.has("confusion_slow") || this.buffs?.has("disorientation")) {
+      const slowSt = gameData.getStatusEffect?.("slow");
+      speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
+    }
+    return Math.max(0.25, speedMult);
+  }
+
   validateAndMove(newX, newY) {
     if (!Number.isFinite(Number(newX)) || !Number.isFinite(Number(newY))) {
       this.isMoving = false;
@@ -1023,18 +1039,7 @@ export class Player {
       return { valid: false, reason: "Paralisado ou imobilizado." };
     }
 
-    let speedMult = 1.0;
-    if (this.buffs.has("speed_boost") || this.buffs.has("speed_buff")) {
-      const spdSt = gameData.getStatusEffect?.("speed_boost");
-      speedMult += spdSt?.speed_mult ? (Number(spdSt.speed_mult) - 1.0) : 0.38;
-    }
-    if (this.buffs.has("stealth")) {
-      speedMult += 0.20;
-    }
-    if (this.buffs.has("slow") || this.buffs.has("confusion_slow") || this.buffs.has("disorientation")) {
-      const slowSt = gameData.getStatusEffect?.("slow");
-      speedMult -= slowSt?.speed_mult ? (1.0 - Number(slowSt.speed_mult)) : 0.45;
-    }
+    const speedMult = this.getEffectiveSpeedMult();
     const liveScale = Number(gameData.settings?.get("base_speed_scale"));
     if (Number.isFinite(liveScale) && liveScale > 0 && liveScale !== this.speedScale) {
       this.speedScale = liveScale;
@@ -1042,13 +1047,13 @@ export class Player {
     }
     const effectiveSpeed = this.baseSpeed * speedMult;
 
-    // Fase 2 (Item 2.5): Token Bucket de distância acumulada por segundo (tolera rajadas após lag)
+    // Fase 2 (Item 2.5): Token Bucket de distância acumulada por segundo (tolera rajadas após lag 150-250ms)
     const elapsedSec = Math.max(0, Math.min(2.0, (now - (this.lastBudgetRefill || now)) / 1000));
     this.lastBudgetRefill = now;
     this.lastMoveTime = now;
 
-    const maxBudget = effectiveSpeed * 1.5 + 96;
-    const refillRate = effectiveSpeed * 1.35;
+    const maxBudget = effectiveSpeed * 1.65 + 110;
+    const refillRate = effectiveSpeed * 1.38;
     this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
     const dx = newX - this.x;
@@ -1760,7 +1765,7 @@ export class Player {
       physResistance: this.physResistance ?? 10,
       elemResistance: this.elemResistance ?? 10,
       skillMasteryPct: Number(this.skillMasteryPct || 0),
-      speed: Math.round(this.baseSpeed),
+      speed: Math.round(this.baseSpeed * this.getEffectiveSpeedMult()),
       partyId: this.partyId,
       activeStance: this.activeStance || "mode_a",
       isStealthed: this.buffs.has("stealth"),
@@ -1817,7 +1822,7 @@ export class Player {
       physResistance: this.physResistance ?? 10,
       elemResistance: this.elemResistance ?? 10,
       skillMasteryPct: Number(this.skillMasteryPct || 0),
-      speed: Math.round(this.baseSpeed),
+      speed: Math.round(this.baseSpeed * this.getEffectiveSpeedMult()),
       activeStance: this.activeStance || "mode_a",
       isTransformed: !!this.transformedSprite,
       transformSpriteKey: this.transformedSprite || null,

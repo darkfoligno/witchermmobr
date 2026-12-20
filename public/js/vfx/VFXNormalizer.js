@@ -87,12 +87,12 @@ export function normalizePvfxEffect(skillData, pvfxEntry, casterSprite = null, t
   const casterFeetX = Number(casterSprite?.x ?? skillData.fromX ?? skillData.x ?? 0);
   const casterFeetY = Number(casterSprite?.y ?? skillData.fromY ?? skillData.y ?? 0);
   const casterH = Math.max(36, Number(casterSprite?.displayHeight || 60));
-  const casterChestY = casterFeetY - casterH * 0.45;
+  const casterChestY = casterFeetY - casterH * 0.32;
 
   const targetFeetX = Number(targetSprite?.x ?? skillData.targetX ?? skillData.x ?? casterFeetX);
   const targetFeetY = Number(targetSprite?.y ?? skillData.targetY ?? skillData.y ?? casterFeetY);
   const targetH = Math.max(36, Number(targetSprite?.displayHeight || 60));
-  const targetChestY = targetFeetY - targetH * 0.45;
+  const targetChestY = targetFeetY - targetH * 0.32;
 
   const facingAngleMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
   const rawDist = Math.hypot(targetFeetX - casterFeetX, targetChestY - casterChestY);
@@ -122,9 +122,9 @@ export function normalizePvfxEffect(skillData, pvfxEntry, casterSprite = null, t
   let depth = Math.floor(targetFeetY) + 25;
 
   if (archetype === "MELEE") {
-    const reach = Math.min(44, Math.max(22, rawDist > 4 ? rawDist * 0.72 : 24));
-    startX = casterFeetX + Math.cos(aimAngle) * Math.min(22, reach);
-    startY = casterChestY + Math.sin(aimAngle) * Math.min(22, reach);
+    const reach = Math.min(32, Math.max(18, rawDist > 4 ? rawDist * 0.65 : 22));
+    startX = casterFeetX + Math.cos(aimAngle) * Math.min(20, reach);
+    startY = casterChestY + Math.sin(aimAngle) * Math.min(20, reach);
     endX = startX;
     endY = startY;
     depth = Math.floor(Math.max(casterFeetY, targetFeetY)) + 25;
@@ -171,11 +171,11 @@ export function normalizePvfxEffect(skillData, pvfxEntry, casterSprite = null, t
   let targetFps = 12;
   let minDurationMs = 300;
   if (archetype === "MELEE") {
-    targetFps = 12;
-    minDurationMs = 280;
+    targetFps = 14;
+    minDurationMs = 210;
   } else if (archetype === "PROJECTILE") {
     targetFps = 12;
-    minDurationMs = 320;
+    minDurationMs = 260;
   } else if (archetype === "BEAM_CONE" || archetype === "TARGET_IMPACT") {
     targetFps = 12;
     minDurationMs = 380;
@@ -197,12 +197,12 @@ export function normalizePvfxEffect(skillData, pvfxEntry, casterSprite = null, t
   let scale = 1;
   let scaleY = 1;
   if (archetype === "MELEE") {
-    targetPx = 52;
-    scale = clamp(targetPx / maxDim, 0.45, 1.15);
+    targetPx = 42;
+    scale = clamp(targetPx / maxDim, 0.35, 0.95);
     scaleY = scale;
   } else if (archetype === "PROJECTILE") {
-    targetPx = 42;
-    scale = clamp(targetPx / maxDim, 0.35, 1.1);
+    targetPx = 34;
+    scale = clamp(targetPx / maxDim, 0.32, 0.9);
     scaleY = scale;
   } else if (archetype === "BEAM_CONE") {
     const beamLen = clamp(Number(skillData.range || 120), 80, 144);

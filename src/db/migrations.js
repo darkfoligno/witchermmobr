@@ -2415,6 +2415,245 @@ const MIGRATIONS = [
 
       console.log(`[Migration 038_aggro_vlodimir_speeds_respawns] 9 agressivos, 26 velocidades e ${respawnMap.size} respawns calibrados.`);
     }
+  },
+  {
+    version: "039_cap2_6_healers_and_vesemir_quests",
+    description: "Adiciona 1 NPC de cura nas Safe Zones dos 50 mapas dos Caps 2-6 e estende as missões de Vesemir (q_vesemir_11..q_vesemir_60) até o fim do Cap 6.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 039] Backup aviso:", e.message));
+
+      const HEALERS = [
+        { npcId: "sarah", name: "Sarah", title: "Púero de Novigrad", sprite: "sarah", scale: 0.24 },
+        { npcId: "johnny", name: "Johnny", title: "Púero do Pântano", sprite: "johnny", scale: 0.24 },
+        { npcId: "damadolago", name: "Dama do Lago", title: "Guardiã das Águas", sprite: "damadolago", scale: 0.24 },
+        { npcId: "trololo", name: "Trololo", title: "Troll Patriota de Redânia", sprite: "trololo", scale: 0.24 }
+      ];
+      const HEALER_IDS = new Set(["sarah", "johnny", "jhonny", "damadolago", "trololo", "puero"]);
+
+      const CAP2_6_QUESTS = [
+        // Capítulo 2 (11..20)
+        { num: 11, chap: 2, mapId: "apiario_de_honeyfill", mapName: "Apiário de Honeyfill", boss: "o_fantasma_apiario", bossName: "O Fantasma do Apiário", lv: 68 },
+        { num: 12, chap: 2, mapId: "florestas_de_flotsam", mapName: "Florestas de Flotsam", boss: "rainha_endriuga", bossName: "Rainha Endriúga", lv: 68 },
+        { num: 13, chap: 2, mapId: "margens_do_rio_pontar", mapName: "Margens do Rio Pontar", boss: "kayran", bossName: "Kayran", lv: 68 },
+        { num: 14, chap: 2, mapId: "catacumbas_da_ilha_do_templo", mapName: "Catacumbas da Ilha do Templo", boss: "katakan", bossName: "Katakan", lv: 78 },
+        { num: 15, chap: 2, mapId: "cripta_real_de_vizima", mapName: "Cripta Real de Vizima", boss: "striga", bossName: "Striga", lv: 73 },
+        { num: 16, chap: 2, mapId: "esgotos_de_vizima", mapName: "Esgotos de Vizima", boss: "zeugl", bossName: "Zeugl", lv: 73 },
+        { num: 17, chap: 2, mapId: "planicie_da_nevoa_kaedwen", mapName: "Planície da Névoa de Kaedwen", boss: "draugir", bossName: "Draugir", lv: 78 },
+        { num: 18, chap: 2, mapId: "ruas_e_esgotos_de_oxenfurt", mapName: "Ruas e Esgotos de Oxenfurt", boss: "sapo_principe", bossName: "Sapo Príncipe", lv: 78 },
+        { num: 19, chap: 2, mapId: "mansao_von_everec", mapName: "Mansão von Everec", boss: "etereo", bossName: "Etéreo", lv: 85 },
+        { num: 20, chap: 2, mapId: "ruinas_de_kaer_morhen", mapName: "Ruínas de Kaer Morhen", boss: "frightener", bossName: "Frightener", lv: 83 },
+        // Capítulo 3 (21..30)
+        { num: 21, chap: 3, mapId: "arena_do_torneio_de_beauclair", mapName: "Arena do Torneio de Beauclair", boss: "shaelmaar", bossName: "Shaelmaar", lv: 87 },
+        { num: 22, chap: 3, mapId: "moinho_de_dulcinea", mapName: "Moinho de Dulcinea", boss: "golyat", bossName: "Golyat", lv: 86 },
+        { num: 23, chap: 3, mapId: "vinhedos_de_coronata_e_vermentino", mapName: "Vinhedos de Coronata e Vermentino", boss: "gruteiro", bossName: "Gruteiro", lv: 88 },
+        { num: 24, chap: 3, mapId: "monte_gorgon", mapName: "Monte Gorgon", boss: "basilisco_de_prata", bossName: "Basilisco de Prata", lv: 92 },
+        { num: 25, chap: 3, mapId: "picos_de_sansretour", mapName: "Picos de Sansretour", boss: "arquegrifo", bossName: "Arquegrifo", lv: 93 },
+        { num: 26, chap: 3, mapId: "ruinas_de_trastamara", mapName: "Ruínas de Trastamara", boss: "liche_anciao", bossName: "Liche Ancião", lv: 91 },
+        { num: 27, chap: 3, mapId: "ruinas_do_castelo_de_zurbarran", mapName: "Ruínas do Castelo de Zurbarrán", boss: "korrigan", bossName: "Korrigan", lv: 94 },
+        { num: 28, chap: 3, mapId: "caverna_do_sonegado_anciao", mapName: "Caverna do Sonegado Ancião", boss: "orianna", bossName: "Orianna", lv: 97 },
+        { num: 29, chap: 3, mapId: "terra_das_mil_fabulas", mapName: "Terra das Mil Fábulas", boss: "bruxa_ma", bossName: "Bruxa Má", lv: 98 },
+        { num: 30, chap: 3, mapId: "tesham_mutna", mapName: "Tesham Mutna", boss: "protofleder", bossName: "Protofleder", lv: 96 },
+        // Capítulo 4 (31..40)
+        { num: 31, chap: 4, mapId: "altar_submerso_de_skellige", mapName: "Altar Submerso de Skellige", boss: "dagon", bossName: "Dagon", lv: 101 },
+        { num: 32, chap: 4, mapId: "costa_de_ard_skellig", mapName: "Costa de Ard Skellig", boss: "ekhnidea", bossName: "Ekhnidea", lv: 99 },
+        { num: 33, chap: 4, mapId: "floresta_de_fayrlund", mapName: "Floresta de Fayrlund", boss: "kernun", bossName: "Kernun", lv: 99 },
+        { num: 34, chap: 4, mapId: "ilha_de_eldberg", mapName: "Ilha de Eldberg", boss: "chernobog", bossName: "Chernobog", lv: 100 },
+        { num: 35, chap: 4, mapId: "jardim_de_freya", mapName: "Jardim de Freya", boss: "boss_morkvarg", bossName: "Morkvarg", lv: 100 },
+        { num: 36, chap: 4, mapId: "montanha_careca_ilha_sagrada", mapName: "Montanha Careca", boss: "sibilante", bossName: "Sibilante", lv: 101 },
+        { num: 37, chap: 4, mapId: "montanhas_de_an_skellig", mapName: "Montanhas de An Skellig", boss: "morvudd", bossName: "Morvudd", lv: 100 },
+        { num: 38, chap: 4, mapId: "penhascos_de_spikeroog", mapName: "Penhascos de Spikeroog", boss: "melusine", bossName: "Melusine", lv: 99 },
+        { num: 39, chap: 4, mapId: "slorvag", mapName: "Svorlag", boss: "hym", bossName: "Hym", lv: 100 },
+        { num: 40, chap: 4, mapId: "undvik_skellige", mapName: "Undvik", boss: "gigante_de_gelo", bossName: "Gigante de Gelo", lv: 100 },
+        // Capítulo 5 (41..50)
+        { num: 41, chap: 5, mapId: "dunas_da_costa_de_ofieri", mapName: "Dunas da Costa de Ofieri", boss: "aeschna", bossName: "Aeschna", lv: 116 },
+        { num: 42, chap: 5, mapId: "oasis_de_zangvebar", mapName: "Oásis de Zangvebar", boss: "armadilha_solar", bossName: "Armadilha Solar", lv: 117 },
+        { num: 43, chap: 5, mapId: "deserto_de_korath", mapName: "Deserto de Korath", boss: "verme_de_areia", bossName: "Verme de Areia", lv: 126 },
+        { num: 44, chap: 5, mapId: "ruinas_do_templo_solar", mapName: "Ruínas do Templo Solar", boss: "ifrit", bossName: "Ifrit", lv: 127 },
+        { num: 45, chap: 5, mapId: "canion_das_sombras_escaldantes", mapName: "Cânion das Sombras Escaldantes", boss: "chorabash", bossName: "Chorabash", lv: 136 },
+        { num: 46, chap: 5, mapId: "catacumbas_dos_sultoes_antigos", mapName: "Catacumbas dos Sultões Antigos", boss: "therazane", bossName: "Therazane", lv: 137 },
+        { num: 47, chap: 5, mapId: "fortaleza_de_obsidiana", mapName: "Fortaleza de Obsidiana", boss: "dragao_vermelho", bossName: "Dragão Vermelho", lv: 138 },
+        { num: 48, chap: 5, mapId: "palacio_astral_de_ofieri", mapName: "Palácio Astral de Ofieri", boss: "gaunter_odimm_boss", bossName: "Gaunter O'Dimm", lv: 155 },
+        { num: 49, chap: 5, mapId: "sea_of_sands", mapName: "Mar de Areias", boss: "manticora", bossName: "Mantícora", lv: 151 },
+        { num: 50, chap: 5, mapId: "torre_dos_ventos_de_ofieri", mapName: "Torre dos Ventos de Ofieri", boss: "djinn", bossName: "Djinn", lv: 152 },
+        // Capítulo 6 (51..60)
+        { num: 51, chap: 6, mapId: "dlc_daevon_kaedwen", mapName: "Daevon", boss: "dlc_boss_lugubre", bossName: "Lúgubre", lv: 51 },
+        { num: 52, chap: 6, mapId: "dlc_vattweir", mapName: "Vattweir", boss: "dlc_escuridao_templo", bossName: "Escuridão do Templo", lv: 53 },
+        { num: 53, chap: 6, mapId: "dlc_tauren_sodden", mapName: "Tauren", boss: "dlc_rainha_branca", bossName: "Rainha Branca", lv: 54 },
+        { num: 54, chap: 6, mapId: "dlc_callejan", mapName: "Calleján", boss: "dlc_shaw_okami", bossName: "Shaw Okami", lv: 55 },
+        { num: 55, chap: 6, mapId: "dlc_casa_das_lagrimas", mapName: "Casa das Lágrimas", boss: "dlc_helel", bossName: "Helel", lv: 56 },
+        { num: 56, chap: 6, mapId: "dlc_kaer_levr", mapName: "Kaer Levr", boss: "dlc_boss_nargor", bossName: "Nargor", lv: 57 },
+        { num: 57, chap: 6, mapId: "dlc_castelo_rhys", mapName: "Castelo Rhys", boss: "dlc_boss_darko", bossName: "Darko", lv: 58 },
+        { num: 58, chap: 6, mapId: "dlc_caed_myrkvid", mapName: "Caed Myrkvid", boss: "dlc_nightfall", bossName: "Nightfall", lv: 59 },
+        { num: 59, chap: 6, mapId: "dlc_gruta_do_diabo", mapName: "Gruta do Diabo", boss: "dlc_boss_verdum", bossName: "Verdum", lv: 60 },
+        { num: 60, chap: 6, mapId: "dlc_fortaleza_primordial", mapName: "Fortaleza Primordial", boss: "dlc_boss_lysandro", bossName: "Lysandro", lv: 62 }
+      ];
+
+      const toTile = (v, isPixelHint = false) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return null;
+        return (isPixelHint || n >= 64) ? Math.floor(n / 32) : Math.floor(n);
+      };
+
+      const pickHealerTile = (d) => {
+        const w = Number(d.width) || 43;
+        const h = Number(d.height) || 24;
+        const blocked = new Set();
+        if (Array.isArray(d.collisions)) {
+          for (const c of d.collisions) {
+            if (!c || !Number.isFinite(Number(c.x)) || !Number.isFinite(Number(c.y))) continue;
+            const cw = Number(c.w ?? c.width);
+            const ch = Number(c.h ?? c.height);
+            const isPx = (Number.isFinite(cw) && cw >= 32) || Number(c.x) >= w || Number(c.y) >= h;
+            const tx0 = isPx ? Math.floor(Number(c.x) / 32) : Math.floor(Number(c.x));
+            const ty0 = isPx ? Math.floor(Number(c.y) / 32) : Math.floor(Number(c.y));
+            const tw = Number.isFinite(cw) ? Math.max(1, Math.ceil((isPx ? cw : cw * 32) / 32)) : 1;
+            const th = Number.isFinite(ch) ? Math.max(1, Math.ceil((isPx ? ch : ch * 32) / 32)) : 1;
+            for (let dx = 0; dx < tw; dx++) {
+              for (let dy = 0; dy < th; dy++) {
+                blocked.add(`${tx0 + dx},${ty0 + dy}`);
+              }
+            }
+          }
+        }
+        const occupied = new Set();
+        const ps = d.playerSpawn || d.spawn;
+        if (ps) {
+          const sx = Number.isFinite(Number(ps.tileX)) ? Math.floor(Number(ps.tileX)) : toTile(ps.x, Number(ps.x) >= w);
+          const sy = Number.isFinite(Number(ps.tileY)) ? Math.floor(Number(ps.tileY)) : toTile(ps.y, Number(ps.y) >= h);
+          if (sx !== null && sy !== null) occupied.add(`${sx},${sy}`);
+        }
+        if (Array.isArray(d.spawns)) {
+          for (const sp of d.spawns) {
+            const sx = Number.isFinite(Number(sp.tileX)) ? Math.floor(Number(sp.tileX)) : toTile(sp.x, Number(sp.x) >= w);
+            const sy = Number.isFinite(Number(sp.tileY)) ? Math.floor(Number(sp.tileY)) : toTile(sp.y, Number(sp.y) >= h);
+            if (sx !== null && sy !== null) occupied.add(`${sx},${sy}`);
+          }
+        }
+        if (Array.isArray(d.events)) {
+          for (const ev of d.events) {
+            const isPx = Number(ev.x) >= w || Number(ev.y) >= h;
+            const ex = isPx ? Math.floor(Number(ev.x) / 32) : Math.floor(Number(ev.x) || 0);
+            const ey = isPx ? Math.floor(Number(ev.y) / 32) : Math.floor(Number(ev.y) || 0);
+            const ew = Math.max(1, Math.floor(Number(ev.width) || 1));
+            const eh = Math.max(1, Math.floor(Number(ev.height) || 1));
+            for (let dx = 0; dx < ew; dx++) {
+              for (let dy = 0; dy < eh; dy++) {
+                occupied.add(`${ex + dx},${ey + dy}`);
+              }
+            }
+          }
+        }
+
+        const safeTiles = [];
+        if (Array.isArray(d.safeZones)) {
+          for (const z of d.safeZones) {
+            if (!z) continue;
+            const isPx = Number(z.width) >= 32 || Number(z.x) >= w || Number(z.y) >= h;
+            const tx = Number.isFinite(Number(z.tileX)) ? Math.floor(Number(z.tileX)) : toTile(z.x, isPx);
+            const ty = Number.isFinite(Number(z.tileY)) ? Math.floor(Number(z.tileY)) : toTile(z.y, isPx);
+            if (tx !== null && ty !== null && tx >= 0 && ty >= 0 && tx < w && ty < h) {
+              safeTiles.push({ x: tx, y: ty });
+            }
+          }
+        }
+
+        for (const z of safeTiles) {
+          const key = `${z.x},${z.y}`;
+          if (!blocked.has(key) && !occupied.has(key)) {
+            return z;
+          }
+        }
+        for (const z of safeTiles) {
+          const key = `${z.x},${z.y}`;
+          if (!blocked.has(key)) {
+            return z;
+          }
+        }
+        if (safeTiles.length > 0) return safeTiles[0];
+        if (ps) {
+          const sx = Number.isFinite(Number(ps.tileX)) ? Math.floor(Number(ps.tileX)) : (toTile(ps.x, Number(ps.x) >= w) ?? 15);
+          const sy = Number.isFinite(Number(ps.tileY)) ? Math.floor(Number(ps.tileY)) : (toTile(ps.y, Number(ps.y) >= h) ?? 12);
+          return { x: Math.min(w - 1, Math.max(0, sx + 1)), y: sy };
+        }
+        return { x: 15, y: 12 };
+      };
+
+      let placedCount = 0;
+      for (let idx = 0; idx < CAP2_6_QUESTS.length; idx++) {
+        const q = CAP2_6_QUESTS[idx];
+        const healer = HEALERS[idx % HEALERS.length];
+        const mapRes = await client.execute({
+          sql: "SELECT id, published_data, draft_data FROM maps WHERE id = ?",
+          args: [q.mapId]
+        });
+        if (mapRes.rows.length > 0) {
+          const row = mapRes.rows[0];
+          let chosenTile = null;
+          const patchMapJson = (raw) => {
+            if (!raw) return raw;
+            let d = {};
+            try { d = JSON.parse(raw); } catch { return raw; }
+            if (!Array.isArray(d.spawns)) d.spawns = [];
+            const alreadyHas = d.spawns.some((sp) => {
+              if (!sp || (sp.type !== "npc" && !sp.npcId)) return false;
+              const nid = String(sp.npcId || sp.id || sp.sprite || "").toLowerCase();
+              return HEALER_IDS.has(nid);
+            });
+            if (alreadyHas) return raw;
+            if (!chosenTile) chosenTile = pickHealerTile(d);
+            d.spawns.push({
+              id: `spawn_healer_${q.mapId}`,
+              type: "npc",
+              npcId: healer.npcId,
+              name: healer.name,
+              title: healer.title,
+              sprite: healer.sprite,
+              scale: healer.scale,
+              tileX: chosenTile.x,
+              tileY: chosenTile.y,
+              x: chosenTile.x,
+              y: chosenTile.y,
+              facing: "down",
+              movement: "look_player",
+              wanderRadius: 1,
+              moveMode: "fixed"
+            });
+            return JSON.stringify(d);
+          };
+
+          const pubNew = patchMapJson(row.published_data);
+          const drfNew = patchMapJson(row.draft_data);
+          if (pubNew !== row.published_data || drfNew !== row.draft_data) {
+            await client.execute({
+              sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              args: [pubNew, drfNew, q.mapId]
+            });
+            placedCount++;
+          }
+        }
+
+        // Inserir missão q_vesemir_11..q_vesemir_60
+        const qId = `q_vesemir_${String(q.num).padStart(2, "0")}`;
+        const prevId = `q_vesemir_${String(q.num - 1).padStart(2, "0")}`;
+        const minLv = q.chap === 6 ? 50 : Math.max(1, q.lv - 4);
+        const maxLv = q.chap === 6 ? 150 : q.lv;
+        const levelReq = q.chap === 6 ? `Nv. ${q.lv}+ (Escala Dinâmica)` : `Nv. ${minLv}-${maxLv}`;
+        const gold = q.chap === 6 ? 25000 + (q.num - 50) * 2500 : 6000 + (q.num - 10) * 950;
+        const exp = q.chap === 6 ? 7000000 + (q.num - 50) * 800000 : 950000 + (q.num - 10) * 260000;
+        const title = `Cap. ${q.chap}: Ameaça em ${q.mapName}`;
+        const desc = `Vesemir ordenou a investigação de ${q.mapName}. Derrote ${q.bossName} para abrir caminho e registrar esta região nos arquivos de Kaer Morhen.`;
+        const lore = `Missão de progressão do Bestiário de Vesemir no Capítulo ${q.chap}, enfrentando ${q.bossName} em ${q.mapName}.`;
+
+        await client.execute({
+          sql: `INSERT OR REPLACE INTO game_quests
+            (id, category, title, level_req, description, lore, target_type, target_count, reward_gold, reward_exp, reward_item_id, map_id, status, npc_id, min_level, max_level, target_id, target_monster_code, reward_item_count, prerequisite_quest_id, target_item_id, required_count)
+            VALUES (?, 'missoes', ?, ?, ?, ?, 'kill_monster', 1, ?, ?, NULL, ?, 'active', 'vesemir', ?, ?, ?, ?, 1, ?, NULL, 1)`,
+          args: [qId, title, levelReq, desc, lore, gold, exp, q.mapId, minLv, maxLv, q.boss, q.boss, prevId]
+        });
+      }
+
+      console.log(`[Migration 039_cap2_6_healers_and_vesemir_quests] ${placedCount} mapas receberam NPC de cura na Safe Zone e 50 missões (q_vesemir_11..q_vesemir_60) registradas.`);
+    }
   }
 ];
 

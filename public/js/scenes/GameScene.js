@@ -656,6 +656,30 @@ export class GameScene extends Phaser.Scene {
       }
     });
     onSock("event_actions", (data) => this.handleEventActions(data));
+    onSock("npc_support_heal_started", (data) => {
+      const dur = Math.max(1000, Number(data?.durationMs || 10000));
+      this.startSupportHealChannelUi(dur);
+    });
+    onSock("npc_support_heal_cancelled", (data) => {
+      this.stopSupportHealChannelUi();
+      const msg = data?.text || "Cura cancelada! Você precisa permanecer parado por 10 segundos.";
+      window.uiManager?.showNotification?.(msg, "warning");
+      if (this.localPlayerSprite) {
+        this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 48, "Cura cancelada!", "#fc8181", false);
+      }
+    });
+    onSock("npc_support_heal_result", (res) => {
+      this.stopSupportHealChannelUi();
+      if (res?.ok && res?.completed) {
+        window.WitcherAudio?.playSfx?.("heal", 120);
+        window.uiManager?.showNotification?.("Cura concluída! Vitalidade restaurada.", "success");
+        if (this.localPlayerSprite) {
+          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 48, "Vitalidade Restaurada!", "#68d391", true);
+        }
+      } else if (res?.text && !res?.ok) {
+        window.uiManager?.showNotification?.(res.text, "warning");
+      }
+    });
     onSock("correct_position", (pos) => {
       if (this.isDead) return;
       if (this.localPlayerSprite && pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
@@ -4563,18 +4587,7 @@ export class GameScene extends Phaser.Scene {
               });
               this.socket?.emit("arminho_heal");
             } else if (act === "support_heal") {
-              this.socket?.once("npc_support_heal_result", (res) => {
-                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                  detail: {
-                    speaker: npcData.name,
-                    title: npcData.title,
-                    text: res?.text || "Sua vitalidade foi restaurada!",
-                    avatar: defaultAvatar,
-                    options: [{ text: "Obrigado!", action: "goto_page", target: "page_intro" }],
-                    onSelectOption: () => showPage("page_intro")
-                  }
-                }));
-              });
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               this.socket?.emit("npc_support_heal", { npcId });
             } else if (act === "teleport_pomar_branco") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
@@ -7887,6 +7900,53 @@ export class GameScene extends Phaser.Scene {
         hitAnim.play("anim_hit");
         hitAnim.on("animationcomplete", () => hitAnim.destroy());
       }
+    }
+  }
+
+  startSupportHealChannelUi(durationMs = 10000) {
+    this.stopSupportHealChannelUi();
+    let box = document.getElementById("support-heal-channel-bar");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "support-heal-channel-bar";
+      box.style.cssText = "position:fixed;bottom:145px;left:50%;transform:translateX(-50%);z-index:9500;background:rgba(16,12,8,0.92);border:2px solid #c89b3c;border-radius:6px;padding:8px 14px;min-width:250px;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,0.75);pointer-events:none;font-family:'Cinzel',Georgia,serif;";
+      box.innerHTML = `
+        <div id="support-heal-label" style="color:#f6e05e;font-size:12px;font-weight:bold;margin-bottom:4px;">Restaurando vitalidade... 10s</div>
+        <div style="width:100%;height:8px;background:#1a1510;border:1px solid #5a422d;border-radius:4px;overflow:hidden;">
+          <div id="support-heal-fill" style="width:0%;height:100%;background:linear-gradient(90deg,#38a169,#68d391);transition:width 0.1s linear;"></div>
+        </div>
+        <div style="color:#cbd5e0;font-size:10px;margin-top:3px;font-family:Inter,sans-serif;">Permaneça parado</div>
+      `;
+      document.body.appendChild(box);
+    }
+    box.style.display = "block";
+    const startAt = Date.now();
+    const fill = document.getElementById("support-heal-fill");
+    const label = document.getElementById("support-heal-label");
+    if (this.localPlayerSprite) {
+      this.localPlayerSprite.setTint(0x68d391);
+    }
+    this._supportHealTimer = setInterval(() => {
+      const elapsed = Date.now() - startAt;
+      const pct = Math.min(100, (elapsed / durationMs) * 100);
+      const remSec = Math.max(0, Math.ceil((durationMs - elapsed) / 1000));
+      if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+      if (label) label.textContent = `Restaurando vitalidade... ${remSec}s`;
+      if (elapsed >= durationMs) {
+        this.stopSupportHealChannelUi();
+      }
+    }, 100);
+  }
+
+  stopSupportHealChannelUi() {
+    if (this._supportHealTimer) {
+      clearInterval(this._supportHealTimer);
+      this._supportHealTimer = null;
+    }
+    const box = document.getElementById("support-heal-channel-bar");
+    if (box) box.style.display = "none";
+    if (this.localPlayerSprite && !this.isDead) {
+      this.localPlayerSprite.clearTint?.();
     }
   }
 

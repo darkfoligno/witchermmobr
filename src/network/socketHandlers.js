@@ -928,6 +928,9 @@ export function registerSocketHandlers(io, gameEngine) {
         if (currentPlayer._gatheringActive && Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 4) {
           gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao se mover.");
         }
+        if (currentPlayer._supportHealChannel && (Math.hypot(currentPlayer.x - currentPlayer._supportHealChannel.startX, currentPlayer.y - currentPlayer._supportHealChannel.startY) > 6 || Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 1)) {
+          gameEngine.cancelSupportHeal(currentPlayer, "Cura cancelada! Você precisa permanecer parado por 10 segundos.");
+        }
       }
       if (!res.valid) {
         const now = Date.now();
@@ -1762,6 +1765,9 @@ export function registerSocketHandlers(io, gameEngine) {
     safeOn("player_cast_skill", ({ slot, targetData } = {}) => {
       if (currentPlayer?._gatheringActive) {
         gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao atacar.");
+      }
+      if (currentPlayer?._supportHealChannel) {
+        gameEngine.cancelSupportHeal(currentPlayer, "Cura cancelada! Você precisa permanecer parado por 10 segundos.");
       }
       if (!currentPlayer || currentPlayer.hp <= 0) return;
 
@@ -4887,7 +4893,56 @@ export function registerSocketHandlers(io, gameEngine) {
             q_vesemir_07: "carvalhoancestral",
             q_vesemir_08: "pantanoretorcido",
             q_vesemir_09: "poleirodocorvo",
-            q_vesemir_10: "undvik"
+            q_vesemir_10: "apiario_de_honeyfill",
+            q_vesemir_11: "florestas_de_flotsam",
+            q_vesemir_12: "margens_do_rio_pontar",
+            q_vesemir_13: "catacumbas_da_ilha_do_templo",
+            q_vesemir_14: "cripta_real_de_vizima",
+            q_vesemir_15: "esgotos_de_vizima",
+            q_vesemir_16: "planicie_da_nevoa_kaedwen",
+            q_vesemir_17: "ruas_e_esgotos_de_oxenfurt",
+            q_vesemir_18: "mansao_von_everec",
+            q_vesemir_19: "ruinas_de_kaer_morhen",
+            q_vesemir_20: "arena_do_torneio_de_beauclair",
+            q_vesemir_21: "moinho_de_dulcinea",
+            q_vesemir_22: "vinhedos_de_coronata_e_vermentino",
+            q_vesemir_23: "monte_gorgon",
+            q_vesemir_24: "picos_de_sansretour",
+            q_vesemir_25: "ruinas_de_trastamara",
+            q_vesemir_26: "ruinas_do_castelo_de_zurbarran",
+            q_vesemir_27: "caverna_do_sonegado_anciao",
+            q_vesemir_28: "terra_das_mil_fabulas",
+            q_vesemir_29: "tesham_mutna",
+            q_vesemir_30: "altar_submerso_de_skellige",
+            q_vesemir_31: "costa_de_ard_skellig",
+            q_vesemir_32: "floresta_de_fayrlund",
+            q_vesemir_33: "ilha_de_eldberg",
+            q_vesemir_34: "jardim_de_freya",
+            q_vesemir_35: "montanha_careca_ilha_sagrada",
+            q_vesemir_36: "montanhas_de_an_skellig",
+            q_vesemir_37: "penhascos_de_spikeroog",
+            q_vesemir_38: "slorvag",
+            q_vesemir_39: "undvik_skellige",
+            q_vesemir_40: "dunas_da_costa_de_ofieri",
+            q_vesemir_41: "oasis_de_zangvebar",
+            q_vesemir_42: "deserto_de_korath",
+            q_vesemir_43: "ruinas_do_templo_solar",
+            q_vesemir_44: "canion_das_sombras_escaldantes",
+            q_vesemir_45: "catacumbas_dos_sultoes_antigos",
+            q_vesemir_46: "fortaleza_de_obsidiana",
+            q_vesemir_47: "palacio_astral_de_ofieri",
+            q_vesemir_48: "sea_of_sands",
+            q_vesemir_49: "torre_dos_ventos_de_ofieri",
+            q_vesemir_50: "dlc_daevon_kaedwen",
+            q_vesemir_51: "dlc_vattweir",
+            q_vesemir_52: "dlc_tauren_sodden",
+            q_vesemir_53: "dlc_callejan",
+            q_vesemir_54: "dlc_casa_das_lagrimas",
+            q_vesemir_55: "dlc_kaer_levr",
+            q_vesemir_56: "dlc_castelo_rhys",
+            q_vesemir_57: "dlc_caed_myrkvid",
+            q_vesemir_58: "dlc_gruta_do_diabo",
+            q_vesemir_59: "dlc_fortaleza_primordial"
           };
           const nextUnlockMap = VESEMIR_NEXT_MAP[questId] || null;
           if (nextUnlockMap) {
@@ -7246,11 +7301,14 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("arminho_heal_result", { ok: true, text: "Que a brisa de Skellige feche suas feridas, bruxo. Sua vitalidade e energia estão restauradas!" });
     });
 
-    // NPCs de Apoio (Sarah, Johnny, Dama do Lago, Trololo): Cura 100% PV + Retorno ao Pomar Branco
+    // NPCs de Apoio (Sarah, Johnny, Dama do Lago, Trololo): Canalização obrigatória de 10 segundos parado
     safeOn("npc_support_heal", ({ npcId } = {}) => {
       if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
       if (currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel || getCombatLockRemainingSec(currentPlayer) > 0) {
         return socket.emit("npc_support_heal_result", { ok: false, text: "Não é possível receber cura de apoio durante combate, duelo ou Arena." });
+      }
+      if (currentPlayer._supportHealChannel) {
+        return socket.emit("npc_support_heal_result", { ok: false, text: "Você já está recebendo uma cura! Permaneça parado." });
       }
       const nowH = Date.now();
       if (currentPlayer._lastNpcSupportHealAt && (nowH - currentPlayer._lastNpcSupportHealAt) < 15000) {
@@ -7260,21 +7318,33 @@ export function registerSocketHandlers(io, gameEngine) {
       if ((currentPlayer._gaunterNoHealUntil && nowH < currentPlayer._gaunterNoHealUntil) || currentPlayer.getEquippedPassives?.().blocksHealItems) {
         return socket.emit("npc_support_heal_result", { ok: false, text: "Uma maldição impede qualquer cura de fechar suas feridas agora!" });
       }
-      currentPlayer._lastNpcSupportHealAt = nowH;
-      currentPlayer.hp = currentPlayer.maxHp;
-      currentPlayer.energy = currentPlayer.maxEnergy;
-      socket.emit("self_stats", currentPlayer.toSelfStats());
       const id = String(npcId || "").toLowerCase();
+      const mapObj = gameEngine.mapManager?.getMap?.(currentPlayer.mapId);
+      const mapSpawns = [...(mapObj?.npcs || []), ...(mapObj?.data?.spawns || [])];
+      const npcMatch = mapSpawns.find((n) => String(n?.npcId || n?.id || "").toLowerCase() === id);
+      if (npcMatch) {
+        const nx = Number(npcMatch.x) > 120 ? Number(npcMatch.x) : Number(npcMatch.tileX ?? npcMatch.x ?? 0) * 32 + 16;
+        const ny = Number(npcMatch.y) > 120 ? Number(npcMatch.y) : Number(npcMatch.tileY ?? npcMatch.y ?? 0) * 32 + 16;
+        if (Math.hypot(currentPlayer.x - nx, currentPlayer.y - ny) > 220) {
+          return socket.emit("npc_support_heal_result", { ok: false, text: "Aproxime-se do curandeiro para iniciar a cura." });
+        }
+      }
       const lines = {
         sarah: "Prontinho! Fiz uma mágica de púero bem quentinha! Você tá novinho em folha, hehehe!",
         johnny: "Tomei emprestado um pouco de brilho do sol do pântano pra você! Agora tá 100% inteiro, amigo!",
         damadolago: "Que as águas cristalinas lavem suas chagas e restaurem tua força vital, bruxo.",
         trololo: "Trololo passa erva boa de Redânia! Hoomano forte de novo! Agora não morre perto dos barcos!"
       };
-      socket.emit("npc_support_heal_result", {
-        ok: true,
-        text: lines[id] || "Sua vitalidade e energia foram 100% restauradas!"
-      });
+      currentPlayer._supportHealChannel = {
+        npcId: id,
+        startX: currentPlayer.x,
+        startY: currentPlayer.y,
+        mapId: currentPlayer.mapId,
+        startedAt: nowH,
+        endsAt: nowH + 10000,
+        successText: lines[id] || "Cura concluída! Vitalidade restaurada."
+      };
+      socket.emit("npc_support_heal_started", { npcId: id, durationMs: 10000 });
     });
 
     safeOn("npc_teleport_pomar", async () => {

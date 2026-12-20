@@ -890,6 +890,39 @@ export class GameEngine {
     };
   }
 
+  cancelSupportHeal(player, reasonText = "Cura cancelada! Você precisa permanecer parado por 10 segundos.") {
+    if (!player?._supportHealChannel) return false;
+    player._supportHealChannel = null;
+    if (player.socketId && this.io) {
+      this.io.to(player.socketId).emit("npc_support_heal_cancelled", { ok: false, text: reasonText });
+    }
+    return true;
+  }
+
+  processSupportHealChannel(player, now = Date.now()) {
+    const ch = player?._supportHealChannel;
+    if (!ch) return;
+    const movedDist = Math.hypot((player.x || 0) - ch.startX, (player.y || 0) - ch.startY);
+    if (player.isDead || player.hp <= 0 || player.mapId !== ch.mapId || movedDist > 6 || player.arenaRoomId || player._inBaraoDuel) {
+      this.cancelSupportHeal(player, "Cura cancelada! Você precisa permanecer parado por 10 segundos.");
+      return;
+    }
+    if (now >= ch.endsAt) {
+      player._supportHealChannel = null;
+      player._lastNpcSupportHealAt = now;
+      player.hp = player.maxHp;
+      player.energy = player.maxEnergy;
+      if (player.socketId && this.io) {
+        this.io.to(player.socketId).emit("self_stats", player.toSelfStats());
+        this.io.to(player.socketId).emit("npc_support_heal_result", {
+          ok: true,
+          completed: true,
+          text: ch.successText || "Cura concluída! Vitalidade restaurada."
+        });
+      }
+    }
+  }
+
   _rebuildSpatialHashes() {
     for (const h of this.playerHashByMap.values()) h.clear();
     for (const h of this.monsterHashByMap.values()) h.clear();
@@ -1174,7 +1207,8 @@ export class GameEngine {
     for (const player of this.players.values()) {
       try {
         player.update(dt);
-      WitcherItemEffects.onTick(player, dt / 1000);
+        WitcherItemEffects.onTick(player, dt / 1000);
+        this.processSupportHealChannel(player);
       } catch (err) {
         console.error(`[GameEngine] Erro no tick do jogador ${player?.id}:`, err.message);
       }

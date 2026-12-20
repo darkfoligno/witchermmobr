@@ -512,6 +512,104 @@ export class Monster {
         }
       }
     }
+    // Udalryk protegido em Slorvag: aliado estacionário e invulnerável a jogadores
+    if (this.isProtectedUdalryk) {
+      this.state = "IDLE";
+      this.isMoving = false;
+      this.facing = "down";
+      this.x = this.spawnX;
+      this.y = this.spawnY;
+      return;
+    }
+
+    // Filho da Puta Júnior: nunca ataca, caminha 1 tile por 1 tile em linha reta ignorando colisões até escapeTile
+    if (this.isJuniorEscapeBoss) {
+      this.targetPlayerId = null;
+      const path = Array.isArray(this.juniorPath) ? this.juniorPath : [];
+      if (path.length > 0 && this.juniorPathIdx < path.length) {
+        const wp = path[this.juniorPathIdx];
+        const dx = wp.x - this.x;
+        const dy = wp.y - this.y;
+        const dist = Math.hypot(dx, dy);
+        // ~1.1s por tile (43px / 1.1s ~= 39px/s * mapScale)
+        const stepSpeed = (36 * Number(this.juniorMapScale || 1.0));
+        const step = stepSpeed * (dt / 1000);
+        if (dist <= Math.max(4, step)) {
+          this.x = wp.x;
+          this.y = wp.y;
+          this.juniorPathIdx++;
+          if (this.juniorPathIdx >= path.length) {
+            this.isMoving = false;
+            (spatialCtx?.engine || this.gameEngine)?.onJuniorEscaped?.(this);
+            return;
+          }
+        } else {
+          this.x += (dx / dist) * step;
+          this.y += (dy / dist) * step;
+          this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+        }
+        this.state = "ROAM";
+        this.isMoving = true;
+      }
+      return;
+    }
+
+    // Nocnica (Mini Boss) em Slorvag: passiva enquanto Hym estiver IDLE; ao Hym entrar em combate, caça o Udalryk vivo mais próximo
+    if (this.isHymNocnica) {
+      if (!this.hymEventActive) {
+        this.state = "IDLE";
+        this.isMoving = false;
+        this.targetPlayerId = null;
+        return;
+      }
+      const eng = spatialCtx?.engine || this.gameEngine;
+      let nearestUdalryk = null;
+      let bestDist = Infinity;
+      for (const m of (eng?.monsters?.values?.() || [])) {
+        if (m && m.isProtectedUdalryk && m.mapId === this.mapId && m.state !== "DEAD" && m.hp > 0) {
+          const d = Math.hypot(m.x - this.x, m.y - this.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearestUdalryk = m;
+          }
+        }
+      }
+      if (nearestUdalryk) {
+        const dx = nearestUdalryk.x - this.x;
+        const dy = nearestUdalryk.y - this.y;
+        const dist = Math.hypot(dx, dy);
+        this.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+        if (dist > (this.attackRange || 72)) {
+          const spd = (this.moveSpeed || 135) * (dt / 1000);
+          this.x += (dx / dist) * spd;
+          this.y += (dy / dist) * spd;
+          this.state = "CHASE";
+          this.isMoving = true;
+        } else {
+          this.isMoving = false;
+          this.state = "ATTACK";
+          if (!this.lastAttackTime || (now - this.lastAttackTime) >= (this.attackCooldownMs || 1150)) {
+            this.lastAttackTime = now;
+            const hitDmg = Math.max(1, Number(this.attack || this.template?.attack_power || 760));
+            nearestUdalryk.hp = Math.max(0, nearestUdalryk.hp - hitDmg);
+            eng?.io?.to(this.mapId).emit("combat_event", {
+              type: "monster_attack",
+              monsterId: this.instanceId,
+              monsterName: this.template?.name || "Nocnica (Mini Boss)",
+              targetMonsterId: nearestUdalryk.instanceId,
+              damage: hitDmg,
+              x: nearestUdalryk.x,
+              y: nearestUdalryk.y
+            });
+            if (nearestUdalryk.hp <= 0) {
+              eng?.onUdalrykDied?.(nearestUdalryk);
+            }
+          }
+        }
+        return;
+      }
+    }
+
     // Hym: Sombra da Culpa — Arena NPC ("Jarl Possesso") com barra de HP verde
     if (this.specialBehaviors.hymArenaNpc && this.state === "CHASE" && this.hp > 0 && this.gameEngine?.monsters) {
       if (!this._hymNpcId || !this.gameEngine.monsters.has(this._hymNpcId)) {

@@ -6416,21 +6416,28 @@ export class GameScene extends Phaser.Scene {
         const rawCodeLower = String(m.templateId || m.code || safeMonName || "").toLowerCase();
         const isMysteryPomar = this.currentMapId === "pomarbranco" && (rawCodeLower === "verdum" || rawCodeLower === "lugubre");
         const isShowcaseTaverna = this.currentMapId === "taverna" && Boolean(m.stationary || m.isShowcase || Number(m.y || 0) <= 9 * 32);
+        const monCodeLow = String(m.templateId || m.code || m.name || "").toLowerCase();
+        const isUdalrykMon = monCodeLow === "udalryk";
+        const isJuniorMon = monCodeLow === "filho_da_puta_junior";
         const displayName = isMysteryPomar
           ? "?"
-          : (isShowcaseTaverna
-              ? safeMonName.toUpperCase()
-              : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`));
+          : (isUdalrykMon
+              ? "UDALRYK"
+              : (isJuniorMon
+                  ? "Filho da Puta Júnior"
+                  : (isShowcaseTaverna
+                      ? safeMonName.toUpperCase()
+                      : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`))));
         if (isShowcaseTaverna && mSprite.hpBar) {
           mSprite.hpBar.setVisible(false);
         }
         mSprite.nameTag = this.add.text(m.x, m.y - mSprite.displayHeight - 14, displayName, {
           fontFamily: '"Cinzel", "MedievalSharp", Georgia, serif',
-          fontSize: isMysteryPomar ? "13px" : (isShowcaseTaverna ? "11px" : (m.isBoss ? "12px" : "10px")),
+          fontSize: (isMysteryPomar || isJuniorMon) ? "13px" : (isShowcaseTaverna ? "11px" : (m.isBoss ? "12px" : "10px")),
           fontStyle: "bold",
-          color: isMysteryPomar ? "#ffd700" : (isShowcaseTaverna ? "#f5e6c8" : (m.isBoss ? "#f6e05e" : "#fc8181")),
-          stroke: "#000000",
-          strokeThickness: 3,
+          color: (isMysteryPomar || isJuniorMon) ? "#ffd700" : (isUdalrykMon ? "#68d391" : (isShowcaseTaverna ? "#f5e6c8" : (m.isBoss ? "#f6e05e" : "#fc8181"))),
+          stroke: isJuniorMon ? "#111111" : "#000000",
+          strokeThickness: isJuniorMon ? 4 : 3,
           resolution: 3
         }).setOrigin(0.5).setDepth(initialMDepth + 1);
 
@@ -6539,11 +6546,20 @@ export class GameScene extends Phaser.Scene {
 
         const monsterLevel = Number(m.level) > 0 ? Number(m.level) : 1;
         const safeMonName = m.name || m.code || "Criatura";
-        const displayName = isShowcaseTaverna
-          ? safeMonName.toUpperCase()
-          : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`);
+        const monCodeLowUpd = String(m.templateId || m.code || safeMonName || "").toLowerCase();
+        const isUdalrykUpd = monCodeLowUpd === "udalryk";
+        const isJuniorUpd = monCodeLowUpd === "filho_da_puta_junior";
+        const displayName = isUdalrykUpd
+          ? "UDALRYK"
+          : (isJuniorUpd
+              ? "Filho da Puta Júnior"
+              : (isShowcaseTaverna
+                  ? safeMonName.toUpperCase()
+                  : (m.isBoss ? `👑 Nv. ${monsterLevel} · ${safeMonName}` : `Nv. ${monsterLevel} · ${safeMonName}`)));
         if (mSprite.nameTag && mSprite.nameTag.text !== displayName) {
           mSprite.nameTag.setText(displayName);
+          if (isJuniorUpd) mSprite.nameTag.setColor?.("#ffd700");
+          else if (isUdalrykUpd) mSprite.nameTag.setColor?.("#68d391");
         }
 
         // Passiva Especial IA: Invisibilidade (Alfa 0.22)
@@ -7969,7 +7985,20 @@ export class GameScene extends Phaser.Scene {
   }
 
   handleCombatEvent(evt) {
+    if (evt.type === "boss_heal") {
+      if (Number.isFinite(Number(evt.x)) && Number.isFinite(Number(evt.y))) {
+        this.showFloatingText(Number(evt.x), Number(evt.y) - 42, `+${Number(evt.amount || 0)} HP`, "#68d391", true);
+      }
+      return;
+    }
     if (evt.type === "monster_attack") {
+      if (evt.targetMonsterId && !evt.targetPlayerId) {
+        const tm = this.monsters?.get?.(evt.targetMonsterId);
+        if (tm) {
+          this.showFloatingText(tm.x, tm.y - 32, `-${Number(evt.damage || 0)}`, "#fc8181", false);
+        }
+        return;
+      }
       const isLocal = !evt.targetPlayerId || evt.targetPlayerId === this.localPlayer?.id;
       const targetSprite = isLocal ? this.localPlayerSprite : this.otherPlayers.get(evt.targetPlayerId);
 

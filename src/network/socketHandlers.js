@@ -8165,6 +8165,16 @@ export function registerSocketHandlers(io, gameEngine) {
       await doFastTravel(wb?.mapId || "kaermorhen");
     });
 
+    socket.on("admin_spawn_junior", ({ mapId } = {}) => {
+      const isAdmin = Boolean(authenticatedUser?.isAdmin || currentPlayer?.isAdmin);
+      if (!isAdmin) return;
+      const res = gameEngine.spawnJuniorEvent(mapId || null);
+      socket.emit("admin_spawn_junior_result", res);
+      if (!res?.ok) {
+        socket.emit("system_event", { category: "system", text: res?.reason || "Falha ao invocar Filho da Puta Júnior." });
+      }
+    });
+
     // Fase 4B: Comandos de GM via Socket (exige is_admin no servidor + auditoria)
     socket.on("gm_command", async (payload = {}) => {
       const isAdmin = Boolean(authenticatedUser?.isAdmin && currentPlayer?.isAdmin);

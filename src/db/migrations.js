@@ -2965,6 +2965,94 @@ const MIGRATIONS = [
 
       console.log("[Migration 041_map_portals_hazards_aeschna] Concluída com sucesso.");
     }
+  },
+  {
+    version: "042_hym_slorvag_and_junior_event",
+    description: "Registra Udalryk, Nocnica (Mini Boss) e Filho da Puta Júnior em monsters e configura a mecânica do Hym em Slorvag.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 042] Backup aviso:", e.message));
+
+      // 1. Cadastrar Udalryk (aliado protegido em Slorvag: 5 golpes da Nocnica Mini Boss = 760 * 5 = 3800 HP)
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO monsters
+          (id, code, name, type, max_hp, attack_power, magic_attack, defense, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, frame_w, frame_h, scale, is_boss, tier, respawn_sec, level)
+          VALUES ('udalryk', 'udalryk', 'Udalryk', 'human', 3800, 0, 0, 0, 0, 0, 0, 0, 9999, 0, 'Udalryk', 'passive', 256, 256, 0.24, 0, 'normal', 999999, 98)`
+      });
+
+      // 2. Cadastrar Nocnica (Mini Boss) vinculada ao Hym em Slorvag
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO monsters
+          (id, code, name, type, max_hp, attack_power, magic_attack, defense, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, frame_w, frame_h, scale, is_boss, tier, respawn_sec, level)
+          VALUES ('nocnica_hym_miniboss', 'nocnica_hym_miniboss', 'Nocnica (Mini Boss)', 'specter', 26000, 760, 980, 220, 240, 135, 360, 72, 1150, 12000, 'nocnicanova', 'passive', 256, 256, 0.3164, 1, 'miniboss', 999999, 98)`
+      });
+
+      // 3. Cadastrar Filho da Puta Júnior (evento global a cada 30 min)
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO monsters
+          (id, code, name, type, max_hp, attack_power, magic_attack, defense, magic_defense, move_speed, aggro_radius, attack_range, attack_cooldown_ms, exp_reward, sprite_key, behavior, frame_w, frame_h, scale, is_boss, tier, respawn_sec, level)
+          VALUES ('filho_da_puta_junior', 'filho_da_puta_junior', 'Filho da Puta Júnior', 'human', 50000, 0, 0, 60, 60, 110, 0, 0, 9999, 0, 'filhodaputajunior', 'passive', 256, 256, 0.25, 1, 'boss', 0, 100)`
+      });
+
+      // 4. Atualizar Slorvag com 2 Udalryks em (14,4) e (27,5) + 4 Nocnicas (Mini Boss) em (11,3), (11,8), (31,8), (30,3)
+      const slorRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'slorvag'");
+      if (slorRes.rows.length > 0) {
+        const clearTiles = [
+          [14, 4], [27, 5], [11, 3], [11, 8], [31, 8], [30, 3],
+          [12, 3], [13, 3], [13, 4], [12, 4], [11, 4], [11, 5], [11, 6], [11, 7], [12, 7], [13, 5], [14, 5],
+          [28, 5], [29, 5], [30, 4], [30, 5], [29, 3], [28, 3], [27, 3], [27, 4], [31, 7], [31, 6], [30, 8], [29, 8], [28, 8], [27, 7], [27, 6]
+        ];
+        const tileSet = new Set(clearTiles.map(([x, y]) => `${x},${y}`));
+
+        const patchSlorvag = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          const w = Number(d.width) || 43, h = Number(d.height) || 24;
+          if (Array.isArray(d.collisions)) {
+            d.collisions = d.collisions.filter((c) => {
+              if (!c) return false;
+              const isPx = Number(c.w || c.width) >= 32 || Number(c.x) >= w || Number(c.y) >= h;
+              const x0 = isPx ? Math.floor(Number(c.x) / 32) : Math.floor(Number(c.x));
+              const y0 = isPx ? Math.floor(Number(c.y) / 32) : Math.floor(Number(c.y));
+              const cw = Math.max(1, Math.ceil((isPx ? Number(c.w || c.width || 32) : Number(c.w || 1) * 32) / 32));
+              const ch = Math.max(1, Math.ceil((isPx ? Number(c.h || c.height || 32) : Number(c.h || 1) * 32) / 32));
+              for (let dx = 0; dx < cw; dx++) {
+                for (let dy = 0; dy < ch; dy++) {
+                  if (tileSet.has(`${x0 + dx},${y0 + dy}`)) return false;
+                }
+              }
+              return true;
+            });
+          }
+          if (!Array.isArray(d.spawns)) d.spawns = [];
+          d.spawns = d.spawns.filter((s) => {
+            const sid = String(s?.id || "");
+            const mid = String(s?.monsterId || "");
+            return !sid.startsWith("spawn_slorvag_udalryk_")
+              && !sid.startsWith("spawn_slorvag_nocnica_hym_")
+              && mid !== "udalryk"
+              && mid !== "nocnica_hym_miniboss";
+          });
+          d.spawns.push(
+            { id: "spawn_slorvag_udalryk_1", monsterId: "udalryk", tileX: 14, tileY: 4, x: 14, y: 4, count: 1, moveMode: "stationary", stationary: true, pinned: true, behavior: "passive", respawnTime: 999999 },
+            { id: "spawn_slorvag_udalryk_2", monsterId: "udalryk", tileX: 27, tileY: 5, x: 27, y: 5, count: 1, moveMode: "stationary", stationary: true, pinned: true, behavior: "passive", respawnTime: 999999 },
+            { id: "spawn_slorvag_nocnica_hym_1", monsterId: "nocnica_hym_miniboss", tileX: 11, tileY: 3, x: 11, y: 3, count: 1, moveMode: "stationary", behavior: "passive", respawnTime: 999999, sprite: "nocnicanova" },
+            { id: "spawn_slorvag_nocnica_hym_2", monsterId: "nocnica_hym_miniboss", tileX: 11, tileY: 8, x: 11, y: 8, count: 1, moveMode: "stationary", behavior: "passive", respawnTime: 999999, sprite: "nocnicanova" },
+            { id: "spawn_slorvag_nocnica_hym_3", monsterId: "nocnica_hym_miniboss", tileX: 31, tileY: 8, x: 31, y: 8, count: 1, moveMode: "stationary", behavior: "passive", respawnTime: 999999, sprite: "nocnicanova" },
+            { id: "spawn_slorvag_nocnica_hym_4", monsterId: "nocnica_hym_miniboss", tileX: 30, tileY: 3, x: 30, y: 3, count: 1, moveMode: "stationary", behavior: "passive", respawnTime: 999999, sprite: "nocnicanova" }
+          );
+          return JSON.stringify(d);
+        };
+
+        const r = slorRes.rows[0];
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'slorvag'",
+          args: [patchSlorvag(r.published_data), patchSlorvag(r.draft_data)]
+        });
+      }
+
+      console.log("[Migration 042_hym_slorvag_and_junior_event] Concluída com sucesso.");
+    }
   }
 ];
 

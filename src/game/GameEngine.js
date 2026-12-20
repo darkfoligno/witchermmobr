@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CombatSystem } from "./CombatSystem.js";
 import { resolveSafeSpawn } from "./spawnUtils.js";
 import { ArenaManager } from "./ArenaManager.js";
@@ -619,14 +622,14 @@ export class GameEngine {
     const maxPush = 4;
 
     for (const a of this.monsters.values()) {
-      if (!a || a.state === "DEAD" || a.hp <= 0) continue;
+      if (!a || a.state === "DEAD" || a.hp <= 0 || a.isJuniorEscapeBoss || a.isProtectedUdalryk) continue;
       const hash = this.monsterHashByMap.get(a.mapId);
       if (!hash) continue;
 
       const nearby = hash.queryRadius(a.x, a.y, minSep);
       for (let i = 0; i < nearby.length; i++) {
         const b = nearby[i];
-        if (!b || b === a || b.state === "DEAD" || b.hp <= 0) continue;
+        if (!b || b === a || b.state === "DEAD" || b.hp <= 0 || b.isJuniorEscapeBoss || b.isProtectedUdalryk) continue;
         if (String(a.instanceId) >= String(b.instanceId)) continue;
 
         let dx = b.x - a.x;
@@ -1042,6 +1045,12 @@ export class GameEngine {
     this.chestSpawnInterval = setInterval(() => {
       this.spawnTreasureChestsAllMaps();
     }, 1800000);
+
+    // 8. Evento Global a cada 30 minutos: Filho da Puta Júnior nos 60 mapas
+    this.loadJuniorEscapeRoutes();
+    this.juniorEventInterval = setInterval(() => {
+      this.spawnJuniorEvent();
+    }, 30 * 60 * 1000);
   }
 
   stop() {
@@ -2265,6 +2274,38 @@ export class GameEngine {
             other.combatStartTime = Date.now();
           }
         }
+      }
+
+      // Evento Global: Filho da Puta Júnior -> Ouro digno de boss para TODOS que causaram dano
+      if (monster.isJuniorEscapeBoss) {
+        const contributors = new Set();
+        if (killerPlayer?.id) contributors.add(killerPlayer.id);
+        for (const [pId, dmg] of (monster.damageContributors?.entries() || [])) {
+          if (dmg > 0) contributors.add(pId);
+        }
+        const mapMaxLv = Math.max(1, Number(monster.juniorMaxLevel || monster.level || 10));
+        const goldReward = Math.round(1200 + Math.pow(mapMaxLv, 1.45) * 42);
+        const winners = [];
+        for (const pId of contributors) {
+          const p = this.findPlayerById(pId);
+          if (!p) continue;
+          const earned = await PersistenceManager.earnGold(p, goldReward, "junior_event_reward").catch(() => null);
+          if (p.socketId) {
+            this.io.to(p.socketId).emit("gold_gained", { amount: goldReward, totalGold: earned?.gold ?? p.gold });
+            this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
+            this.io.to(p.socketId).emit("system_event", {
+              category: "reward",
+              text: `Filho da Puta Júnior derrotado em ${monster.juniorMapName || monster.mapId}! Você recebeu +${goldReward} Coroas!`
+            });
+          }
+          winners.push(p.name);
+        }
+        this.io.emit("system_event", {
+          category: "world_boss",
+          text: `AVISO GLOBAL: Filho da Puta Júnior foi interceptado e derrotado em ${monster.juniorMapName || monster.mapId}! (${winners.length} participante(s) premiado(s))`
+        });
+        this.monsters.delete(monster.instanceId);
+        return;
       }
 
       // Remove invocações temporárias ou monstros de Caçada (zero respawn)
@@ -4577,11 +4618,191 @@ export class GameEngine {
   onBossReset(boss) {
     if (!boss) return;
     this.cleanupBossMinionsAndClones(boss);
+    if (boss.mapId === "slorvag" && String(boss.code || boss.templateId || "").toLowerCase() === "hym") {
+      this.resetSlorvagHymEncounter(boss);
+    }
     for (const p of this.players.values()) {
       if (p.buffs?.get("necro_antiheal")?.sourceMonsterId === boss.instanceId) {
         p.buffs.delete("necro_antiheal");
       }
     }
+  }
+
+  activateHymSlorvagEvent(hymMonster) {
+    if (!hymMonster || hymMonster.mapId !== "slorvag" || hymMonster.state === "DEAD") return;
+    if (hymMonster._hymEventActive) return;
+    hymMonster._hymEventActive = true;
+    for (const m of this.monsters.values()) {
+      if (m && m.mapId === "slorvag" && m.isHymNocnica && m.state !== "DEAD") {
+        m.hymEventActive = true;
+        m.behavior = "aggressive";
+      }
+    }
+  }
+
+  onUdalrykDied(udalryk) {
+    if (!udalryk || udalryk._deathHandled || udalryk.state === "DEAD") return;
+    udalryk._deathHandled = true;
+    udalryk.hp = 0;
+    udalryk.state = "DEAD";
+    udalryk.isMoving = false;
+
+    for (const m of this.monsters.values()) {
+      if (m && m.mapId === "slorvag" && String(m.code || m.templateId || "").toLowerCase() === "hym" && m.state !== "DEAD" && m.hp > 0) {
+        const healAmt = Math.round(m.maxHp * 0.20);
+        m.hp = Math.min(m.maxHp, m.hp + healAmt);
+        this.io?.to("slorvag").emit("combat_event", {
+          type: "boss_heal",
+          monsterId: m.instanceId,
+          amount: healAmt,
+          x: m.x,
+          y: m.y
+        });
+        break;
+      }
+    }
+    this.io?.to("slorvag").emit("system_event", {
+      category: "combat",
+      text: "Um Udalryk sucumbiu às Nocnicas! O Hym se alimentou da culpa e recuperou 20% de vida!"
+    });
+  }
+
+  resetSlorvagHymEncounter(hymBoss = null) {
+    if (hymBoss) hymBoss._hymEventActive = false;
+    for (const m of this.monsters.values()) {
+      if (!m || m.mapId !== "slorvag") continue;
+      if (m.isProtectedUdalryk) {
+        m._deathHandled = false;
+        m.hp = m.maxHp;
+        m.state = "IDLE";
+        m.isMoving = false;
+        m.x = m.spawnX;
+        m.y = m.spawnY;
+      } else if (m.isHymNocnica) {
+        m._deathHandled = false;
+        m.hp = m.maxHp;
+        m.state = "IDLE";
+        m.isMoving = false;
+        m.hymEventActive = false;
+        m.behavior = "passive";
+        m.targetPlayerId = null;
+        m.damageContributors?.clear?.();
+        m.x = m.spawnX;
+        m.y = m.spawnY;
+      }
+    }
+  }
+
+  loadJuniorEscapeRoutes() {
+    try {
+      const __dir = path.dirname(fileURLToPath(import.meta.url));
+      const p = path.resolve(__dir, "../db/junior_escape_routes.json");
+      if (fs.existsSync(p)) {
+        this.juniorRoutes = JSON.parse(fs.readFileSync(p, "utf8"));
+      } else {
+        this.juniorRoutes = {};
+      }
+    } catch (err) {
+      console.warn("[Junior] Erro ao carregar junior_escape_routes.json:", err.message);
+      this.juniorRoutes = {};
+    }
+  }
+
+  spawnJuniorEvent(forcedMapId = null) {
+    if (!this.juniorRoutes || Object.keys(this.juniorRoutes).length === 0) {
+      this.loadJuniorEscapeRoutes();
+    }
+    for (const m of this.monsters.values()) {
+      if (m && m.isJuniorEscapeBoss && m.state !== "DEAD") {
+        return { ok: false, reason: "Já existe um Filho da Puta Júnior ativo!" };
+      }
+    }
+    const keys = Object.keys(this.juniorRoutes || {});
+    if (keys.length === 0) return { ok: false, reason: "Sem rotas configuradas." };
+
+    let chosenMapId = (forcedMapId && this.juniorRoutes[forcedMapId]) ? forcedMapId : null;
+    if (!chosenMapId) {
+      const pool = keys.filter((k) => k !== this._lastJuniorMapId);
+      const list = pool.length > 0 ? pool : keys;
+      chosenMapId = list[Math.floor(Math.random() * list.length)];
+    }
+    this._lastJuniorMapId = chosenMapId;
+    const route = this.juniorRoutes[chosenMapId];
+    const mapInfo = this.mapManager?.getMap?.(chosenMapId);
+    const mapScale = Number(mapInfo?.mapScale || mapInfo?.data?.map_scale || 1.0);
+    const mapMaxLv = Math.max(1, Number(route.maxLevel || 10));
+    const dynamicHp = Math.round(650 + mapMaxLv * 320 + Math.pow(mapMaxLv, 1.35) * 28);
+
+    const worldPath = (route.path || []).map((pt) => ({
+      x: Math.round((Number(pt.x) * 32 + 16) * mapScale),
+      y: Math.round((Number(pt.y) * 32 + 16) * mapScale)
+    }));
+    if (worldPath.length === 0) return { ok: false, reason: "Rota vazia." };
+
+    const tpl = gameData.monsters?.get?.("filho_da_puta_junior") || {
+      id: "filho_da_puta_junior",
+      code: "filho_da_puta_junior",
+      name: "Filho da Puta Júnior",
+      type: "human",
+      level: mapMaxLv,
+      max_hp: dynamicHp,
+      attack_power: 0,
+      defense: 60,
+      magic_defense: 60,
+      move_speed: 110,
+      sprite_key: "filhodaputajunior",
+      scale: 0.25,
+      is_boss: 1,
+      tier: "boss"
+    };
+
+    const instId = `junior_event_${Date.now()}`;
+    const mon = new Monster(
+      instId,
+      "filho_da_puta_junior",
+      worldPath[0].x,
+      worldPath[0].y,
+      chosenMapId,
+      { ...tpl, level: mapMaxLv, max_hp: dynamicHp },
+      this.mapManager,
+      { isTemporarySummon: true, gameEngine: this }
+    );
+    mon.gameEngine = this;
+    mon.isJuniorEscapeBoss = true;
+    mon.isTemporarySummon = true;
+    mon.noRespawn = true;
+    mon.maxHp = dynamicHp;
+    mon.hp = dynamicHp;
+    mon.level = mapMaxLv;
+    mon.behavior = "passive";
+    mon.juniorPath = worldPath;
+    mon.juniorPathIdx = 1;
+    mon.juniorMapScale = mapScale;
+    mon.juniorMapName = route.mapName || chosenMapId;
+    mon.juniorMaxLevel = mapMaxLv;
+    this.monsters.set(instId, mon);
+
+    const msg = `AVISO GLOBAL: Filho da Puta Júnior foi avistado em ${mon.juniorMapName}! Intercepte-o antes que ele consiga fugir!`;
+    this.io?.emit("system_event", { category: "world_boss", text: msg });
+    this.io?.emit("junior_event_announced", { mapId: chosenMapId, mapName: mon.juniorMapName, instanceId: instId, hp: dynamicHp, level: mapMaxLv });
+    return { ok: true, mapId: chosenMapId, mapName: mon.juniorMapName, instanceId: instId, hp: dynamicHp, level: mapMaxLv };
+  }
+
+  onJuniorEscaped(mon) {
+    if (!mon || mon._escaped || mon._deathHandled) return;
+    mon._escaped = true;
+    mon.state = "DEAD";
+    this.monsters.delete(mon.instanceId);
+    this.io?.to(mon.mapId).emit("combat_event", {
+      type: "skill_vfx",
+      vfx_key: "pvfx:smoke/escape",
+      x: mon.x,
+      y: mon.y
+    });
+    this.io?.emit("system_event", {
+      category: "world_boss",
+      text: `Filho da Puta Júnior conseguiu escapar de ${mon.juniorMapName || mon.mapId}!`
+    });
   }
 
   spawnBossClone(boss, act = {}) {

@@ -446,6 +446,18 @@ export class MapManager {
             stationary: isStationary,
             pinned: Boolean(sp.pinned || isStationary)
           });
+          monster.gameEngine = this.engine;
+          if (sp.monsterId === "udalryk") {
+            monster.isProtectedUdalryk = true;
+            monster.isAlliedSummon = true;
+            monster.noUnstuck = true;
+            monster.noRespawn = true;
+          } else if (sp.monsterId === "nocnica_hym_miniboss") {
+            monster.isHymNocnica = true;
+            monster.hymEventActive = false;
+            monster.noRespawn = true;
+            monster.behavior = "passive";
+          }
           this.engine.monsters.set(monId, monster);
         }
       }

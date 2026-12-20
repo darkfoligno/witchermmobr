@@ -383,7 +383,7 @@ export class CombatSystem {
     let lockedTarget = null;
     if (td.targetId) {
       const candidate = this.engine.monsters.get(td.targetId);
-      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && candidate.hp > 0 && !candidate.isUnstuckDisabled?.() && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
+      if (candidate && candidate.mapId === player.mapId && candidate.state !== "DEAD" && candidate.hp > 0 && !candidate.isUnstuckDisabled?.() && !candidate.isProtectedUdalryk && !candidate.isAlliedSummon && (!candidate.ownerPlayerId || candidate.ownerPlayerId === player.id)) {
         const distCand = Math.hypot(candidate.x - player.x, candidate.y - player.y);
         if (distCand <= baseSkillRange + 40) {
           lockedTarget = candidate;
@@ -1562,6 +1562,9 @@ export class CombatSystem {
       isBasicAttack: isBasicAtk,
       levelScaled: true
     });
+    if (mon.mapId === "slorvag" && String(mon.code || mon.templateId || "").toLowerCase() === "hym") {
+      this.engine?.activateHymSlorvagEvent?.(mon);
+    }
 
     // Registra encontro no Bestiário imediatamente ao enfrentar a criatura pela primeira vez
     const monCode = String(mon.template?.code || mon.code || "").toLowerCase();

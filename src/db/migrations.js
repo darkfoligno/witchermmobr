@@ -2654,6 +2654,183 @@ const MIGRATIONS = [
 
       console.log(`[Migration 039_cap2_6_healers_and_vesemir_quests] ${placedCount} mapas receberam NPC de cura na Safe Zone e 50 missões (q_vesemir_11..q_vesemir_60) registradas.`);
     }
+  },
+  {
+    version: "040_pomar_stores_vesemir_cap5_and_cow_event",
+    description: "Remove Cap 6 de Vesemir (q_vesemir_51..60), move Avallac'h para (25,2), remove portais (21..33,3), adiciona vacas no Pomar Branco, diálogo de pesca do Rei Pescador e Chave de Baú na Tomira.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 040] Backup aviso:", e.message));
+
+      // 1. Remover q_vesemir_51..q_vesemir_60 (Capítulo 6 é DLC, não progressão do Vesemir)
+      const cap6VesIds = Array.from({ length: 10 }, (_, i) => `q_vesemir_${51 + i}`);
+      const placeholders = cap6VesIds.map(() => "?").join(",");
+      await client.execute({ sql: `DELETE FROM character_quests WHERE quest_id IN (${placeholders})`, args: cap6VesIds }).catch(() => {});
+      await client.execute({ sql: `DELETE FROM player_quests WHERE quest_id IN (${placeholders})`, args: cap6VesIds }).catch(() => {});
+      await client.execute({ sql: `DELETE FROM game_quests WHERE id IN (${placeholders})`, args: cap6VesIds });
+
+      // 2. Pomar Branco: Avallac'h em (25, 2), remover portais/colisões em (21..33, 3) e adicionar vacas atacáveis no pasto
+      const pomarRes = await client.execute("SELECT published_data, draft_data FROM maps WHERE id = 'pomarbranco'");
+      if (pomarRes.rows.length > 0) {
+        const row = pomarRes.rows[0];
+        const COW_SPAWNS = [
+          { id: "spawn_vaca_pomar_1", type: "monster", monsterId: "vaca", tileX: 26, tileY: 18, x: 26, y: 18, behavior: "passive", respawnTime: 15, radius: 3 },
+          { id: "spawn_vaca_pomar_2", type: "monster", monsterId: "vaca", tileX: 28, tileY: 18, x: 28, y: 18, behavior: "passive", respawnTime: 15, radius: 3 },
+          { id: "spawn_vaca_pomar_3", type: "monster", monsterId: "vaca", tileX: 30, tileY: 18, x: 30, y: 18, behavior: "passive", respawnTime: 15, radius: 3 },
+          { id: "spawn_vaca_pomar_4", type: "monster", monsterId: "vaca", tileX: 32, tileY: 18, x: 32, y: 18, behavior: "passive", respawnTime: 15, radius: 3 }
+        ];
+
+        const patchPomar = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+
+          // a) Mover Avallac'h para (25, 2)
+          if (!Array.isArray(d.spawns)) d.spawns = [];
+          let foundAv = false;
+          d.spawns = d.spawns.map((sp) => {
+            const nid = String(sp?.npcId || sp?.id || "").toLowerCase();
+            if (nid === "avalach" || nid === "avallach") {
+              foundAv = true;
+              return { ...sp, tileX: 25, tileY: 2, x: 25, y: 2 };
+            }
+            return sp;
+          });
+          if (!foundAv) {
+            d.spawns.push({
+              id: "spawn_4937",
+              type: "npc",
+              npcId: "avalach",
+              name: "Avallac'h",
+              title: "Sábio Aen Elle",
+              sprite: "avalach",
+              scale: 0.24,
+              tileX: 25,
+              tileY: 2,
+              x: 25,
+              y: 2,
+              facing: "down",
+              movement: "look_player",
+              wanderRadius: 1,
+              moveMode: "fixed"
+            });
+          }
+
+          // b) Remover portais/eventos em (21..33, 3)
+          if (Array.isArray(d.events)) {
+            d.events = d.events.filter((ev) => {
+              if (!ev) return false;
+              const ex = Number(ev.x) > 43 ? Math.floor(Number(ev.x) / 32) : Math.floor(Number(ev.x) || 0);
+              const ey = Number(ev.y) > 24 ? Math.floor(Number(ev.y) / 32) : Math.floor(Number(ev.y) || 0);
+              const ew = Math.max(1, Math.floor(Number(ev.width) || 1));
+              const eh = Math.max(1, Math.floor(Number(ev.height) || 1));
+              const overlapsRow3 = ey <= 3 && (ey + eh - 1) >= 3 && (ex + ew - 1) >= 21 && ex <= 33;
+              return !overlapsRow3;
+            });
+          }
+          if (Array.isArray(d.portals)) {
+            d.portals = d.portals.filter((p) => {
+              const py = Number(p?.y ?? -1);
+              const px0 = Number(p?.xStart ?? p?.x ?? -1);
+              const px1 = Number(p?.xEnd ?? px0);
+              return !(py === 3 && px1 >= 21 && px0 <= 33);
+            });
+          }
+
+          // c) Remover colisões residuais de portal (coll_portal_pomar_*) e desobstruir ao redor de (25, 2)
+          if (Array.isArray(d.collisions)) {
+            d.collisions = d.collisions.filter((c) => {
+              if (!c) return false;
+              if (String(c.id || "").startsWith("coll_portal_pomar_")) return false;
+              const isPx = Number(c.w || c.width) >= 32 || Number(c.x) >= 43 || Number(c.y) >= 24;
+              const tx = isPx ? Math.floor(Number(c.x) / 32) : Math.floor(Number(c.x));
+              const ty = isPx ? Math.floor(Number(c.y) / 32) : Math.floor(Number(c.y));
+              if (ty === 3 && tx >= 21 && tx <= 33) return false;
+              if (tx >= 24 && tx <= 26 && ty >= 2 && ty <= 3) return false;
+              return true;
+            });
+          }
+
+          // d) Adicionar vacas neutras atacáveis se ainda não houver
+          const hasCow = d.spawns.some((s) => String(s?.monsterId || "").toLowerCase() === "vaca");
+          if (!hasCow) {
+            d.spawns.push(...COW_SPAWNS);
+          }
+
+          return JSON.stringify(d);
+        };
+
+        const pubNew = patchPomar(row.published_data);
+        const drfNew = patchPomar(row.draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'pomarbranco'",
+          args: [pubNew, drfNew]
+        });
+      }
+
+      // 3. Rei Pescador: diálogo explicativo sobre pesca
+      const rpRes = await client.execute("SELECT dialogue_data FROM npcs WHERE id = 'rei_pescador'");
+      if (rpRes.rows.length > 0) {
+        let dlg = {};
+        try { dlg = JSON.parse(rpRes.rows[0].dialogue_data || "{}"); } catch {}
+        if (!Array.isArray(dlg.pages)) dlg.pages = [];
+        const fishText = "Fique atento aos pontos brilhando e piscando onde há água pelos mapas! Basta ter uma Vara de Pesca equipada ou no inventário, aproximar-se da beira d'água e interagir com o ponto brilhante para tentar a sorte pescando.";
+        const fishPageIdx = dlg.pages.findIndex((p) => p?.id === "page_fish");
+        const fishPage = {
+          id: "page_fish",
+          speaker: "Rei Pescador",
+          title: "Guardião das Águas",
+          text: fishText,
+          options: [
+            { text: "Voltar", action: "goto_page", target: "page_intro" },
+            { text: "Entendido", action: "close" }
+          ]
+        };
+        if (fishPageIdx >= 0) dlg.pages[fishPageIdx] = fishPage;
+        else dlg.pages.push(fishPage);
+
+        const intro = dlg.pages.find((p) => p?.id === "page_intro");
+        if (intro && Array.isArray(intro.options)) {
+          const hasFishOpt = intro.options.some((o) => o?.target === "page_fish");
+          if (!hasFishOpt) {
+            intro.options.unshift({ text: "Como funciona a pesca?", action: "goto_page", target: "page_fish" });
+          }
+        }
+        await client.execute({
+          sql: "UPDATE npcs SET dialogue_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'rei_pescador'",
+          args: [JSON.stringify(dlg)]
+        });
+      }
+
+      // 4. Tomira: adicionar Chave de Baú (key_bau) pelo preço médio de itens raros (2200 Coroas)
+      const tomRes = await client.execute("SELECT shop_items FROM npcs WHERE id = 'tomira'");
+      if (tomRes.rows.length > 0) {
+        let shop = [];
+        try { shop = JSON.parse(tomRes.rows[0].shop_items || "[]"); } catch {}
+        if (!Array.isArray(shop)) shop = [];
+        const existingIdx = shop.findIndex((it) => String(it?.itemId || "") === "key_bau");
+        const keyEntry = {
+          itemId: "key_bau",
+          price: 2200,
+          name: "Chave de Baú",
+          icon_url: "/assets/icons/witcher3/icon_tw3_llave_001.png",
+          description: "Abre 1 Baú de Tesouro encontrado pelos mapas do Continente.",
+          rarity: "uncommon",
+          stat_bonus: "{}",
+          equip_slot: "none",
+          type: "consumable",
+          value: 2200
+        };
+        if (existingIdx >= 0) shop[existingIdx] = keyEntry;
+        else shop.push(keyEntry);
+
+        await client.execute({
+          sql: "UPDATE npcs SET shop_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'tomira'",
+          args: [JSON.stringify(shop)]
+        });
+      }
+
+      console.log("[Migration 040_pomar_stores_vesemir_cap5_and_cow_event] Concluída com sucesso.");
+    }
   }
 ];
 

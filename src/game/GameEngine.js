@@ -1552,7 +1552,8 @@ export class GameEngine {
       }
     }
 
-    this.io.to(player.mapId).emit("combat_event", {
+    const targetRoom = monster.isLocalCowPunisher && player?.socketId ? player.socketId : player.mapId;
+    this.io.to(targetRoom).emit("combat_event", {
       type: "monster_attack",
       monsterId: monster.instanceId,
       monsterName: chosenSkill ? `${monster.template.name}: ${chosenSkill.name}` : monster.template.name,
@@ -1579,7 +1580,7 @@ export class GameEngine {
           broadcast: true
         });
       } else if (skVfx.startsWith("pvfx:")) {
-        this.io.to(player.mapId).emit("combat_event", {
+        this.io.to(targetRoom).emit("combat_event", {
           type: "skill_vfx",
           vfx_key: skVfx,
           fromX: monster.x,
@@ -1677,9 +1678,19 @@ export class GameEngine {
     return sum;
   }
 
+  cleanupLocalCowPunisher(playerId) {
+    if (!playerId) return;
+    for (const [mid, m] of this.monsters.entries()) {
+      if (m && m.isLocalCowPunisher && (m.ownerPlayerId === playerId || m.localOwnerPlayerId === playerId)) {
+        this.monsters.delete(mid);
+      }
+    }
+  }
+
   handlePlayerDeath(player, killerName = "Inimigo", killerMonster = null) {
     if (!player || player.deathHandled) return;
     player.deathHandled = true;
+    this.cleanupLocalCowPunisher(player.id);
     this.onGaunterPlayerDeath(player);
     for (const p of this.players.values()) {
       if (p.id !== player.id && !p.isDead && p.hp > 0 && p.mapId === player.mapId && p.heroId === "vlodimir") {
@@ -2058,6 +2069,71 @@ export class GameEngine {
         if (!killerPlayer.killedTemplatesByMap) killerPlayer.killedTemplatesByMap = new Map();
         if (!killerPlayer.killedTemplatesByMap.has(monster.mapId)) killerPlayer.killedTemplatesByMap.set(monster.mapId, new Set());
         killerPlayer.killedTemplatesByMap.get(monster.mapId).add(monster.templateId);
+
+        // Evento Local das 6 Vacas no Pomar Branco -> Chorabash privado para o invocador
+        const monCode = String(monster.code || monster.templateId || "").toLowerCase();
+        if (monster.mapId === "pomarbranco" && monCode === "vaca") {
+          killerPlayer.pomarCowKills = Number(killerPlayer.pomarCowKills || 0) + 1;
+          if (killerPlayer.pomarCowKills >= 6) {
+            let hasActivePunisher = false;
+            for (const om of this.monsters.values()) {
+              if (om && om.isLocalCowPunisher && om.state !== "DEAD" && om.ownerPlayerId === killerPlayer.id) {
+                hasActivePunisher = true;
+                break;
+              }
+            }
+            if (!hasActivePunisher) {
+              killerPlayer.pomarCowKills = 0;
+              const choraTpl = gameData.monsters?.get?.("chorabash") || {
+                id: "chorabash",
+                code: "chorabash",
+                name: "Chorabash",
+                level: 136,
+                max_hp: 141600,
+                attack_power: 2850,
+                defense: 485,
+                move_speed: 140,
+                aggro_radius: 320,
+                attack_range: 82,
+                attack_cooldown_ms: 980,
+                exp_reward: 0,
+                sprite_key: "newchorabashe",
+                scale: 0.8008,
+                is_boss: 1,
+                tier: "boss"
+              };
+              const spawnPt = this.findFreeSpawnPoint("pomarbranco", Math.round(killerPlayer.x + 80), Math.round(killerPlayer.y), killerPlayer.id);
+              const choraId = `cow_punisher_${killerPlayer.id}_${Date.now()}`;
+              const choraMon = new Monster(
+                choraId,
+                "chorabash",
+                spawnPt.x,
+                spawnPt.y,
+                "pomarbranco",
+                { ...choraTpl, name: "Chorabash (Vingança Bovina)" },
+                this.mapManager
+              );
+              choraMon.gameEngine = this;
+              choraMon.ownerPlayerId = killerPlayer.id;
+              choraMon.localOwnerPlayerId = killerPlayer.id;
+              choraMon.isLocalCowPunisher = true;
+              choraMon.isTemporarySummon = true;
+              choraMon.noRespawn = true;
+              choraMon.behavior = "aggressive";
+              choraMon.aggroRadius = 2400;
+              choraMon.chaseRadius = 4000;
+              choraMon.targetPlayerId = killerPlayer.id;
+              choraMon.state = "CHASING";
+              this.monsters.set(choraId, choraMon);
+
+              if (killerPlayer.socketId) {
+                const warnMsg = "Você abateu vacas demais no Pomar Branco! Um Chorabash emergiu das sombras para caçá-lo!";
+                this.io.to(killerPlayer.socketId).emit("system_event", { category: "combat", text: warnMsg });
+                this.io.to(killerPlayer.socketId).emit("cow_punisher_spawned", { monsterId: choraId, text: warnMsg });
+              }
+            }
+          }
+        }
       }
 
       // Limpa necro_antiheal, invocações e clones órfãos do boss abatido
@@ -3922,6 +3998,7 @@ export class GameEngine {
 
           const sock = this.io?.sockets?.sockets?.get(triggerPlayer.socketId);
           if (sock && triggerPlayer.mapId !== destMapId) {
+            this.cleanupLocalCowPunisher(triggerPlayer.id);
             sock.leave(triggerPlayer.mapId);
             sock.join(destMapId);
           }

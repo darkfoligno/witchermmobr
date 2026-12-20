@@ -1545,13 +1545,14 @@ export class CombatSystem {
     if (armorPenPct > 1) armorPenPct /= 100;
     const isFire = eff === "burn" || /igni|fire|meteor|chama|fogo|brasa|incendi|sodden|inferno/i.test(`${skill.name || ""} ${skill.animation_id || ""}`);
     const isProjectile = Number(skill.range || 0) > 105 || /projectile|bolt|arrow|throw|ranged|spark|missile|dart/i.test(`${skill.effect_type || ""} ${skill.animation_id || ""}`);
+    const isBasicAtk = Boolean(skill?.isBasicAttack || Number(skill?.slot) === 1 || /_basic$|_1$/i.test(String(skill?.id || "")));
     const res = mon.takeDamage(boostedDmg, player, isMagic, isMagic ? "magic" : "physical", {
       ignoreDef,
       armorPenPct,
       isCrit,
       isFire,
       isProjectile,
-      isBasicAttack: Boolean(isBasicAttack),
+      isBasicAttack: isBasicAtk,
       levelScaled: true
     });
 

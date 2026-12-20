@@ -6306,6 +6306,34 @@ export class UIManager {
           lockBtnLoading(ev.currentTarget);
           this.socket?.emit("buy_florins_conjunction_scroll");
         });
+      } else if (tab === "gwent") {
+        const cards = data?.gwentCards || [];
+        body.innerHTML = `<div class="dev-gm-grid">
+          ${cards.map((c) => {
+            const artHtml = c.iconUrl && String(c.iconUrl).startsWith("/")
+              ? `<img src="${escapeHtml(c.iconUrl)}" alt="${escapeHtml(c.name)}" style="width:44px;height:44px;object-fit:contain;border-radius:6px;">`
+              : `<span style="font-size:28px;">🃏</span>`;
+            const rarityLabel = String(c.rarity || "rare").toUpperCase();
+            return `
+            <div class="dev-gm-card">
+              <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
+                <div class="dev-gm-item-art">${artHtml}</div>
+                <div style="font-weight:700; color:#f6e05e; font-size:13px;">${escapeHtml(c.name)}</div>
+                <span class="dev-gm-tag">${escapeHtml(rarityLabel)}</span>
+                <p style="font-size:11px; color:#cbd5e0; margin:0; line-height:1.35;">${escapeHtml(c.description || "Carta colecionável de Gwent.")}</p>
+              </div>
+              <button type="button" class="witcher-btn primary-btn btn-buy-gwent-card" data-item="${escapeHtml(c.id)}" style="width:100%; padding:7px; font-size:12px;">
+                Comprar • 5 Florins
+              </button>
+            </div>`;
+          }).join("")}
+        </div>`;
+        body.querySelectorAll(".btn-buy-gwent-card").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            lockBtnLoading(btn);
+            this.socket?.emit("buy_florins_gwent", { itemId: btn.dataset.item });
+          });
+        });
       } else if (tab === "heroes") {
         const owned = new Set(data?.unlockedVipHeroes || []);
         const vipHeroes = [

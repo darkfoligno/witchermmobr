@@ -2567,6 +2567,68 @@ export class GameScene extends Phaser.Scene {
     this._pomarVisuals = [];
     this._pomarTimers = [];
 
+    if (map.id === "pomarbranco") {
+      const signX = Math.round((24 * 32 + 16) * mapScale);
+      const signY = Math.round((11 * 32 + 10) * mapScale);
+      const signDepth = 100 + Math.floor(signY) + 40;
+      const signContainer = this.add.container(signX, signY).setDepth(signDepth);
+
+      const lanternGlow = this.add.ellipse(0, 4 * mapScale, 68 * mapScale, 36 * mapScale, 0xf59e0b, 0.24);
+      const boardGfx = this.add.graphics();
+      const bw = Math.round(74 * mapScale);
+      const bh = Math.round(24 * mapScale);
+      // Correntes de ferro superiores
+      boardGfx.lineStyle(Math.max(1.5, 2 * mapScale), 0x718096, 0.95);
+      boardGfx.beginPath();
+      boardGfx.moveTo(-bw * 0.34, -bh * 0.5 - 8 * mapScale);
+      boardGfx.lineTo(-bw * 0.34, -bh * 0.5);
+      boardGfx.moveTo(bw * 0.34, -bh * 0.5 - 8 * mapScale);
+      boardGfx.lineTo(bw * 0.34, -bh * 0.5);
+      boardGfx.strokePath();
+      // Placa de madeira e borda de ferro/latão
+      boardGfx.fillStyle(0x2d1a0e, 0.96);
+      boardGfx.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 4 * mapScale);
+      boardGfx.lineStyle(Math.max(1.5, 2 * mapScale), 0xc89b3c, 0.95);
+      boardGfx.strokeRoundedRect(-bw / 2, -bh / 2, bw, bh, 4 * mapScale);
+      // Lanterna quente à esquerda + indicador de entrada abaixo
+      boardGfx.fillStyle(0xf6ad55, 0.95);
+      boardGfx.fillCircle(-bw / 2 + 7 * mapScale, 0, 3 * mapScale);
+      boardGfx.fillStyle(0xf6e05e, 0.9);
+      boardGfx.fillTriangle(-5 * mapScale, bh / 2 + 3 * mapScale, 5 * mapScale, bh / 2 + 3 * mapScale, 0, bh / 2 + 9 * mapScale);
+
+      const signLabel = this.add.text(3 * mapScale, 0, "TAVERNA", {
+        fontFamily: "'Cinzel', Georgia, serif",
+        fontSize: `${Math.max(10, Math.round(10 * mapScale))}px`,
+        fontStyle: "bold",
+        color: "#fef08a",
+        stroke: "#120a04",
+        strokeThickness: 3
+      }).setOrigin(0.5, 0.5);
+
+      signContainer.add([lanternGlow, boardGfx, signLabel]);
+      signContainer.setName("pomar_taverna_sign");
+
+      this.tweens.add({
+        targets: signContainer,
+        angle: { from: -2.2, to: 2.2 },
+        duration: 1800,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+      this.tweens.add({
+        targets: lanternGlow,
+        alpha: { from: 0.16, to: 0.36 },
+        scaleX: { from: 0.94, to: 1.08 },
+        scaleY: { from: 0.94, to: 1.08 },
+        duration: 1100,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut"
+      });
+      this._pomarVisuals.push(signContainer);
+    }
+
     const strips = [];
     for (const p of customPortals) {
       const xs = Number(p.xStart ?? p.x ?? 0);

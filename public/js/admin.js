@@ -1662,7 +1662,29 @@ function initAdminApp() {
       }
     };
     if (currentMap.id === "pomarbranco") {
-      for (let tx = 21; tx <= 31; tx++) drawPortalAt(tx, 3, tx - 21);
+      // Placa animada da Taverna em (24, 11)
+      const signX = 24 * 32 + 16;
+      const signY = 11 * 32 + 10;
+      const sway = Math.sin(now / 520) * 0.04;
+      const glow = 0.25 + 0.15 * Math.sin(now / 360);
+      ctx.save();
+      ctx.translate(signX, signY);
+      ctx.rotate(sway);
+      ctx.fillStyle = `rgba(245, 158, 11, ${glow})`;
+      ctx.beginPath();
+      ctx.arc(0, 4, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#3b2314";
+      ctx.strokeStyle = "#c89b3c";
+      ctx.lineWidth = 2;
+      ctx.fillRect(-28, -10, 56, 18);
+      ctx.strokeRect(-28, -10, 56, 18);
+      ctx.fillStyle = "#fef08a";
+      ctx.font = "bold 9px Cinzel, Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("TAVERNA", 0, -1);
+      ctx.restore();
     }
     for (const ev of (d.events || [])) {
       if (Array.isArray(ev?.actions) && ev.actions.some((a) => a?.type === "teleport")) {

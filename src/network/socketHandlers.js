@@ -1274,6 +1274,9 @@ export function registerSocketHandlers(io, gameEngine) {
       currentPlayer.x = spawnX;
       currentPlayer.y = spawnY;
       currentPlayer.spawnProtectionUntil = Date.now() + 5000;
+      if (targetMap.id !== "pomarbranco") {
+        gameEngine.cleanupLocalCowPunisher?.(currentPlayer.id);
+      }
       gameEngine.resetPlayerAoi(socket.id);
 
       try {
@@ -4932,17 +4935,7 @@ export function registerSocketHandlers(io, gameEngine) {
             q_vesemir_46: "fortaleza_de_obsidiana",
             q_vesemir_47: "palacio_astral_de_ofieri",
             q_vesemir_48: "sea_of_sands",
-            q_vesemir_49: "torre_dos_ventos_de_ofieri",
-            q_vesemir_50: "dlc_daevon_kaedwen",
-            q_vesemir_51: "dlc_vattweir",
-            q_vesemir_52: "dlc_tauren_sodden",
-            q_vesemir_53: "dlc_callejan",
-            q_vesemir_54: "dlc_casa_das_lagrimas",
-            q_vesemir_55: "dlc_kaer_levr",
-            q_vesemir_56: "dlc_castelo_rhys",
-            q_vesemir_57: "dlc_caed_myrkvid",
-            q_vesemir_58: "dlc_gruta_do_diabo",
-            q_vesemir_59: "dlc_fortaleza_primordial"
+            q_vesemir_49: "torre_dos_ventos_de_ofieri"
           };
           const nextUnlockMap = VESEMIR_NEXT_MAP[questId] || null;
           if (nextUnlockMap) {
@@ -5230,11 +5223,12 @@ export function registerSocketHandlers(io, gameEngine) {
     async function emitDevGmShopData() {
       if (!currentPlayer?.userId) return;
       await syncPlayerVipAndSkins(currentPlayer);
-      const [skinsCat, ownedSkins, unlockedVip, pendingReq] = await Promise.all([
+      const [skinsCat, ownedSkins, unlockedVip, pendingReq, gwentRes] = await Promise.all([
         db.execute("SELECT id, hero_id, name, sprite_key, description, price_florins FROM skin_catalog WHERE is_active = 1 ORDER BY hero_id ASC"),
         db.execute({ sql: "SELECT skin_id, source, equipped FROM player_skins WHERE account_id = ?", args: [currentPlayer.userId] }),
         db.execute({ sql: "SELECT hero_id FROM player_unlocked_vip_heroes WHERE account_id = ?", args: [currentPlayer.userId] }),
-        db.execute({ sql: "SELECT id, reference_code, status, created_at FROM vip_payment_requests WHERE account_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1", args: [currentPlayer.userId] })
+        db.execute({ sql: "SELECT id, reference_code, status, created_at FROM vip_payment_requests WHERE account_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1", args: [currentPlayer.userId] }),
+        db.execute("SELECT id, name, description, rarity, icon_url FROM items WHERE id LIKE 'gwent_%' ORDER BY name ASC")
       ]);
       const ownedMap = new Map(ownedSkins.rows.map((r) => [r.skin_id, r]));
       const skins = skinsCat.rows.map((s) => {
@@ -5259,6 +5253,14 @@ export function registerSocketHandlers(io, gameEngine) {
         goldBoosterExpiresAt: Number(currentPlayer.goldBoosterExpiresAt || 0),
         skins,
         unlockedVipHeroes: unlockedVip.rows.map((r) => String(r.hero_id).toLowerCase()),
+        gwentCards: (gwentRes.rows || []).map((g) => ({
+          id: g.id,
+          name: g.name,
+          description: g.description || "",
+          rarity: g.rarity || "rare",
+          iconUrl: g.icon_url || "",
+          priceFlorins: 5
+        })),
         pendingPicpayRequest: pendingReq.rows?.[0] || null,
         username: currentPlayer.username || currentPlayer.name
       });
@@ -5382,6 +5384,58 @@ export function registerSocketHandlers(io, gameEngine) {
           await emitDevGmShopData();
         } catch (err) {
           socket.emit("system_event", { category: "system", text: `Erro ao comprar pergaminho: ${err.message}` });
+        }
+      });
+    });
+
+    socket.on("buy_florins_gwent", async ({ itemId } = {}) => {
+      if (!currentPlayer?.userId || !itemId) return;
+      const gwentId = String(itemId).trim();
+      if (!gwentId.startsWith("gwent_")) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        try {
+          const itemRes = await db.execute({
+            sql: "SELECT id, name FROM items WHERE id = ? AND id LIKE 'gwent_%' LIMIT 1",
+            args: [gwentId]
+          });
+          const gItem = itemRes.rows?.[0];
+          if (!gItem) {
+            return socket.emit("system_event", { category: "system", text: "Carta de Gwent não encontrada." });
+          }
+          const debRes = await db.execute({
+            sql: "UPDATE users SET florins = florins - 5 WHERE id = ? AND florins >= 5",
+            args: [currentPlayer.userId]
+          });
+          if (Number(debRes.rowsAffected || 0) !== 1) {
+            return socket.emit("system_event", { category: "system", text: "Florins insuficientes! São necessários 5 Florins." });
+          }
+          const addRes = await PersistenceManager.addItemToInventory(
+            currentPlayer.id,
+            gItem.id,
+            1,
+            currentPlayer.maxInventorySlots || 60,
+            { skipLock: true }
+          );
+          if (!addRes?.success) {
+            await db.execute({
+              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                    VALUES (?, ?, 'Loja de Florins', ?, 'Seu alforje estava cheio ao comprar a Carta de Gwent.', 0, ?, datetime('now', '+30 days'))`,
+              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, gItem.name, JSON.stringify([{ itemId: gItem.id, qty: 1 }])]
+            }).catch(() => {});
+          }
+          await syncPlayerVipAndSkins(currentPlayer);
+          currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+          socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+          socket.emit("self_stats", currentPlayer.toSelfStats());
+          socket.emit("system_event", {
+            category: "system",
+            text: addRes?.success
+              ? `${gItem.name} adquirida por 5 Florins!`
+              : `${gItem.name} adquirida por 5 Florins e enviada ao seu Correio!`
+          });
+          await emitDevGmShopData();
+        } catch (err) {
+          socket.emit("system_event", { category: "system", text: `Erro ao comprar carta: ${err.message}` });
         }
       });
     });

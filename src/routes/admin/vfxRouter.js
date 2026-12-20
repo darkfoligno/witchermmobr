@@ -523,6 +523,42 @@ function sanitizeVfxOverride(raw = {}) {
     const bm = String(raw.blendMode).toUpperCase();
     if (bm === "NORMAL" || bm === "ADD") out.blendMode = bm;
   }
+  if (raw.frameTweaks !== undefined && raw.frameTweaks !== null) {
+    if (typeof raw.frameTweaks !== "object" || Array.isArray(raw.frameTweaks)) {
+      return { ok: false, error: "frameTweaks deve ser um objeto." };
+    }
+    const cleanTweaks = {};
+    for (const [fKey, fVal] of Object.entries(raw.frameTweaks)) {
+      if (!/^\d+$/.test(String(fKey)) || !fVal || typeof fVal !== "object" || Array.isArray(fVal)) continue;
+      const tOut = {};
+      if (fVal.dx !== undefined && fVal.dx !== null && fVal.dx !== "") {
+        const r = checkOffset(fVal.dx, `frameTweaks.${fKey}.dx`, 150);
+        if (r.err) return { ok: false, error: r.err };
+        tOut.dx = r.val;
+      }
+      if (fVal.dy !== undefined && fVal.dy !== null && fVal.dy !== "") {
+        const r = checkOffset(fVal.dy, `frameTweaks.${fKey}.dy`, 150);
+        if (r.err) return { ok: false, error: r.err };
+        tOut.dy = r.val;
+      }
+      if (fVal.scaleMult !== undefined && fVal.scaleMult !== null && fVal.scaleMult !== "") {
+        const sm = Number(fVal.scaleMult);
+        if (!Number.isFinite(sm) || sm < 0.2 || sm > 3.0) {
+          return { ok: false, error: `frameTweaks.${fKey}.scaleMult inválido (0.2 a 3.0).` };
+        }
+        tOut.scaleMult = Math.round(sm * 100) / 100;
+      }
+      if (fVal.rot !== undefined && fVal.rot !== null && fVal.rot !== "") {
+        const rv = Number(fVal.rot);
+        if (!Number.isFinite(rv) || rv < -180 || rv > 180) {
+          return { ok: false, error: `frameTweaks.${fKey}.rot inválido (-180 a 180).` };
+        }
+        tOut.rot = Math.round(rv);
+      }
+      if (Object.keys(tOut).length > 0) cleanTweaks[String(fKey)] = tOut;
+    }
+    if (Object.keys(cleanTweaks).length > 0) out.frameTweaks = cleanTweaks;
+  }
   if (raw.followTarget !== undefined && raw.followTarget !== null) out.followTarget = Boolean(raw.followTarget);
   if (raw.range !== undefined && raw.range !== null && raw.range !== "") {
     const r = Number(raw.range);
@@ -1091,20 +1127,21 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       const prompt = [
         "Você é o Diretor Técnico de VFX de um MMORPG 2D top-down (The Witcher, estilo 3/4 com herói de ~60px de altura).",
-        "Analise visualmente a imagem diagnóstica 2x2 (512x512, 4 quadrantes 256x256: DOWN, LEFT, RIGHT, UP) com zoom 2.5x.",
+        "Analise visualmente a imagem diagnóstica 512x640:",
+        "- PARTE SUPERIOR (512x384, 4 quadrantes 256x192): DOWN, LEFT, RIGHT, UP mostrando o herói + o frame de maior área da VFX.",
+        "- FAIXA INFERIOR (512x256): tira com TODOS os frames ativos (F0, F1, F2...) desenhados sobre o herói na direção atual.",
         "RÉGUA DA GRADE: cada quadrado fino = 10px reais do jogo (linha mais forte = 20px). Cruz vermelha = pés (0,0). Ponto ciano = tronco (0, torsoY).",
         `Skill: heroClass=${heroClass || "?"}, code=${skillCode || "?"}, name=${skillName || "?"}, targetMode=${targetMode || "nearest"}, range=${range || 85}, animId=${animId || "?"}.`,
         skillDescription ? `Descrição: ${skillDescription}` : "",
         animMeta ? `AnimMeta: frameWidth=${animMeta.frameWidth || 192}, frameHeight=${animMeta.frameHeight || 192}, cols=${animMeta.cols || 1}, rows=${animMeta.rows || 1}` : "",
         `Estado atual (JSON): ${JSON.stringify(currentOverride || {})}`,
         userNote ? `OBSERVAÇÃO DO DONO DO JOGO: "${String(userNote).trim()}"` : "",
-        "INSTRUÇÕES DE CORREÇÃO VISUAL:",
-        "1) Orientação & Espelho: verifique se a lâmina/corte/efeito está apontando para o lado errado ou de ponta-cabeça em DOWN, LEFT, RIGHT, UP. Ajuste nativeFacing ('right'|'left'|'down'|'up'), leftMirrorMode ('flipX'|'rotate180') e angle (-180..180).",
+        "INSTRUÇÕES OBRIGATÓRIAS DE CORREÇÃO VISUAL (NÃO repita valores se houver desalinhamento na imagem!):",
+        "1) Orientação & Espelho: verifique se a lâmina/corte/efeito está apontando para o lado errado ou de ponta-cabeça em DOWN, LEFT, RIGHT, UP. Se for folha 4x4 direcional (4 cols x 4 rows), use directionalMode='sheet4x4'. Se for efeito de 1 direção, ative directionalMode='auto4' e ajuste nativeFacing ('right'|'left'|'down'|'up'), leftMirrorMode ('flipX'|'rotate180') e angle (-180..180).",
         "2) Encaixe na Mão/Corpo: se o golpe está cobrindo o rosto/peito ou flutuando longe demais, ajuste forward (-80..120), side (-80..80), torsoY (-70..10) e perspectiveY (0.5..1.2) usando a grade de 10px como régua exata.",
         "3) Tamanho proporcional ao herói de 60px: ajuste scaleX e scaleY (0.25..2.5) para ficar natural de MMORPG 2D (nunca gigante nem minúsculo).",
-        "4) Camada e Ajuste Fino Isolado: use directionalMode='sheet4x4' se a folha for 4x4 direcional (4 linhas x 4 colunas), ou 'auto4' para efeitos de 1 direção. Coloque dirOverrides.up.behindHero=true quando em UP o golpe sai por trás/cima do herói. Só preencha dirOverrides (down/left/right/up) se um quadrante específico ainda precisar de ajuste fino isolado após o ajuste canônico.",
-        "Retorne JSON ESTRITO no formato:",
-        "{\"diagnosis\":\"resumo curto em PT-BR do que estava desalinhado\",\"patch\":{\"directionalMode\":\"auto4\",\"nativeFacing\":\"right\",\"leftMirrorMode\":\"flipX\",\"forward\":24,\"side\":0,\"torsoY\":-26,\"perspectiveY\":0.85,\"angle\":0,\"scaleX\":1.0,\"scaleY\":1.0,\"originMode\":\"front\",\"behindHero\":false,\"dirOverrides\":{}}}"
+        "4) Camada e Ajuste por Frame: coloque dirOverrides.up.behindHero=true quando em UP o golpe sai por trás/cima do herói. Só preencha dirOverrides se algum quadrante específico ainda ficar desalinhado. Se na FAIXA INFERIOR algum frame específico (ex: F0, F1, F2) estiver deslocado ou desproporcional aos demais, retorne frameTweaks: {\"0\": {\"dx\": 0, \"dy\": 0, \"scaleMult\": 1.0, \"rot\": 0}}.",
+        "Retorne JSON ESTRITO: {\"diagnosis\":\"resumo curto em PT-BR do que estava errado\",\"patch\":{\"directionalMode\":\"auto4\",\"nativeFacing\":\"right\",\"leftMirrorMode\":\"flipX\",\"forward\":24,\"side\":0,\"torsoY\":-26,\"perspectiveY\":0.85,\"angle\":0,\"scaleX\":0.85,\"scaleY\":0.85,\"originMode\":\"front\",\"behindHero\":false,\"dirOverrides\":{},\"frameTweaks\":{}}}"
       ].filter(Boolean).join("\n");
 
       const gem = await callGeminiJson(
@@ -1118,7 +1155,6 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       const raw = gem.data || {};
       const p = (raw.patch && typeof raw.patch === "object") ? { ...raw.patch } : {};
-      // Clamp preventivo antes da sanitização estrita
       const clamp = (v, min, max) => Math.max(min, Math.min(max, Number(v)));
       if (p.scaleX !== undefined) p.scaleX = clamp(p.scaleX, 0.2, 3.0);
       if (p.scaleY !== undefined) p.scaleY = clamp(p.scaleY, 0.2, 3.0);
@@ -1127,6 +1163,19 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       if (p.torsoY !== undefined) p.torsoY = clamp(p.torsoY, -100, 40);
       if (p.perspectiveY !== undefined) p.perspectiveY = clamp(p.perspectiveY, 0.5, 1.2);
       if (p.angle !== undefined) p.angle = clamp(p.angle, -180, 180);
+      if (p.frameTweaks && typeof p.frameTweaks === "object" && !Array.isArray(p.frameTweaks)) {
+        const clampedTweaks = {};
+        for (const [fk, fv] of Object.entries(p.frameTweaks)) {
+          if (!/^\d+$/.test(fk) || !fv || typeof fv !== "object") continue;
+          const ct = {};
+          if (fv.dx !== undefined) ct.dx = Math.round(clamp(fv.dx, -150, 150));
+          if (fv.dy !== undefined) ct.dy = Math.round(clamp(fv.dy, -150, 150));
+          if (fv.scaleMult !== undefined) ct.scaleMult = Math.round(clamp(fv.scaleMult, 0.2, 3.0) * 100) / 100;
+          if (fv.rot !== undefined) ct.rot = Math.round(clamp(fv.rot, -180, 180));
+          if (Object.keys(ct).length > 0) clampedTweaks[fk] = ct;
+        }
+        p.frameTweaks = clampedTweaks;
+      }
 
       const ov = sanitizeVfxOverride(p);
       if (!ov.ok) {

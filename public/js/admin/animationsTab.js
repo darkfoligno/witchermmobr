@@ -91,6 +91,8 @@ export function createAnimationsModule(ctx) {
   let flipY = false;
   let dirOverrides = {};
   let editSingleDir = false;
+  let frameTweaks = {};
+  let editSingleFrame = false;
   let baseFormCache = null;
   const undoStack = [];
 
@@ -652,6 +654,9 @@ export function createAnimationsModule(ctx) {
     if (dirOverrides && Object.keys(dirOverrides).length > 0) {
       out.dirOverrides = dirOverrides;
     }
+    if (frameTweaks && Object.keys(frameTweaks).length > 0) {
+      out.frameTweaks = frameTweaks;
+    }
     return out;
   }
 
@@ -705,6 +710,7 @@ export function createAnimationsModule(ctx) {
     if (lbl) lbl.textContent = animObj.id;
 
     simVfxImg = new Image();
+    simVfxImg.crossOrigin = "anonymous";
     simVfxImg.onload = () => drawCurrentAnimThumb();
     simVfxImg.onerror = () => console.error("[VFX Studio] Falha ao carregar spritesheet:", animObj.url);
     simVfxImg.src = animObj.url;
@@ -763,6 +769,8 @@ export function createAnimationsModule(ctx) {
     behindHero = Boolean(ov.behindHero);
     flipY = Boolean(ov.flipY);
     dirOverrides = (ov.dirOverrides && typeof ov.dirOverrides === "object") ? JSON.parse(JSON.stringify(ov.dirOverrides)) : {};
+    frameTweaks = (ov.frameTweaks && typeof ov.frameTweaks === "object") ? JSON.parse(JSON.stringify(ov.frameTweaks)) : {};
+    editSingleFrame = false;
     editSingleDir = Boolean(dirOverrides[heroFacing]);
 
     startPin = (ov.startOffsetX !== undefined || ov.startOffsetY !== undefined)
@@ -866,6 +874,7 @@ export function createAnimationsModule(ctx) {
   function loadSimHeroSprite(urlOrKey) {
     const src = String(urlOrKey || "/sprites_padronizados/geralt.webp");
     simHeroImg = new Image();
+    simHeroImg.crossOrigin = "anonymous";
     simHeroImg.onerror = () => {
       if (simHeroImg.src.endsWith(".webp")) simHeroImg.src = simHeroImg.src.replace(/\.webp$/, ".png");
     };
@@ -875,10 +884,44 @@ export function createAnimationsModule(ctx) {
   function loadSimMonsterSprite(urlOrKey) {
     const src = String(urlOrKey || "/sprites_padronizados/vaca.webp");
     simMonsterImg = new Image();
+    simMonsterImg.crossOrigin = "anonymous";
     simMonsterImg.onerror = () => {
       if (simMonsterImg.src.endsWith(".webp")) simMonsterImg.src = simMonsterImg.src.replace(/\.webp$/, ".png");
     };
     simMonsterImg.src = src.startsWith("/") ? src : `/sprites_padronizados/${src}.webp`;
+  }
+
+  function renderFrameTweaksBar() {
+    const editBtn = document.getElementById("btn-vfx-edit-frame");
+    const resetBtn = document.getElementById("btn-vfx-reset-frame");
+    const dotsEl = document.getElementById("vfx-frame-tweaks-dots");
+    const curKey = String(curFrameIdx);
+    const hasTweak = Boolean(frameTweaks && frameTweaks[curKey]);
+    if (editBtn) {
+      editBtn.textContent = editSingleFrame ? `Editando Frame F${curFrameIdx}` : `Editar Só Este Frame (F${curFrameIdx})`;
+      editBtn.style.background = editSingleFrame ? "#234e52" : "#1c2530";
+      editBtn.style.borderColor = editSingleFrame ? "#81e6d9" : "#4fd1c5";
+    }
+    if (resetBtn) resetBtn.classList.toggle("hidden", !hasTweak);
+    if (dotsEl) {
+      dotsEl.innerHTML = "";
+      Object.keys(frameTweaks || {}).sort((a, b) => Number(a) - Number(b)).forEach((fk) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "btn-micro";
+        chip.style.cssText = `padding:1px 5px; font-size:0.62rem; border-color:#4fd1c5; color:${fk === curKey ? "#fff" : "#81e6d9"}; background:${fk === curKey ? "#285e61" : "#121a1d"};`;
+        chip.textContent = `F${fk}`;
+        chip.title = `Ir para frame ${fk} com ajuste individual`;
+        chip.addEventListener("click", () => {
+          isPlaying = false;
+          isLooping = false;
+          curFrameIdx = Number(fk);
+          editSingleFrame = true;
+          updateFrameCounter();
+        });
+        dotsEl.appendChild(chip);
+      });
+    }
   }
 
   function updateFrameCounter() {
@@ -891,6 +934,7 @@ export function createAnimationsModule(ctx) {
       scr.max = vals.endFrame;
       scr.value = curFrameIdx;
     }
+    renderFrameTweaksBar();
   }
 
   function playOnce() {
@@ -1135,12 +1179,18 @@ export function createAnimationsModule(ctx) {
           fy = (vfxOrigin.y - TARGET_GERALT_PX * 0.34) + fDir[1] * 20;
         }
 
-        const cx = fx - optOffX + resolvedDir.offsetX;
-        const cy = fy - optOffY + resolvedDir.offsetY;
-        const dw = fw * tScaleX;
-        const dh = fh * tScaleY;
+        const fTweak = frameTweaks?.[String(fIdx)] || null;
+        const ftScale = (fTweak?.scaleMult && Number(fTweak.scaleMult) > 0) ? Number(fTweak.scaleMult) : 1.0;
+        const ftDx = Number(fTweak?.dx || 0) * (resolvedDir.flipX ? -1 : 1);
+        const ftDy = Number(fTweak?.dy || 0);
+        const ftRot = Number(fTweak?.rot || 0) * (resolvedDir.flipX ? -1 : 1);
+
+        const cx = fx - optOffX + resolvedDir.offsetX + ftDx;
+        const cy = fy - optOffY + resolvedDir.offsetY + ftDy;
+        const dw = fw * tScaleX * ftScale;
+        const dh = fh * tScaleY * ftScale;
         const aimRad = vals.autoAim ? Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x) : 0;
-        const rotRad = aimRad + (resolvedDir.rotation * Math.PI) / 180;
+        const rotRad = aimRad + ((resolvedDir.rotation + ftRot) * Math.PI) / 180;
 
         gizmoState = {
           cx, cy, dw, dh, rotRad,
@@ -1149,6 +1199,10 @@ export function createAnimationsModule(ctx) {
           resolvedOffsetX: resolvedDir.offsetX,
           resolvedOffsetY: resolvedDir.offsetY,
           resolvedRot: resolvedDir.rotation,
+          baseDw: fw * tScaleX,
+          baseDh: fh * tScaleY,
+          fIdx,
+          flipX: Boolean(resolvedDir.flipX),
           useFeetAnchor: Boolean(resolvedDir.useFeetAnchor),
           basePx: vals.basePx, fillComp, maxDim, fw, fh
         };
@@ -1171,8 +1225,8 @@ export function createAnimationsModule(ctx) {
           c.save();
           c.translate(cx, cy);
           c.rotate(rotRad);
-          c.strokeStyle = editSingleDir ? "#63b3ed" : "#ecc94b";
-          c.lineWidth = 1.4;
+          c.strokeStyle = editSingleFrame ? "#4fd1c5" : (editSingleDir ? "#63b3ed" : "#ecc94b");
+          c.lineWidth = editSingleFrame ? 2.0 : 1.4;
           c.setLineDash([4, 3]);
           c.strokeRect(-dw / 2, -dh / 2, dw, dh);
           c.setLineDash([]);
@@ -1190,7 +1244,7 @@ export function createAnimationsModule(ctx) {
             [dw / 2, 0], [dw / 2, dh / 2], [0, dh / 2],
             [-dw / 2, dh / 2], [-dw / 2, 0]
           ];
-          c.fillStyle = editSingleDir ? "#63b3ed" : "#ecc94b";
+          c.fillStyle = editSingleFrame ? "#4fd1c5" : (editSingleDir ? "#63b3ed" : "#ecc94b");
           for (const [hx, hy] of pts) {
             c.fillRect(hx - 4, hy - 4, 8, 8);
             c.strokeRect(hx - 4, hy - 4, 8, 8);
@@ -1300,8 +1354,13 @@ export function createAnimationsModule(ctx) {
         const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
         const tScaleX = (vals.basePx * fillComp * mRes.scaleX) / maxDim;
         const tScaleY = (vals.basePx * fillComp * mRes.scaleY) / maxDim;
-        const mdw = fw * tScaleX * mScale;
-        const mdh = fh * tScaleY * mScale;
+        const mTweak = frameTweaks?.[String(mfIdx)] || null;
+        const mFtScale = (mTweak?.scaleMult && Number(mTweak.scaleMult) > 0) ? Number(mTweak.scaleMult) : 1.0;
+        const mFtDx = Number(mTweak?.dx || 0) * (mRes.flipX ? -1 : 1);
+        const mFtDy = Number(mTweak?.dy || 0);
+        const mFtRot = Number(mTweak?.rot || 0) * (mRes.flipX ? -1 : 1);
+        const mdw = fw * tScaleX * mScale * mFtScale;
+        const mdh = fh * tScaleY * mScale * mFtScale;
 
         let mfx = mx;
         let mfy = my - (TARGET_GERALT_PX * mScale) * 0.34;
@@ -1313,11 +1372,11 @@ export function createAnimationsModule(ctx) {
           mfx = mx + fd[0] * 28 * mScale;
           mfy = my - (TARGET_GERALT_PX * mScale) * 0.34 + fd[1] * 20 * mScale;
         }
-        const mcx = mfx + mRes.offsetX * mScale;
-        const mcy = mfy + mRes.offsetY * mScale;
+        const mcx = mfx + (mRes.offsetX + mFtDx) * mScale;
+        const mcy = mfy + (mRes.offsetY + mFtDy) * mScale;
         mc.save();
         mc.translate(mcx, mcy);
-        mc.rotate((mRes.rotation * Math.PI) / 180);
+        mc.rotate(((mRes.rotation + mFtRot) * Math.PI) / 180);
         if (mRes.flipX || mRes.flipY) mc.scale(mRes.flipX ? -1 : 1, mRes.flipY ? -1 : 1);
         mc.drawImage(vfxSource, col * fw, row * fh, fw, fh, -mdw / 2, -mdh / 2, mdw, mdh);
         mc.restore();
@@ -2080,7 +2139,8 @@ export function createAnimationsModule(ctx) {
       dirAngle,
       behindHero,
       flipY,
-      dirOverrides: JSON.parse(JSON.stringify(dirOverrides || {}))
+      dirOverrides: JSON.parse(JSON.stringify(dirOverrides || {})),
+      frameTweaks: JSON.parse(JSON.stringify(frameTweaks || {}))
     });
     if (undoStack.length > 25) undoStack.shift();
   }
@@ -2102,15 +2162,58 @@ export function createAnimationsModule(ctx) {
     behindHero = snap.behindHero;
     flipY = snap.flipY;
     dirOverrides = snap.dirOverrides || {};
+    frameTweaks = snap.frameTweaks || {};
+    editSingleFrame = false;
     editSingleDir = Boolean(dirOverrides[heroFacing]);
     applyFormValues(snap.formVals);
     baseFormCache = snap.formVals;
     syncDirectionalUI();
+    updateFrameCounter();
     playOnce();
     showToast("Alteração desfeita.", "info");
   }
 
   document.getElementById("btn-vfx-undo")?.addEventListener("click", undoLastChange);
+
+  document.getElementById("btn-vfx-frame-prev")?.addEventListener("click", () => {
+    const vals = readFormValues();
+    isPlaying = false;
+    isLooping = false;
+    curFrameIdx = curFrameIdx <= vals.startFrame ? vals.endFrame : curFrameIdx - 1;
+    updateFrameCounter();
+  });
+  document.getElementById("btn-vfx-frame-next")?.addEventListener("click", () => {
+    const vals = readFormValues();
+    isPlaying = false;
+    isLooping = false;
+    curFrameIdx = curFrameIdx >= vals.endFrame ? vals.startFrame : curFrameIdx + 1;
+    updateFrameCounter();
+  });
+  document.getElementById("btn-vfx-edit-frame")?.addEventListener("click", () => {
+    editSingleFrame = !editSingleFrame;
+    if (editSingleFrame) {
+      isPlaying = false;
+      isLooping = false;
+      const gChk = document.getElementById("chk-vfx-gizmo");
+      if (gChk && !gChk.checked) {
+        gChk.checked = true;
+        const gBtn = document.getElementById("btn-vfx-gizmo-toggle");
+        if (gBtn) { gBtn.textContent = "Caixa Visual ON"; gBtn.style.background = "#2f855a"; }
+      }
+    }
+    renderFrameTweaksBar();
+  });
+  document.getElementById("btn-vfx-reset-frame")?.addEventListener("click", () => {
+    const fk = String(curFrameIdx);
+    if (frameTweaks && frameTweaks[fk]) {
+      pushUndoSnapshot();
+      const next = { ...frameTweaks };
+      delete next[fk];
+      frameTweaks = next;
+      renderFrameTweaksBar();
+      showToast(`Ajuste do frame F${fk} removido.`, "info");
+    }
+  });
 
   window.addEventListener("keydown", (ev) => {
     if (!walkTestMode) return;
@@ -2264,12 +2367,15 @@ export function createAnimationsModule(ctx) {
           }
         }
         if (Math.abs(lx) <= hw && Math.abs(ly) <= hh) {
+          const curFt = frameTweaks?.[String(gizmoState.fIdx ?? curFrameIdx)] || {};
           dragInfo = {
             mode: "vfx_move",
             startPt: pt,
             origVals: vals,
             origResolvedOx: gizmoState.resolvedOffsetX ?? vals.offsetX,
-            origResolvedOy: gizmoState.resolvedOffsetY ?? vals.offsetY
+            origResolvedOy: gizmoState.resolvedOffsetY ?? vals.offsetY,
+            origFtDx: Number(curFt.dx || 0),
+            origFtDy: Number(curFt.dy || 0)
           };
           return;
         }
@@ -2290,6 +2396,15 @@ export function createAnimationsModule(ctx) {
       } else if (dragInfo.mode === "vfx_move") {
         const dx = pt.x - dragInfo.startPt.x;
         const dy = pt.y - dragInfo.startPt.y;
+        if (editSingleFrame) {
+          const fk = String(gizmoState.fIdx ?? curFrameIdx);
+          const signX = gizmoState.flipX ? -1 : 1;
+          const nextDx = Math.max(-150, Math.min(150, Math.round((dragInfo.origFtDx || 0) + dx * signX)));
+          const nextDy = Math.max(-150, Math.min(150, Math.round((dragInfo.origFtDy || 0) + dy)));
+          frameTweaks = { ...(frameTweaks || {}), [fk]: { ...(frameTweaks?.[fk] || {}), dx: nextDx, dy: nextDy } };
+          renderFrameTweaksBar();
+          return;
+        }
         const targetOx = Math.max(-160, Math.min(160, Math.round((dragInfo.origResolvedOx ?? dragInfo.origVals.offsetX) + dx)));
         const targetOy = Math.max(-160, Math.min(160, Math.round((dragInfo.origResolvedOy ?? dragInfo.origVals.offsetY) + dy)));
         if (!editSingleDir && directionalMode === "auto4" && gizmoState.useFeetAnchor && window.VfxDirectionSync) {
@@ -2324,6 +2439,14 @@ export function createAnimationsModule(ctx) {
       } else if (dragInfo.mode === "vfx_rot") {
         const deg = Math.round((Math.atan2(pt.y - gizmoState.cy, pt.x - gizmoState.cx) * 180) / Math.PI) + 90;
         const normDeg = Math.max(-180, Math.min(180, ((deg + 180) % 360) - 180));
+        if (editSingleFrame) {
+          const fk = String(gizmoState.fIdx ?? curFrameIdx);
+          const signX = gizmoState.flipX ? -1 : 1;
+          const relRot = Math.max(-180, Math.min(180, Math.round((normDeg - (gizmoState.resolvedRot || 0)) * signX)));
+          frameTweaks = { ...(frameTweaks || {}), [fk]: { ...(frameTweaks?.[fk] || {}), rot: relRot } };
+          renderFrameTweaksBar();
+          return;
+        }
         if (!editSingleDir && directionalMode === "auto4" && window.VfxDirectionSync) {
           const local = window.VfxDirectionSync.worldToLocal(
             heroFacing,
@@ -2344,6 +2467,15 @@ export function createAnimationsModule(ctx) {
         }
       } else if (dragInfo.mode === "vfx_resize") {
         const { lx, ly } = toLocalGizmo(pt);
+        if (editSingleFrame) {
+          const fk = String(gizmoState.fIdx ?? curFrameIdx);
+          const baseW = Math.max(16, gizmoState.baseDw || dragInfo.origDw);
+          const baseH = Math.max(16, gizmoState.baseDh || dragInfo.origDh);
+          const sm = Math.max(0.2, Math.min(3.0, Math.round((((Math.abs(lx * 2) / baseW) + (Math.abs(ly * 2) / baseH)) / 2) * 100) / 100));
+          frameTweaks = { ...(frameTweaks || {}), [fk]: { ...(frameTweaks?.[fk] || {}), scaleMult: sm } };
+          renderFrameTweaksBar();
+          return;
+        }
         const keepRatio = Boolean(document.getElementById("vfx-keep-ratio")?.checked);
         let newW = dragInfo.origVals.widthPx;
         let newH = dragInfo.origVals.heightPx;
@@ -2637,60 +2769,75 @@ export function createAnimationsModule(ctx) {
     await loadAnimations({ preserveSelection: true });
   });
 
+  function findBestVisibleFrame(vfxSource, vfxMeta, startF, endF) {
+    if (!vfxSource || !vfxMeta) return Math.round((startF + endF) / 2);
+    try {
+      const fw = Math.max(1, vfxMeta.frameWidth || 192);
+      const fh = Math.max(1, vfxMeta.frameHeight || 192);
+      const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
+      const probe = document.createElement("canvas");
+      probe.width = 48;
+      probe.height = 48;
+      const pc = probe.getContext("2d", { willReadFrequently: true });
+      let bestFrame = Math.round((startF + endF) / 2);
+      let bestCount = -1;
+      for (let f = startF; f <= endF; f++) {
+        pc.clearRect(0, 0, 48, 48);
+        pc.drawImage(vfxSource, (f % cols) * fw, Math.floor(f / cols) * fh, fw, fh, 0, 0, 48, 48);
+        const d = pc.getImageData(0, 0, 48, 48).data;
+        let cnt = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] > 24) cnt++;
+        if (cnt > bestCount) { bestCount = cnt; bestFrame = f; }
+      }
+      return bestFrame;
+    } catch {
+      return Math.round((startF + endF) / 2);
+    }
+  }
+
   function captureVfxVisionDiagnosticBase64() {
     const cvs = document.createElement("canvas");
     cvs.width = 512;
-    cvs.height = 512;
+    cvs.height = 640;
     const c = cvs.getContext("2d");
     c.fillStyle = "#1a1d24";
-    c.fillRect(0, 0, 512, 512);
+    c.fillRect(0, 0, 512, 640);
 
     const vals = readFormValues();
     const fullOv = buildFullOverrideObject(vals);
     const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
     const vfxMeta = pendingRedraw || currentAnim;
-    const zoom = 2.5;
-    const step10 = 10 * zoom; // 25px por 10px reais
+    const zoom = 2.0;
+    const step10 = 10 * zoom;
     const quads = [
       { dir: "down",  label: "DOWN",  qx: 0,   qy: 0,   row: 0 },
       { dir: "left",  label: "LEFT",  qx: 256, qy: 0,   row: 1 },
-      { dir: "right", label: "RIGHT", qx: 0,   qy: 256, row: 2 },
-      { dir: "up",    label: "UP",    qx: 256, qy: 256, row: 3 }
+      { dir: "right", label: "RIGHT", qx: 0,   qy: 192, row: 2 },
+      { dir: "up",    label: "UP",    qx: 256, qy: 192, row: 3 }
     ];
     const dirVec = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] };
     const isTargetOrigin = vals.originMode === "target" || vals.originMode === "ground" || vals.originMode === "projectile";
 
-    for (const q of quads) {
-      c.save();
-      c.beginPath();
-      c.rect(q.qx, q.qy, 256, 256);
-      c.clip();
-
-      const feetX = q.qx + 128;
-      const feetY = q.qy + 158;
-
-      // Grade milimetrada 10px (forte a cada 20px)
-      for (let gx = feetX % step10; gx < q.qx + 256; gx += step10) {
-        if (gx < q.qx) continue;
+    const drawGridAndMarkers = (rx, ry, rw, rh, feetX, feetY) => {
+      for (let gx = feetX % step10; gx < rx + rw; gx += step10) {
+        if (gx < rx) continue;
         const idx = Math.round((gx - feetX) / step10);
         c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)";
         c.lineWidth = 1;
-        c.beginPath(); c.moveTo(gx, q.qy); c.lineTo(gx, q.qy + 256); c.stroke();
+        c.beginPath(); c.moveTo(gx, ry); c.lineTo(gx, ry + rh); c.stroke();
       }
-      for (let gy = feetY % step10; gy < q.qy + 256; gy += step10) {
-        if (gy < q.qy) continue;
+      for (let gy = feetY % step10; gy < ry + rh; gy += step10) {
+        if (gy < ry) continue;
         const idx = Math.round((gy - feetY) / step10);
         c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)";
         c.lineWidth = 1;
-        c.beginPath(); c.moveTo(q.qx, gy); c.lineTo(q.qx + 256, gy); c.stroke();
+        c.beginPath(); c.moveTo(rx, gy); c.lineTo(rx + rw, gy); c.stroke();
       }
+    };
 
-      const rDir = window.VfxDirectionSync
-        ? window.VfxDirectionSync.resolve({ override: fullOv, manifestEntry: vfxMeta || {}, facing: q.dir, originMode: vals.originMode })
-        : { offsetX: vals.offsetX, offsetY: vals.offsetY, rotation: vals.rotation, flipX: vals.flipX, flipY: false, scaleX: vals.scaleX, scaleY: vals.scaleY, startFrame: vals.startFrame, endFrame: vals.endFrame, behindHero: false, useFeetAnchor: false };
-
-      const dv = dirVec[q.dir] || [0, 1];
-      const tgtDistPx = Math.min(48, Math.max(24, Math.round((vals.range || 85) * 0.45)));
+    const drawFrameOnHero = (qDir, rowHero, feetX, feetY, fIdxOverride, rDir) => {
+      const dv = dirVec[qDir] || [0, 1];
+      const tgtDistPx = Math.min(44, Math.max(22, Math.round((vals.range || 85) * 0.42)));
       const tgtX = feetX + dv[0] * tgtDistPx * zoom;
       const tgtY = feetY + dv[1] * tgtDistPx * zoom;
 
@@ -2700,7 +2847,7 @@ export function createAnimationsModule(ctx) {
         const hfh = Math.floor(simHeroImg.naturalHeight / 4);
         const dh = TARGET_GERALT_PX * zoom;
         const dw = hfw * (dh / Math.max(1, hfh));
-        c.drawImage(simHeroImg, 0, q.row * hfh, hfw, hfh, Math.round(feetX - dw / 2), Math.round(feetY - dh), Math.round(dw), Math.round(dh));
+        c.drawImage(simHeroImg, 0, rowHero * hfh, hfw, hfh, Math.round(feetX - dw / 2), Math.round(feetY - dh), Math.round(dw), Math.round(dh));
       };
       const drawTargetQ = () => {
         if (!isTargetOrigin || !simMonsterImg.complete || simMonsterImg.naturalWidth <= 0) return;
@@ -2717,7 +2864,13 @@ export function createAnimationsModule(ctx) {
         const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
         const msF = rDir.startFrame;
         const meF = Math.max(msF, rDir.endFrame);
-        const fIdx = isPlaying ? Math.max(msF, Math.min(meF, curFrameIdx)) : Math.round((msF + meF) / 2);
+        const fIdx = Math.max(msF, Math.min(meF, fIdxOverride));
+        const ft = frameTweaks?.[String(fIdx)] || null;
+        const sm = (ft?.scaleMult && Number(ft.scaleMult) > 0) ? Number(ft.scaleMult) : 1.0;
+        const ftDx = Number(ft?.dx || 0) * (rDir.flipX ? -1 : 1);
+        const ftDy = Number(ft?.dy || 0);
+        const ftRot = Number(ft?.rot || 0) * (rDir.flipX ? -1 : 1);
+
         const col = fIdx % cols;
         const row = Math.floor(fIdx / cols);
         const maxDim = Math.max(fw, fh);
@@ -2725,15 +2878,12 @@ export function createAnimationsModule(ctx) {
         const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
         const tScaleX = (vals.basePx * fillComp * rDir.scaleX) / maxDim;
         const tScaleY = (vals.basePx * fillComp * rDir.scaleY) / maxDim;
-        const dw = fw * tScaleX * zoom;
-        const dh = fh * tScaleY * zoom;
+        const dw = fw * tScaleX * zoom * sm;
+        const dh = fh * tScaleY * zoom * sm;
 
         let fx = feetX;
         let fy = feetY - TARGET_GERALT_PX * 0.34 * zoom;
-        if (rDir.useFeetAnchor) {
-          fx = feetX;
-          fy = feetY;
-        } else if (vals.originMode === "caster_ground") {
+        if (rDir.useFeetAnchor || vals.originMode === "caster_ground") {
           fx = feetX;
           fy = feetY;
         } else if (vals.originMode === "front") {
@@ -2743,11 +2893,11 @@ export function createAnimationsModule(ctx) {
           fx = tgtX;
           fy = vals.originMode === "ground" ? tgtY : (tgtY - 46 * 0.34 * zoom);
         }
-        const cx = fx + rDir.offsetX * zoom;
-        const cy = fy + rDir.offsetY * zoom;
+        const cx = fx + (rDir.offsetX + ftDx) * zoom;
+        const cy = fy + (rDir.offsetY + ftDy) * zoom;
         c.save();
         c.translate(cx, cy);
-        c.rotate((rDir.rotation * Math.PI) / 180);
+        c.rotate(((rDir.rotation + ftRot) * Math.PI) / 180);
         if (rDir.flipX || rDir.flipY) c.scale(rDir.flipX ? -1 : 1, rDir.flipY ? -1 : 1);
         c.drawImage(vfxSource, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
         c.restore();
@@ -2757,42 +2907,102 @@ export function createAnimationsModule(ctx) {
       if (rDir.behindHero) { drawVfxQ(); drawHeroQ(); }
       else { drawHeroQ(); drawVfxQ(); }
 
-      // Cruz vermelha nos pes (0,0) e ponto ciano no tronco (0, torsoY)
       c.strokeStyle = "#f56565";
       c.lineWidth = 1.5;
       c.beginPath();
-      c.moveTo(feetX - 6, feetY); c.lineTo(feetX + 6, feetY);
-      c.moveTo(feetX, feetY - 6); c.lineTo(feetX, feetY + 6);
+      c.moveTo(feetX - 5, feetY); c.lineTo(feetX + 5, feetY);
+      c.moveTo(feetX, feetY - 5); c.lineTo(feetX, feetY + 5);
       c.stroke();
 
       const torsoCanvasY = feetY + Number(dirTorsoY || -26) * zoom;
       c.fillStyle = "#4fd1c5";
-      c.beginPath(); c.arc(feetX, torsoCanvasY, 3.5, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(feetX, torsoCanvasY, 3, 0, Math.PI * 2); c.fill();
+    };
 
-      // Rotulo do quadrante
-      c.fillStyle = "rgba(0,0,0,0.65)";
-      c.fillRect(q.qx + 4, q.qy + 4, 152, 18);
-      c.font = "bold 11px monospace";
+    for (const q of quads) {
+      c.save();
+      c.beginPath();
+      c.rect(q.qx, q.qy, 256, 192);
+      c.clip();
+      const feetX = q.qx + 128;
+      const feetY = q.qy + 130;
+      drawGridAndMarkers(q.qx, q.qy, 256, 192, feetX, feetY);
+
+      const rDir = window.VfxDirectionSync
+        ? window.VfxDirectionSync.resolve({ override: fullOv, manifestEntry: vfxMeta || {}, facing: q.dir, originMode: vals.originMode })
+        : { offsetX: vals.offsetX, offsetY: vals.offsetY, rotation: vals.rotation, flipX: vals.flipX, flipY: false, scaleX: vals.scaleX, scaleY: vals.scaleY, startFrame: vals.startFrame, endFrame: vals.endFrame, behindHero: false, useFeetAnchor: false };
+      const bestF = findBestVisibleFrame(vfxSource, vfxMeta, rDir.startFrame, Math.max(rDir.startFrame, rDir.endFrame));
+      drawFrameOnHero(q.dir, q.row, feetX, feetY, bestF, rDir);
+
+      c.fillStyle = "rgba(0,0,0,0.68)";
+      c.fillRect(q.qx + 4, q.qy + 4, 152, 16);
+      c.font = "bold 10px monospace";
       c.fillStyle = "#ecc94b";
       c.textAlign = "left";
-      c.fillText(`${q.label} (1 grid = 10px)`, q.qx + 8, q.qy + 17);
+      c.fillText(`${q.label} F${bestF} (1 grid = 10px)`, q.qx + 8, q.qy + 15);
       c.restore();
     }
 
-    // Divisorias 2x2
+    // Faixa inferior (512x256): tira com todos os frames ativos da direcao atual (ate 8)
+    const curDirRow = { down: 0, left: 1, right: 2, up: 3 }[heroFacing] ?? 0;
+    const curRDir = window.VfxDirectionSync
+      ? window.VfxDirectionSync.resolve({ override: fullOv, manifestEntry: vfxMeta || {}, facing: heroFacing, originMode: vals.originMode })
+      : { offsetX: vals.offsetX, offsetY: vals.offsetY, rotation: vals.rotation, flipX: vals.flipX, flipY: false, scaleX: vals.scaleX, scaleY: vals.scaleY, startFrame: vals.startFrame, endFrame: vals.endFrame, behindHero: false, useFeetAnchor: false };
+    const stripFrames = [];
+    for (let f = curRDir.startFrame; f <= Math.max(curRDir.startFrame, curRDir.endFrame); f++) {
+      stripFrames.push(f);
+      if (stripFrames.length >= 8) break;
+    }
+    const nCols = Math.min(4, Math.max(1, stripFrames.length));
+    const nRows = stripFrames.length > 4 ? 2 : 1;
+    const cellW = Math.floor(512 / nCols);
+    const cellH = Math.floor(256 / nRows);
+    stripFrames.forEach((fNum, idx) => {
+      const cx = (idx % nCols) * cellW;
+      const cy = 384 + Math.floor(idx / nCols) * cellH;
+      c.save();
+      c.beginPath();
+      c.rect(cx, cy, cellW, cellH);
+      c.clip();
+      const fx = cx + Math.floor(cellW / 2);
+      const fy = cy + Math.floor(cellH * 0.78);
+      drawGridAndMarkers(cx, cy, cellW, cellH, fx, fy);
+      drawFrameOnHero(heroFacing, curDirRow, fx, fy, fNum, curRDir);
+      c.fillStyle = "rgba(0,0,0,0.68)";
+      c.fillRect(cx + 3, cy + 3, 36, 15);
+      c.font = "bold 10px monospace";
+      c.fillStyle = "#81e6d9";
+      c.textAlign = "left";
+      c.fillText(`F${fNum}`, cx + 7, cy + 14);
+      c.strokeStyle = "#2d3748";
+      c.lineWidth = 1;
+      c.strokeRect(cx, cy, cellW, cellH);
+      c.restore();
+    });
+
     c.strokeStyle = "#4a5568";
     c.lineWidth = 2;
     c.beginPath();
-    c.moveTo(256, 0); c.lineTo(256, 512);
-    c.moveTo(0, 256); c.lineTo(512, 256);
+    c.moveTo(256, 0); c.lineTo(256, 384);
+    c.moveTo(0, 192); c.lineTo(512, 192);
+    c.moveTo(0, 384); c.lineTo(512, 384);
     c.stroke();
     return cvs.toDataURL("image/png");
   }
 
   function applyVisionPatch(patch = {}) {
-    if (!patch || typeof patch !== "object") return;
+    if (!patch || typeof patch !== "object") return [];
     pushUndoSnapshot();
     const cur = readFormValues();
+    const before = {
+      mode: directionalMode,
+      scalePct: Math.round(((cur.scaleX + cur.scaleY) / 2) * 100),
+      forward: dirForward,
+      torsoY: dirTorsoY,
+      angle: dirAngle,
+      origin: cur.originMode
+    };
+
     if (["none", "auto4", "sheet4x4"].includes(patch.directionalMode)) directionalMode = patch.directionalMode;
     if (["down", "left", "right", "up"].includes(patch.nativeFacing)) nativeFacing = patch.nativeFacing;
     if (["flipX", "rotate180"].includes(patch.leftMirrorMode)) leftMirrorMode = patch.leftMirrorMode;
@@ -2805,22 +3015,44 @@ export function createAnimationsModule(ctx) {
     dirOverrides = (patch.dirOverrides && typeof patch.dirOverrides === "object")
       ? JSON.parse(JSON.stringify(patch.dirOverrides))
       : {};
+    if (patch.frameTweaks && typeof patch.frameTweaks === "object") {
+      frameTweaks = JSON.parse(JSON.stringify(patch.frameTweaks));
+    }
     editSingleDir = Boolean(dirOverrides[heroFacing]);
 
+    const nextSx = patch.scaleX ?? cur.scaleX;
+    const nextSy = patch.scaleY ?? cur.scaleY;
+    const nextScale = patch.scaleX && patch.scaleY ? (Number(nextSx) + Number(nextSy)) / 2 : (patch.scale ?? cur.scale);
     applyFormValues({
       ...cur,
-      scaleX: patch.scaleX ?? cur.scaleX,
-      scaleY: patch.scaleY ?? cur.scaleY,
-      scale: patch.scaleX && patch.scaleY ? (Number(patch.scaleX) + Number(patch.scaleY)) / 2 : (patch.scale ?? cur.scale),
+      scaleX: nextSx,
+      scaleY: nextSy,
+      scale: nextScale,
       originMode: patch.originMode ?? cur.originMode
     });
     baseFormCache = readFormValues();
     syncDirectionalUI();
+    updateFrameCounter();
     playOnce();
+
+    const diffs = [];
+    const modeName = { none: "Fixa", auto4: "Auto 4D", sheet4x4: "Folha 4x4" };
+    if (before.mode !== directionalMode) diffs.push(`Modo: ${modeName[before.mode] || before.mode} -> ${modeName[directionalMode] || directionalMode}`);
+    const afterPct = Math.round(nextScale * 100);
+    if (before.scalePct !== afterPct) diffs.push(`Tamanho: ${before.scalePct}% -> ${afterPct}%`);
+    if (before.forward !== dirForward) diffs.push(`À Frente: ${before.forward}px -> ${dirForward}px`);
+    if (before.torsoY !== dirTorsoY) diffs.push(`Altura: ${before.torsoY}px -> ${dirTorsoY}px`);
+    if (before.angle !== dirAngle) diffs.push(`Ângulo: ${before.angle}° -> ${dirAngle}°`);
+    if (before.origin !== (patch.originMode ?? cur.originMode)) diffs.push(`Origem: ${before.origin} -> ${patch.originMode}`);
+    const ftKeys = Object.keys(patch.frameTweaks || {});
+    if (ftKeys.length) diffs.push(`Frames ajustados: ${ftKeys.map((k) => `F${k}`).join(", ")}`);
+    return diffs;
   }
 
   async function runGeminiVisionAlign() {
     if (!currentAnim) return;
+    const errBanner = document.getElementById("vfx-vision-error-banner");
+    if (errBanner) { errBanner.classList.add("hidden"); errBanner.textContent = ""; }
     const b1 = document.getElementById("btn-vfx-vision-align");
     const b2 = document.getElementById("btn-vfx-vision-align-tab");
     const bRef = document.getElementById("btn-vfx-vision-refine");
@@ -2834,7 +3066,12 @@ export function createAnimationsModule(ctx) {
     };
     setBusy(true);
     try {
-      const imageBase64 = captureVfxVisionDiagnosticBase64();
+      let imageBase64;
+      try {
+        imageBase64 = captureVfxVisionDiagnosticBase64();
+      } catch (canvasErr) {
+        throw new Error(`Falha ao gerar imagem diagnóstica (canvas): ${canvasErr.message || canvasErr}`);
+      }
       const vals = readFormValues();
       const res = await apiFetch("/api/admin/vfx/gemini-vision-align", {
         method: "POST",
@@ -2858,29 +3095,49 @@ export function createAnimationsModule(ctx) {
           userNote: document.getElementById("vfx-vision-note")?.value || ""
         })
       });
-      if (!res?.ok || !res.patch) throw new Error(res?.error || "Gemini Vision não retornou alinhamento.");
-      applyVisionPatch(res.patch);
+      if (!res?.ok || !res.patch) throw new Error(res?.error || "Gemini Vision não retornou patch válido.");
+
+      const diffs = applyVisionPatch(res.patch);
+      const thumbEl = document.getElementById("vfx-vision-thumb");
+      if (thumbEl) thumbEl.src = imageBase64;
       const diagEl = document.getElementById("vfx-vision-diagnosis");
       if (diagEl) diagEl.textContent = `${res.diagnosis || "Alinhamento aplicado."} (${res.model || "gemini-2.5-flash"})`;
-      document.getElementById("vfx-vision-confirm-bar")?.classList.remove("hidden");
-      showToast("Gemini Vision alinhou as 4 direções! Confira ao vivo.", "info");
+      const diffEl = document.getElementById("vfx-vision-diff");
+      if (diffEl) {
+        diffEl.textContent = diffs.length > 0 ? diffs.join(" | ") : "Nenhum parâmetro numérico foi alterado pelo modelo (valores mantidos).";
+        diffEl.style.color = diffs.length > 0 ? "#9ae6b4" : "#fbd38d";
+      }
+      const bar = document.getElementById("vfx-vision-confirm-bar");
+      if (bar) { bar.classList.remove("hidden"); bar.style.display = "flex"; }
+      showToast("Gemini Vision analisou 4 direções + tira de frames!", "info");
     } catch (err) {
-      await customAlert("Gemini Vision Align", err.message || String(err));
+      const msg = err?.message || String(err);
+      if (errBanner) {
+        errBanner.textContent = `Erro no Gemini Vision: ${msg}`;
+        errBanner.classList.remove("hidden");
+      }
+      showToast(`Erro no Gemini Vision: ${msg}`, "error");
     } finally {
       setBusy(false);
     }
   }
 
+  document.getElementById("vfx-vision-thumb")?.addEventListener("click", () => {
+    const src = document.getElementById("vfx-vision-thumb")?.src;
+    if (src) window.open(src, "_blank");
+  });
   document.getElementById("btn-vfx-vision-align")?.addEventListener("click", runGeminiVisionAlign);
   document.getElementById("btn-vfx-vision-align-tab")?.addEventListener("click", runGeminiVisionAlign);
   document.getElementById("btn-vfx-vision-refine")?.addEventListener("click", runGeminiVisionAlign);
   document.getElementById("btn-vfx-vision-approve")?.addEventListener("click", async () => {
     await saveCurrentVfx();
-    document.getElementById("vfx-vision-confirm-bar")?.classList.add("hidden");
+    const bar = document.getElementById("vfx-vision-confirm-bar");
+    if (bar) { bar.classList.add("hidden"); bar.style.display = "none"; }
   });
   document.getElementById("btn-vfx-vision-undo")?.addEventListener("click", () => {
     undoLastChange();
-    document.getElementById("vfx-vision-confirm-bar")?.classList.add("hidden");
+    const bar = document.getElementById("vfx-vision-confirm-bar");
+    if (bar) { bar.classList.add("hidden"); bar.style.display = "none"; }
   });
 
   loadSimMap("pomarbranco");

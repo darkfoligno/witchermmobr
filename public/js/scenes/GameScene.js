@@ -7992,21 +7992,55 @@ export class GameScene extends Phaser.Scene {
         }
 
         const extraRad = Phaser.Math.DegToRad(dirSync ? dirSync.rotation : Number(ov.rotation ?? meta.defaultRotation ?? 0));
+        let baseRotRad = extraRad;
         if ((cleanLower === "30FPS_FA01_02_Thrust" && !dirSync) || ov.autoAim) {
           const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
-          animSprite.setRotation((hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0)) + extraRad);
+          baseRotRad = (hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0)) + extraRad;
+          animSprite.setRotation(baseRotRad);
         } else {
-          animSprite.setRotation(extraRad);
+          animSprite.setRotation(baseRotRad);
           if (flipLeft) animSprite.setFlipX(true);
           if (flipTop) animSprite.setFlipY(true);
+        }
+
+        const frameTweaks = (ov.frameTweaks && typeof ov.frameTweaks === "object") ? ov.frameTweaks : null;
+        const getFrameTweak = (fIdx) => {
+          const ft = frameTweaks?.[String(fIdx)];
+          if (!ft || typeof ft !== "object") return { dx: 0, dy: 0, sm: 1.0, dr: 0 };
+          const signX = flipLeft ? -1 : 1;
+          const sm = (ft.scaleMult !== undefined && Number(ft.scaleMult) > 0) ? Number(ft.scaleMult) : 1.0;
+          return {
+            dx: (Number(ft.dx) || 0) * signX,
+            dy: Number(ft.dy) || 0,
+            sm,
+            dr: Phaser.Math.DegToRad((Number(ft.rot) || 0) * signX)
+          };
+        };
+        const applyFrameTweakToSprite = (fIdx) => {
+          if (!frameTweaks || !animSprite.scene) return;
+          const tw = getFrameTweak(fIdx);
+          animSprite.setScale(targetScaleX * tw.sm, targetScaleY * tw.sm);
+          animSprite.setRotation(baseRotRad + tw.dr);
+          if (!anchorSprite) {
+            animSprite.setPosition(fx - optOffX + userOffX + tw.dx, fy - optOffY + userOffY + tw.dy);
+          }
+        };
+        if (frameTweaks) {
+          applyFrameTweakToSprite(startFrame);
+          animSprite.on(Phaser.Animations.Events.ANIMATION_UPDATE, (_anim, frame) => {
+            const fIdx = Number(frame?.textureFrame ?? startFrame);
+            applyFrameTweakToSprite(fIdx);
+          });
         }
 
         let followFn = null;
         if (anchorSprite) {
           followFn = () => {
             if (!animSprite.scene || !anchorSprite.scene || anchorSprite.active === false) return;
-            const nx = anchorSprite.x + anchorOffX - optOffX + userOffX;
-            const ny = anchorSprite.y + anchorOffY - optOffY + userOffY;
+            const curF = Number(animSprite.anims?.currentFrame?.textureFrame ?? startFrame);
+            const tw = frameTweaks ? getFrameTweak(curF) : { dx: 0, dy: 0 };
+            const nx = anchorSprite.x + anchorOffX - optOffX + userOffX + tw.dx;
+            const ny = anchorSprite.y + anchorOffY - optOffY + userOffY + tw.dy;
             animSprite.setPosition(nx, ny);
             animSprite.setDepth(computeDepth(anchorSprite.y, anchorSprite));
           };

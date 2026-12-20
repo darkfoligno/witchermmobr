@@ -837,8 +837,14 @@
             </div>
           </div>
 
-          <div id="vfx-vision-confirm-bar" class="hidden" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(43,31,61,0.92); border:1px solid #9f7aea; border-radius:5px; padding:6px 10px;">
-            <div style="font-size:0.73rem; color:#e9d8fd; flex:1; min-width:200px;"><strong>Vision:</strong> <span id="vfx-vision-diagnosis">-</span></div>
+          <div id="vfx-vision-error-banner" class="hidden" style="background:rgba(120,24,24,0.92); border:1px solid #fc8181; color:#fed7d7; border-radius:5px; padding:6px 10px; font-size:0.74rem; font-weight:bold;"></div>
+
+          <div id="vfx-vision-confirm-bar" class="hidden" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(43,31,61,0.94); border:1px solid #9f7aea; border-radius:5px; padding:6px 10px;">
+            <img id="vfx-vision-thumb" src="" alt="Diagnostico 2x2" title="Clique para ampliar a imagem enviada ao Gemini" style="width:52px; height:64px; object-fit:cover; border:1px solid #b794f4; border-radius:4px; cursor:pointer; background:#1a1d24; flex-shrink:0;">
+            <div style="font-size:0.72rem; color:#e9d8fd; flex:1; min-width:200px; display:flex; flex-direction:column; gap:3px;">
+              <div><strong>Vision:</strong> <span id="vfx-vision-diagnosis">-</span></div>
+              <div id="vfx-vision-diff" style="font-size:0.68rem; color:#9ae6b4;"></div>
+            </div>
             <div style="display:flex; gap:5px; flex-shrink:0;">
               <button type="button" id="btn-vfx-vision-approve" class="btn-micro" style="background:#2f855a; border-color:#48bb78; color:#fff; padding:4px 9px; font-weight:bold;">Aprovar &amp; Salvar</button>
               <button type="button" id="btn-vfx-vision-refine" class="btn-micro" style="background:#2b6cb0; border-color:#63b3ed; color:#fff; padding:4px 9px;">Refinar +1x (Vision)</button>
@@ -878,8 +884,13 @@
             <button type="button" id="btn-vfx-undo" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 8px;" title="Desfazer última alteração (Ctrl+Z)">Desfazer</button>
             <button type="button" id="btn-vfx-pick-path" class="btn-micro hidden" style="background:#22543d; border-color:#48bb78; color:#9ae6b4; padding:4px 9px; font-weight:bold;">Marcar Partida e Chegada</button>
             <input type="checkbox" id="chk-vfx-gizmo" checked class="hidden">
+            <button type="button" id="btn-vfx-frame-prev" class="btn-micro" style="padding:3px 7px;" title="Frame Anterior">&lt;</button>
             <input type="range" id="vfx-frame-scrubber" min="0" max="10" value="0" style="flex:1; min-width:70px;">
+            <button type="button" id="btn-vfx-frame-next" class="btn-micro" style="padding:3px 7px;" title="Próximo Frame">&gt;</button>
             <span id="anim-frame-counter" style="font-size:0.71rem; color:#ecc94b;">Frame 0 / 0</span>
+            <button type="button" id="btn-vfx-edit-frame" class="btn-micro" style="background:#1c2530; border-color:#4fd1c5; color:#81e6d9; padding:3px 8px; font-size:0.69rem;">Editar Só Este Frame (F0)</button>
+            <button type="button" id="btn-vfx-reset-frame" class="btn-micro hidden" style="background:#742a2a; border-color:#fc8181; color:#fff; padding:3px 7px; font-size:0.68rem;">Resetar Frame</button>
+            <div id="vfx-frame-tweaks-dots" style="display:flex; gap:3px; align-items:center;"></div>
           </div>
 
           <div id="vfx-also-used-wrap" class="hidden" style="background:rgba(20,15,11,0.85); border:1px solid #3c2e21; border-radius:5px; padding:6px 8px;">
@@ -4905,7 +4916,7 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261220_vfxVisionStudio"></script>
-  <script type="module" src="/js/admin.js?v=20261220_vfxVisionStudio"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261220_vfxFrameVision"></script>
+  <script type="module" src="/js/admin.js?v=20261220_vfxFrameVision"></script>
 </body>
 </html>

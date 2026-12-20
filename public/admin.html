@@ -856,10 +856,22 @@
               <span id="vfx-gemini-status-badge" style="font-size:0.68rem; padding:2px 7px; border-radius:10px; background:#2d3748; color:#e2e8f0; font-weight:bold;">Verificando...</span>
             </div>
             <div id="vfx-gemini-missing-hint" class="hidden" style="font-size:0.70rem; color:#fbd38d; background:rgba(120,53,15,0.45); border:1px solid #d69e2e; border-radius:4px; padding:5px 7px;"></div>
-            <textarea id="vfx-gemini-prompt" rows="2" placeholder="Ex.: Quero um corte de aço mais curto e seco, ou deixe essa magia mais sombria..." style="width:100%; box-sizing:border-box; padding:6px; background:#120d1a; border:1px solid #6b46c1; color:#f7fafc; border-radius:4px; font-size:0.74rem; resize:vertical;"></textarea>
+            <textarea id="vfx-gemini-prompt" rows="2" placeholder="Ex.: Corte metálico sombrio com faíscas prateadas, ou aura de fogo azul..." style="width:100%; box-sizing:border-box; padding:6px; background:#120d1a; border:1px solid #6b46c1; color:#f7fafc; border-radius:4px; font-size:0.74rem; resize:vertical;"></textarea>
             <div style="display:flex; flex-direction:column; gap:5px;">
-              <button type="button" id="btn-vfx-gemini-suggest" class="btn-micro" style="width:100%; padding:6px 8px; background:#553c9a; border-color:#9f7aea; color:#fff; font-weight:bold;">Sugerir para esta Skill (Gemini)</button>
-              <button type="button" id="btn-vfx-gemini-hero" class="btn-micro" style="width:100%; padding:6px 8px; background:#2c5282; border-color:#63b3ed; color:#ebf8ff; font-weight:bold;">Otimizar as 8 Skills do Herói (Gemini)</button>
+              <button type="button" id="btn-vfx-gemini-redraw" class="btn-micro" style="width:100%; padding:7px 8px; background:linear-gradient(180deg,#6b46c1,#553c9a); border-color:#b794f4; color:#fff; font-weight:bold;">Redesenhar esta VFX com Gemini (Imagem)</button>
+              <div style="display:flex; gap:5px;">
+                <button type="button" id="btn-vfx-gemini-suggest" class="btn-micro" style="flex:1; padding:5px 6px; background:#3c2d5e; border-color:#9f7aea; color:#e9d8fd;">Ajustar Parâmetros</button>
+                <button type="button" id="btn-vfx-gemini-hero" class="btn-micro" style="flex:1; padding:5px 6px; background:#2c5282; border-color:#63b3ed; color:#ebf8ff;">Otimizar 8 Skills</button>
+              </div>
+            </div>
+            <div id="vfx-gemini-redraw-banner" class="hidden" style="background:rgba(18,13,26,0.94); border:1px solid #68d391; border-radius:4px; padding:7px; display:flex; flex-direction:column; gap:6px;">
+              <div style="font-size:0.72rem; color:#9ae6b4; font-weight:bold;">Nova VFX redesenhada ao vivo (chroma-key #00FF00 aplicado)</div>
+              <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbd5e0;"><span>Tolerância do Verde</span><strong id="vfx-chroma-tol-label">95</strong></label>
+              <input type="range" id="vfx-chroma-tolerance" min="40" max="160" step="5" value="95" style="width:100%;">
+              <div style="display:flex; gap:6px;">
+                <button type="button" id="btn-vfx-redraw-approve" class="btn-micro" style="flex:1; background:#2f855a; border-color:#48bb78; color:#fff; padding:5px; font-weight:bold;">Aprovar &amp; Salvar Nova VFX</button>
+                <button type="button" id="btn-vfx-redraw-discard" class="btn-micro" style="flex:1; background:#742a2a; border-color:#fc8181; color:#fff; padding:5px;">Descartar</button>
+              </div>
             </div>
             <div id="vfx-gemini-preview-banner" class="hidden" style="background:rgba(18,13,26,0.9); border:1px solid #9f7aea; border-radius:4px; padding:7px; display:flex; flex-direction:column; gap:6px;">
               <div style="font-size:0.72rem; color:#e9d8fd;"><strong>Proposta:</strong> <span id="vfx-gemini-reason"></span></div>
@@ -870,77 +882,89 @@
             </div>
           </div>
 
-          <!-- Card Inferior: Ajustes Individuais desta Skill -->
+          <!-- Card Inferior: 5 Controles Diretos -->
           <div style="background:#17120e; border:1px solid #4a3828; border-radius:6px; padding:10px; display:flex; flex-direction:column; gap:8px;">
             <div style="font-size:0.79rem; font-weight:bold; color:#ecc94b; border-bottom:1px solid #3c2e21; padding-bottom:4px;" id="vfx-right-card-title">Ajustes Individuais desta Skill</div>
 
-            <!-- Seletor Visual de Animação -->
+            <!-- 5. Trocar Animação -->
             <div style="display:flex; align-items:center; gap:8px; background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px;">
               <canvas id="vfx-current-thumb" width="48" height="48" style="width:48px; height:48px; background:#090705; border:1px solid #5a452e; border-radius:4px; flex-shrink:0;"></canvas>
               <div style="flex:1; min-width:0;">
                 <div id="vfx-current-anim-label" style="font-size:0.74rem; color:#f7fafc; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">anim_steel_slash</div>
-                <button type="button" id="btn-open-vfx-gallery" class="btn-micro" style="margin-top:4px; width:100%; background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 6px;">Escolher na Galeria Visual</button>
+                <button type="button" id="btn-open-vfx-gallery" class="btn-micro" style="margin-top:4px; width:100%; background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 6px;">Trocar na Galeria</button>
               </div>
             </div>
 
+            <!-- 1. De onde sai a animação + Offset X/Y -->
             <div>
-              <label style="display:flex; justify-content:space-between; font-size:0.73rem; color:#cbd5e0;"><span>Escala</span><strong id="vfx-scale-label" style="color:#ecc94b;">1.00x</strong></label>
-              <input type="range" id="vfx-scale-slider" min="0.15" max="3.0" step="0.05" value="1.0" style="width:100%;">
-            </div>
-
-            <div>
-              <label style="display:flex; justify-content:space-between; font-size:0.73rem; color:#cbd5e0;"><span>FPS</span><strong id="vfx-fps-label" style="color:#ecc94b;">24</strong></label>
-              <input type="range" id="vfx-fps-slider" min="6" max="60" step="1" value="24" style="width:100%;">
-            </div>
-
-            <div>
-              <label style="display:block; font-size:0.73rem; color:#cbd5e0; margin-bottom:4px;">Cor / Tint</label>
-              <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
-                <button type="button" class="vfx-tint-swatch" data-tint="#ff5a36" style="width:20px; height:20px; border-radius:4px; border:1px solid #fff; background:#ff5a36; cursor:pointer;" title="Fogo"></button>
-                <button type="button" class="vfx-tint-swatch" data-tint="#4fd1c5" style="width:20px; height:20px; border-radius:4px; border:1px solid #fff; background:#4fd1c5; cursor:pointer;" title="Gelo"></button>
-                <button type="button" class="vfx-tint-swatch" data-tint="#f6e05e" style="width:20px; height:20px; border-radius:4px; border:1px solid #fff; background:#f6e05e; cursor:pointer;" title="Raio / Luz"></button>
-                <button type="button" class="vfx-tint-swatch" data-tint="#9f7aea" style="width:20px; height:20px; border-radius:4px; border:1px solid #fff; background:#9f7aea; cursor:pointer;" title="Arcano / Sombra"></button>
-                <button type="button" class="vfx-tint-swatch" data-tint="#48bb78" style="width:20px; height:20px; border-radius:4px; border:1px solid #fff; background:#48bb78; cursor:pointer;" title="Veneno / Natureza"></button>
-                <input type="color" id="vfx-tint-color" value="#ffffff" style="width:30px; height:22px; padding:0; border:1px solid #5a452e; background:#140f0b;">
-                <span id="vfx-tint-hex" style="font-size:0.69rem; color:#a0aec0; flex:1;">Original</span>
-                <button type="button" id="vfx-tint-clear" class="btn-micro" style="padding:2px 6px; font-size:0.69rem;">Limpar</button>
-              </div>
-            </div>
-
-            <div>
-              <label style="display:block; font-size:0.73rem; color:#cbd5e0; margin-bottom:2px;">Origem</label>
-              <select id="vfx-origin" style="width:100%; font-size:0.75rem; background:#140f0b; color:#f7fafc; border:1px solid #5a452e; border-radius:4px; padding:4px 6px;">
-                <option value="target">No Alvo</option>
-                <option value="front">Na Frente do Herói</option>
-                <option value="caster">No Herói</option>
-                <option value="projectile">Projétil até o Alvo</option>
+              <label style="display:block; font-size:0.72rem; color:#cbd5e0; margin-bottom:2px;">1. Origem no Sprite</label>
+              <select id="vfx-origin" style="width:100%; font-size:0.74rem; background:#140f0b; color:#f7fafc; border:1px solid #5a452e; border-radius:4px; padding:4px 6px;">
+                <option value="front">Mão / Frente do Herói</option>
+                <option value="caster">Peito / Tronco do Herói</option>
+                <option value="caster_ground">Pés / Chão do Herói</option>
+                <option value="target">No Alvo (Tronco)</option>
+                <option value="ground">No Alvo (Pés)</option>
+                <option value="projectile">Projétil (Herói -&gt; Alvo)</option>
               </select>
             </div>
-
-            <details style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px 8px;">
-              <summary style="cursor:pointer; font-size:0.73rem; color:#cbd5e0; font-weight:bold;">Posição Fina (Offset X/Y, Rotação, Espelhar)</summary>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px;">
-                <div>
-                  <label style="font-size:0.69rem; color:#a0aec0;">Offset X (px)</label>
-                  <input type="number" id="vfx-offset-x" min="-200" max="200" value="0" style="width:100%; font-size:0.74rem;">
-                </div>
-                <div>
-                  <label style="font-size:0.69rem; color:#a0aec0;">Offset Y (px)</label>
-                  <input type="number" id="vfx-offset-y" min="-200" max="200" value="0" style="width:100%; font-size:0.74rem;">
-                </div>
-                <div>
-                  <label style="font-size:0.69rem; color:#a0aec0;">Rotação (graus)</label>
-                  <input type="number" id="vfx-rotation" min="-360" max="360" value="0" style="width:100%; font-size:0.74rem;">
-                </div>
-                <div>
-                  <label style="font-size:0.69rem; color:#a0aec0;">Alcance (px)</label>
-                  <input type="number" id="vfx-range" min="20" max="1200" value="85" style="width:100%; font-size:0.74rem;">
-                </div>
-                <label style="grid-column:span 2; display:flex; align-items:center; gap:6px; font-size:0.72rem; color:#cbd5e0; cursor:pointer;">
-                  <input type="checkbox" id="vfx-flip-x" style="width:auto;"> Espelhar horizontalmente
-                </label>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <div>
+                <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#a0aec0;"><span>Offset X</span><strong id="vfx-ox-label" style="color:#ecc94b;">0px</strong></label>
+                <input type="range" id="vfx-offset-x" min="-120" max="120" step="2" value="0" style="width:100%;">
               </div>
-            </details>
+              <div>
+                <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#a0aec0;"><span>Offset Y</span><strong id="vfx-oy-label" style="color:#ecc94b;">0px</strong></label>
+                <input type="range" id="vfx-offset-y" min="-120" max="120" step="2" value="0" style="width:100%;">
+              </div>
+            </div>
+
+            <!-- 2. Tamanho (Escala) -->
+            <div>
+              <label style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e0;"><span>2. Escala</span><strong id="vfx-scale-label" style="color:#ecc94b;">1.00x</strong></label>
+              <input type="range" id="vfx-scale-slider" min="0.20" max="2.50" step="0.05" value="1.0" style="width:100%;">
+            </div>
+
+            <!-- 3. Quantidade de Frames & Velocidade -->
+            <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px; display:flex; flex-direction:column; gap:5px;">
+              <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e0;">
+                <span>3. Frames &amp; Velocidade</span>
+                <strong id="vfx-active-frames-label" style="color:#68d391;">0 frames selecionados</strong>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                <div>
+                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#a0aec0;"><span>Frame Inicial</span><strong id="vfx-sf-label">0</strong></label>
+                  <input type="range" id="vfx-start-frame" min="0" max="14" step="1" value="0" style="width:100%;">
+                </div>
+                <div>
+                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#a0aec0;"><span>Frame Final</span><strong id="vfx-ef-label">10</strong></label>
+                  <input type="range" id="vfx-end-frame" min="0" max="14" step="1" value="10" style="width:100%;">
+                </div>
+              </div>
+              <div>
+                <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#a0aec0;"><span>FPS</span><strong id="vfx-fps-label" style="color:#ecc94b;">24</strong></label>
+                <input type="range" id="vfx-fps-slider" min="6" max="45" step="1" value="24" style="width:100%;">
+              </div>
+            </div>
+
+            <!-- 4. Rotação, Espelho & Tint -->
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              <label style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e0;"><span>4. Rotação</span><strong id="vfx-rot-label" style="color:#ecc94b;">0°</strong></label>
+              <input type="range" id="vfx-rotation" min="-180" max="180" step="5" value="0" style="width:100%;">
+              <div style="display:flex; gap:10px; font-size:0.72rem; color:#cbd5e0;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="vfx-auto-aim" style="width:auto;"> Auto-mirar no alvo</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="vfx-flip-x" style="width:auto;"> Espelhar (Flip X)</label>
+              </div>
+              <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:2px;">
+                <button type="button" class="vfx-tint-swatch" data-tint="#ff5a36" style="width:18px; height:18px; border-radius:4px; border:1px solid #fff; background:#ff5a36; cursor:pointer;" title="Fogo"></button>
+                <button type="button" class="vfx-tint-swatch" data-tint="#4fd1c5" style="width:18px; height:18px; border-radius:4px; border:1px solid #fff; background:#4fd1c5; cursor:pointer;" title="Gelo"></button>
+                <button type="button" class="vfx-tint-swatch" data-tint="#f6e05e" style="width:18px; height:18px; border-radius:4px; border:1px solid #fff; background:#f6e05e; cursor:pointer;" title="Raio / Luz"></button>
+                <button type="button" class="vfx-tint-swatch" data-tint="#9f7aea" style="width:18px; height:18px; border-radius:4px; border:1px solid #fff; background:#9f7aea; cursor:pointer;" title="Arcano / Sombra"></button>
+                <button type="button" class="vfx-tint-swatch" data-tint="#48bb78" style="width:18px; height:18px; border-radius:4px; border:1px solid #fff; background:#48bb78; cursor:pointer;" title="Veneno"></button>
+                <input type="color" id="vfx-tint-color" value="#ffffff" style="width:28px; height:20px; padding:0; border:1px solid #5a452e; background:#140f0b;">
+                <span id="vfx-tint-hex" style="font-size:0.68rem; color:#a0aec0; flex:1;">Original</span>
+                <button type="button" id="vfx-tint-clear" class="btn-micro" style="padding:2px 6px; font-size:0.68rem;">Limpar</button>
+              </div>
+            </div>
 
             <div style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
               <button type="button" id="btn-save-vfx" class="btn-action save" style="width:100%; background:linear-gradient(180deg, #2f855a, #276749); border:1px solid #ecc94b; color:#fff; font-weight:bold; padding:9px; cursor:pointer;">Salvar &amp; Sincronizar Agora</button>
@@ -4682,6 +4706,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261220_vfxStudioV2"></script>
+  <script type="module" src="/js/admin.js?v=20261220_vfxStudioV3"></script>
 </body>
 </html>

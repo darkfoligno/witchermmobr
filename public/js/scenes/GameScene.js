@@ -7822,10 +7822,12 @@ export class GameScene extends Phaser.Scene {
         : (skillFromUi?.vfx_override && typeof skillFromUi.vfx_override === "object" ? skillFromUi.vfx_override : {});
 
       const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
-      const startFrame = Math.max(0, Number(meta.startFrame ?? 0));
-      const endFrame = Math.max(startFrame, Number(meta.endFrame ?? (totalFrames - 1)));
+      const startFrame = Math.max(0, Number(ov.startFrame ?? meta.startFrame ?? 0));
+      const endFrame = Math.max(startFrame, Number(ov.endFrame ?? meta.endFrame ?? (totalFrames - 1)));
       const fps = Number(ov.fps || meta.fps) || 20;
-      const animPlayKey = ov.fps ? `${resolvedKey}_fps${fps}` : resolvedKey;
+      const animPlayKey = (ov.fps || ov.startFrame !== undefined || ov.endFrame !== undefined)
+        ? `${resolvedKey}_f${startFrame}_${endFrame}_fps${fps}`
+        : resolvedKey;
       if (!this.anims.exists(animPlayKey)) {
         this.anims.create({
           key: animPlayKey,
@@ -7860,10 +7862,10 @@ export class GameScene extends Phaser.Scene {
       const originOverride = String(ov.originMode || meta.defaultOriginMode || "").toLowerCase();
       const isMelee = (rangeVal > 0 && rangeVal <= 105)
         || /^(Slash|Claw|Hit|Stick|steel_slash|30FPS_FA01_01|30FPS_FA01_02|30FPS_FA01_03)/i.test(cleanLower);
-      const isGroundFeet = originOverride === "ground" || /^(Earth|Meteor|Explosion|Magic|Holy5)/i.test(cleanLower);
+      const isGroundFeet = originOverride === "ground" || originOverride === "caster_ground" || /^(Earth|Meteor|Explosion|Magic|Holy5)/i.test(cleanLower);
       const isUltimateBig = /^(Meteor|Explosion2|Holy5|Darkness5|Thunder5|Earth5|Wind5|Light4|Special3)$/i.test(cleanLower)
         || Number(data.aoeRadius || 0) >= 110;
-      const isSelfBuff = originOverride === "caster" || tMode === "self";
+      const isSelfBuff = originOverride === "caster" || originOverride === "caster_ground" || tMode === "self";
       const isFrontHero = originOverride === "front";
       const isAoeSelf = tMode === "aoe_self";
       const isAoeArea = tMode === "area_target";
@@ -7965,7 +7967,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         const extraRad = Phaser.Math.DegToRad(Number(ov.rotation ?? meta.defaultRotation ?? 0));
-        if (cleanLower === "30FPS_FA01_02_Thrust") {
+        if (cleanLower === "30FPS_FA01_02_Thrust" || ov.autoAim) {
           const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
           animSprite.setRotation((hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0)) + extraRad);
         } else {

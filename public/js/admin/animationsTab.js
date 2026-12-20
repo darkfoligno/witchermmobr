@@ -1278,16 +1278,7 @@ export function createAnimationsModule(ctx) {
       c.fillText(floatingDmg.text, floatingDmg.x, fyTxt);
       c.restore();
     }
-    if (walkTestMode) {
-      c.save();
-      c.fillStyle = "rgba(15, 23, 42, 0.72)";
-      c.fillRect(8, 8, 430, 20);
-      c.font = "bold 10px sans-serif";
-      c.fillStyle = "#90cdf4";
-      c.textAlign = "left";
-      c.fillText("WASD / Setas: Andar  |  Espaco ou 1-8: Atacar  |  Arraste Alvo / Caixa", 14, 21);
-      c.restore();
-    }
+    // Faixa de dica WASD removida do canvas para liberar 100% da visao do mapa (dica exibida no rodape)
 
     // Desenha pinos PARTIDA / CHEGADA quando marcados
     if (startPin) {

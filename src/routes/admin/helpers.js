@@ -166,7 +166,9 @@ async function ensureAuditTable() {
 export function createAdminValidationAndAuditMiddleware() {
   ensureAuditTable().catch(() => {});
 
-  const EmptyOrOptionalObj = z.object({}).passthrough();
+  const VfxImagePayloadSchema = z.object({
+    imageBase64: z.string().max(7_500_000).optional()
+  }).passthrough();
   const UploadBase64Schema = z.object({
     filename: z.string().min(1).max(200),
     base64Data: z.string().min(1).max(20 * 1024 * 1024)
@@ -282,7 +284,8 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/animations$/, schema: AnimationPayloadSchema },
     { method: "PUT",  re: /^\/animations\/.+$/, schema: AnimationPayloadSchema },
     { method: "POST", re: /^\/animations\/clone$/, schema: AnimationCloneSchema },
-    { method: "POST", re: /^\/vfx\/(?:save-global|save-skill-override|save-monster-skill|gemini-suggest|gemini-optimize-hero|gemini-redraw|save-generated-sheet)$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/vfx\/(?:save-global|save-skill-override|clone-skill-override|save-monster-skill|gemini-suggest|gemini-optimize-hero|gemini-redraw)$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/vfx\/(?:gemini-vision-align|save-generated-sheet)$/, schema: VfxImagePayloadSchema },
     { method: "POST", re: /^\/bestiary$/, schema: BestiaryPayloadSchema },
     { method: "POST", re: /^\/bestiary\/upload-icon$/, schema: UploadBase64Schema },
     { method: "POST", re: /^\/quests$/, schema: QuestPayloadSchema },

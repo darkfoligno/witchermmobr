@@ -210,8 +210,8 @@ export class LoadingScreen {
             <div class="loading-wolf-medallion">
               <img src="/assets/sprites/gaunter.png" alt="Gaunter O'Dimm" onerror="this.src='/sprites_padronizados/gaunter.png'" />
             </div>
-            <h2 id="loading-title" class="loading-main-title">Entrando em Novigrad...</h2>
-            <p id="loading-subtitle" class="loading-sub-title">Carregando o mundo e sincronizando entidades...</p>
+            <h2 id="loading-title" class="loading-main-title">Entrando no Continente...</h2>
+            <p id="loading-subtitle" class="loading-sub-title">Carregando interface e recursos base...</p>
 
             <!-- Barra de Progresso em forma de Espada de Prata -->
             <div class="sword-progress-container">
@@ -284,6 +284,7 @@ export class LoadingScreen {
     if (!Number.isFinite(ms) || ms <= 0) return;
     this.failsafeTimer = setTimeout(() => {
       if (this._showToken === token) {
+        console.warn(`[LoadingScreen] Timeout de segurança (${ms}ms) atingido. Liberando tela.`);
         this.hide(true, token);
       }
     }, ms);
@@ -293,10 +294,10 @@ export class LoadingScreen {
     if (this.subtitleEl && text) this.subtitleEl.innerText = text;
   }
 
-  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando o Mundo...", failsafeMs = 12000 } = {}) {
+  show({ title = "Entrando em Pomar Branco...", subtitle = "Carregando interface e recursos base...", failsafeMs = 5000 } = {}) {
     this._showToken = (this._showToken || 0) + 1;
     const token = this._showToken;
-    this._failsafeMs = Math.min(12000, Math.max(1500, Number(failsafeMs) || 12000));
+    this._failsafeMs = Math.min(10000, Math.max(1500, Number(failsafeMs) || 5000));
     if (this._hideTimer) {
       clearTimeout(this._hideTimer);
       this._hideTimer = null;

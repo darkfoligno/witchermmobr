@@ -439,20 +439,58 @@ export class GameScene extends Phaser.Scene {
     this.currentMapEpoch = Number(localPlayerData?.mapEpoch || 1);
     this.isMapTransitioning = true;
 
-    // 1. Constrói o Mapa e AGUARDA 100% do carregamento real antes de liberar a tela
+    // 1. Fase 2: Conectando ao mapa e sincronizando entidades + Fase 3: Carregando cenário, NPCs e criaturas
     if (window.WitcherLoading) {
       window.WitcherLoading.show({
         title: `Carregando ${mapData?.name || "Continente"}...`,
-        subtitle: "Carregando mapa e sprites..."
+        subtitle: "Conectando ao mapa e sincronizando entidades...",
+        failsafeMs: 5000
       });
     }
     try {
-      window.WitcherLoading?.progress?.(45);
+      window.WitcherLoading?.progress?.(20);
+      let initialManifest = (this._lastMapSyncManifest && mapData && this._lastMapSyncManifest.mapId === mapData.id)
+        ? this._lastMapSyncManifest
+        : null;
+      if (!initialManifest && mapData?.id) {
+        initialManifest = await new Promise((resolve) => {
+          let settled = false;
+          const finish = (m) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(tmo);
+            socket?.off?.("map_sync_manifest", onMan);
+            resolve(m || null);
+          };
+          const onMan = (m) => {
+            if (m && m.mapId === mapData.id) {
+              this._lastMapSyncManifest = m;
+              finish(m);
+            }
+          };
+          const tmo = setTimeout(() => {
+            console.warn("[GameScene] Timeout de segurança (5000ms) aguardando manifesto inicial do mapa.");
+            finish(null);
+          }, 5000);
+          socket?.on?.("map_sync_manifest", onMan);
+          socket?.emit?.("request_map_sync_manifest");
+        });
+      }
+
+      window.WitcherLoading?.setSubtitle?.("Carregando cenário, NPCs e criaturas...");
+      window.WitcherLoading?.progress?.(35);
       if (mapData) {
-        await this.loadAndRenderMap(mapData);
+        await this.loadAndRenderMap(mapData, { keepLoadingOpen: true });
       } else {
         this.buildFallbackMap();
       }
+      const batchKeys = new Set([localPlayerData?.sprite || "geralt"]);
+      for (const rk of (mapData?.requiredSprites || [])) if (rk) batchKeys.add(rk);
+      for (const n of (initialManifest?.npcs || [])) if (n?.sprite) batchKeys.add(n.sprite);
+      for (const grp of [initialManifest?.enemies?.normals, initialManifest?.enemies?.miniBosses, initialManifest?.enemies?.bosses]) {
+        for (const m of (grp || [])) if (m?.sprite) batchKeys.add(m.sprite);
+      }
+      await this._loadSpritesBatch(Array.from(batchKeys), "Carregando cenário, NPCs e criaturas...");
       window.WitcherLoading?.progress?.(85);
     } catch (err) {
       console.error("[GameScene] Falha ao carregar mapa inicial, usando fallback:", err);
@@ -524,8 +562,27 @@ export class GameScene extends Phaser.Scene {
       resolution: 3
     }).setOrigin(0.5).setDepth(initLocalDepth + 1);
 
+    if (this._lastMapSyncManifest && mapData && this._lastMapSyncManifest.mapId === mapData.id) {
+      const m = this._lastMapSyncManifest;
+      const allEnemies = [
+        ...(m?.enemies?.normals || []),
+        ...(m?.enemies?.miniBosses || []),
+        ...(m?.enemies?.bosses || [])
+      ];
+      this.handleWorldUpdate({
+        mapId: mapData.id,
+        mapEpoch: m.mapEpoch ?? this.currentMapEpoch,
+        monsters: allEnemies,
+        players: m.otherPlayers || []
+      });
+    }
+
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     this.isMapTransitioning = false;
+    this.socket?.emit("map_client_ready_ack", {
+      mapId: mapData?.id || this.currentMapId,
+      mapEpoch: this.currentMapEpoch
+    });
     if (window.WitcherLoading) {
       window.WitcherLoading.progress(100);
       window.WitcherLoading.hide();
@@ -1555,8 +1612,8 @@ export class GameScene extends Phaser.Scene {
     const L = window.WitcherLoading;
     const loadingToken = L ? L.show({
       title: `Viajando para: ${data.map.name || data.map.id}`,
-      subtitle: "Etapa 1/10: Sincronizando com o servidor...",
-      failsafeMs: 15000
+      subtitle: "Conectando ao mapa e sincronizando entidades...",
+      failsafeMs: 5000
     }) : undefined;
 
     const report = { mapId: data.map.id, mapEpoch: this.currentMapEpoch, stages: [] };
@@ -1721,10 +1778,6 @@ export class GameScene extends Phaser.Scene {
 
       L?.progress?.(100);
       L?.setSubtitle?.("Pronto!");
-      const elapsed = Date.now() - tStart;
-      if (elapsed < 350) {
-        await new Promise((r) => setTimeout(r, 350 - elapsed));
-      }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       if (isStale()) return;
 
@@ -3205,9 +3258,9 @@ export class GameScene extends Phaser.Scene {
         resolve();
       };
       const safetyTimer = setTimeout(() => {
-        console.warn(`[MapLoader] Timeout de segurança (12s) em _awaitPhaserLoad (${label}). Prosseguindo.`);
+        console.warn(`[MapLoader] Timeout de segurança (5000ms) em _awaitPhaserLoad (${label}). Prosseguindo.`);
         done();
-      }, 12000);
+      }, 5000);
       this.load.on("progress", onProgress);
       this.load.on("loaderror", onError);
       this.load.once("complete", done);
@@ -3319,17 +3372,20 @@ export class GameScene extends Phaser.Scene {
     this._isLoadingMapAssets = true;
     let ok = false;
     if (this.localPlayerSprite) this.localPlayerSprite.setVisible(false);
-    if (window.WitcherLoading) {
+    if (!keepLoadingOpen && window.WitcherLoading) {
       window.WitcherLoading.show({
         title: `Carregando ${mapData.name || "Mapa"}...`,
-        subtitle: "Carregando mapa e criaturas...",
-        failsafeMs: 8000
+        subtitle: "Carregando cenário, NPCs e criaturas...",
+        failsafeMs: 5000
       });
     }
     try {
       const built = await Promise.race([
         this.buildMapFromData(mapData, token),
-        new Promise((resolve) => setTimeout(() => resolve(true), 8000))
+        new Promise((resolve) => setTimeout(() => {
+          console.warn(`[MapLoader] Timeout de segurança (5000ms) ao renderizar mapa ${mapData.id || "?"}.`);
+          resolve(true);
+        }, 5000))
       ]);
       if (!built || token !== this._mapLoadToken) return false;
       if (!keepLoadingOpen) {

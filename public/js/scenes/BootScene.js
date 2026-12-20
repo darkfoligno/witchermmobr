@@ -154,7 +154,10 @@ export class BootScene extends Phaser.Scene {
       }
     }
 
-    // Atualiza progresso da barra
+    // Atualiza progresso da barra (Fase 1: interface e recursos base)
+    if (window.WitcherLoading) {
+      window.WitcherLoading.setText?.(null, "Carregando interface e recursos base...");
+    }
     this.load.on("progress", (value) => {
       if (window.WitcherLoading) {
         window.WitcherLoading.progress(Math.round(value * 85));

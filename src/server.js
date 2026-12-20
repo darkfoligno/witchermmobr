@@ -327,6 +327,20 @@ app.use((req, res, next) => {
       }
     }
   }
+  if (req.path.startsWith("/assets/vfx/")) {
+    const vfxSub = req.path.slice("/assets/vfx/".length);
+    const vfxOrig = path.join(rootDir, "public", "assets", "animations", "vfx", vfxSub);
+    if (fs.existsSync(vfxOrig) && fs.statSync(vfxOrig).isFile()) {
+      return res.sendFile(vfxOrig);
+    }
+    if (/\.(png|jpe?g)$/i.test(vfxOrig)) {
+      const vfxWebp = vfxOrig.replace(/\.[^./\\]+$/, ".webp");
+      if (fs.existsSync(vfxWebp)) {
+        res.type("image/webp");
+        return res.sendFile(vfxWebp);
+      }
+    }
+  }
   if (/\.(png|jpe?g|wav)$/i.test(req.path)) {
     const origPath = path.join(rootDir, "public", cleanRel);
     if (!fs.existsSync(origPath)) {

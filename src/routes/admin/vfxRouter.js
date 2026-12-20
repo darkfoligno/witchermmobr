@@ -153,9 +153,42 @@ function scanAllAnimations(rootDir) {
 }
 
 function readPvfxCatalog(rootDir) {
-  const cPath = path.join(rootDir, "public", "assets", "vfx", "pvfx_catalog.json");
+  const candidates = [
+    path.join(rootDir, "public", "assets", "animations", "vfx", "pvfx_catalog.json"),
+    path.join(rootDir, "public", "assets", "vfx", "pvfx_catalog.json")
+  ];
+  const cPath = candidates.find((p) => fs.existsSync(p));
+  if (!cPath) return { effects: [] };
   try {
-    return JSON.parse(fs.readFileSync(cPath, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(cPath, "utf8")) || { effects: [] };
+    const effects = Array.isArray(parsed.effects) ? parsed.effects.map((eff) => {
+      if (!eff || !eff.url) return eff;
+      let rel = String(eff.url).replace(/^\/+/, "");
+      if (rel.startsWith("assets/vfx/")) {
+        rel = `assets/animations/vfx/${rel.slice("assets/vfx/".length)}`;
+      }
+      const webpRel = rel.replace(/\.(png|jpe?g)$/i, ".webp");
+      const webpAbs = path.join(rootDir, "public", webpRel);
+      const origAbs = path.join(rootDir, "public", rel);
+      const finalRel = fs.existsSync(webpAbs) ? webpRel : (fs.existsSync(origAbs) ? rel : rel);
+      const finalAbs = path.join(rootDir, "public", finalRel);
+      let cols = Number(eff.cols || 0);
+      let rows = Number(eff.rows || 0);
+      if ((!cols || !rows) && fs.existsSync(finalAbs)) {
+        const { width, height } = readImageDimensions(finalAbs);
+        const fw = Math.max(1, Number(eff.frameWidth || 128));
+        const fh = Math.max(1, Number(eff.frameHeight || 128));
+        cols = Math.max(1, Math.floor(width / fw));
+        rows = Math.max(1, Math.floor(height / fh));
+      }
+      return {
+        ...eff,
+        url: `/${finalRel.replace(/\\/g, "/")}`,
+        cols: cols || Math.max(1, Number(eff.frameCount || 1)),
+        rows: rows || 1
+      };
+    }) : [];
+    return { ...parsed, effects };
   } catch {
     return { effects: [] };
   }

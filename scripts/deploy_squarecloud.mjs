@@ -74,9 +74,9 @@ copyFiltered("public/css");
 copyFiltered("public/index.html");
 copyFiltered("public/admin.html");
 copyFiltered("public/assets/animations", (rel, isDir) => {
-  if (isDir) return false;
+  if (isDir) return rel === "public/assets/animations/vfx" || rel.startsWith("public/assets/animations/vfx/");
   const name = path.posix.basename(rel);
-  if (name === "manifest.json") return true;
+  if (name === "manifest.json" || name === "pvfx_catalog.json") return true;
   return name.endsWith(".webp") && !name.startsWith("60FPS_");
 });
 copyFiltered("package.json");

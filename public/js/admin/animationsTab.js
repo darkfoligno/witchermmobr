@@ -107,23 +107,24 @@ export function createAnimationsModule(ctx) {
       if (!e?.id || seen.has(e.id)) continue;
       const isCust = CUSTOM_GEMINI_IDS.has(e.id) || String(e.id).startsWith("pvfx:custom/");
       const isProj = PRESERVED_PROJECTILES.has(e.id) || String(e.id).startsWith("pvfx:projectiles/");
-      if (!isCust && !isProj) continue;
       seen.add(e.id);
       const fc = Math.max(1, Number(e.frameCount || 1));
+      const fw = Math.max(1, Number(e.frameWidth || 128));
+      const fh = Math.max(1, Number(e.frameHeight || 128));
       items.push({
         id: e.id,
         cleanKey: e.id,
         name: e.name || e.id,
         isPvfx: true,
-        fromAnimationsDir: false,
+        fromAnimationsDir: true,
         isFpsPack: false,
         isCustom: isCust,
-        isExtra: isProj,
+        isExtra: isProj || !isCust,
         url: e.url,
-        frameWidth: Number(e.frameWidth || 128),
-        frameHeight: Number(e.frameHeight || 128),
-        cols: Number(e.cols || fc),
-        rows: 1,
+        frameWidth: fw,
+        frameHeight: fh,
+        cols: Number(e.cols || 0),
+        rows: Number(e.rows || 0),
         totalCells: fc,
         frames: fc,
         startFrame: 0,

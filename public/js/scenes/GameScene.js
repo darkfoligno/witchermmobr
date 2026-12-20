@@ -193,7 +193,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.pvfxCatalogMap) {
       this.pvfxCatalogMap = new Map();
       Promise.all([
-        fetch("/assets/vfx/pvfx_catalog.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch("/assets/animations/vfx/pvfx_catalog.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch("/api/animations/manifest").then((r) => (r.ok ? r.json() : null)).catch(() => null)
       ])
         .then(([json, manifest]) => {

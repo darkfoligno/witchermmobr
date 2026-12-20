@@ -1056,22 +1056,36 @@ export class Player {
     const refillRate = effectiveSpeed * 1.38;
     this.moveBudget = Math.min(maxBudget, (this.moveBudget ?? maxBudget) + refillRate * elapsedSec);
 
-    const dx = newX - this.x;
-    const dy = newY - this.y;
-    const dist = Math.hypot(dx, dy);
+    let dx = newX - this.x;
+    let dy = newY - this.y;
+    let dist = Math.hypot(dx, dy);
 
     if (dist < 0.1) {
       this.isMoving = false;
       return { valid: true };
     }
 
-    if (dist > this.moveBudget) {
+    const teleportLimit = Math.max(260, Number(CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 260));
+    if (dist > teleportLimit) {
       return {
         valid: false,
         speedViolation: true,
+        extremeTeleport: true,
         attemptedDist: dist,
         maxAllowed: this.moveBudget
       };
+    }
+
+    // Clamping progressivo: em picos de ping/jitter, avança até o orçamento máximo em vez de congelar em cascata
+    if (dist > this.moveBudget) {
+      const clampedDist = Math.max(0, this.moveBudget);
+      if (clampedDist < 0.5) {
+        return { valid: true, clamped: true };
+      }
+      const ratio = clampedDist / dist;
+      dx *= ratio;
+      dy *= ratio;
+      dist = clampedDist;
     }
 
     if (Math.abs(dx) > Math.abs(dy)) {
@@ -1104,24 +1118,31 @@ export class Player {
       let curY = this.y;
       let movedAny = false;
 
+      const isFootprintBlocked = (px, py) => (
+        mm.isBlocked(this.mapId, px - 9, py) ||
+        mm.isBlocked(this.mapId, px + 9, py) ||
+        mm.isBlocked(this.mapId, px, py - 6) ||
+        mm.isBlocked(this.mapId, px, py + 6)
+      );
+
       for (let s = 0; s < steps; s++) {
         const tryX = clampX(curX + stepX);
         const tryY = clampY(curY + stepY);
-        if (!mm.isBlocked(this.mapId, tryX, tryY)) {
+        if (!isFootprintBlocked(tryX, tryY)) {
           curX = tryX;
           curY = tryY;
           movedAny = true;
           continue;
         }
-        // Tenta deslizar eixo X independente
+        // Tenta deslizar eixo X independente (idêntico ao cliente)
         let slidThisStep = false;
-        if (Math.abs(stepX) > 0.001 && !mm.isBlocked(this.mapId, tryX, curY)) {
+        if (Math.abs(stepX) > 0.001 && !isFootprintBlocked(tryX, curY)) {
           curX = tryX;
           movedAny = true;
           slidThisStep = true;
         }
-        // Tenta deslizar eixo Y independente
-        if (Math.abs(stepY) > 0.001 && !mm.isBlocked(this.mapId, curX, tryY)) {
+        // Tenta deslizar eixo Y independente (idêntico ao cliente)
+        if (Math.abs(stepY) > 0.001 && !isFootprintBlocked(curX, tryY)) {
           curY = tryY;
           movedAny = true;
           slidThisStep = true;

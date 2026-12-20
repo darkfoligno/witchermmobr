@@ -740,7 +740,18 @@ export class GameScene extends Phaser.Scene {
           pushDebug(false);
           return;
         }
-        if (isExplicitTp || drift > 140) {
+        if (isExplicitTp || drift > 260) {
+          if (drift > 40) {
+            console.warn("[POS-SYNC]", {
+              source: "correct_position",
+              reason,
+              from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+              to: { x: Math.round(px), y: Math.round(py) },
+              dist: Math.round(drift),
+              clientSeq: this._moveSeq || 0,
+              serverSeq: Number.isFinite(seq) ? seq : null
+            });
+          }
           this.clickMoveTarget = null;
           this.autoWalkTarget = null;
           this.isLocalMoving = false;
@@ -749,6 +760,17 @@ export class GameScene extends Phaser.Scene {
           this.localPlayerSprite.y = py;
           pushDebug(true);
         } else if (!isMovingOrRecent) {
+          if (drift > 40) {
+            console.warn("[POS-SYNC]", {
+              source: "correct_position_lerp",
+              reason,
+              from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+              to: { x: Math.round(px), y: Math.round(py) },
+              dist: Math.round(drift),
+              clientSeq: this._moveSeq || 0,
+              serverSeq: Number.isFinite(seq) ? seq : null
+            });
+          }
           this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, px, 0.28);
           this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, py, 0.28);
           pushDebug(true);
@@ -6253,36 +6275,32 @@ export class GameScene extends Phaser.Scene {
             || (Date.now() - (this._lastLocalMoveAt || 0) < 550)
             || (Date.now() - (this._lastSkillCastAt || 0) < 550);
           const serverSeq = Number(p.lastMoveSeq);
-          const isStaleSnapshot = inMoveGrace && Number.isFinite(serverSeq) && serverSeq < (this._moveSeq || 0) - 8;
-          if (!isStaleSnapshot) {
-            if (drift > 240) {
-              if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
-              window.__moveDebugEvents.push({
-                ts: Date.now(),
+          const serverCaughtUp = !Number.isFinite(serverSeq) || serverSeq >= (this._moveSeq || 0);
+          if (serverCaughtUp && !inMoveGrace) {
+            if (drift > 260) {
+              console.warn("[POS-SYNC]", {
                 source: "world_update",
-                reason: "desync_gt_240",
-                distPx: Math.round(drift * 100) / 100,
-                clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-                serverPos: { x: Math.round(p.x), y: Math.round(p.y) },
-                seq: Number.isFinite(serverSeq) ? serverSeq : null,
-                applied: true
+                reason: "desync_gt_260",
+                from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+                to: { x: Math.round(p.x), y: Math.round(p.y) },
+                dist: Math.round(drift),
+                clientSeq: this._moveSeq || 0,
+                serverSeq: Number.isFinite(serverSeq) ? serverSeq : null
               });
-              if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
               this.localPlayerSprite.x = p.x;
               this.localPlayerSprite.y = p.y;
-            } else if (drift >= 24 && !inMoveGrace) {
-              if (!Array.isArray(window.__moveDebugEvents)) window.__moveDebugEvents = [];
-              window.__moveDebugEvents.push({
-                ts: Date.now(),
-                source: "world_update",
-                reason: "idle_lerp",
-                distPx: Math.round(drift * 100) / 100,
-                clientPos: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-                serverPos: { x: Math.round(p.x), y: Math.round(p.y) },
-                seq: Number.isFinite(serverSeq) ? serverSeq : null,
-                applied: true
-              });
-              if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
+            } else if (drift >= 24) {
+              if (drift > 40) {
+                console.warn("[POS-SYNC]", {
+                  source: "world_update",
+                  reason: "idle_lerp",
+                  from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
+                  to: { x: Math.round(p.x), y: Math.round(p.y) },
+                  dist: Math.round(drift),
+                  clientSeq: this._moveSeq || 0,
+                  serverSeq: Number.isFinite(serverSeq) ? serverSeq : null
+                });
+              }
               this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.22);
               this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.22);
             }

@@ -936,18 +936,18 @@ export function registerSocketHandlers(io, gameEngine) {
           gameEngine.cancelSupportHeal(currentPlayer, "Cura cancelada! Você precisa permanecer parado por 10 segundos.");
         }
       }
-      if (!res.valid) {
+      if (!res.valid && (res.extremeTeleport || res.collision)) {
         const now = Date.now();
-        if (!socket._lastCorrectPosAt || (now - socket._lastCorrectPosAt) >= 100) {
+        if (!socket._lastCorrectPosAt || (now - socket._lastCorrectPosAt) >= 120) {
           socket._lastCorrectPosAt = now;
           socket.emit("correct_position", {
             x: currentPlayer.x,
             y: currentPlayer.y,
-            reason: res.speedViolation ? "speed" : (res.collision ? "collision" : "invalid"),
+            reason: res.extremeTeleport ? "speed" : "collision",
             ...(seq !== undefined ? { seq } : {})
           });
         }
-        if (res.speedViolation && res.attemptedDist > (CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 180)) {
+        if (res.extremeTeleport) {
           PersistenceManager.logSecurityViolation(
             currentPlayer.userId,
             currentPlayer.id,

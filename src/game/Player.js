@@ -973,6 +973,11 @@ export class Player {
     }
   }
 
+  canPhaseThroughCollisions() {
+    const key = String(this.heroId || this.sprite || this.hero?.id || "").toLowerCase();
+    return key === "vlodimir";
+  }
+
   validateAndMove(newX, newY) {
     if (!Number.isFinite(Number(newX)) || !Number.isFinite(Number(newY))) {
       this.isMoving = false;
@@ -1077,7 +1082,8 @@ export class Player {
     let finalY = newY;
     let blockedCompletely = false;
 
-    if (this.gameEngine && this.gameEngine.mapManager) {
+    const canPhase = this.canPhaseThroughCollisions();
+    if (this.gameEngine && this.gameEngine.mapManager && !canPhase) {
       const mm = this.gameEngine.mapManager;
       const curMap = mm.getMap(this.mapId);
       const maxW = (curMap && curMap.width && curMap.width > 200) ? curMap.width : ((curMap?.data?.width || 32) * 32);
@@ -1146,7 +1152,7 @@ export class Player {
       }
     }
     this.x = Math.max(16, Math.min(maxW - 16, finalX));
-    this.y = Math.max(16, Math.min(maxH - 16, finalY));
+    this.y = Math.max(32, Math.min(maxH - 16, finalY));
     this.isMoving = true;
 
     return { valid: true };

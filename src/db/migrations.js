@@ -2319,6 +2319,102 @@ const MIGRATIONS = [
 
       console.log(`[Migration 037_fix_responsive_monster_scales] ${count}/76 monstros recalibrados no intervalo 28px-240px.`);
     }
+  },
+  {
+    version: "038_aggro_vlodimir_speeds_respawns",
+    description: "Define apenas 9 monstros agressivos, ordena velocidades dos 26 heróis e calibra respawns (60-150s normais, 180-600s bosses).",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 038] Backup aviso:", e.message));
+
+      // 1. Aggro seletivo: apenas os 9 monstros são 'aggressive'; todos os demais ficam 'passive'
+      const AGGRO_9 = new Set([
+        "lobo", "pantera", "barghest", "nekker", "dlc_corvino",
+        "javali_selvagem", "javali_de_toussaint", "bruxaquatica", "dlc_grigori"
+      ]);
+      await client.execute("UPDATE monsters SET behavior = 'passive'");
+      for (const aid of AGGRO_9) {
+        await client.execute({ sql: "UPDATE monsters SET behavior = 'aggressive' WHERE id = ?", args: [aid] });
+      }
+
+      // 2. Ordem estritamente decrescente de velocidade dos 26 heróis (Geralt 13º = 128)
+      const HERO_SPEEDS = [
+        ["ciri", 151], ["dettlaff", 149], ["regis", 147], ["saskia", 145], ["olgierd", 143],
+        ["vlodimir", 141], ["vivienne", 139], ["iorveth", 137], ["dandelion", 135], ["syanna", 133],
+        ["cerys", 131], ["lambert", 129], ["geralt", 128], ["priscilla", 126], ["fringilla", 124],
+        ["morkvarg", 123], ["filippa", 121], ["yennefer", 120], ["keira", 118], ["triss", 117],
+        ["eskel", 115], ["zoltan", 114], ["hjalmar", 112], ["shani", 111], ["dijkstra", 110], ["letho", 109]
+      ];
+      for (const [hid, spd] of HERO_SPEEDS) {
+        await client.execute({ sql: "UPDATE hero_classes SET move_speed = ? WHERE id = ?", args: [spd, hid] });
+      }
+
+      // 3. Respawns calibrados: Bosses/Mini-Bosses 180s-600s, Normais 60s-150s
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const allMons = (await client.execute("SELECT id, level, is_boss, tier FROM monsters")).rows;
+      const respawnMap = new Map();
+      for (const m of allMons) {
+        const lvl = Math.max(1, Number(m.level || 1));
+        const tier = String(m.tier || "").toLowerCase();
+        const isBossOrMini = Boolean(m.is_boss) || tier === "boss" || tier === "miniboss" || tier === "world_boss";
+        let sec;
+        if (isBossOrMini) {
+          if (tier === "world_boss" || lvl > 85) {
+            sec = Math.round(480 + clamp((lvl - 85) / 70, 0, 1) * 120);
+          } else if (lvl > 45 && tier !== "miniboss") {
+            sec = Math.round(300 + clamp((lvl - 45) / 40, 0, 1) * 150);
+          } else {
+            sec = Math.round(180 + clamp((lvl - 1) / 45, 0, 1) * 120);
+          }
+          sec = clamp(sec, 180, 600);
+        } else {
+          sec = clamp(Math.round(60 + clamp((lvl - 1) / 149, 0, 1) * 90), 60, 150);
+        }
+        respawnMap.set(m.id, sec);
+        await client.execute({ sql: "UPDATE monsters SET respawn_sec = ? WHERE id = ?", args: [sec, m.id] });
+      }
+
+      // 4. Sincroniza overrides de behavior e respawnTime nos mapas (preservando eventos fechados)
+      const closedEventMaps = new Set(["mapa_cacada_wild_hunt", "ruinas_elficas_instancia"]);
+      const mapsRes = await client.execute("SELECT id, published_data, draft_data FROM maps");
+      for (const row of mapsRes.rows) {
+        if (closedEventMaps.has(row.id)) continue;
+        let changed = false;
+        const patchMap = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          if (Array.isArray(d.spawns)) {
+            d.spawns = d.spawns.map((sp) => {
+              const mid = String(sp?.monsterId || "");
+              if (!mid) return sp;
+              let next = { ...sp };
+              const targetBeh = AGGRO_9.has(mid) ? "aggressive" : "passive";
+              if (next.behavior !== targetBeh) {
+                next.behavior = targetBeh;
+                changed = true;
+              }
+              const targetResp = respawnMap.get(mid);
+              if (targetResp && Number(next.respawnTime) !== targetResp) {
+                next.respawnTime = targetResp;
+                changed = true;
+              }
+              return next;
+            });
+          }
+          return JSON.stringify(d);
+        };
+        const pub = patchMap(row.published_data);
+        const drf = patchMap(row.draft_data);
+        if (changed) {
+          await client.execute({
+            sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [pub, drf, row.id]
+          });
+        }
+      }
+
+      console.log(`[Migration 038_aggro_vlodimir_speeds_respawns] 9 agressivos, 26 velocidades e ${respawnMap.size} respawns calibrados.`);
+    }
   }
 ];
 

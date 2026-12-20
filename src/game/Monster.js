@@ -821,7 +821,9 @@ export class Monster {
 
       // Monstros agressivos procuram alvos no raio de aggro (via SpatialHash O(1) quando disponível).
       // Monstros passivos/neutros NUNCA procuram alvos por proximidade — apenas atacam se forem atacados!
-      const isAggro = (this.behavior === "aggressive" || (this.isBoss && this.behavior !== "passive" && this.behavior !== "neutral"));
+      // Exceção: eventos fechados / instâncias (Conjunção / Caçada / Dono específico)
+      const isClosedEventAggro = Boolean(this.ownerPlayerId || this.isConjunctionBoss);
+      const isAggro = (this.behavior === "aggressive" || (isClosedEventAggro && this.behavior !== "passive" && this.behavior !== "neutral"));
       if (isAggro) {
         let closestDist = this.aggroRadius;
         const candidates = spatialCtx?.playerHash
@@ -858,7 +860,7 @@ export class Monster {
           const curAggro = aggroMap
             ? (aggroMap.get(player.id) || 0)
             : this.countMonstersTargetingPlayer(player.id, spatialCtx?.engine?.monsters);
-          if (!this.isBoss && curAggro >= maxAggro) {
+          if (curAggro >= maxAggro) {
             continue;
           }
           const dist = Math.hypot(player.x - this.x, player.y - this.y);
@@ -1805,7 +1807,8 @@ export class Monster {
       const wasIdle = this.state === "IDLE" || !this.targetPlayerId;
       const alreadyTargeting = this.targetPlayerId === attackerPlayer.id;
       const maxAggro = getMaxAggroPerPlayer();
-      const underCap = this.isBoss || alreadyTargeting || this.countMonstersTargetingPlayer(attackerPlayer.id) < maxAggro;
+      // Se o próprio jogador atacar manualmente um monstro, ele revida normalmente
+      const underCap = true;
       if (underCap) {
         if (!this.ccEffects.has("taunt") || !this.tauntedByPlayerId) {
           this.targetPlayerId = attackerPlayer.id;

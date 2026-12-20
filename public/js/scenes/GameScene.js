@@ -5376,6 +5376,11 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  canPhaseThroughCollisions(playerObj = this.localPlayer) {
+    const key = String(playerObj?.heroId || playerObj?.sprite || "").toLowerCase();
+    return key === "vlodimir";
+  }
+
   isSolid(worldX, worldY) {
     const maxPxX = this.mapWidthPx || ((this.currentMapWidth || 32) * 32);
     const maxPxY = this.mapHeightPx || ((this.currentMapHeight || 24) * 32);
@@ -5470,7 +5475,8 @@ export class GameScene extends Phaser.Scene {
     this.updateSafeZoneHud(this.localPlayerSprite.x, this.localPlayerSprite.y);
 
     // Fail-safe anti-travamento: se o personagem estiver preso em um tile sólido, liberta para o espaço livre mais próximo
-    if (this.isSolid(this.localPlayerSprite.x, this.localPlayerSprite.y)) {
+    const canPhase = this.canPhaseThroughCollisions(this.localPlayer);
+    if (!canPhase && this.isSolid(this.localPlayerSprite.x, this.localPlayerSprite.y)) {
       const curX = this.localPlayerSprite.x;
       const curY = this.localPlayerSprite.y;
       let freePos = null;
@@ -5629,14 +5635,14 @@ export class GameScene extends Phaser.Scene {
       // Testa pontos de pé do personagem (largura 18px) + hitbox sólida nos pés de jogadores/NPCs/monstros
       const curX = this.localPlayerSprite.x;
       const curY = this.localPlayerSprite.y;
-      const canMoveX = !this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY)
-        && !this.isEntityBlocked(nextX + ndx, nextY, curX, curY);
+      const canMoveX = canPhase || (!this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY)
+        && !this.isEntityBlocked(nextX + ndx, nextY, curX, curY));
       if (canMoveX) {
         nextX += ndx;
       }
 
-      const canMoveY = !this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6)
-        && !this.isEntityBlocked(nextX, nextY + ndy, curX, curY);
+      const canMoveY = canPhase || (!this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6)
+        && !this.isEntityBlocked(nextX, nextY + ndy, curX, curY));
       if (canMoveY) {
         nextY += ndy;
       }
@@ -5645,7 +5651,7 @@ export class GameScene extends Phaser.Scene {
       const maxW = (this.mapWidthPx || ((this.currentMapWidth || 32) * 32)) - 16;
       const maxH = (this.mapHeightPx || ((this.currentMapHeight || 24) * 32)) - 16;
       nextX = Math.max(16, Math.min(maxW, nextX));
-      nextY = Math.max(16, Math.min(maxH, nextY));
+      nextY = Math.max(32, Math.min(maxH, nextY));
 
       const targetX = nextX;
       const targetY = nextY;

@@ -70,6 +70,13 @@ export function createAnimationsModule(ctx) {
   let rafId = null;
   let trajProgress = 0;
   let inFlightTraj = false;
+  let walkTestMode = false;
+  const pressedKeys = new Set();
+  let heroWalkFrame = 0;
+  let heroWalkTimer = 0;
+  let lastSimTickTs = 0;
+  let hitFlashUntil = 0;
+  let floatingDmg = null;
 
   const QUICK_GALLERY_TAGS = [
     "fire", "slash", "sword", "axe", "dagger", "shield", "ice", "lightning",
@@ -692,12 +699,26 @@ export function createAnimationsModule(ctx) {
     const vals = readFormValues();
     const dist = Math.hypot(vfxTarget.x - vfxOrigin.x, vfxTarget.y - vfxOrigin.y);
     const isRanged = vals.originMode === "projectile" && dist > 64;
+    const isSelf = vals.originMode === "caster" || vals.originMode === "caster_ground";
+    const inRange = isSelf || vals.range <= 0 || dist <= vals.range;
     curFrameIdx = vals.startFrame;
     isLooping = false;
     isPlaying = true;
     inFlightTraj = isRanged;
     trajProgress = 0;
     lastFrameTs = performance.now();
+    if (inRange && !isSelf) {
+      const delayMs = isRanged ? 170 : 60;
+      setTimeout(() => {
+        hitFlashUntil = performance.now() + 220;
+        floatingDmg = {
+          text: `HIT! (${Math.round(dist)}px)`,
+          x: vfxTarget.x,
+          y: vfxTarget.y - 68,
+          until: performance.now() + 750
+        };
+      }, delayMs);
+    }
     updateFrameCounter();
   }
 
@@ -707,6 +728,39 @@ export function createAnimationsModule(ctx) {
     const c = canvas.getContext("2d");
     const W = canvas.width;
     const H = canvas.height;
+    const tickDt = Math.min(0.05, Math.max(0, (nowTs - (lastSimTickTs || nowTs)) / 1000));
+    lastSimTickTs = nowTs;
+
+    if (walkTestMode && pressedKeys.size > 0) {
+      let dx = 0;
+      let dy = 0;
+      if (pressedKeys.has("w") || pressedKeys.has("arrowup")) dy -= 1;
+      if (pressedKeys.has("s") || pressedKeys.has("arrowdown")) dy += 1;
+      if (pressedKeys.has("a") || pressedKeys.has("arrowleft")) dx -= 1;
+      if (pressedKeys.has("d") || pressedKeys.has("arrowright")) dx += 1;
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy);
+        const speed = 175;
+        vfxOrigin.x = Math.max(24, Math.min(W - 24, vfxOrigin.x + (dx / len) * speed * tickDt));
+        vfxOrigin.y = Math.max(56, Math.min(H - 14, vfxOrigin.y + (dy / len) * speed * tickDt));
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          heroFacing = dx < 0 ? "left" : "right";
+        } else {
+          heroFacing = dy < 0 ? "up" : "down";
+        }
+        document.querySelectorAll(".vfx-dir-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.dir === heroFacing);
+        });
+        heroWalkTimer += tickDt * 1000;
+        if (heroWalkTimer >= 135) {
+          heroWalkTimer = 0;
+          heroWalkFrame = (heroWalkFrame + 1) % 4;
+        }
+      }
+    } else if (!walkTestMode || pressedKeys.size === 0) {
+      heroWalkFrame = 0;
+    }
+
     c.clearRect(0, 0, W, H);
 
     if (simMapLoaded && simMapImg.complete && simMapImg.naturalWidth > 0) {
@@ -750,7 +804,7 @@ export function createAnimationsModule(ctx) {
       distBadge.style.color = inRange ? "#68d391" : "#fc8181";
     }
 
-    const drawActor = (img, x, y, targetPx, label, rowIdx = 0) => {
+    const drawActor = (img, x, y, targetPx, label, rowIdx = 0, colIdx = 0, flash = false) => {
       c.fillStyle = "rgba(0,0,0,0.42)";
       c.beginPath();
       c.ellipse(x, y, 16, 6, 0, 0, Math.PI * 2);
@@ -760,10 +814,13 @@ export function createAnimationsModule(ctx) {
         const fh = Math.floor(img.naturalHeight / 4);
         const drawH = targetPx;
         const drawW = Math.round(fw * (drawH / Math.max(1, fh)));
-        c.drawImage(img, 0, rowIdx * fh, fw, fh, Math.round(x - drawW / 2), Math.round(y - drawH), drawW, drawH);
+        c.save();
+        if (flash) c.filter = "brightness(1.85) saturate(1.4)";
+        c.drawImage(img, colIdx * fw, rowIdx * fh, fw, fh, Math.round(x - drawW / 2), Math.round(y - drawH), drawW, drawH);
+        c.restore();
       }
       c.font = "bold 11px sans-serif";
-      c.fillStyle = "#fff";
+      c.fillStyle = flash ? "#fc8181" : "#fff";
       c.strokeStyle = "#000";
       c.lineWidth = 3;
       c.textAlign = "center";
@@ -776,9 +833,37 @@ export function createAnimationsModule(ctx) {
     const monScale = Number(monOpt?.dataset?.scale || 1.0);
     const monPx = Math.max(38, Math.min(180, Math.round(TARGET_GERALT_PX * monScale)));
     const heroLabel = editMode === "monster" ? (activeMonsterRef?.name || "Monstro") : (activeSkill?.heroName || "Herói");
-    drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0);
+    const isTargetHit = nowTs < hitFlashUntil;
+    drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false);
     if (!(editMode === "skill" && String(activeSkill?.target_mode || "").toLowerCase() === "self")) {
-      drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monOpt?.textContent || "Alvo", 0);
+      drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monOpt?.textContent || "Alvo", 0, 0, isTargetHit);
+    }
+    if (floatingDmg && nowTs < floatingDmg.until) {
+      const prog = 1 - (floatingDmg.until - nowTs) / 750;
+      c.save();
+      c.font = "bold 12px sans-serif";
+      c.fillStyle = "#ecc94b";
+      c.strokeStyle = "#000";
+      c.lineWidth = 3;
+      c.textAlign = "center";
+      c.globalAlpha = Math.max(0, 1 - prog * 0.7);
+      const fyTxt = floatingDmg.y - prog * 24;
+      c.strokeText(floatingDmg.text, floatingDmg.x, fyTxt);
+      c.fillText(floatingDmg.text, floatingDmg.x, fyTxt);
+      c.restore();
+    }
+    if (walkTestMode) {
+      c.save();
+      c.fillStyle = "rgba(15, 23, 42, 0.82)";
+      c.fillRect(8, 8, W - 16, 22);
+      c.strokeStyle = "#63b3ed";
+      c.lineWidth = 1;
+      c.strokeRect(8, 8, W - 16, 22);
+      c.font = "bold 11px sans-serif";
+      c.fillStyle = "#90cdf4";
+      c.textAlign = "left";
+      c.fillText("MODO TESTE REAL: WASD / Setas = Andar  |  1-8 ou Espaco = Usar Habilidade  |  Arraste o Alvo", 16, 23);
+      c.restore();
     }
 
     // Desenha pinos PARTIDA / CHEGADA quando marcados
@@ -1392,7 +1477,67 @@ export function createAnimationsModule(ctx) {
     inFlightTraj = false;
     lastFrameTs = performance.now();
   });
-  document.getElementById("btn-vfx-pause")?.addEventListener("click", () => { isPlaying = false; });
+  document.getElementById("btn-vfx-pause")?.addEventListener("click", () => { isPlaying = false; isLooping = false; });
+
+  const walkModeBtn = document.getElementById("btn-vfx-walk-mode");
+  const syncWalkModeBtn = () => {
+    if (!walkModeBtn) return;
+    walkModeBtn.textContent = walkTestMode ? "Modo Andar ATIVO (WASD + 1-8)" : "Modo Andar & Testar (WASD + 1-8)";
+    walkModeBtn.style.background = walkTestMode ? "#2f855a" : "#2b6cb0";
+    walkModeBtn.style.borderColor = walkTestMode ? "#68d391" : "#63b3ed";
+  };
+  walkModeBtn?.addEventListener("click", () => {
+    walkTestMode = !walkTestMode;
+    if (!walkTestMode) pressedKeys.clear();
+    syncWalkModeBtn();
+    if (document.activeElement && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
+    }
+  });
+  document.getElementById("btn-vfx-reset-pos")?.addEventListener("click", () => {
+    vfxOrigin = { x: 200, y: 235 };
+    vfxTarget = { x: 350, y: 235 };
+    heroFacing = "right";
+    document.querySelectorAll(".vfx-dir-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dir === heroFacing);
+    });
+  });
+
+  window.addEventListener("keydown", (ev) => {
+    if (!walkTestMode) return;
+    const tabEl = document.getElementById("tab-animations");
+    if (!tabEl || !tabEl.classList.contains("active")) return;
+    const tag = String(document.activeElement?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    const k = String(ev.key || "").toLowerCase();
+    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+      ev.preventDefault();
+      pressedKeys.add(k);
+      return;
+    }
+    if (ev.code === "Space" || k === " ") {
+      ev.preventDefault();
+      playOnce();
+      return;
+    }
+    if (/^[1-8]$/.test(k)) {
+      ev.preventDefault();
+      const slotNum = Number(k);
+      const hero = heroesList.find((h) => h.id === selectedHeroId);
+      const sk = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === slotNum);
+      if (sk) {
+        selectHeroSkill({ ...sk, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
+        playOnce();
+      } else {
+        playOnce();
+      }
+    }
+  });
+  window.addEventListener("keyup", (ev) => {
+    pressedKeys.delete(String(ev.key || "").toLowerCase());
+  });
+  window.addEventListener("blur", () => pressedKeys.clear());
   document.getElementById("vfx-frame-scrubber")?.addEventListener("input", (e) => {
     isPlaying = false;
     curFrameIdx = parseInt(e.target.value || "0", 10) || 0;

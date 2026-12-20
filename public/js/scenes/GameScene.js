@@ -7864,10 +7864,11 @@ export class GameScene extends Phaser.Scene {
       const isUltimateBig = /^(Meteor|Explosion2|Holy5|Darkness5|Thunder5|Earth5|Wind5|Light4|Special3)$/i.test(cleanLower)
         || Number(data.aoeRadius || 0) >= 110;
       const isSelfBuff = originOverride === "caster" || tMode === "self";
+      const isFrontHero = originOverride === "front";
       const isAoeSelf = tMode === "aoe_self";
       const isAoeArea = tMode === "area_target";
       const isRangedLine = originOverride === "projectile"
-        || (!isSelfBuff && !isAoeSelf && !isAoeArea && !isMelee && (rangeVal > 105 || tMode === "projectile" || tMode === "line"));
+        || (!isSelfBuff && !isFrontHero && !isAoeSelf && !isAoeArea && !isMelee && (rangeVal > 105 || tMode === "projectile" || tMode === "line"));
 
       const facing = data.facing || this.localPlayer?.facing || "down";
       const dxAim = tgtX - casterX;
@@ -7912,6 +7913,14 @@ export class GameScene extends Phaser.Scene {
           anchorOffX = 0;
           anchorOffY = isGroundFeet ? 0 : -casterH * 0.34;
           fx = curCx;
+          fy = curCy + anchorOffY;
+        } else if (isFrontHero) {
+          const dirX = facing === "right" ? 1 : (facing === "left" ? -1 : 0);
+          const dirY = facing === "down" ? 1 : (facing === "up" ? -1 : 0);
+          anchorSprite = caster;
+          anchorOffX = dirX * 28;
+          anchorOffY = -casterH * 0.34 + dirY * 20;
+          fx = curCx + anchorOffX;
           fy = curCy + anchorOffY;
         } else if (isAoeArea) {
           fx = curTx;

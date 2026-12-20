@@ -15,10 +15,28 @@ const PRESERVED_PROJECTILES = new Set([
   "pvfx:projectiles/poison-dart"
 ]);
 
+const GEMINI_ENV_KEYS = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_API_KEY", "AI_API_KEY"];
+const PRIMARY_GEMINI_MODEL = "gemini-2.5-flash";
+const FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+function getGeminiApiKey() {
+  for (const k of GEMINI_ENV_KEYS) {
+    const val = String(process.env[k] || "").trim();
+    if (val) return { apiKey: val, envVarName: k };
+  }
+  return { apiKey: "", envVarName: "GEMINI_API_KEY" };
+}
+
 function readAnimationsManifest(rootDir) {
   const mPath = path.join(rootDir, "public", "assets", "animations", "manifest.json");
   try {
-    return { path: mPath, data: JSON.parse(fs.readFileSync(mPath, "utf8")) };
+    const raw = JSON.parse(fs.readFileSync(mPath, "utf8"));
+    const clean = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (String(k).startsWith("60FPS_")) continue;
+      clean[k] = v;
+    }
+    return { path: mPath, data: clean };
   } catch {
     return { path: mPath, data: {} };
   }
@@ -36,6 +54,9 @@ function readPvfxCatalog(rootDir) {
 function validateAnimationAsset(rootDir, animId) {
   const raw = String(animId || "").trim();
   if (!raw) return { ok: false, error: "animation_id vazio." };
+  if (raw.includes("60FPS_")) {
+    return { ok: false, error: "Animações 60FPS_ estão desativadas." };
+  }
 
   const { data: manifest } = readAnimationsManifest(rootDir);
   const pvfx = readPvfxCatalog(rootDir);
@@ -120,10 +141,10 @@ function sanitizeVfxOverride(raw = {}) {
     out.trailColor = tc.toLowerCase();
   }
   if (raw.originMode !== undefined && raw.originMode !== null && raw.originMode !== "") {
-    const allowedOrigins = new Set(["auto", "target", "caster", "ground", "projectile"]);
+    const allowedOrigins = new Set(["auto", "target", "caster", "front", "ground", "projectile"]);
     const om = String(raw.originMode).trim().toLowerCase();
     if (!allowedOrigins.has(om)) {
-      return { ok: false, error: "originMode inválido (auto, target, caster, ground, projectile)." };
+      return { ok: false, error: "originMode inválido (auto, target, caster, front, ground, projectile)." };
     }
     if (om !== "auto") out.originMode = om;
   }
@@ -148,16 +169,16 @@ function sanitizeVfxOverride(raw = {}) {
 }
 
 async function callGeminiJson(promptText) {
-  const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+  const { apiKey, envVarName } = getGeminiApiKey();
   if (!apiKey) {
     return {
       ok: false,
       status: 400,
       missingKey: true,
-      error: "GEMINI_API_KEY não configurada no backend (.env ou Square Cloud)."
+      error: `${envVarName} não configurada no servidor (.env ou variáveis de ambiente da Square Cloud).`
     };
   }
-  const models = ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
+  const models = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
   let lastErr = "Falha ao consultar Gemini.";
   for (const modelName of models) {
     try {
@@ -203,10 +224,12 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       db.execute("SELECT id, name, width, height, published_data FROM maps WHERE id IN ('pomarbranco', 'arena_do_torneio_de_beauclair', 'slorvag')")
     ]);
 
-    const heroNameById = new Map();
-    for (const h of heroesRes.rows) {
-      heroNameById.set(h.id, { name: h.name, sprite: h.sprite_key || h.id });
-    }
+    const heroes = heroesRes.rows.map((h) => ({
+      id: h.id,
+      name: h.name,
+      sprite: h.sprite_key || h.id
+    }));
+    const heroNameById = new Map(heroes.map((h) => [h.id, h]));
 
     const usageMap = {};
     const ensureBucket = (animId) => {
@@ -241,7 +264,14 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       }
     }
 
+    const monsterBehaviors = [];
+    const testTargets = [];
+    const wantedTargets = new Set(["vaca", "lobo", "grifo", "abaya", "hym"]);
+
     for (const m of monstersRes.rows) {
+      if (wantedTargets.has(String(m.id).toLowerCase()) || wantedTargets.has(String(m.sprite).toLowerCase())) {
+        testTargets.push({ id: m.id, name: m.name, sprite: m.sprite || m.id, scale: Number(m.scale || 1.0) });
+      }
       let sb = null;
       if (m.special_behaviors) {
         try { sb = typeof m.special_behaviors === "string" ? JSON.parse(m.special_behaviors) : m.special_behaviors; } catch { sb = null; }
@@ -251,7 +281,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
           (rule.actions || []).forEach((act, aIdx) => {
             if (act && typeof act.vfx === "string" && act.vfx.trim()) {
               const vfxKey = act.vfx.trim();
-              ensureBucket(vfxKey).monsters.push({
+              const entry = {
                 id: m.id,
                 name: m.name,
                 sprite: m.sprite || m.id,
@@ -261,7 +291,9 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
                 ruleName: rule.name || rule.trigger || `Regra ${rIdx + 1}`,
                 actionIndex: aIdx,
                 vfx: vfxKey
-              });
+              };
+              monsterBehaviors.push(entry);
+              ensureBucket(vfxKey).monsters.push(entry);
             }
           });
         });
@@ -271,19 +303,36 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
     const simMaps = mapsRes.rows.map((mr) => {
       let pd = {};
       try { pd = mr.published_data ? JSON.parse(mr.published_data) : {}; } catch {}
-      const rawUrl = pd.bgImage || pd.backgroundImage || `/assets/maps/${mr.id}.webp`;
+      const rawUrl = pd.bgImage || pd.backgroundImage || pd.imageUrl || `/assets/maps/${mr.id}.webp`;
       const base = path.basename(String(rawUrl).split("?")[0]).replace(/\.[^./\\]+$/, "");
+      const webpAbs = path.join(rootDir, "public", "assets", "maps", `${base}.webp`);
+      const pngAbs = path.join(rootDir, "public", "assets", "maps", `${base}.png`);
+      const imageUrl = fs.existsSync(webpAbs)
+        ? `/assets/maps/${base}.webp`
+        : (fs.existsSync(pngAbs) ? `/assets/maps/${base}.png` : `/assets/maps/${mr.id}.webp`);
       return {
         id: mr.id,
         name: mr.name || mr.id,
-        imageUrl: `/assets/maps/${base}.webp`,
+        imageUrl,
+        fallbackUrl: `/assets/maps/${mr.id}.png`,
         width: Number(mr.width) > 200 ? Number(mr.width) : 1376,
         height: Number(mr.height) > 200 ? Number(mr.height) : 768
       };
     });
 
-    return { manifest, pvfx, usageMap, allHeroSkills, simMaps };
+    return { manifest, pvfx, usageMap, heroes, allHeroSkills, monsterBehaviors, testTargets, simMaps };
   }
+
+  router.get("/vfx/gemini-status", checkAdminAuth, (req, res) => {
+    const { apiKey, envVarName } = getGeminiApiKey();
+    res.json({
+      ok: true,
+      configured: Boolean(apiKey),
+      envVarName,
+      model: PRIMARY_GEMINI_MODEL,
+      fallbackModel: FALLBACK_GEMINI_MODEL
+    });
+  });
 
   router.get("/vfx/usage", checkAdminAuth, async (req, res) => {
     try {
@@ -377,7 +426,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       res.json({
         ok: true,
-        message: `Salvo e sincronizado em tempo real: ${dbId} — DB OK, Cache OK, Clientes notificados.`,
+        message: `DB OK • Cache OK • Jogo Sincronizado (${dbId})`,
         animId: dbId,
         manifestEntry
       });
@@ -433,7 +482,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       res.json({
         ok: true,
-        message: `Salvo e sincronizado em tempo real: ${prevSkill.hero_id} [${prevSkill.slot}] — DB OK, Cache OK, Clientes notificados.`,
+        message: `DB OK • Cache OK • Jogo Sincronizado (${prevSkill.hero_id} [${prevSkill.slot}])`,
         skillId: sid,
         animation_id: nextAnimId,
         range: nextRange,
@@ -490,7 +539,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       res.json({
         ok: true,
-        message: `Salvo e sincronizado em tempo real: ${row.name} — DB OK, Cache OK, Clientes notificados.`,
+        message: `DB OK • Cache OK • Jogo Sincronizado (${row.name})`,
         monsterId: mid,
         vfx: check.id
       });
@@ -501,20 +550,21 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
   router.post("/vfx/gemini-suggest", checkAdminAuth, async (req, res) => {
     try {
-      const { skillId, hero_class, name, description, target_mode, range, aoe_radius, current_animation_id } = req.body || {};
+      const { skillId, hero_class, name, description, target_mode, range, aoe_radius, current_animation_id, userPrompt } = req.body || {};
       const { data: manifest } = readAnimationsManifest(rootDir);
       const paintedKeys = Object.keys(manifest).map((k) => `anim_${k}`);
       const allAllowed = [...paintedKeys, ...CUSTOM_GEMINI_SPRITES, ...PRESERVED_PROJECTILES];
 
       const prompt = [
         "Você é o Diretor de VFX de um MMORPG 2D de The Witcher.",
-        "Escolha a melhor animação e ajuste fino coerente com a lore do personagem, alcance e descrição da habilidade.",
+        "Escolha a melhor animação e ajuste fino coerente com a lore do personagem, alcance, descrição e pedido do usuário.",
         `Habilidade: hero_class=${hero_class || "?"}, name=${name || "?"}, target_mode=${target_mode || "nearest"}, range=${range || 85}, aoe_radius=${aoe_radius || 0}, current_animation_id=${current_animation_id || ""}.`,
         `Descrição: ${description || "(sem descrição)"}`,
+        userPrompt ? `Pedido explícito do administrador: "${String(userPrompt).trim()}"` : "",
         `IDs permitidos (use EXATAMENTE um destes): ${allAllowed.join(", ")}`,
-        "Se a skill já usar pvfx:custom/* ou pvfx:projectiles/*, mantenha-a.",
-        "Retorne JSON estrito: {\"animation_id\":\"...\",\"scale\":1.0,\"fps\":24,\"tint\":\"#ffffff\",\"offsetX\":0,\"offsetY\":0,\"originMode\":\"auto|target|caster|ground|projectile\",\"reason\":\"explicação curta em português\"}"
-      ].join("\n");
+        "Se a skill já usar pvfx:custom/* ou pvfx:projectiles/*, mantenha-a a menos que o usuário peça explicitamente para trocar.",
+        "Retorne JSON estrito: {\"animation_id\":\"...\",\"scale\":1.0,\"fps\":24,\"tint\":\"#ffffff\",\"offsetX\":0,\"offsetY\":0,\"originMode\":\"auto|target|caster|front|ground|projectile\",\"reason\":\"explicação curta em português\"}"
+      ].filter(Boolean).join("\n");
 
       const gem = await callGeminiJson(prompt);
       if (!gem.ok) return res.status(gem.status || 500).json({ ok: false, missingKey: gem.missingKey, error: gem.error });
@@ -549,6 +599,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
   router.post("/vfx/gemini-optimize-hero", checkAdminAuth, async (req, res) => {
     try {
       const heroId = String(req.body?.heroId || "").trim();
+      const userPrompt = String(req.body?.userPrompt || "").trim();
       if (!heroId) return res.status(400).json({ ok: false, error: "heroId obrigatório." });
 
       const skillsRes = await db.execute({
@@ -578,10 +629,11 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const prompt = [
         `Você é o Diretor de VFX de um MMORPG 2D de The Witcher. Revise as ${compactSkills.length} habilidades do herói '${heroId}' de uma só vez.`,
         "REGRA OBRIGATÓRIA: se lockedCustom=true, PRESERVE EXATAMENTE o currentAnimationId.",
+        userPrompt ? `Diretriz do administrador: "${userPrompt}"` : "",
         `IDs permitidos: ${allAllowed.join(", ")}`,
         `Skills: ${JSON.stringify(compactSkills)}`,
         "Retorne JSON estrito: {\"proposals\":[{\"skillId\":\"...\",\"animation_id\":\"...\",\"scale\":1.0,\"fps\":24,\"tint\":\"#ffffff\",\"offsetX\":0,\"offsetY\":0,\"originMode\":\"auto\",\"reason\":\"...\"}]}"
-      ].join("\n");
+      ].filter(Boolean).join("\n");
 
       const gem = await callGeminiJson(prompt);
       if (!gem.ok) return res.status(gem.status || 500).json({ ok: false, missingKey: gem.missingKey, error: gem.error });

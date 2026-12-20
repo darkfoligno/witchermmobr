@@ -8,33 +8,45 @@ const CUSTOM_GEMINI_IDS = new Set([
   "pvfx:custom/throwing-axe",
   "pvfx:custom/shattering-mirror"
 ]);
+const PRESERVED_PROJECTILES = new Set([
+  "pvfx:projectiles/arrow-flight",
+  "pvfx:projectiles/poison-dart"
+]);
 
 export function createAnimationsModule(ctx) {
   let manifestData = {};
   let pvfxCatalog = { effects: [] };
   let usageMap = {};
+  let heroesList = [];
   let allHeroSkills = [];
+  let monsterBehaviors = [];
+  let testTargets = [];
   let simMaps = [];
   let animationsCache = [];
 
-  let activeFilter = "used";
+  let leftSource = "heroes"; // "heroes" | "monsters"
   let searchQuery = "";
-  let editMode = "global"; // "global" | "skill" | "monster"
-  let currentAnim = null;
+  let selectedHeroId = "geralt";
+  let selectedMonsterId = null;
+  let editMode = "skill"; // "skill" | "monster"
   let activeSkill = null;
   let activeMonsterRef = null;
+  let currentAnim = null;
   let pendingGeminiSuggestion = null;
   let pendingHeroProposals = [];
+  let galFilter = "painted";
+  let galSearch = "";
+  let galHoverAnim = null;
 
-  // Simulator state
+  // Stage simulator state
   let simMapImg = new Image();
+  let simMapLoaded = false;
   let simMapKey = "pomarbranco";
   let simHeroImg = new Image();
   let simMonsterImg = new Image();
   let simVfxImg = new Image();
-  let vfxOrigin = { x: 200, y: 185 };
-  let vfxTarget = { x: 330, y: 185 };
-  let activePick = "origin";
+  let vfxOrigin = { x: 260, y: 240 };
+  let vfxTarget = { x: 345, y: 240 };
   let draggingActor = null;
   let isPlaying = false;
   let isLooping = false;
@@ -44,32 +56,12 @@ export function createAnimationsModule(ctx) {
   let trajProgress = 0;
   let inFlightTraj = false;
 
-  const heroesFallback = [
-    { id: "geralt", name: "Geralt de Rívia", sprite: "geralt" },
-    { id: "ciri", name: "Ciri", sprite: "ciri" },
-    { id: "yennefer", name: "Yennefer", sprite: "yennefer" },
-    { id: "triss", name: "Triss", sprite: "triss" },
-    { id: "vesemir", name: "Vesemir", sprite: "vesemir" },
-    { id: "eskel", name: "Eskel", sprite: "eskel" },
-    { id: "lambert", name: "Lambert", sprite: "lambert" },
-    { id: "olgierd", name: "Olgierd", sprite: "olgierd" },
-    { id: "dettlaff", name: "Dettlaff", sprite: "dettlaff" },
-    { id: "saskia", name: "Saskia", sprite: "saskia" },
-    { id: "iorveth", name: "Iorveth", sprite: "iorveth" },
-    { id: "vivienne", name: "Vivienne", sprite: "vivienne" }
-  ];
-
-  function getUsageCount(animId) {
-    const u = usageMap[animId];
-    if (!u) return 0;
-    return (u.heroes?.length || 0) + (u.monsters?.length || 0);
-  }
-
-  function buildAnimationsListFromUsage() {
+  function buildAnimationsList() {
     const items = [];
     const seen = new Set();
 
     for (const [cleanKey, meta] of Object.entries(manifestData || {})) {
+      if (String(cleanKey).startsWith("60FPS_")) continue;
       const id = `anim_${cleanKey}`;
       seen.add(id);
       items.push({
@@ -99,16 +91,15 @@ export function createAnimationsModule(ctx) {
 
     for (const e of (pvfxCatalog?.effects || [])) {
       if (!e?.id || seen.has(e.id)) continue;
-      const isCust = CUSTOM_GEMINI_IDS.has(e.id) || String(e.id).startsWith("pvfx:custom/") || String(e.id).startsWith("pvfx:projectiles/");
-      const used = getUsageCount(e.id) > 0;
-      if (!isCust && !used) continue; // Oculta pvfx scifi não utilizados por padrão
+      const isCust = CUSTOM_GEMINI_IDS.has(e.id) || PRESERVED_PROJECTILES.has(e.id) || String(e.id).startsWith("pvfx:custom/");
+      if (!isCust) continue; // Oculta [PVFX scifi] da galeria
       seen.add(e.id);
       items.push({
         id: e.id,
         cleanKey: e.id,
         name: e.name || e.id,
         isPvfx: true,
-        isCustom: isCust,
+        isCustom: true,
         url: e.url,
         frameWidth: Number(e.frameWidth || 128),
         frameHeight: Number(e.frameHeight || 128),
@@ -124,179 +115,180 @@ export function createAnimationsModule(ctx) {
       });
     }
 
-    items.sort((a, b) => {
-      const ua = getUsageCount(a.id);
-      const ub = getUsageCount(b.id);
-      if (ub !== ua) return ub - ua;
-      return a.name.localeCompare(b.name);
-    });
+    items.sort((a, b) => a.name.localeCompare(b.name));
     return items;
   }
 
-  function renderSidebarList() {
-    const list = document.getElementById("animations-list");
-    if (!list) return;
-    const q = searchQuery.trim().toLowerCase();
-
-    const filtered = animationsCache.filter((a) => {
-      const uCount = getUsageCount(a.id);
-      if (activeFilter === "used" && uCount === 0) return false;
-      if (activeFilter === "painted" && a.isPvfx) return false;
-      if (activeFilter === "custom" && !a.isCustom) return false;
-
-      if (q) {
-        const u = usageMap[a.id];
-        const heroMatch = (u?.heroes || []).some((h) => `${h.heroName} ${h.name} ${h.hero_id}`.toLowerCase().includes(q));
-        const monMatch = (u?.monsters || []).some((m) => `${m.name} ${m.id}`.toLowerCase().includes(q));
-        const selfMatch = `${a.id} ${a.name}`.toLowerCase().includes(q);
-        if (!selfMatch && !heroMatch && !monMatch) return false;
-      }
-      return true;
-    });
-
-    list.innerHTML = "";
-    filtered.forEach((a) => {
-      const uCount = getUsageCount(a.id);
-      const div = document.createElement("div");
-      div.className = "entity-item" + (currentAnim?.id === a.id ? " active" : "");
-      const icon = a.isCustom ? "🌟" : (a.isPvfx ? "🏹" : "🎨");
-      div.innerHTML = `
-        <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${icon} ${escapeHtml(a.name)}</span>
-        ${uCount > 0 ? `<span style="font-size:0.68rem; background:#2b6cb0; color:#fff; padding:1px 6px; border-radius:10px;">${uCount}</span>` : ""}
-      `;
-      div.addEventListener("click", () => {
-        editMode = "global";
-        activeSkill = null;
-        activeMonsterRef = null;
-        pendingGeminiSuggestion = null;
-        selectAnimation(a);
-      });
-      list.appendChild(div);
-    });
-
-    const titleEl = document.getElementById("vfx-list-title");
-    if (titleEl) titleEl.textContent = `Biblioteca VFX (${filtered.length}/${animationsCache.length})`;
+  function getReachBadge(sk) {
+    const tm = String(sk.target_mode || "").toLowerCase();
+    const r = Number(sk.range || 85);
+    if (tm === "self") return { label: "Self", color: "#48bb78" };
+    if (tm === "aoe_self" || tm === "area_target" || Number(sk.aoe_radius || 0) >= 80) return { label: "AoE", color: "#ecc94b" };
+    if (r > 105) return { label: "Ranged", color: "#63b3ed" };
+    return { label: "Melee", color: "#fc8181" };
   }
 
-  function populateSkillAnimDropdown(selectedId) {
-    const sel = document.getElementById("vfx-skill-anim-select");
-    if (!sel) return;
-    sel.innerHTML = animationsCache.map((a) => (
-      `<option value="${escapeHtml(a.id)}" ${a.id === selectedId ? "selected" : ""}>${a.isCustom ? "🌟" : "🎨"} ${escapeHtml(a.name)} (${a.id})</option>`
-    )).join("");
-  }
-
-  function renderUsageChips(animId) {
-    const box = document.getElementById("vfx-usage-chips");
+  function renderLeftEntitiesList() {
+    const box = document.getElementById("vfx-entities-list");
     if (!box) return;
+    const q = searchQuery.trim().toLowerCase();
+    box.innerHTML = "";
+
+    if (leftSource === "heroes") {
+      const matchingHeroes = heroesList.filter((h) => {
+        if (!q) return true;
+        if (`${h.id} ${h.name}`.toLowerCase().includes(q)) return true;
+        return allHeroSkills.some((s) => s.hero_id === h.id && `${s.name} ${s.animation_id}`.toLowerCase().includes(q));
+      });
+
+      for (const h of matchingHeroes) {
+        const isExpanded = h.id === selectedHeroId;
+        const hWrap = document.createElement("div");
+        hWrap.style.cssText = `border:1px solid ${isExpanded ? "#c59b46" : "#3c2e21"}; border-radius:6px; background:${isExpanded ? "#1f1812" : "#140f0b"}; overflow:hidden; flex-shrink:0;`;
+
+        const hBtn = document.createElement("button");
+        hBtn.type = "button";
+        hBtn.style.cssText = `width:100%; display:flex; justify-content:space-between; align-items:center; padding:7px 9px; background:none; border:none; color:${isExpanded ? "#ecc94b" : "#e2e8f0"}; font-weight:bold; font-size:0.78rem; cursor:pointer; text-align:left;`;
+        hBtn.innerHTML = `<span>${escapeHtml(h.name)}</span><span style="font-size:0.69rem; color:#a0aec0;">${isExpanded ? "Aberto" : "8 skills"}</span>`;
+        hBtn.addEventListener("click", () => {
+          selectedHeroId = h.id;
+          const firstSk = allHeroSkills.find((s) => s.hero_id === h.id);
+          if (firstSk) selectHeroSkill(firstSk);
+          else renderLeftEntitiesList();
+        });
+        hWrap.appendChild(hBtn);
+
+        if (isExpanded) {
+          const skills = allHeroSkills.filter((s) => s.hero_id === h.id);
+          const skList = document.createElement("div");
+          skList.style.cssText = "display:flex; flex-direction:column; gap:4px; padding:0 6px 6px 6px;";
+          for (const sk of skills) {
+            const rb = getReachBadge(sk);
+            const hasOv = sk.vfx_override && Object.keys(sk.vfx_override).length > 0;
+            const isAct = editMode === "skill" && activeSkill?.id === sk.id;
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = `vfx-skill-card ${isAct ? "active" : ""}`;
+            card.innerHTML = `
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+                <span style="font-size:0.74rem; color:#f7fafc; font-weight:bold;">[${sk.slot}] ${escapeHtml(sk.name)}</span>
+                <span style="font-size:0.64rem; padding:1px 5px; border-radius:3px; border:1px solid ${rb.color}; color:${rb.color};">${rb.label}</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.67rem; color:#a0aec0;">
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(sk.animation_id)}</span>
+                ${hasOv ? `<span style="background:#d69e2e; color:#111; padding:0 4px; border-radius:3px; font-weight:bold; font-size:0.62rem;">Custom</span>` : ""}
+              </div>
+            `;
+            card.addEventListener("click", () => selectHeroSkill(sk));
+            skList.appendChild(card);
+          }
+          hWrap.appendChild(skList);
+        }
+        box.appendChild(hWrap);
+      }
+    } else {
+      const filteredMons = monsterBehaviors.filter((m) => {
+        if (!q) return true;
+        return `${m.name} ${m.id} ${m.ruleName} ${m.vfx}`.toLowerCase().includes(q);
+      });
+      if (filteredMons.length === 0) {
+        box.innerHTML = `<div style="font-size:0.75rem; color:#a0aec0; padding:8px;">Nenhum boss/monstro com skill VFX encontrado.</div>`;
+        return;
+      }
+      for (const mon of filteredMons) {
+        const isAct = editMode === "monster" && activeMonsterRef?.id === mon.id && activeMonsterRef?.ruleIndex === mon.ruleIndex;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = `vfx-skill-card ${isAct ? "active" : ""}`;
+        card.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:0.75rem; color:#fc8181; font-weight:bold;">${escapeHtml(mon.name)}</span>
+            <span style="font-size:0.65rem; color:#a0aec0;">Regra #${mon.ruleIndex + 1}</span>
+          </div>
+          <div style="font-size:0.69rem; color:#cbd5e0;">${escapeHtml(mon.ruleName)}</div>
+          <div style="font-size:0.66rem; color:#a0aec0;">${escapeHtml(mon.vfx)}</div>
+        `;
+        card.addEventListener("click", () => selectMonsterBehavior(mon));
+        box.appendChild(card);
+      }
+    }
+  }
+
+  function renderAlsoUsedChips(animId) {
+    const wrap = document.getElementById("vfx-also-used-wrap");
+    const box = document.getElementById("vfx-usage-chips");
+    if (!wrap || !box) return;
     const u = usageMap[animId] || { heroes: [], monsters: [] };
-    if (u.heroes.length === 0 && u.monsters.length === 0) {
-      box.innerHTML = `<span style="font-size:0.74rem; color:#a0aec0;">Nenhum herói ou monstro usa esta animação atualmente.</span>`;
+    const othersHero = (u.heroes || []).filter((s) => !(editMode === "skill" && activeSkill?.id === s.id));
+    const othersMon = (u.monsters || []).filter((m) => !(editMode === "monster" && activeMonsterRef?.id === m.id && activeMonsterRef?.ruleIndex === m.ruleIndex));
+
+    if (othersHero.length === 0 && othersMon.length === 0) {
+      wrap.classList.add("hidden");
+      box.innerHTML = "";
       return;
     }
-
+    wrap.classList.remove("hidden");
     const chips = [];
-    for (const sk of u.heroes) {
-      const hasOv = sk.vfx_override && Object.keys(sk.vfx_override).length > 0;
-      const isAct = editMode === "skill" && activeSkill?.id === sk.id;
-      chips.push(`
-        <button type="button" class="btn-micro vfx-usage-hero-chip" data-skill-id="${escapeHtml(sk.id)}"
-          style="padding:3px 8px; font-size:0.72rem; background:${isAct ? "#2b6cb0" : "#1b2638"}; border-color:${isAct ? "#ecc94b" : "#4299e1"}; color:#ebf8ff;">
-          🧙 ${escapeHtml(sk.heroName)} [${sk.slot}] ${escapeHtml(sk.name)}
-          ${hasOv ? `<span style="background:#d69e2e; color:#111; padding:0 4px; border-radius:3px; font-size:0.65rem; font-weight:bold; margin-left:3px;">Custom</span>` : ""}
-        </button>
-      `);
+    for (const sk of othersHero) {
+      chips.push(`<button type="button" class="btn-micro vfx-also-hero" data-sid="${escapeHtml(sk.id)}" style="font-size:0.69rem; padding:2px 7px; background:#1b2638; border-color:#4299e1; color:#ebf8ff;">${escapeHtml(sk.heroName)} [${sk.slot}] ${escapeHtml(sk.name)}</button>`);
     }
-    for (const mon of u.monsters) {
-      const isAct = editMode === "monster" && activeMonsterRef?.id === mon.id && activeMonsterRef?.ruleIndex === mon.ruleIndex;
-      chips.push(`
-        <button type="button" class="btn-micro vfx-usage-mon-chip" data-mon-id="${escapeHtml(mon.id)}" data-ridx="${mon.ruleIndex}" data-aidx="${mon.actionIndex}"
-          style="padding:3px 8px; font-size:0.72rem; background:${isAct ? "#9b2c2c" : "#2d1a1a"}; border-color:${isAct ? "#ecc94b" : "#e53e3e"}; color:#fed7d7;">
-          👹 ${escapeHtml(mon.name)} — ${escapeHtml(mon.ruleName)}
-        </button>
-      `);
+    for (const m of othersMon) {
+      chips.push(`<button type="button" class="btn-micro vfx-also-mon" data-mid="${escapeHtml(m.id)}" data-r="${m.ruleIndex}" data-a="${m.actionIndex}" style="font-size:0.69rem; padding:2px 7px; background:#2d1a1a; border-color:#e53e3e; color:#fed7d7;">${escapeHtml(m.name)} (${escapeHtml(m.ruleName)})</button>`);
     }
     box.innerHTML = chips.join("");
-
-    box.querySelectorAll(".vfx-usage-hero-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const sk = allHeroSkills.find((s) => s.id === btn.dataset.skillId);
-        if (sk) enterSkillEditMode(sk);
+    box.querySelectorAll(".vfx-also-hero").forEach((b) => {
+      b.addEventListener("click", () => {
+        const sk = allHeroSkills.find((x) => x.id === b.dataset.sid);
+        if (sk) {
+          leftSource = "heroes";
+          selectedHeroId = sk.hero_id;
+          selectHeroSkill(sk);
+        }
       });
     });
-    box.querySelectorAll(".vfx-usage-mon-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const m = (usageMap[animId]?.monsters || []).find((x) => x.id === btn.dataset.monId && String(x.ruleIndex) === btn.dataset.ridx && String(x.actionIndex) === btn.dataset.aidx);
-        if (m) enterMonsterEditMode(m);
+    box.querySelectorAll(".vfx-also-mon").forEach((b) => {
+      b.addEventListener("click", () => {
+        const m = monsterBehaviors.find((x) => x.id === b.dataset.mid && String(x.ruleIndex) === b.dataset.r && String(x.actionIndex) === b.dataset.a);
+        if (m) {
+          leftSource = "monsters";
+          selectMonsterBehavior(m);
+        }
       });
     });
   }
 
-  function syncModeUI() {
-    const banner = document.getElementById("vfx-mode-banner");
-    const backBtn = document.getElementById("btn-vfx-back-global");
-    const gemBtn = document.getElementById("btn-vfx-gemini-suggest");
-    const nameWrap = document.getElementById("vfx-name-wrap");
-    const swapWrap = document.getElementById("vfx-skill-anim-wrap");
-    const gemBanner = document.getElementById("vfx-gemini-preview-banner");
-
-    if (gemBanner) {
-      if (pendingGeminiSuggestion) {
-        gemBanner.classList.remove("hidden");
-        const rEl = document.getElementById("vfx-gemini-reason");
-        if (rEl) rEl.textContent = pendingGeminiSuggestion.reason || "";
-      } else {
-        gemBanner.classList.add("hidden");
-      }
-    }
-
-    if (editMode === "skill" && activeSkill) {
-      if (banner) banner.textContent = `Modo: Edição Individual — ${activeSkill.heroName} [${activeSkill.slot}] ${activeSkill.name}`;
-      backBtn?.classList.remove("hidden");
-      gemBtn?.classList.remove("hidden");
-      nameWrap?.classList.add("hidden");
-      swapWrap?.classList.remove("hidden");
-      populateSkillAnimDropdown(activeSkill.animation_id);
-    } else if (editMode === "monster" && activeMonsterRef) {
-      if (banner) banner.textContent = `Modo: Edição de Monstro — ${activeMonsterRef.name} (${activeMonsterRef.ruleName})`;
-      backBtn?.classList.remove("hidden");
-      gemBtn?.classList.add("hidden");
-      nameWrap?.classList.add("hidden");
-      swapWrap?.classList.remove("hidden");
-      populateSkillAnimDropdown(activeMonsterRef.vfx);
-    } else {
-      if (banner) banner.textContent = `Modo: Edição Global da Animação (${currentAnim?.id || ""})`;
-      backBtn?.classList.add("hidden");
-      gemBtn?.classList.add("hidden");
-      nameWrap?.classList.remove("hidden");
-      swapWrap?.classList.add("hidden");
-    }
-  }
-
-  function applyFormValues({ id, name, scale, fps, tint, originMode, range, offsetX, offsetY, rotation, flipX, blendMode, followTarget }) {
-    const setVal = (elId, val) => { const el = document.getElementById(elId); if (el) el.value = val; };
-    setVal("vfx-id", id || "");
-    setVal("vfx-name", name || "");
+  function applyFormValues({ scale, fps, tint, originMode, range, offsetX, offsetY, rotation, flipX }) {
     const sc = Number(scale || 1.0);
-    setVal("vfx-scale-slider", sc);
-    setVal("vfx-scale", sc);
-    const lbl = document.getElementById("vfx-scale-label");
-    if (lbl) lbl.textContent = `${sc.toFixed(2)}x`;
-    setVal("vfx-fps", Math.round(Number(fps || 20)));
+    const sl = document.getElementById("vfx-scale-slider");
+    const scLbl = document.getElementById("vfx-scale-label");
+    if (sl) sl.value = sc;
+    if (scLbl) scLbl.textContent = `${sc.toFixed(2)}x`;
+
+    const fVal = Math.round(Number(fps || 24));
+    const fSl = document.getElementById("vfx-fps-slider");
+    const fLbl = document.getElementById("vfx-fps-label");
+    if (fSl) fSl.value = fVal;
+    if (fLbl) fLbl.textContent = String(fVal);
+
     const tintHex = tint && /^#[0-9a-fA-F]{6}$/.test(tint) ? tint : "#ffffff";
-    setVal("vfx-tint-color", tintHex);
-    const tLabel = document.getElementById("vfx-tint-hex");
-    if (tLabel) tLabel.textContent = tint && tint.toLowerCase() !== "#ffffff" ? tint : "Sem tint (original)";
-    setVal("vfx-origin", originMode || "auto");
-    setVal("vfx-range", Math.round(Number(range || 160)));
-    setVal("vfx-offset-x", Math.round(Number(offsetX || 0)));
-    setVal("vfx-offset-y", Math.round(Number(offsetY || 0)));
-    setVal("vfx-rotation", Math.round(Number(rotation || 0)));
-    setVal("vfx-blend-mode", blendMode || "NORMAL");
+    const tCol = document.getElementById("vfx-tint-color");
+    const tLbl = document.getElementById("vfx-tint-hex");
+    if (tCol) tCol.value = tintHex;
+    if (tLbl) tLbl.textContent = (tint && tint.toLowerCase() !== "#ffffff") ? tint : "Original";
+
+    const origEl = document.getElementById("vfx-origin");
+    if (origEl) origEl.value = originMode || "target";
+
+    const rngEl = document.getElementById("vfx-range");
+    if (rngEl) rngEl.value = Math.round(Number(range || 85));
+    const oxEl = document.getElementById("vfx-offset-x");
+    if (oxEl) oxEl.value = Math.round(Number(offsetX || 0));
+    const oyEl = document.getElementById("vfx-offset-y");
+    if (oyEl) oyEl.value = Math.round(Number(offsetY || 0));
+    const rotEl = document.getElementById("vfx-rotation");
+    if (rotEl) rotEl.value = Math.round(Number(rotation || 0));
     const flipEl = document.getElementById("vfx-flip-x");
     if (flipEl) flipEl.checked = Boolean(flipX);
-    const folEl = document.getElementById("vfx-follow-target");
-    if (folEl) folEl.checked = followTarget !== false;
   }
 
   function readFormValues() {
@@ -304,112 +296,122 @@ export function createAnimationsModule(ctx) {
     const tintText = document.getElementById("vfx-tint-hex")?.textContent || "";
     const hasTint = tintText.startsWith("#") && tintRaw.toLowerCase() !== "#ffffff";
     return {
-      scale: parseFloat(document.getElementById("vfx-scale")?.value || "1.0") || 1.0,
-      fps: parseInt(document.getElementById("vfx-fps")?.value || "20", 10) || 20,
+      scale: parseFloat(document.getElementById("vfx-scale-slider")?.value || "1.0") || 1.0,
+      fps: parseInt(document.getElementById("vfx-fps-slider")?.value || "24", 10) || 24,
       tint: hasTint ? tintRaw : "",
-      originMode: document.getElementById("vfx-origin")?.value || "auto",
-      range: parseInt(document.getElementById("vfx-range")?.value || "160", 10) || 160,
+      originMode: document.getElementById("vfx-origin")?.value || "target",
+      range: parseInt(document.getElementById("vfx-range")?.value || "85", 10) || 85,
       offsetX: parseInt(document.getElementById("vfx-offset-x")?.value || "0", 10) || 0,
       offsetY: parseInt(document.getElementById("vfx-offset-y")?.value || "0", 10) || 0,
       rotation: parseInt(document.getElementById("vfx-rotation")?.value || "0", 10) || 0,
-      blendMode: document.getElementById("vfx-blend-mode")?.value || "NORMAL",
-      flipX: Boolean(document.getElementById("vfx-flip-x")?.checked),
-      followTarget: Boolean(document.getElementById("vfx-follow-target")?.checked)
+      flipX: Boolean(document.getElementById("vfx-flip-x")?.checked)
     };
   }
 
-  function loadSimVfxImage(anim) {
-    if (!anim?.url) return;
+  function drawCurrentAnimThumb() {
+    const cvs = document.getElementById("vfx-current-thumb");
+    if (!cvs) return;
+    const c = cvs.getContext("2d");
+    c.clearRect(0, 0, cvs.width, cvs.height);
+    if (!currentAnim || !simVfxImg.complete || simVfxImg.naturalWidth <= 0) return;
+    const fw = Math.max(1, currentAnim.frameWidth || 192);
+    const fh = Math.max(1, currentAnim.frameHeight || 192);
+    const cols = Math.max(1, currentAnim.cols || Math.floor(simVfxImg.naturalWidth / fw));
+    const sF = Number(currentAnim.startFrame ?? 0);
+    const eF = Number(currentAnim.endFrame ?? sF);
+    const mid = Math.floor((sF + eF) / 2);
+    const col = mid % cols;
+    const row = Math.floor(mid / cols);
+    c.drawImage(simVfxImg, col * fw, row * fh, fw, fh, 2, 2, 44, 44);
+  }
+
+  function setCurrentAnimationAsset(animObj) {
+    if (!animObj) return;
+    currentAnim = animObj;
+    const lbl = document.getElementById("vfx-current-anim-label");
+    if (lbl) lbl.textContent = animObj.id;
     simVfxImg = new Image();
-    simVfxImg.src = anim.url;
-    curFrameIdx = Number(anim.startFrame ?? 0);
+    simVfxImg.onload = () => drawCurrentAnimThumb();
+    simVfxImg.onerror = () => console.error("[VFX Studio] Falha ao carregar spritesheet:", animObj.url);
+    simVfxImg.src = animObj.url;
+    curFrameIdx = Number(animObj.startFrame ?? 0);
     const scrubber = document.getElementById("vfx-frame-scrubber");
     if (scrubber) {
-      scrubber.min = Number(anim.startFrame ?? 0);
-      scrubber.max = Math.max(Number(anim.startFrame ?? 0), Number(anim.endFrame ?? 10));
+      scrubber.min = Number(animObj.startFrame ?? 0);
+      scrubber.max = Math.max(Number(animObj.startFrame ?? 0), Number(animObj.endFrame ?? 10));
       scrubber.value = curFrameIdx;
     }
     updateFrameCounter();
   }
 
-  function selectAnimation(a) {
-    if (!a) return;
-    currentAnim = a;
-    loadSimVfxImage(a);
-    applyFormValues({
-      id: a.id,
-      name: a.name,
-      scale: a.scale ?? 1.0,
-      fps: a.fps ?? 20,
-      tint: "",
-      originMode: a.defaultOriginMode || "auto",
-      range: 160,
-      offsetX: a.defaultOffsetX || 0,
-      offsetY: a.defaultOffsetY || 0,
-      rotation: a.defaultRotation || 0,
-      flipX: false,
-      blendMode: "NORMAL",
-      followTarget: true
-    });
-    syncModeUI();
-    renderSidebarList();
-    renderUsageChips(a.id);
-    playOnce();
+  function positionTargetForRange(rangePx, targetMode) {
+    vfxOrigin = { x: 260, y: 240 };
+    const tm = String(targetMode || "").toLowerCase();
+    if (tm === "self") {
+      vfxTarget = { x: 260, y: 240 };
+    } else {
+      const dist = Math.max(58, Math.min(260, Math.round(Number(rangePx || 85) * 0.78)));
+      vfxTarget = { x: vfxOrigin.x + dist, y: vfxOrigin.y };
+    }
   }
 
-  function enterSkillEditMode(sk) {
+  function selectHeroSkill(sk) {
     editMode = "skill";
+    selectedHeroId = sk.hero_id;
     activeSkill = sk;
     activeMonsterRef = null;
     pendingGeminiSuggestion = null;
-    const animObj = animationsCache.find((a) => a.id === sk.animation_id) || currentAnim;
-    if (animObj) {
-      currentAnim = animObj;
-      loadSimVfxImage(animObj);
-    }
-    const heroSel = document.getElementById("vfx-sim-hero-select");
-    if (heroSel && sk.hero_id) {
-      heroSel.value = sk.hero_id;
-      loadSimHeroSprite(sk.hero_id);
-    }
+    document.getElementById("vfx-gemini-preview-banner")?.classList.add("hidden");
+
+    const titleEl = document.getElementById("vfx-stage-title");
+    if (titleEl) titleEl.textContent = `${sk.heroName} — [${sk.slot}] ${sk.name}`;
+    const cardTitle = document.getElementById("vfx-right-card-title");
+    if (cardTitle) cardTitle.textContent = `Ajustes: ${sk.heroName} [${sk.slot}]`;
+
+    loadSimHeroSprite(sk.heroSprite || sk.hero_id);
+    const animObj = animationsCache.find((a) => a.id === sk.animation_id) || animationsCache[0];
+    setCurrentAnimationAsset(animObj);
+
     const ov = sk.vfx_override || {};
+    const defaultOrigin = String(sk.target_mode || "").toLowerCase() === "self"
+      ? "caster"
+      : (Number(sk.range || 85) > 105 ? "projectile" : "target");
+
     applyFormValues({
-      id: `${sk.id} (${sk.heroName} [${sk.slot}])`,
-      name: sk.name,
       scale: ov.scale ?? animObj?.scale ?? 1.0,
       fps: ov.fps ?? animObj?.fps ?? 24,
       tint: ov.tint || "",
-      originMode: ov.originMode || animObj?.defaultOriginMode || "auto",
+      originMode: ov.originMode || defaultOrigin,
       range: ov.range ?? sk.range ?? 85,
-      offsetX: ov.offsetX ?? animObj?.defaultOffsetX ?? 0,
-      offsetY: ov.offsetY ?? animObj?.defaultOffsetY ?? 0,
-      rotation: ov.rotation ?? animObj?.defaultRotation ?? 0,
-      flipX: Boolean(ov.flipX),
-      blendMode: ov.blendMode || "NORMAL",
-      followTarget: ov.followTarget !== false
+      offsetX: ov.offsetX ?? 0,
+      offsetY: ov.offsetY ?? 0,
+      rotation: ov.rotation ?? 0,
+      flipX: Boolean(ov.flipX)
     });
-    syncModeUI();
-    renderUsageChips(currentAnim?.id || sk.animation_id);
+
+    positionTargetForRange(ov.range ?? sk.range ?? 85, sk.target_mode);
+    renderLeftEntitiesList();
+    renderAlsoUsedChips(sk.animation_id);
     playOnce();
   }
 
-  function enterMonsterEditMode(mon) {
+  function selectMonsterBehavior(mon) {
     editMode = "monster";
+    selectedMonsterId = mon.id;
     activeMonsterRef = mon;
     activeSkill = null;
     pendingGeminiSuggestion = null;
-    const animObj = animationsCache.find((a) => a.id === mon.vfx) || currentAnim;
-    if (animObj) {
-      currentAnim = animObj;
-      loadSimVfxImage(animObj);
-    }
-    const enSel = document.getElementById("vfx-sim-enemy-select");
-    if (enSel && mon.sprite) {
-      loadSimMonsterSprite(mon.sprite);
-    }
+    document.getElementById("vfx-gemini-preview-banner")?.classList.add("hidden");
+
+    const titleEl = document.getElementById("vfx-stage-title");
+    if (titleEl) titleEl.textContent = `${mon.name} — ${mon.ruleName}`;
+    const cardTitle = document.getElementById("vfx-right-card-title");
+    if (cardTitle) cardTitle.textContent = `Ajustes: ${mon.name}`;
+
+    loadSimMonsterSprite(mon.sprite);
+    const animObj = animationsCache.find((a) => a.id === mon.vfx) || animationsCache[0];
+    setCurrentAnimationAsset(animObj);
     applyFormValues({
-      id: `${mon.id} (Regra #${mon.ruleIndex + 1})`,
-      name: mon.name,
       scale: animObj?.scale ?? 1.0,
       fps: animObj?.fps ?? 20,
       tint: "",
@@ -418,73 +420,57 @@ export function createAnimationsModule(ctx) {
       offsetX: 0,
       offsetY: 0,
       rotation: 0,
-      flipX: false,
-      blendMode: "NORMAL",
-      followTarget: true
+      flipX: false
     });
-    syncModeUI();
-    renderUsageChips(currentAnim?.id || mon.vfx);
+    positionTargetForRange(140, "nearest");
+    renderLeftEntitiesList();
+    renderAlsoUsedChips(mon.vfx);
     playOnce();
   }
 
   function loadSimMap(mapId) {
     simMapKey = mapId || "pomarbranco";
+    simMapLoaded = false;
     const mInfo = simMaps.find((m) => m.id === simMapKey);
+    const primaryUrl = mInfo?.imageUrl || `/assets/maps/${simMapKey}.webp`;
+    const fallbackUrl = mInfo?.fallbackUrl || `/assets/maps/${simMapKey}.png`;
+
     simMapImg = new Image();
-    simMapImg.src = mInfo?.imageUrl || `/assets/maps/${simMapKey}.webp`;
+    simMapImg.onload = () => { simMapLoaded = true; };
+    simMapImg.onerror = () => {
+      console.warn(`[VFX Studio] Falha ao carregar mapa '${primaryUrl}', tentando fallback '${fallbackUrl}'...`);
+      if (simMapImg.src && !simMapImg.src.endsWith(fallbackUrl)) {
+        simMapImg.src = fallbackUrl;
+      } else {
+        console.error(`[VFX Studio] Mapa '${simMapKey}' indisponível.`);
+      }
+    };
+    simMapImg.src = primaryUrl;
   }
 
   function loadSimHeroSprite(heroKey) {
     const clean = String(heroKey || "geralt").toLowerCase();
     simHeroImg = new Image();
-    simHeroImg.src = `/sprites_padronizados/${clean}.webp`;
     simHeroImg.onerror = () => {
       if (!simHeroImg.src.endsWith(".png")) simHeroImg.src = `/sprites_padronizados/${clean}.png`;
     };
+    simHeroImg.src = `/sprites_padronizados/${clean}.webp`;
   }
 
   function loadSimMonsterSprite(spriteKey) {
-    const clean = String(spriteKey || "afogador").toLowerCase();
+    const clean = String(spriteKey || "vaca").toLowerCase();
     simMonsterImg = new Image();
-    simMonsterImg.src = `/sprites_padronizados/${clean}.webp`;
     simMonsterImg.onerror = () => {
       if (!simMonsterImg.src.endsWith(".png")) simMonsterImg.src = `/sprites_padronizados/${clean}.png`;
     };
-  }
-
-  function populateSimDropdowns() {
-    const hSel = document.getElementById("vfx-sim-hero-select");
-    if (hSel) {
-      const seen = new Set();
-      const heroOpts = [];
-      for (const s of allHeroSkills) {
-        if (!seen.has(s.hero_id)) {
-          seen.add(s.hero_id);
-          heroOpts.push({ id: s.hero_id, name: s.heroName, sprite: s.heroSprite || s.hero_id });
-        }
-      }
-      const list = heroOpts.length > 0 ? heroOpts : heroesFallback;
-      hSel.innerHTML = list.map((h) => `<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)}</option>`).join("");
-      loadSimHeroSprite(hSel.value || "geralt");
-    }
-
-    const eSel = document.getElementById("vfx-sim-enemy-select");
-    if (eSel) {
-      const mons = Array.isArray(ctx.state?.monsters) && ctx.state.monsters.length > 0
-        ? ctx.state.monsters
-        : [{ id: "afogador", name: "Afogador", sprite: "afogador", scale: 1.0 }, { id: "grifo", name: "Grifo", sprite: "grifo", scale: 1.6 }];
-      eSel.innerHTML = mons.slice(0, 80).map((m) => (
-        `<option value="${escapeHtml(m.sprite || m.id)}" data-scale="${Number(m.scale || 1)}">${escapeHtml(m.name)}</option>`
-      )).join("");
-      loadSimMonsterSprite(eSel.value || "afogador");
-    }
+    simMonsterImg.src = `/sprites_padronizados/${clean}.webp`;
   }
 
   function updateFrameCounter() {
     const el = document.getElementById("anim-frame-counter");
     const sF = Number(currentAnim?.startFrame ?? 0);
     const eF = Number(currentAnim?.endFrame ?? Math.max(0, Number(currentAnim?.frames || 1) - 1));
-    if (el) el.textContent = `Frame ${curFrameIdx} / ${eF} (Início ${sF})`;
+    if (el) el.textContent = `Frame ${curFrameIdx} / ${eF}`;
     const scr = document.getElementById("vfx-frame-scrubber");
     if (scr) scr.value = curFrameIdx;
   }
@@ -492,7 +478,7 @@ export function createAnimationsModule(ctx) {
   function playOnce() {
     const vals = readFormValues();
     const dist = Math.hypot(vfxTarget.x - vfxOrigin.x, vfxTarget.y - vfxOrigin.y);
-    const isRanged = vals.originMode === "projectile" || (vals.originMode === "auto" && vals.range > 105 && dist > 64);
+    const isRanged = vals.originMode === "projectile" && dist > 64;
     curFrameIdx = Number(currentAnim?.startFrame ?? 0);
     isLooping = false;
     isPlaying = true;
@@ -510,36 +496,46 @@ export function createAnimationsModule(ctx) {
     const H = canvas.height;
     c.clearRect(0, 0, W, H);
 
-    // 1. Fundo real do mapa (viewport 1:1 centralizado)
-    if (simMapImg.complete && simMapImg.naturalWidth > 0) {
-      const sx = Math.max(0, Math.floor((simMapImg.naturalWidth - W) / 2));
-      const sy = Math.max(0, Math.floor((simMapImg.naturalHeight - H) / 2));
-      c.drawImage(simMapImg, sx, sy, W, H, 0, 0, W, H);
+    // 1. Fundo real do mapa (cobre 100% do canvas mantendo proporção sem deixar borda preta)
+    if (simMapLoaded && simMapImg.complete && simMapImg.naturalWidth > 0) {
+      const iw = simMapImg.naturalWidth;
+      const ih = simMapImg.naturalHeight;
+      const sx = Math.max(0, Math.floor((iw - W) / 2));
+      const sy = Math.max(0, Math.floor((ih - H) / 2));
+      const sw = Math.min(W, iw);
+      const sh = Math.min(H, ih);
+      c.drawImage(simMapImg, sx, sy, sw, sh, 0, 0, W, H);
     } else {
-      c.fillStyle = "#16120e";
+      c.fillStyle = "#1b1611";
       c.fillRect(0, 0, W, H);
+      c.fillStyle = "#a0aec0";
+      c.font = "12px sans-serif";
+      c.textAlign = "center";
+      c.fillText(`Carregando mapa ${simMapKey}...`, W / 2, H / 2);
     }
 
     const vals = readFormValues();
     const dist = Math.hypot(vfxTarget.x - vfxOrigin.x, vfxTarget.y - vfxOrigin.y);
     const inRange = dist <= vals.range;
 
-    // 2. Círculo real de alcance + linha de distância em px e tiles
+    // 2. Círculo de alcance real + linha de distância
     c.save();
     c.beginPath();
     c.arc(vfxOrigin.x, vfxOrigin.y, vals.range, 0, Math.PI * 2);
-    c.strokeStyle = inRange ? "rgba(72, 187, 120, 0.55)" : "rgba(245, 101, 101, 0.55)";
-    c.lineWidth = 1.5;
+    c.strokeStyle = inRange ? "rgba(72, 187, 120, 0.7)" : "rgba(245, 101, 101, 0.7)";
+    c.lineWidth = 1.6;
     c.setLineDash([6, 4]);
     c.stroke();
     c.setLineDash([]);
 
-    c.beginPath();
-    c.moveTo(vfxOrigin.x, vfxOrigin.y - 20);
-    c.lineTo(vfxTarget.x, vfxTarget.y - 20);
-    c.strokeStyle = inRange ? "rgba(236, 201, 75, 0.6)" : "rgba(245, 101, 101, 0.7)";
-    c.lineWidth = 1.5;
-    c.stroke();
+    if (dist > 8) {
+      c.beginPath();
+      c.moveTo(vfxOrigin.x, vfxOrigin.y - 20);
+      c.lineTo(vfxTarget.x, vfxTarget.y - 20);
+      c.strokeStyle = inRange ? "rgba(236, 201, 75, 0.65)" : "rgba(245, 101, 101, 0.75)";
+      c.lineWidth = 1.5;
+      c.stroke();
+    }
     c.restore();
 
     const distBadge = document.getElementById("vfx-sim-distance-badge");
@@ -547,14 +543,10 @@ export function createAnimationsModule(ctx) {
       distBadge.textContent = `Distância: ${Math.round(dist)}px (${(dist / 32).toFixed(1)} tiles) • ${inRange ? "Dentro do Alcance" : "Fora do Alcance"}`;
       distBadge.style.color = inRange ? "#68d391" : "#fc8181";
     }
-    const oc = document.getElementById("vfx-origin-coords");
-    const tc = document.getElementById("vfx-target-coords");
-    if (oc) oc.textContent = `${Math.round(vfxOrigin.x)}, ${Math.round(vfxOrigin.y)}`;
-    if (tc) tc.textContent = `${Math.round(vfxTarget.x)}, ${Math.round(vfxTarget.y)}`;
 
-    // 3. Desenha Herói (TARGET_GERALT_PX ~ 60px)
-    const drawActor = (img, x, y, targetPx, label, ringColor) => {
-      c.fillStyle = "rgba(0,0,0,0.4)";
+    // 3. Desenha Herói (~60px) e Alvo (escala DB)
+    const drawActor = (img, x, y, targetPx, label) => {
+      c.fillStyle = "rgba(0,0,0,0.42)";
       c.beginPath();
       c.ellipse(x, y, 16, 6, 0, 0, Math.PI * 2);
       c.fill();
@@ -564,36 +556,38 @@ export function createAnimationsModule(ctx) {
         const drawH = targetPx;
         const drawW = Math.round(fw * (drawH / Math.max(1, fh)));
         c.drawImage(img, 0, 0, fw, fh, Math.round(x - drawW / 2), Math.round(y - drawH), drawW, drawH);
-      } else {
-        c.fillStyle = ringColor;
-        c.fillRect(x - 12, y - 48, 24, 48);
       }
-      c.font = "bold 10px sans-serif";
+      c.font = "bold 11px sans-serif";
       c.fillStyle = "#fff";
+      c.strokeStyle = "#000";
+      c.lineWidth = 3;
       c.textAlign = "center";
+      c.strokeText(label, x, y - targetPx - 6);
       c.fillText(label, x, y - targetPx - 6);
     };
 
     const monOpt = document.getElementById("vfx-sim-enemy-select")?.selectedOptions?.[0];
     const monScale = Number(monOpt?.dataset?.scale || 1.0);
-    const monPx = Math.max(36, Math.min(180, Math.round(TARGET_GERALT_PX * monScale)));
-    drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, "Herói", "#48bb78");
-    drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monOpt?.textContent || "Alvo", "#fc8181");
+    const monPx = Math.max(38, Math.min(180, Math.round(TARGET_GERALT_PX * monScale)));
+    drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, activeSkill?.heroName || "Herói");
+    if (!(editMode === "skill" && String(activeSkill?.target_mode || "").toLowerCase() === "self")) {
+      drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monOpt?.textContent || "Alvo");
+    }
 
-    // 4. Avanço de frame / trajetória real
+    // 4. Avanço de frames / trajetória
     const sF = Number(currentAnim?.startFrame ?? 0);
     const eF = Math.max(sF, Number(currentAnim?.endFrame ?? Math.max(0, Number(currentAnim?.frames || 1) - 1)));
     const dt = Math.max(0, nowTs - (lastFrameTs || nowTs));
     if (isPlaying) {
       if (inFlightTraj) {
-        trajProgress = Math.min(1, trajProgress + dt / 170);
+        trajProgress = Math.min(1, trajProgress + dt / 165);
         const bx = vfxOrigin.x + (vfxTarget.x - vfxOrigin.x) * trajProgress;
         const by = (vfxOrigin.y - 22) + (vfxTarget.y - vfxOrigin.y) * trajProgress;
         c.save();
         c.translate(bx, by);
         c.rotate(Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x));
         c.fillStyle = vals.tint || "#63b3ed";
-        c.fillRect(-11, -2, 22, 4);
+        c.fillRect(-12, -2, 24, 4);
         c.restore();
         if (trajProgress >= 1) {
           inFlightTraj = false;
@@ -605,19 +599,15 @@ export function createAnimationsModule(ctx) {
           lastFrameTs = nowTs;
           curFrameIdx += 1;
           if (curFrameIdx > eF) {
-            if (isLooping) {
-              curFrameIdx = sF;
-            } else {
-              curFrameIdx = eF;
-              isPlaying = false;
-            }
+            if (isLooping) curFrameIdx = sF;
+            else { curFrameIdx = eF; isPlaying = false; }
           }
           updateFrameCounter();
         }
       }
     }
 
-    // 5. Renderiza VFX na escala e centro óptico 1:1 do GameScene.js
+    // 5. Renderização VFX 1:1 com GameScene.js
     if (!inFlightTraj && currentAnim && simVfxImg.complete && simVfxImg.naturalWidth > 0) {
       const fw = Math.max(1, currentAnim.frameWidth || 192);
       const fh = Math.max(1, currentAnim.frameHeight || 192);
@@ -627,8 +617,8 @@ export function createAnimationsModule(ctx) {
       const maxDim = Math.max(fw, fh);
       const fillRatio = Math.max(0.35, Math.min(1.0, Number(currentAnim.visualFillRatio || 0.75)));
       const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
-      const drawPx = 96 * fillComp * vals.scale;
-      const tScale = drawPx / maxDim;
+      const basePx = (vals.range <= 105 || Number(activeSkill?.slot) === 1) ? 76 : 96;
+      const tScale = (basePx * fillComp * vals.scale) / maxDim;
 
       const optOffX = Number(currentAnim.anchorOffsetX || 0) * fw * tScale * (vals.flipX ? -1 : 1);
       const optOffY = Number(currentAnim.anchorOffsetY || 0) * fh * tScale;
@@ -638,16 +628,18 @@ export function createAnimationsModule(ctx) {
       if (vals.originMode === "caster") {
         fx = vfxOrigin.x;
         fy = vfxOrigin.y - TARGET_GERALT_PX * 0.34;
-      } else if (vals.originMode === "ground") {
-        fx = vfxTarget.x;
-        fy = vfxTarget.y;
+      } else if (vals.originMode === "front") {
+        const dx = vfxTarget.x - vfxOrigin.x;
+        const dy = vfxTarget.y - vfxOrigin.y;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        fx = vfxOrigin.x + (dx / d) * 28;
+        fy = (vfxOrigin.y - TARGET_GERALT_PX * 0.34) + (dy / d) * 20;
       }
 
       c.save();
       c.translate(fx - optOffX + vals.offsetX, fy - optOffY + vals.offsetY);
       c.rotate((vals.rotation * Math.PI) / 180);
       if (vals.flipX) c.scale(-1, 1);
-      if (vals.blendMode === "ADD") c.globalCompositeOperation = "lighter";
       const dw = fw * tScale;
       const dh = fh * tScale;
       c.drawImage(simVfxImg, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
@@ -663,19 +655,118 @@ export function createAnimationsModule(ctx) {
     rafId = requestAnimationFrame(drawSimulatorFrame);
   }
 
+  async function refreshGeminiStatus() {
+    const badge = document.getElementById("vfx-gemini-status-badge");
+    const hint = document.getElementById("vfx-gemini-missing-hint");
+    try {
+      const st = await apiFetch("/api/admin/vfx/gemini-status");
+      if (st?.configured) {
+        if (badge) {
+          badge.textContent = `Gemini Online (${st.model})`;
+          badge.style.background = "#22543d";
+          badge.style.color = "#9ae6b4";
+        }
+        hint?.classList.add("hidden");
+      } else {
+        const varName = st?.envVarName || "GEMINI_API_KEY";
+        if (badge) {
+          badge.textContent = `${varName} ausente no servidor`;
+          badge.style.background = "#744210";
+          badge.style.color = "#fbd38d";
+        }
+        if (hint) {
+          hint.textContent = `Configure a variável de ambiente ${varName} na Square Cloud (ou .env local) e reinicie o app para ativar o Assistente Gemini.`;
+          hint.classList.remove("hidden");
+        }
+      }
+    } catch {
+      if (badge) {
+        badge.textContent = "Status Gemini indisponível";
+        badge.style.background = "#742a2a";
+        badge.style.color = "#fed7d7";
+      }
+    }
+  }
+
+  function renderGalleryModal() {
+    const grid = document.getElementById("vfx-gallery-grid");
+    if (!grid) return;
+    const q = galSearch.trim().toLowerCase();
+    const list = animationsCache.filter((a) => {
+      if (galFilter === "painted" && a.isPvfx) return false;
+      if (galFilter === "custom" && !a.isCustom) return false;
+      if (q && !`${a.id} ${a.name}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    grid.innerHTML = "";
+    list.forEach((a) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `vfx-gallery-card ${currentAnim?.id === a.id ? "active" : ""}`;
+      const cvs = document.createElement("canvas");
+      cvs.width = 76;
+      cvs.height = 76;
+      cvs.style.cssText = "width:76px; height:76px; background:#090705; border-radius:4px;";
+      const lbl = document.createElement("span");
+      lbl.textContent = a.name;
+      lbl.style.cssText = "max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
+      card.appendChild(cvs);
+      card.appendChild(lbl);
+
+      const img = new Image();
+      const drawFrame = (fIdx) => {
+        const c = cvs.getContext("2d");
+        c.clearRect(0, 0, 76, 76);
+        if (!img.complete || img.naturalWidth <= 0) return;
+        const fw = Math.max(1, a.frameWidth || 192);
+        const fh = Math.max(1, a.frameHeight || 192);
+        const cols = Math.max(1, a.cols || Math.floor(img.naturalWidth / fw));
+        const col = fIdx % cols;
+        const row = Math.floor(fIdx / cols);
+        c.drawImage(img, col * fw, row * fh, fw, fh, 4, 4, 68, 68);
+      };
+      img.onload = () => {
+        const mid = Math.floor((a.startFrame + a.endFrame) / 2);
+        drawFrame(mid);
+      };
+      img.src = a.url;
+
+      let hoverTimer = null;
+      card.addEventListener("mouseenter", () => {
+        let f = a.startFrame;
+        clearInterval(hoverTimer);
+        hoverTimer = setInterval(() => {
+          drawFrame(f);
+          f = f >= a.endFrame ? a.startFrame : f + 1;
+        }, Math.round(1000 / Math.max(8, a.fps || 20)));
+      });
+      card.addEventListener("mouseleave", () => {
+        clearInterval(hoverTimer);
+        drawFrame(Math.floor((a.startFrame + a.endFrame) / 2));
+      });
+      card.addEventListener("click", () => {
+        clearInterval(hoverTimer);
+        setCurrentAnimationAsset(a);
+        document.getElementById("modal-vfx-gallery")?.classList.add("hidden");
+        playOnce();
+      });
+      grid.appendChild(card);
+    });
+  }
+
   async function saveCurrentVfx() {
     if (!currentAnim) return;
     const vals = readFormValues();
     try {
       let res;
       if (editMode === "skill" && activeSkill) {
-        const chosenAnim = document.getElementById("vfx-skill-anim-select")?.value || activeSkill.animation_id;
         res = await apiFetch("/api/admin/vfx/save-skill-override", {
           method: "POST",
           headers: getHeaders(true),
           body: JSON.stringify({
             skillId: activeSkill.id,
-            animation_id: chosenAnim,
+            animation_id: currentAnim.id,
             range: vals.range,
             vfx_override: {
               scale: vals.scale,
@@ -686,14 +777,11 @@ export function createAnimationsModule(ctx) {
               offsetY: vals.offsetY,
               rotation: vals.rotation,
               flipX: vals.flipX,
-              blendMode: vals.blendMode,
-              followTarget: vals.followTarget,
               range: vals.range
             }
           })
         });
       } else if (editMode === "monster" && activeMonsterRef) {
-        const chosenAnim = document.getElementById("vfx-skill-anim-select")?.value || activeMonsterRef.vfx;
         res = await apiFetch("/api/admin/vfx/save-monster-skill", {
           method: "POST",
           headers: getHeaders(true),
@@ -701,29 +789,16 @@ export function createAnimationsModule(ctx) {
             monsterId: activeMonsterRef.id,
             ruleIndex: activeMonsterRef.ruleIndex,
             actionIndex: activeMonsterRef.actionIndex,
-            vfx: chosenAnim
+            vfx: currentAnim.id
           })
         });
       } else {
-        res = await apiFetch("/api/admin/vfx/save-global", {
-          method: "POST",
-          headers: getHeaders(true),
-          body: JSON.stringify({
-            id: currentAnim.id,
-            name: document.getElementById("vfx-name")?.value || currentAnim.name,
-            fps: vals.fps,
-            scale: vals.scale,
-            offsetX: vals.offsetX,
-            offsetY: vals.offsetY,
-            rotation: vals.rotation,
-            originMode: vals.originMode,
-            range: vals.range
-          })
-        });
+        return;
       }
       if (!res?.ok) throw new Error(res?.error || "Falha ao salvar VFX.");
       pendingGeminiSuggestion = null;
-      showToast(res.message || "Salvo e sincronizado em tempo real!", "success");
+      document.getElementById("vfx-gemini-preview-banner")?.classList.add("hidden");
+      showToast(res.message || "DB OK • Cache OK • Jogo Sincronizado", "success");
       await loadAnimations({ preserveSelection: true });
     } catch (err) {
       await customAlert("Erro ao salvar VFX", err.message || String(err));
@@ -732,85 +807,95 @@ export function createAnimationsModule(ctx) {
 
   async function loadAnimations({ preserveSelection = false } = {}) {
     try {
-      const prevAnimId = currentAnim?.id;
       const prevSkillId = activeSkill?.id;
-      const snap = await apiFetch("/api/admin/vfx/usage");
+      const prevMonKey = activeMonsterRef ? `${activeMonsterRef.id}:${activeMonsterRef.ruleIndex}:${activeMonsterRef.actionIndex}` : null;
+      const [snap] = await Promise.all([
+        apiFetch("/api/admin/vfx/usage"),
+        refreshGeminiStatus()
+      ]);
+
       manifestData = snap.manifest || {};
       pvfxCatalog = snap.pvfx || { effects: [] };
       usageMap = snap.usageMap || {};
+      heroesList = snap.heroes || [];
       allHeroSkills = snap.allHeroSkills || [];
+      monsterBehaviors = snap.monsterBehaviors || [];
+      testTargets = snap.testTargets || [];
       simMaps = snap.simMaps || [];
       ctx.state.pvfxCatalog = pvfxCatalog;
 
-      animationsCache = buildAnimationsListFromUsage();
+      animationsCache = buildAnimationsList();
       ctx.state.animationsCache = animationsCache;
-      populateSimDropdowns();
 
-      if (preserveSelection && prevSkillId && editMode === "skill") {
-        const sk = allHeroSkills.find((s) => s.id === prevSkillId);
-        if (sk) {
-          enterSkillEditMode(sk);
-          renderSidebarList();
-          return;
-        }
+      const enSel = document.getElementById("vfx-sim-enemy-select");
+      if (enSel && testTargets.length > 0) {
+        const curVal = enSel.value;
+        enSel.innerHTML = testTargets.map((m) => (
+          `<option value="${escapeHtml(m.sprite)}" data-scale="${Number(m.scale || 1)}">${escapeHtml(m.name)}</option>`
+        )).join("");
+        if (curVal && testTargets.some((t) => t.sprite === curVal)) enSel.value = curVal;
+        loadSimMonsterSprite(enSel.value || testTargets[0].sprite);
       }
-      const targetAnim = (preserveSelection && prevAnimId)
-        ? animationsCache.find((a) => a.id === prevAnimId)
-        : (animationsCache.find((a) => getUsageCount(a.id) > 0) || animationsCache[0]);
-      renderSidebarList();
-      if (targetAnim) selectAnimation(targetAnim);
+
+      loadSimMap(document.getElementById("vfx-sim-map-select")?.value || "pomarbranco");
+
+      if (preserveSelection && editMode === "skill" && prevSkillId) {
+        const sk = allHeroSkills.find((s) => s.id === prevSkillId);
+        if (sk) return selectHeroSkill(sk);
+      }
+      if (preserveSelection && editMode === "monster" && prevMonKey) {
+        const m = monsterBehaviors.find((x) => `${x.id}:${x.ruleIndex}:${x.actionIndex}` === prevMonKey);
+        if (m) return selectMonsterBehavior(m);
+      }
+
+      const defaultHero = heroesList.find((h) => h.id === "geralt") || heroesList[0];
+      if (defaultHero) {
+        selectedHeroId = defaultHero.id;
+        const firstSk = allHeroSkills.find((s) => s.hero_id === defaultHero.id);
+        if (firstSk) selectHeroSkill(firstSk);
+      } else {
+        renderLeftEntitiesList();
+      }
     } catch (e) {
-      console.warn("[VFX Editor] Erro ao carregar uso/manifesto:", e);
+      console.warn("[VFX Studio] Erro ao carregar dados:", e);
     }
   }
 
   // Event bindings
-  document.querySelectorAll(".vfx-filter-tab").forEach((btn) => {
+  document.querySelectorAll(".vfx-source-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".vfx-filter-tab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".vfx-source-tab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      activeFilter = btn.dataset.filter || "used";
-      renderSidebarList();
+      leftSource = btn.dataset.source || "heroes";
+      renderLeftEntitiesList();
     });
   });
 
   document.getElementById("vfx-search-input")?.addEventListener("input", (e) => {
     searchQuery = e.target.value || "";
-    renderSidebarList();
-  });
-
-  document.getElementById("btn-vfx-back-global")?.addEventListener("click", () => {
-    editMode = "global";
-    activeSkill = null;
-    activeMonsterRef = null;
-    pendingGeminiSuggestion = null;
-    if (currentAnim) selectAnimation(currentAnim);
-  });
-
-  document.getElementById("vfx-skill-anim-select")?.addEventListener("change", (e) => {
-    const chosen = animationsCache.find((a) => a.id === e.target.value);
-    if (chosen) {
-      currentAnim = chosen;
-      loadSimVfxImage(chosen);
-      playOnce();
-    }
+    renderLeftEntitiesList();
   });
 
   document.getElementById("vfx-scale-slider")?.addEventListener("input", (e) => {
     const v = parseFloat(e.target.value || "1.0");
-    const num = document.getElementById("vfx-scale");
     const lbl = document.getElementById("vfx-scale-label");
-    if (num) num.value = v;
     if (lbl) lbl.textContent = `${v.toFixed(2)}x`;
   });
-  document.getElementById("vfx-scale")?.addEventListener("input", (e) => {
-    const v = Math.max(0.15, Math.min(3.0, parseFloat(e.target.value || "1.0") || 1.0));
-    const sl = document.getElementById("vfx-scale-slider");
-    const lbl = document.getElementById("vfx-scale-label");
-    if (sl) sl.value = v;
-    if (lbl) lbl.textContent = `${v.toFixed(2)}x`;
+  document.getElementById("vfx-fps-slider")?.addEventListener("input", (e) => {
+    const lbl = document.getElementById("vfx-fps-label");
+    if (lbl) lbl.textContent = String(e.target.value || "24");
   });
 
+  document.querySelectorAll(".vfx-tint-swatch").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const hex = btn.dataset.tint || "#ffffff";
+      const col = document.getElementById("vfx-tint-color");
+      const lbl = document.getElementById("vfx-tint-hex");
+      if (col) col.value = hex;
+      if (lbl) lbl.textContent = hex;
+      playOnce();
+    });
+  });
   document.getElementById("vfx-tint-color")?.addEventListener("input", (e) => {
     const lbl = document.getElementById("vfx-tint-hex");
     if (lbl) lbl.textContent = e.target.value;
@@ -819,9 +904,11 @@ export function createAnimationsModule(ctx) {
     const col = document.getElementById("vfx-tint-color");
     const lbl = document.getElementById("vfx-tint-hex");
     if (col) col.value = "#ffffff";
-    if (lbl) lbl.textContent = "Sem tint (original)";
+    if (lbl) lbl.textContent = "Original";
+    playOnce();
   });
 
+  document.getElementById("btn-save-vfx")?.addEventListener("click", saveCurrentVfx);
   document.getElementById("btn-vfx-reset-override")?.addEventListener("click", async () => {
     if (editMode === "skill" && activeSkill) {
       const res = await apiFetch("/api/admin/vfx/save-skill-override", {
@@ -830,15 +917,12 @@ export function createAnimationsModule(ctx) {
         body: JSON.stringify({ skillId: activeSkill.id, vfx_override: null })
       });
       if (res?.ok) {
-        showToast("Override individual removido — usando padrão global.", "success");
+        showToast("Resetado para o padrão global.", "success");
         await loadAnimations({ preserveSelection: true });
       }
-    } else if (currentAnim) {
-      selectAnimation(currentAnim);
     }
   });
 
-  document.getElementById("btn-save-vfx")?.addEventListener("click", saveCurrentVfx);
   document.getElementById("btn-trigger-vfx-test")?.addEventListener("click", playOnce);
   document.getElementById("btn-vfx-loop")?.addEventListener("click", () => {
     curFrameIdx = Number(currentAnim?.startFrame ?? 0);
@@ -855,37 +939,44 @@ export function createAnimationsModule(ctx) {
   });
 
   document.getElementById("vfx-sim-map-select")?.addEventListener("change", (e) => loadSimMap(e.target.value));
-  document.getElementById("vfx-sim-hero-select")?.addEventListener("change", (e) => loadSimHeroSprite(e.target.value));
   document.getElementById("vfx-sim-enemy-select")?.addEventListener("change", (e) => loadSimMonsterSprite(e.target.value));
 
-  document.getElementById("btn-pick-vfx-origin")?.addEventListener("click", () => {
-    activePick = "origin";
-    document.getElementById("btn-pick-vfx-origin")?.classList.add("active");
-    document.getElementById("btn-pick-vfx-target")?.classList.remove("active");
+  // Gallery modal
+  document.getElementById("btn-open-vfx-gallery")?.addEventListener("click", () => {
+    renderGalleryModal();
+    document.getElementById("modal-vfx-gallery")?.classList.remove("hidden");
   });
-  document.getElementById("btn-pick-vfx-target")?.addEventListener("click", () => {
-    activePick = "target";
-    document.getElementById("btn-pick-vfx-target")?.classList.add("active");
-    document.getElementById("btn-pick-vfx-origin")?.classList.remove("active");
+  document.getElementById("btn-close-vfx-gallery")?.addEventListener("click", () => {
+    document.getElementById("modal-vfx-gallery")?.classList.add("hidden");
+  });
+  document.querySelectorAll(".vfx-gal-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".vfx-gal-tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      galFilter = btn.dataset.gal || "painted";
+      renderGalleryModal();
+    });
+  });
+  document.getElementById("vfx-gal-search")?.addEventListener("input", (e) => {
+    galSearch = e.target.value || "";
+    renderGalleryModal();
   });
 
+  // Canvas drag for Hero and Target
   const simCanvas = document.getElementById("anim-test-canvas");
   if (simCanvas) {
     const getCanvasCoords = (ev) => {
       const r = simCanvas.getBoundingClientRect();
       return {
         x: Math.max(24, Math.min(simCanvas.width - 24, ((ev.clientX - r.left) / r.width) * simCanvas.width)),
-        y: Math.max(40, Math.min(simCanvas.height - 16, ((ev.clientY - r.top) / r.height) * simCanvas.height))
+        y: Math.max(50, Math.min(simCanvas.height - 16, ((ev.clientY - r.top) / r.height) * simCanvas.height))
       };
     };
     simCanvas.addEventListener("mousedown", (ev) => {
       const pt = getCanvasCoords(ev);
-      if (Math.hypot(pt.x - vfxOrigin.x, pt.y - (vfxOrigin.y - 24)) < 28) draggingActor = "origin";
-      else if (Math.hypot(pt.x - vfxTarget.x, pt.y - (vfxTarget.y - 24)) < 32) draggingActor = "target";
-      else {
-        if (activePick === "origin") vfxOrigin = pt;
-        else vfxTarget = pt;
-      }
+      if (Math.hypot(pt.x - vfxOrigin.x, pt.y - (vfxOrigin.y - 24)) < 32) draggingActor = "origin";
+      else if (Math.hypot(pt.x - vfxTarget.x, pt.y - (vfxTarget.y - 24)) < 36) draggingActor = "target";
+      else vfxTarget = pt;
     });
     simCanvas.addEventListener("mousemove", (ev) => {
       if (!draggingActor) return;
@@ -896,12 +987,27 @@ export function createAnimationsModule(ctx) {
     window.addEventListener("mouseup", () => { draggingActor = null; });
   }
 
-  // Gemini: Sugerir Ajuste Individual
+  // Atalho 1..8 no teclado para testar skills do herói selecionado
+  window.addEventListener("keydown", (ev) => {
+    const tab = document.getElementById("tab-animations");
+    if (!tab || !tab.classList.contains("active")) return;
+    if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    const n = Number(ev.key);
+    if (n >= 1 && n <= 8 && selectedHeroId) {
+      const sk = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === n);
+      if (sk) selectHeroSkill(sk);
+    }
+  });
+
+  // Gemini: Sugerir para esta Skill
   document.getElementById("btn-vfx-gemini-suggest")?.addEventListener("click", async () => {
-    if (!activeSkill) return;
+    if (!activeSkill) {
+      return customAlert("Assistente Gemini", "Selecione uma skill de herói na coluna da esquerda primeiro.");
+    }
     const btn = document.getElementById("btn-vfx-gemini-suggest");
-    if (btn) { btn.disabled = true; btn.textContent = "⏳ Consultando Gemini..."; }
+    if (btn) { btn.disabled = true; btn.textContent = "Consultando Gemini..."; }
     try {
+      const userPrompt = document.getElementById("vfx-gemini-prompt")?.value || "";
       const res = await apiFetch("/api/admin/vfx/gemini-suggest", {
         method: "POST",
         headers: getHeaders(true),
@@ -913,66 +1019,62 @@ export function createAnimationsModule(ctx) {
           target_mode: activeSkill.target_mode,
           range: activeSkill.range,
           aoe_radius: activeSkill.aoe_radius,
-          current_animation_id: activeSkill.animation_id
+          current_animation_id: activeSkill.animation_id,
+          userPrompt
         })
       });
-      if (!res?.ok) throw new Error(res?.error || "Falha no Gemini.");
+      if (!res?.ok) throw new Error(res?.error || "Falha ao consultar Gemini.");
       const sug = res.suggestion;
       pendingGeminiSuggestion = sug;
       const animObj = animationsCache.find((a) => a.id === sug.animation_id);
-      if (animObj) {
-        currentAnim = animObj;
-        loadSimVfxImage(animObj);
-        const sel = document.getElementById("vfx-skill-anim-select");
-        if (sel) sel.value = animObj.id;
-      }
+      if (animObj) setCurrentAnimationAsset(animObj);
       applyFormValues({
-        id: `${activeSkill.id} (${activeSkill.heroName} [${activeSkill.slot}])`,
-        name: activeSkill.name,
         scale: sug.scale ?? 1.0,
         fps: sug.fps ?? animObj?.fps ?? 24,
         tint: sug.tint || "",
-        originMode: sug.originMode || "auto",
+        originMode: sug.originMode || "target",
         range: activeSkill.range,
         offsetX: sug.offsetX ?? 0,
         offsetY: sug.offsetY ?? 0,
         rotation: 0,
-        flipX: false,
-        blendMode: "NORMAL",
-        followTarget: true
+        flipX: false
       });
-      syncModeUI();
+      const rEl = document.getElementById("vfx-gemini-reason");
+      if (rEl) rEl.textContent = sug.reason || "Proposta aplicada na prévia.";
+      document.getElementById("vfx-gemini-preview-banner")?.classList.remove("hidden");
       playOnce();
     } catch (err) {
       await customAlert("Gemini VFX", err.message || String(err));
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "✨ Sugerir Ajuste com Gemini"; }
+      if (btn) { btn.disabled = false; btn.textContent = "Sugerir para esta Skill (Gemini)"; }
     }
   });
 
   document.getElementById("btn-vfx-gemini-apply")?.addEventListener("click", saveCurrentVfx);
   document.getElementById("btn-vfx-gemini-discard")?.addEventListener("click", () => {
     pendingGeminiSuggestion = null;
-    if (activeSkill) enterSkillEditMode(activeSkill);
+    document.getElementById("vfx-gemini-preview-banner")?.classList.add("hidden");
+    if (activeSkill) selectHeroSkill(activeSkill);
   });
 
-  // Gemini: Ajustar Todas as 8 Skills do Herói
+  // Gemini: Otimizar 8 Skills do Herói
   document.getElementById("btn-vfx-gemini-hero")?.addEventListener("click", async () => {
-    const heroId = activeSkill?.hero_id || document.getElementById("vfx-sim-hero-select")?.value || "geralt";
+    const heroId = activeSkill?.hero_id || selectedHeroId || "geralt";
     const btn = document.getElementById("btn-vfx-gemini-hero");
-    if (btn) { btn.disabled = true; btn.textContent = "⏳ Otimizando 8 Skills..."; }
+    if (btn) { btn.disabled = true; btn.textContent = "Otimizando 8 Skills..."; }
     try {
+      const userPrompt = document.getElementById("vfx-gemini-prompt")?.value || "";
       const res = await apiFetch("/api/admin/vfx/gemini-optimize-hero", {
         method: "POST",
         headers: getHeaders(true),
-        body: JSON.stringify({ heroId })
+        body: JSON.stringify({ heroId, userPrompt })
       });
       if (!res?.ok) throw new Error(res?.error || "Falha ao otimizar herói.");
       pendingHeroProposals = res.proposals || [];
       const modal = document.getElementById("modal-vfx-hero-optimize");
       const title = document.getElementById("vfx-hero-opt-title");
       const body = document.getElementById("vfx-hero-opt-body");
-      if (title) title.textContent = `🪄 Proposta Gemini para ${heroId.toUpperCase()} (${res.model})`;
+      if (title) title.textContent = `Proposta Gemini para ${heroId.toUpperCase()} (${res.model})`;
       if (body) {
         body.innerHTML = `
           <table style="width:100%; border-collapse:collapse;">
@@ -980,8 +1082,8 @@ export function createAnimationsModule(ctx) {
               <tr style="border-bottom:1px solid #5a452e; text-align:left; color:#ecc94b;">
                 <th style="padding:6px;">Aplicar</th>
                 <th style="padding:6px;">Slot / Skill</th>
-                <th style="padding:6px;">Atual</th>
-                <th style="padding:6px;">Proposta</th>
+                <th style="padding:6px;">Antes</th>
+                <th style="padding:6px;">Sugestão Gemini</th>
                 <th style="padding:6px;">Motivo</th>
               </tr>
             </thead>
@@ -1003,7 +1105,7 @@ export function createAnimationsModule(ctx) {
     } catch (err) {
       await customAlert("Otimizar Herói", err.message || String(err));
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "🪄 Ajustar Todas as 8 Skills do Herói"; }
+      if (btn) { btn.disabled = false; btn.textContent = "Otimizar as 8 Skills do Herói (Gemini)"; }
     }
   });
 
@@ -1024,15 +1126,16 @@ export function createAnimationsModule(ctx) {
       if (r?.ok) savedCount++;
     }
     document.getElementById("modal-vfx-hero-optimize")?.classList.add("hidden");
-    showToast(`${savedCount} skills otimizadas, salvas e sincronizadas em tempo real!`, "success");
+    showToast(`${savedCount} skills atualizadas — DB OK • Cache OK • Jogo Sincronizado`, "success");
     await loadAnimations({ preserveSelection: true });
   });
 
   loadSimMap("pomarbranco");
+  loadSimMonsterSprite("vaca");
   if (!rafId) rafId = requestAnimationFrame(drawSimulatorFrame);
 
   return {
     loadAnimations,
-    selectAnimation
+    populateVfxActorsDropdowns: () => {}
   };
 }

@@ -2556,3 +2556,87 @@ html, body.rpg-maker-desktop {
   height: 195px !important;
   padding-top: 10px !important;
 }
+
+/* Studio VFX V2 - Layout 3 Colunas Full-Width */
+.vfx-studio-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(420px, 1fr) 340px;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.vfx-col-left,
+.vfx-col-center,
+.vfx-col-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  background: rgba(16, 12, 9, 0.9);
+  border: 1px solid #4a3828;
+  border-radius: 6px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+.vfx-col-center {
+  overflow-y: auto;
+  gap: 8px;
+}
+.vfx-col-right {
+  gap: 10px;
+}
+.vfx-skill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 1px solid #3c2e21;
+  border-radius: 5px;
+  background: #17120e;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.vfx-skill-card:hover {
+  border-color: #c59b46;
+  background: #221a13;
+}
+.vfx-skill-card.active {
+  border-color: #ecc94b;
+  background: #2b2116;
+  box-shadow: 0 0 0 1px rgba(236, 201, 75, 0.35);
+}
+.vfx-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+.vfx-gallery-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #4a3828;
+  border-radius: 6px;
+  background: #140f0b;
+  cursor: pointer;
+  color: #e2e8f0;
+  font-size: 0.71rem;
+}
+.vfx-gallery-card:hover,
+.vfx-gallery-card.active {
+  border-color: #ecc94b;
+  background: #251c14;
+}
+@media (max-width: 1180px) {
+  .vfx-studio-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+    overflow-y: auto;
+  }
+}

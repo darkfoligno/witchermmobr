@@ -3527,6 +3527,32 @@ const MIGRATIONS = [
 
       console.log(`[Migration 046_clean_hero_vfx_and_slot1] ${updates.length} skills atualizadas com sucesso.`);
     }
+  },
+  {
+    version: "047_quests_audit_and_integrity_fixes",
+    description: "Corrige map_id de q_roche_05, q_roche_06, q_roche_08 e q_trevor_wraiths para alinhar com os spawns reais dos monstros.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 047] Backup aviso:", e.message));
+
+      await client.execute({
+        sql: "UPDATE game_quests SET map_id = ?, description = ? WHERE id = ?",
+        args: ["ruinascarbonizadas", "Derrote 20 Carniçais nas Ruínas Carbonizadas e retorne até Vernon Roche.", "q_roche_05"]
+      });
+      await client.execute({
+        sql: "UPDATE game_quests SET map_id = ?, description = ? WHERE id = ?",
+        args: ["lindenvale", "Derrote 25 Carniçais Atrozes em Lindenvale e retorne até Vernon Roche.", "q_roche_06"]
+      });
+      await client.execute({
+        sql: "UPDATE game_quests SET map_id = ?, description = ? WHERE id = ?",
+        args: ["pantanoretorcido", "Derrote 25 Endriúgas no Pântano Retorcido e retorne até Vernon Roche.", "q_roche_08"]
+      });
+      await client.execute({
+        sql: "UPDATE game_quests SET map_id = ? WHERE id = ?",
+        args: ["ilhatarrafa", "q_trevor_wraiths"]
+      });
+
+      console.log("[Migration 047_quests_audit_and_integrity_fixes] 4 missões alinhadas com sucesso.");
+    }
   }
 ];
 

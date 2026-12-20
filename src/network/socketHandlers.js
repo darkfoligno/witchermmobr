@@ -4706,10 +4706,17 @@ export function registerSocketHandlers(io, gameEngine) {
           }
         }
         const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
+        let initialProgress = 0;
+        if (q.target_item_id) {
+          const owned = (currentPlayer.inventory || [])
+            .filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0)
+            .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+          initialProgress = Math.min(targetCount, owned);
+        }
         const insRes = await db.execute({
           sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
-                VALUES (?, ?, ?, 'active', 0, ?)`,
-          args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, targetCount]
+                VALUES (?, ?, ?, 'active', ?, ?)`,
+          args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, initialProgress, targetCount]
         });
         if (Number(insRes.rowsAffected || 0) === 0) {
           const isDailyQuest = /^q_(roche_|ves_daily_)/.test(String(questId));
@@ -4791,7 +4798,7 @@ export function registerSocketHandlers(io, gameEngine) {
           questId,
           targetCount,
           status: "active",
-          progress: 0,
+          progress: initialProgress,
           npcId: q.npc_id || null,
           mapId: q.map_id || null,
           title: q.title || questId,

@@ -1790,7 +1790,7 @@ function initAdminApp() {
         const baseH = canonPct > 0
           ? Math.round(60 * (canonPct / 100))
           : (tpl?.is_boss ? 86 : (codeLow === "lugubre" ? 72 : 54));
-        const targetH = dbScale > 0 ? Math.round(256 * dbScale) : baseH;
+        const targetH = dbScale > 0 ? Math.max(28, Math.min(240, Math.round(256 * dbScale))) : Math.max(28, Math.min(240, baseH));
         if (img) {
           const cols = img.naturalWidth >= 96 ? 4 : 1;
           const rows = img.naturalHeight >= 96 ? 4 : 1;

@@ -2253,6 +2253,72 @@ const MIGRATIONS = [
 
       console.log(`[Migration 036_76_monster_scales_and_nocnica_sprite] ${adjustedMap.size}/76 monstros reescalados e Nocnica=nocnicanova.`);
     }
+  },
+  {
+    version: "037_fix_responsive_monster_scales",
+    description: "Reverte inflação da 036 e recalibra os 76 monstros no intervalo responsivo 28px-240px mantendo Nocnica=nocnicanova.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 037] Backup aviso:", e.message));
+
+      // Valores de Scale Antigo (anteriores à migração 036) + fator solicitado
+      const RECALIBRATE_76 = [
+        ["grifo", 0.4406, 1.10], ["rato", 0.1523, 0.75], ["cocatriz", 0.4336, 1.20], ["golem", 0.3281, 1.15],
+        ["liche", 0.3844, 1.10], ["fetulho", 0.4336, 0.70],
+        ["armored_hound", 0.3164, 0.85], ["nekker_warrior", 0.2906, 0.80], ["fiend", 0.5109, 1.25], ["kayran", 0.5508, 1.60],
+        ["zeugl", 0.5109, 1.35], ["draugir", 0.45, 1.30], ["elemental_da_terra", 0.3703, 1.35], ["elemental_do_fogo", 0.3164, 1.35],
+        ["golyat", 0.5273, 3.00], ["centopeia_gigante", 0.3094, 2.25], ["verme", 0.2672, 2.15], ["tordo", 0.2531, 2.50],
+        ["liche_anciao", 0.3891, 2.00], ["basilisco", 0.3094, 1.70], ["arquegrifo", 0.4641, 2.00], ["pryskirniks", 0.3094, 1.50],
+        ["korrigan", 0.4406, 1.70], ["plumard", 0.2625, 1.70], ["moola", 0.2484, 2.00], ["lamia", 0.3094, 0.80],
+        ["bruxa_ma", 0.3703, 1.45], ["fantasma_da_cinderela", 0.293, 0.75], ["lobo_mau", 0.2953, 2.00],
+        ["ekhnidea", 0.3844, 2.25], ["abaya", 0.3141, 0.70], ["melusine", 0.3891, 1.55], ["ulfhedinn", 0.3, 1.20],
+        ["kernun", 0.4641, 1.50], ["chernobog", 0.4641, 2.15], ["hym", 0.3844, 1.30], ["gigante_de_gelo", 0.5578, 5.00],
+        ["ciclope", 0.3867, 1.70], ["morvudd", 0.5203, 1.55], ["fugas", 0.3141, 1.60], ["kraken", 0.3937, 1.60], ["dagon", 0.5742, 1.25],
+        ["caranguejo_das_dunas", 0.2672, 1.80], ["aeschna", 0.4547, 1.30], ["mosca_da_zerrikania", 0.3141, 1.15],
+        ["vibora_de_zerrikania", 0.2578, 2.13], ["anfisbena", 0.3234, 1.75], ["verme_de_areia", 0.5578, 1.50],
+        ["gigaescorpiao", 0.3703, 3.00], ["tatterwing", 0.2625, 1.40], ["chorabash", 0.5344, 1.50], ["hirikka", 0.2695, 1.20],
+        ["therazane", 0.5508, 2.20], ["aranha_gigante_da_zerrikania", 0.3703, 2.00], ["dragao_vermelho", 0.6094, 4.00],
+        ["dao", 0.375, 1.60], ["manticora", 0.4688, 1.35], ["yghern", 0.375, 1.20], ["vigilosaur", 0.2766, 1.40],
+        ["peryton", 0.3563, 1.50], ["miasma", 0.2695, 1.40],
+        ["dlc_grigori", 0.1758, 0.55], ["dlc_escuridao_templo", 0.4688, 2.25], ["dlc_mabel", 0.3, 0.70],
+        ["dlc_shaw_okami", 0.3797, 0.70], ["dlc_aspidochelone", 0.3188, 1.50], ["dlc_boss_nargor", 0.4172, 5.00],
+        ["dlc_bassalto", 0.3281, 1.65], ["dlc_corvino", 0.1758, 0.80], ["dlc_boss_darko", 0.3844, 1.85],
+        ["dlc_asper", 0.3047, 1.70], ["dlc_nightfall", 0.3984, 1.22], ["dlc_boss_verdum", 0.4688, 4.00],
+        ["dlc_soldados_ordem", 0.3, 0.70], ["dlc_karkan", 0.3188, 2.50], ["dlc_boss_lysandro", 0.3984, 1.20]
+      ];
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      let count = 0;
+      for (const [id, oldScale, mult] of RECALIBRATE_76) {
+        const oldPx = clamp(256 * oldScale, 28, 168);
+        const rawNewPx = oldPx * mult;
+        let newPx;
+        if (mult < 2.0) {
+          newPx = clamp(rawNewPx, 28, 240);
+        } else if (mult <= 2.25) {
+          // +100% a +125% -> 130px a 175px
+          const t = clamp((rawNewPx - 125) / (310 - 125), 0, 1);
+          newPx = Math.round(130 + t * 45);
+        } else if (mult <= 3.0) {
+          // +150% a +200% -> 175px a 205px
+          const t = clamp((rawNewPx - 160) / (405 - 160), 0, 1);
+          newPx = Math.round(175 + t * 30);
+        } else {
+          // +300% a +400% -> 215px a 240px
+          const t = clamp((rawNewPx - 427) / (714 - 427), 0, 1);
+          newPx = Math.round(215 + t * 25);
+        }
+        newPx = clamp(Math.round(newPx), 28, 240);
+        const newScale = Number((newPx / 256).toFixed(4));
+        const newPct = Math.round((newPx / 60) * 100);
+        await client.execute({
+          sql: "UPDATE monsters SET scale = ?, canon_scale_pct = ? WHERE id = ?",
+          args: [newScale, newPct, id]
+        });
+        count++;
+      }
+
+      console.log(`[Migration 037_fix_responsive_monster_scales] ${count}/76 monstros recalibrados no intervalo 28px-240px.`);
+    }
   }
 ];
 

@@ -1819,14 +1819,15 @@ export class GameScene extends Phaser.Scene {
     const tierStr = String(monsterData.tier || "").toLowerCase();
     const isMini = tierStr === "miniboss" || Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss);
 
-    // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px; suporta gigantes até 8x-10x)
-    const maxPx = Math.max(TARGET_GERALT_PX * 10.0, fh * 8.0);
+    // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px)
+    // Piso mínimo legível = 28px (0.45x Geralt) | Teto responsivo = 240px (4.0x Geralt)
+    const minPx = Math.max(28, Math.round(TARGET_GERALT_PX * 0.45));
+    const maxPx = TARGET_GERALT_PX * 4.0;
     const dbScale = Number(monsterData.scale || 0);
     const conjMult = monsterData.isConjunctionBoss ? Math.max(1, Number(monsterData.conjunctionScaleMult || 4.0)) : 1.0;
-    let scale;
+    let targetPx;
     if (Number.isFinite(dbScale) && dbScale > 0.05) {
-      const targetPx = Math.min(maxPx, fh * dbScale);
-      scale = targetPx / Math.max(1, fh);
+      targetPx = 256 * dbScale;
     } else {
       const dbPct = Number(monsterData.canonScalePct || monsterData.canon_scale_pct || 0);
       const mapPct = GameScene.MONSTER_CANON_PCT[rawKey] || 0;
@@ -1836,13 +1837,10 @@ export class GameScene extends Phaser.Scene {
         else if (isMini) canonPct = 138;
         else canonPct = 112;
       }
-      const targetPx = Math.min(maxPx, TARGET_GERALT_PX * (canonPct / 100));
-      scale = targetPx / Math.max(1, fh);
+      targetPx = TARGET_GERALT_PX * (canonPct / 100);
     }
-    if (fh * scale > maxPx) {
-      scale = maxPx / Math.max(1, fh);
-    }
-    scale = scale * conjMult;
+    targetPx = Math.max(minPx, Math.min(maxPx, targetPx));
+    const scale = (targetPx / Math.max(1, fh)) * conjMult;
     sprite.setOrigin(0.5, 1);
     sprite.setScale(scale);
     if (sprite.input?.hitArea?.setSize) {

@@ -3553,6 +3553,146 @@ const MIGRATIONS = [
 
       console.log("[Migration 047_quests_audit_and_integrity_fixes] 4 missões alinhadas com sucesso.");
     }
+  },
+  {
+    version: "048_unified_painted_vfx_heroes_and_monsters",
+    description: "Unifica todas as 208 skills dos 26 heróis e skills/special_behaviors de monstros ao pack pintado 30FPS_FA01 + animations/*.webp, preservando os 5 sprites Gemini customizados e flechas.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 048] Backup aviso:", e.message));
+
+      // 1. Mapa curado 1-para-1 das 208 skills dos 26 heróis
+      const heroMap = {
+        cerys: ["anim_30FPS_FA01_01_Slash", "anim_30FPS_FA01_03_Punch", "anim_Howl", "anim_30FPS_FA01_08_Shield", "anim_SlashSpecial1", "anim_30FPS_FA01_09_Barrier", "anim_HitSpecial2", "anim_SlashSpecial3"],
+        ciri: ["anim_30FPS_FA01_01_Slash", "anim_SlashPhoton", "anim_SlashSpecial2", "anim_30FPS_FA01_06_Shimmer", "anim_30FPS_FA01_10_Burst", "anim_30FPS_FA01_04_Buff", "anim_Sonic", "anim_Special3"],
+        dandelion: ["anim_song", "anim_StateUp1", "anim_30FPS_FA01_05_Debuff", "anim_Wind2", "anim_Sonic", "anim_Recovery2", "anim_30FPS_FA01_02_Thrust", "anim_Holy3"],
+        dettlaff: ["anim_Claw", "anim_Mist", "pvfx:custom/bat-swarm", "anim_Darkness3", "anim_ClawSpecial1", "anim_Absorb", "anim_Howl", "anim_ClawSpecial2"],
+        dijkstra: ["anim_Stick", "anim_StateDown1", "anim_StateDark", "anim_StateChaos", "anim_Explosion1", "anim_30FPS_FA01_04_Buff", "anim_30FPS_FA01_08_Shield", "anim_StickSpecial3"],
+        eskel: ["anim_30FPS_FA01_01_Slash", "anim_Fire1", "anim_Wind3", "anim_30FPS_FA01_08_Shield", "anim_Magic1", "anim_Recovery1", "anim_30FPS_FA01_09_Barrier", "anim_StateChaos"],
+        filippa: ["anim_Light1", "pvfx:custom/arcane-owl", "anim_Magic2", "anim_Wind2", "pvfx:custom/arcane-owl", "anim_30FPS_FA01_09_Barrier", "anim_StateSilent", "anim_Light4"],
+        fringilla: ["anim_Darkness1", "anim_Darkness2", "anim_StateDark", "anim_Mist", "pvfx:custom/shattering-mirror", "anim_Curse", "anim_Darkness4", "pvfx:custom/shattering-mirror"],
+        geralt: ["anim_30FPS_FA01_01_Slash", "anim_Breath", "anim_Wind4", "anim_30FPS_FA01_08_Shield", "anim_Magic1", "anim_StateUp1", "anim_StateChaos", "anim_SlashSpecial3"],
+        hjalmar: ["anim_30FPS_FA01_01_Slash", "anim_HitSpecial1", "pvfx:custom/throwing-axe", "anim_Earth3", "anim_SlashSpecial2", "anim_StateUp2", "anim_HitSpecial2", "anim_Earth5"],
+        iorveth: ["pvfx:projectiles/arrow-flight", "pvfx:projectiles/arrow-flight", "anim_30FPS_FA01_02_Thrust", "anim_Wind2", "anim_Earth2", "anim_StateDown1", "anim_Pollen", "anim_Light3"],
+        keira: ["anim_Thunder1", "anim_30FPS_FA01_10_Burst", "anim_Flash", "anim_30FPS_FA01_09_Barrier", "anim_Thunder3", "anim_Cure2", "anim_Mist", "anim_Thunder5"],
+        lambert: ["pvfx:projectiles/arrow-flight", "anim_Explosion1", "anim_Wind3", "anim_30FPS_FA01_08_Shield", "anim_Magic1", "anim_StateParalys", "anim_Fire3", "anim_Ice5"],
+        letho: ["anim_30FPS_FA01_02_Thrust", "anim_Darkness3", "anim_Earth4", "anim_30FPS_FA01_09_Barrier", "anim_Fire2", "anim_Recovery1", "anim_Curse", "anim_StateDeath"],
+        morkvarg: ["anim_Claw", "anim_ClawSpecial1", "anim_Howl", "anim_HitSpecial1", "anim_ClawSpecial2", "anim_30FPS_FA01_04_Buff", "anim_SlashSpecial2", "anim_StateUp2"],
+        olgierd: ["anim_30FPS_FA01_01_Slash", "anim_SlashFire", "anim_SlashIce", "anim_SlashThunder", "anim_SlashSpecial2", "anim_30FPS_FA01_09_Barrier", "anim_Earth3", "anim_SlashSpecial3"],
+        priscilla: ["anim_song", "anim_Recovery3", "anim_Sonic", "anim_30FPS_FA01_06_Shimmer", "anim_Holy2", "anim_30FPS_FA01_08_Shield", "anim_StateSilent", "anim_Revival2"],
+        regis: ["anim_StatePoison", "anim_Claw", "anim_30FPS_FA01_09_Barrier", "anim_Mist", "pvfx:custom/bat-swarm", "anim_Recovery2", "anim_Absorb", "anim_Darkness5"],
+        saskia: ["anim_30FPS_FA01_01_Slash", "anim_Breath", "anim_SlashFire", "anim_Earth4", "anim_30FPS_FA01_08_Shield", "anim_Howl", "anim_Fire3", "anim_Explosion2"],
+        shani: ["anim_30FPS_FA01_02_Thrust", "anim_30FPS_FA01_07_Cure", "anim_HitSpecial1", "anim_Cure3", "anim_StatePoison", "anim_Cure4", "anim_SlashSpecial1", "anim_Holy5"],
+        syanna: ["anim_30FPS_FA01_02_Thrust", "anim_StatePoison", "pvfx:projectiles/poison-dart", "anim_Mist", "anim_SlashSpecial1", "anim_30FPS_FA01_06_Shimmer", "anim_Darkness3", "anim_Darkness5"],
+        triss: ["anim_Fire1", "anim_HitFire", "anim_Breath", "anim_30FPS_FA01_08_Shield", "anim_Explosion2", "anim_Cure1", "anim_Fire2", "anim_Meteor"],
+        vivienne: ["anim_Wind2", "anim_Wind3", "anim_Wind4", "anim_Pollen", "anim_Holy1", "anim_Light2", "anim_30FPS_FA01_09_Barrier", "anim_Wind5"],
+        vlodimir: ["anim_30FPS_FA01_02_Thrust", "anim_Mist", "anim_StateDown2", "anim_30FPS_FA01_06_Shimmer", "anim_SlashPhoton", "anim_SlashSpecial1", "anim_Ice3", "anim_Darkness5"],
+        yennefer: ["anim_Thunder1", "pvfx:custom/obsidian-raven", "anim_Curse", "anim_Magic2", "anim_30FPS_FA01_10_Burst", "anim_Darkness4", "anim_Absorb", "anim_Thunder5"],
+        zoltan: ["anim_30FPS_FA01_01_Slash", "anim_HitSpecial2", "anim_Howl", "anim_HitSpecial1", "anim_SlashSpecial2", "anim_StateUp2", "pvfx:custom/throwing-axe", "anim_Earth5"]
+      };
+
+      for (const [heroId, anims] of Object.entries(heroMap)) {
+        for (let i = 0; i < anims.length; i++) {
+          await client.execute({
+            sql: "UPDATE skills SET animation_id = ? WHERE hero_id = ? AND slot = ?",
+            args: [anims[i], heroId, i + 1]
+          });
+        }
+      }
+
+      // 2. Zerar aoe_radius = 0 nas skills não-AoE especificadas
+      for (const sid of ["iorveth_4", "iorveth_6", "saskia_5", "vivienne_4", "vivienne_5", "vivienne_7"]) {
+        await client.execute({ sql: "UPDATE skills SET aoe_radius = 0 WHERE id = ?", args: [sid] });
+      }
+
+      // 3. Unificação & correção das skills de monstros e bosses (monsters.skills e special_behaviors)
+      const monsterVfxMap = {
+        "anim_Fire4": "anim_Fire3",
+        "pvfx:custom/crow-swarm": "pvfx:custom/obsidian-raven",
+        "pvfx:custom/shattered-mirror": "pvfx:custom/shattering-mirror",
+        "pvfx:status/poison-cloud": "anim_StatePoison",
+        "pvfx:ground/acid-puddle": "anim_StatePoison",
+        "pvfx:proj/acid-spray": "anim_StatePoison",
+        "pvfx:proj/venom-needles": "anim_StatePoison",
+        "pvfx:ground/fungal-bloom": "anim_Pollen",
+        "pvfx:ground/dark-pool": "anim_Darkness4",
+        "pvfx:shadow/shadow-bolt": "anim_Darkness4",
+        "pvfx:shadow/hypnotic-spiral": "anim_StateChaos",
+        "pvfx:ground/ice-patch": "anim_Ice4",
+        "pvfx:ice/ice-shatter": "anim_Ice4",
+        "pvfx:ground/quicksand-vortex": "anim_Earth5",
+        "pvfx:earth/stone-spikes": "anim_Earth5",
+        "pvfx:impacts/ground-slam": "anim_Earth5",
+        "pvfx:ground/fire-trail": "anim_Fire3",
+        "pvfx:fire/fire-dash": "anim_Fire3",
+        "pvfx:fire/ash-rings": "anim_Fire3",
+        "pvfx:fire/dragon-breath-cone": "anim_Breath",
+        "pvfx:explode/ember-feathers": "anim_Explosion1",
+        "pvfx:shadow/blood-slash": "anim_ClawSpecial1",
+        "pvfx:melee/quickdraw-slash": "anim_SlashSpecial2",
+        "pvfx:melee/heavy-charge": "anim_SlashSpecial2",
+        "pvfx:melee/shield-bash": "anim_30FPS_FA01_03_Punch",
+        "pvfx:telegraphs/boss-roar-wave": "anim_Howl",
+        "pvfx:arcane/rune-trap": "anim_Magic2",
+        "pvfx:arcane/blink-dash": "anim_Mist",
+        "pvfx:arcane/blink-out": "anim_Mist",
+        "pvfx:lightning/arc-discharge": "anim_Thunder4",
+        "pvfx:holy/judgment-beam": "anim_Holy5",
+        "pvfx:holy/shield-bubble": "anim_30FPS_FA01_08_Shield",
+        "pvfx:wind/wind-slash-wave": "anim_Wind4",
+        "pvfx:water/geyser-eruption": "anim_Water3",
+        "pvfx:water/abyssal-wave": "anim_Water5",
+        "pvfx:proj/mud-glob": "anim_Earth2",
+        "pvfx:proj/boomerang-head": "anim_SlashSpecial3"
+      };
+
+      const mapVfxVal = (v) => (typeof v === "string" && monsterVfxMap[v] ? monsterVfxMap[v] : v);
+      const deepPatchObj = (node) => {
+        if (Array.isArray(node)) return node.map(deepPatchObj);
+        if (node && typeof node === "object") {
+          const out = {};
+          for (const [k, val] of Object.entries(node)) {
+            if ((k === "vfx" || k === "vfx_anim" || k === "animation_id" || k === "vfx_key") && typeof val === "string") {
+              out[k] = mapVfxVal(val);
+            } else {
+              out[k] = deepPatchObj(val);
+            }
+          }
+          return out;
+        }
+        return node;
+      };
+
+      const monRows = (await client.execute("SELECT id, skills, special_behaviors FROM monsters")).rows || [];
+      let monUpdated = 0;
+      for (const m of monRows) {
+        let changed = false;
+        let nextSkills = m.skills;
+        let nextSb = m.special_behaviors;
+        if (m.skills) {
+          try {
+            const parsed = JSON.parse(m.skills);
+            const patched = JSON.stringify(deepPatchObj(parsed));
+            if (patched !== m.skills) { nextSkills = patched; changed = true; }
+          } catch {}
+        }
+        if (m.special_behaviors) {
+          try {
+            const parsed = JSON.parse(m.special_behaviors);
+            const patched = JSON.stringify(deepPatchObj(parsed));
+            if (patched !== m.special_behaviors) { nextSb = patched; changed = true; }
+          } catch {}
+        }
+        if (changed) {
+          await client.execute({
+            sql: "UPDATE monsters SET skills = ?, special_behaviors = ? WHERE id = ?",
+            args: [nextSkills, nextSb, m.id]
+          });
+          monUpdated++;
+        }
+      }
+
+      console.log(`[Migration 048_unified_painted_vfx_heroes_and_monsters] 208 skills e ${monUpdated} monstros atualizados.`);
+    }
   }
 ];
 

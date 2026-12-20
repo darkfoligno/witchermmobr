@@ -7525,7 +7525,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 2. Executa Efeitos Visuais Procedurais apenas quando NÃO houver spritesheet/animação real (pvfx: / anim_)
-    if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry) {
+    if (this.vfx && !isBasicAttack && !hasProceduralPvfx && !pvfxEntry && !String(rawAnimKey).startsWith("anim_")) {
       this.vfx.playSkillEffect(data);
     }
 
@@ -7681,140 +7681,134 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    const resolvedAnimKey = pvfxEntry
-      ? null
-      : (this.anims.exists(rawAnimKey)
-          ? rawAnimKey
-          : (this.anims.exists("anim_hit") ? "anim_hit" : (this.anims.exists("anim_slash") ? "anim_slash" : null)));
-    const animKey = resolvedAnimKey || rawAnimKey;
-    const animCleanKey = animKey.replace(/^anim_/, "");
-    const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
-    const isUltimateSlot = Number(data.slot) === 8;
+    if (!pvfxEntry && !hasProceduralPvfx) {
+      const animKey = String(rawAnimKey || "anim_slash").startsWith("anim_")
+        ? rawAnimKey
+        : `anim_${rawAnimKey}`;
+      const animCleanKey = animKey.replace(/^anim_/, "");
+      const animMeta = window.ANIMATIONS_MANIFEST?.[animCleanKey] || window.ANIMATIONS_MANIFEST?.[animKey] || {};
 
-    if (resolvedAnimKey && this.anims.exists(resolvedAnimKey)) {
-      // 1. Alinhamento de Altura: centro do tronco do alvo (displayHeight * 0.5) em vez dos pés
-      let target = null;
-      if (data.targetId) {
-        target = this.monsters.get(data.targetId) || this.otherPlayers.get(data.targetId);
-        if (!target && this.localPlayerSprite?.playerId === data.targetId) {
-          target = this.localPlayerSprite;
+      const renderPaintedAnim = (resolvedKey) => {
+        if (!this.add || !this.textures.exists(resolvedKey)) return;
+        const meta = window.ANIMATIONS_MANIFEST?.[resolvedKey.replace(/^anim_/, "")] || animMeta || {};
+        const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
+        const fps = Number(meta.fps) || 20;
+        if (!this.anims.exists(resolvedKey)) {
+          this.anims.create({
+            key: resolvedKey,
+            frames: this.anims.generateFrameNumbers(resolvedKey, { start: 0, end: totalFrames - 1 }),
+            frameRate: fps,
+            repeat: 0
+          });
         }
-      }
-      const targetHeight = target?.displayHeight || (target?.height ? target.height * (target.scaleY || 1) : 48);
-      const centerY = rawImpactY - (targetHeight * 0.5);
 
-      // 2. Offset direcional de ~18px para ataques corpo a corpo na direção em que o atacante está virado
-      const facing = data.facing || this.localPlayer?.facing || "down";
-      const isMelee = (animKey.includes("slash") || animKey.includes("hit") || animKey.includes("thrust") || animKey.includes("claw") || animKey.includes("heavy"));
-      let dirOffX = 0;
-      let dirOffY = 0;
-      if (isMelee) {
-        if (facing === "right") dirOffX = 18;
-        else if (facing === "left") dirOffX = -18;
-        else if (facing === "up") dirOffY = -18;
-        else if (facing === "down") dirOffY = 18;
-      }
+        let caster = null;
+        if (data.playerId) {
+          caster = (data.playerId === this.localPlayer?.id)
+            ? this.localPlayerSprite
+            : (this.otherPlayers?.get(data.playerId) || this.monsters?.get(data.playerId));
+        }
+        let target = null;
+        if (data.targetId) {
+          target = this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId);
+          if (!target && this.localPlayer?.id === data.targetId) target = this.localPlayerSprite;
+        }
 
-      // Origem dinâmica do configurador VFX
-      let basePosX = rawImpactX;
-      let basePosY = centerY;
-      const originMode = animMeta.origin || "target";
+        const casterH = caster?.displayHeight || 60;
+        const targetH = target?.displayHeight || 60;
+        const casterX = Number(caster?.x ?? data.x ?? rawImpactX);
+        const casterY = Number(caster?.y ?? data.y ?? rawImpactY);
+        const tgtX = Number(target?.x ?? rawImpactX);
+        const tgtY = Number(target?.y ?? rawImpactY);
 
-      if (originMode === "caster" || originMode === "caster_allies_area") {
-        basePosX = data.x || rawImpactX;
-        basePosY = (data.y || rawImpactY) - 24;
-      } else if (originMode === "ground") {
-        basePosX = rawImpactX;
-        basePosY = rawImpactY;
-      } else if (originMode === "allies_area") {
-        basePosX = (data.x || rawImpactX) + 20;
-        basePosY = (data.y || rawImpactY) - 24;
-      }
+        const cleanLower = resolvedKey.replace(/^anim_/, "");
+        const tMode = String(data.targetMode || "").toLowerCase();
+        const isMelee = Number(data.range || 0) <= 95
+          || /^(Slash|Claw|Hit|Stick|30FPS_FA01_01|30FPS_FA01_02|30FPS_FA01_03)/i.test(cleanLower);
+        const isGroundFeet = /^(Earth|Meteor|Explosion|Magic|Holy5)/i.test(cleanLower);
+        const isUltimateBig = /^(Meteor|Explosion2|Holy5|Darkness5|Thunder5|Earth5|Wind5|Light4|Special3)$/i.test(cleanLower)
+          || Number(data.aoeRadius || 0) >= 110;
+        const isSelfBuff = tMode === "self";
+        const isAoe = tMode === "aoe_self" || tMode === "area_target";
 
-      const finalOffX = Number(animMeta.offsetX || animMeta.offset_x) || 0;
-      const finalOffY = Number(animMeta.offsetY || animMeta.offset_y) || 0;
-      const finalX = basePosX + dirOffX + finalOffX;
-      const finalY = basePosY + dirOffY + finalOffY;
+        const facing = data.facing || this.localPlayer?.facing || "down";
+        const dxAim = tgtX - casterX;
+        const dyAim = tgtY - casterY;
+        const hasDistinctTarget = Boolean(target && Math.hypot(dxAim, dyAim) > 4);
 
-      const animSprite = this.add.sprite(finalX, finalY, animKey);
-      animSprite.setOrigin(0.5, 0.5);
-      const vfxDepth = (target?.depth || (100 + Math.floor(finalY))) + 5;
-      animSprite.setDepth(vfxDepth);
+        let finalX = tgtX;
+        let finalY = tgtY - targetH * 0.35;
 
-      let vfxCfg = data.vfx_config || {};
-      if (typeof vfxCfg === "string") {
-        try { vfxCfg = JSON.parse(vfxCfg); } catch { vfxCfg = {}; }
-      }
-      const cfgScale = Number(vfxCfg.scale || 0);
-      const cfgDurationMs = Number(vfxCfg.duration || 0);
-      const cfgOpacity = Number(vfxCfg.opacity);
-      const cfgRotation = Number(vfxCfg.rotation);
-      const cfgColorHex = String(vfxCfg.color || "").trim();
-      const cfgColorSecHex = String(vfxCfg.colorSecondary || "").trim();
-
-      // 3. Rotação dinâmica (editor VFX > auto > configurador)
-      if (Number.isFinite(cfgRotation) && cfgRotation !== 0) {
-        animSprite.setAngle(cfgRotation);
-      } else if (animMeta.autoRotateToTarget || animMeta.auto_rotate_to_target) {
-        const rad = Phaser.Math.Angle.Between(data.x || rawImpactX, data.y || rawImpactY, rawImpactX, rawImpactY);
-        animSprite.setRotation(rad);
-      } else if (animMeta.rotation) {
-        animSprite.setAngle(Number(animMeta.rotation));
-      }
-
-      // 4. Escala proporcional inteligente baseada no configurador, tamanho de frame ou vfx_config
-      const metric = window.ANIMATION_METRICS?.[animCleanKey];
-      const fw = metric?.frameWidth || 96;
-      let targetScale = Number(animMeta.scale) || 0.65;
-      if (!animMeta.scale) {
-        if (fw >= 192) targetScale = 0.38;
-        else if (fw <= 64) targetScale = 0.90;
-        else targetScale = 0.65;
-      }
-
-      if (cfgScale > 0) {
-        targetScale *= cfgScale;
-      }
-      if (isBasicAttack) {
-        targetScale *= 0.55;
-        if (animSprite.anims) animSprite.anims.timeScale = 1.65;
-      } else if (isUltimateSlot) {
-        targetScale *= 1.35;
-      }
-      animSprite.setScale(targetScale);
-
-      if (Number.isFinite(cfgOpacity) && cfgOpacity > 0 && cfgOpacity <= 1) {
-        animSprite.setAlpha(cfgOpacity);
-      }
-      if (cfgColorHex && /^#?[0-9a-f]{6}$/i.test(cfgColorHex) && cfgColorHex.toLowerCase() !== "#ffffff") {
-        animSprite.setTint(parseInt(cfgColorHex.replace("#", ""), 16));
-      }
-      if (cfgDurationMs > 0 && animSprite.anims) {
-        const animObj = this.anims.get(resolvedAnimKey);
-        const baseDur = animObj ? (animObj.frames.length / Math.max(1, animObj.frameRate || 15)) * 1000 : 800;
-        animSprite.anims.timeScale = Math.max(0.25, Math.min(4.0, baseDur / cfgDurationMs));
-      }
-      animSprite.play(resolvedAnimKey);
-      animSprite.on("animationcomplete", () => animSprite.destroy());
-
-      if (cfgColorSecHex && /^#?[0-9a-f]{6}$/i.test(cfgColorSecHex) && cfgColorSecHex.toLowerCase() !== "#ffffff") {
-        const ringCol = parseInt(cfgColorSecHex.replace("#", ""), 16);
-        const ringRad = Math.max(24, Math.min(180, Number(vfxCfg.range || data.range || 60) * 0.45));
-        this.showAoETelegraph?.(finalX, finalY, ringRad, Math.min(450, cfgDurationMs || 280), ringCol);
-      }
-
-      // 5. Suporte a Área de Aliados (origem em grupo)
-      if (originMode === "caster_allies_area" && this.otherPlayers) {
-        this.otherPlayers.forEach((other) => {
-          const dist = Phaser.Math.Distance.Between(data.x, data.y, other.x, other.y);
-          if (dist < 180) {
-            const allyDepth = (other.depth || (100 + Math.floor(other.y))) + 5;
-            const allySprite = this.add.sprite(other.x, other.y - 20, animKey);
-            allySprite.setOrigin(0.5, 0.5).setDepth(allyDepth).setScale(targetScale * 0.85).setAlpha(0.8);
-            allySprite.play(animKey);
-            allySprite.on("animationcomplete", () => allySprite.destroy());
+        if (isSelfBuff) {
+          finalX = casterX;
+          finalY = isGroundFeet ? casterY : (casterY - casterH * 0.34);
+        } else if (isAoe) {
+          const ax = tMode === "aoe_self" ? casterX : tgtX;
+          const ay = tMode === "aoe_self" ? casterY : tgtY;
+          finalX = ax;
+          finalY = isGroundFeet ? ay : (ay - targetH * 0.28);
+        } else if (isMelee) {
+          if (hasDistinctTarget) {
+            finalX = tgtX;
+            finalY = tgtY - targetH * 0.34;
+          } else {
+            const dirX = facing === "right" ? 1 : (facing === "left" ? -1 : 0);
+            const dirY = facing === "down" ? 1 : (facing === "up" ? -1 : 0);
+            finalX = casterX + dirX * 30;
+            finalY = (casterY - casterH * 0.34) + dirY * 22;
           }
-        });
+        } else if (isGroundFeet) {
+          finalX = tgtX;
+          finalY = tgtY;
+        }
+
+        const animSprite = this.add.sprite(finalX, finalY, resolvedKey, 0);
+        animSprite.setOrigin(0.5, 0.5);
+        const vfxDepth = Math.max(caster?.depth || 100, target?.depth || 100, 100 + Math.floor(finalY)) + 6;
+        animSprite.setDepth(vfxDepth);
+
+        // Rotação: 0 para artes pintadas (perspectiva 3/4 fixa); flipX para cortes/garras à esquerda; atan2 só em 02_Thrust
+        if (cleanLower === "30FPS_FA01_02_Thrust") {
+          const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
+          const rad = hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0);
+          animSprite.setRotation(rad);
+        } else {
+          animSprite.setRotation(0);
+          if (isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4))) {
+            animSprite.setFlipX(true);
+          }
+        }
+
+        // Escala proporcional ao herói (60px)
+        const fw = Math.max(1, Number(meta.frameWidth || animSprite.width || 192));
+        const fh = Math.max(1, Number(meta.frameHeight || animSprite.height || 192));
+        const maxDim = Math.max(fw, fh);
+        let desiredPx = 96; // Magia single / Cura / Buff / Escudo / Debuff (86-108px)
+        if (isUltimateBig) {
+          desiredPx = 138; // Ultimate / AoE grande (120-156px)
+        } else if (isMelee || isBasicAttack) {
+          desiredPx = 76; // Slot 1 / Melee / Corte / Garra / Estocada (68-84px)
+        }
+        const targetScale = desiredPx / maxDim;
+        animSprite.setScale(targetScale);
+
+        animSprite.play(resolvedKey);
+        animSprite.on("animationcomplete", () => animSprite.destroy());
+      };
+
+      if (this.textures.exists(animKey)) {
+        renderPaintedAnim(animKey);
+      } else if (animMeta?.url || animMeta?.file) {
+        const url = animMeta.url || animMeta.file;
+        const fw = Number(animMeta.frameWidth || 192);
+        const fh = Number(animMeta.frameHeight || 192);
+        this.load.spritesheet(animKey, url, { frameWidth: fw, frameHeight: fh });
+        this.load.once(`filecomplete-spritesheet-${animKey}`, () => renderPaintedAnim(animKey));
+        if (!this.load.isLoading()) {
+          this.load.start();
+        }
+      } else if (this.textures.exists("anim_30FPS_FA01_01_Slash")) {
+        renderPaintedAnim("anim_30FPS_FA01_01_Slash");
       }
     }
 

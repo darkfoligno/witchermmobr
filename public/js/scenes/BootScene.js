@@ -126,8 +126,9 @@ export class BootScene extends Phaser.Scene {
       animMetrics[key] = {
         frameWidth: meta.frameWidth || meta.cell_w || 96,
         frameHeight: meta.frameHeight || meta.cell_h || 96,
-        totalFrames: meta.totalFrames || meta.frame_count || 10,
-        scale: meta.scale || ((meta.frameWidth || meta.cell_w) >= 192 ? 0.38 : 0.65)
+        totalFrames: meta.frames || meta.totalFrames || meta.frame_count || 10,
+        fps: Number(meta.fps) || 20,
+        scale: meta.scale || ((meta.frameWidth || meta.cell_w) >= 192 ? 0.42 : 0.65)
       };
     }
     window.ANIMATION_METRICS = animMetrics;
@@ -136,16 +137,17 @@ export class BootScene extends Phaser.Scene {
 
     for (const anim of animNames) {
       const metric = animMetrics[anim] || { frameWidth: 96, frameHeight: 96 };
-      this.load.spritesheet(`anim_${anim}`, `/assets/animations/${anim}.png`, {
+      const url = animManifest[anim]?.url || animManifest[anim]?.file || `/assets/animations/${anim}.webp`;
+      this.load.spritesheet(`anim_${anim}`, url, {
         frameWidth: metric.frameWidth,
         frameHeight: metric.frameHeight
       });
     }
 
-    // Carrega também animações extras presentes no manifesto do servidor
+    // Pré-carrega pack leve 30FPS_FA01_* no boot; demais anim_* são carregadas sob demanda em GameScene
     for (const [key, meta] of Object.entries(animManifest)) {
-      if (!animNames.includes(key)) {
-        this.load.spritesheet(`anim_${key}`, meta.url || meta.file || `/assets/animations/${key}.png`, {
+      if (!animNames.includes(key) && key.startsWith("30FPS_FA01_")) {
+        this.load.spritesheet(`anim_${key}`, meta.url || meta.file || `/assets/animations/${key}.webp`, {
           frameWidth: meta.frameWidth,
           frameHeight: meta.frameHeight
         });
@@ -428,7 +430,7 @@ export class BootScene extends Phaser.Scene {
           this.anims.create({
             key: animKey,
             frames: this.anims.generateFrameNumbers(animKey, { start: 0, end: endFrame }),
-            frameRate: 16,
+            frameRate: Number(metric.fps) || 20,
             repeat: 0
           });
         }

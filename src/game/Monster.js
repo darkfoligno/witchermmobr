@@ -1669,7 +1669,7 @@ export class Monster {
           }
           eng.io?.to(this.mapId).emit("skill_used", {
             playerId: this.instanceId, skillId: "imlerith_det_wave", skillName: "Armadura do General",
-            vfx_key: "pvfx:impacts/ground-slam", x: this.x, y: this.y, targetX: this.x, targetY: this.y, targetMode: "aoe_self", aoeRadius: 155
+            vfx_key: "anim_Earth5", x: this.x, y: this.y, targetX: this.x, targetY: this.y, targetMode: "aoe_self", aoeRadius: 155
           });
         }
       }

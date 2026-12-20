@@ -67,12 +67,18 @@ function copyFiltered(srcRel, filterFn = null) {
   }
 }
 
-// Compacta APENAS código (nunca database/local.db nem assets pesados)
+// Compacta APENAS código + animações leves .webp (nunca database/local.db nem 60FPS_*/png/jpeg)
 copyFiltered("src");
 copyFiltered("public/js");
 copyFiltered("public/css");
 copyFiltered("public/index.html");
 copyFiltered("public/admin.html");
+copyFiltered("public/assets/animations", (rel, isDir) => {
+  if (isDir) return false;
+  const name = path.posix.basename(rel);
+  if (name === "manifest.json") return true;
+  return name.endsWith(".webp") && !name.startsWith("60FPS_");
+});
 copyFiltered("package.json");
 copyFiltered("scripts/backup_json.mjs");
 

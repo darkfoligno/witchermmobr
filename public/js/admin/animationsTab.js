@@ -70,7 +70,7 @@ export function createAnimationsModule(ctx) {
   let rafId = null;
   let trajProgress = 0;
   let inFlightTraj = false;
-  let walkTestMode = false;
+  let walkTestMode = true;
   const pressedKeys = new Set();
   let heroWalkFrame = 0;
   let heroWalkTimer = 0;
@@ -540,16 +540,50 @@ export function createAnimationsModule(ctx) {
       b.classList.toggle("active", b.dataset.dirmode === directionalMode);
       b.style.borderColor = (b.dataset.dirmode === directionalMode) ? "#ecc94b" : "";
     });
-    const modeLbl = document.getElementById("vfx-dir-mode-badge");
+    document.querySelectorAll(".vfx-facing-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.facing === heroFacing);
+    });
+    document.querySelectorAll(".vfx-minicard").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dir === heroFacing);
+    });
+
     const isUnlinkedCur = Boolean(dirOverrides && dirOverrides[heroFacing]);
+    editSingleDir = isUnlinkedCur;
+
+    const modeLbl = document.getElementById("vfx-dir-mode-badge");
     if (modeLbl) {
       modeLbl.textContent = directionalMode === "auto4"
         ? `Auto 4 Dir (${nativeFacing.toUpperCase()})`
-        : (directionalMode === "sheet4x4" ? "Folha 4x4 Direcional" : "Desligada");
+        : (directionalMode === "sheet4x4" ? "Folha 4x4" : "Fixa");
       modeLbl.style.color = directionalMode === "none" ? "#a0aec0" : "#9ae6b4";
     }
-    const canonBox = document.getElementById("vfx-dir-canonical-box");
-    if (canonBox) canonBox.style.display = directionalMode === "auto4" ? "flex" : "none";
+
+    const stageStatus = document.getElementById("vfx-stage-dir-status");
+    if (stageStatus) {
+      const isAuto = (directionalMode === "auto4" || directionalMode === "sheet4x4") && !isUnlinkedCur;
+      stageStatus.textContent = isAuto ? "Auto" : "Manual";
+      stageStatus.style.color = isAuto ? "#9ae6b4" : "#fbd38d";
+      stageStatus.style.borderColor = isAuto ? "#48bb78" : "#ed8936";
+    }
+
+    const autoBox = document.getElementById("vfx-basic-auto4-fields");
+    const fixedBox = document.getElementById("vfx-basic-fixed-fields");
+    const originWrap = document.getElementById("vfx-basic-origin-wrap");
+    if (autoBox) autoBox.style.display = (directionalMode === "auto4" && !isUnlinkedCur) ? "flex" : "none";
+    if (fixedBox) fixedBox.style.display = (directionalMode === "none" || isUnlinkedCur) ? "flex" : "none";
+    if (originWrap) originWrap.style.display = isUnlinkedCur ? "none" : "block";
+
+    const panelBox = document.getElementById("vfx-dir-panel-box");
+    if (panelBox) {
+      panelBox.style.borderColor = isUnlinkedCur ? "#ed8936" : "#4a3828";
+      panelBox.style.background = isUnlinkedCur ? "rgba(60, 36, 14, 0.45)" : "#110d0a";
+    }
+
+    const pickPathBtn = document.getElementById("btn-vfx-pick-path");
+    const curOrigin = document.getElementById("vfx-origin")?.value || "target";
+    if (pickPathBtn) {
+      pickPathBtn.classList.toggle("hidden", curOrigin !== "projectile");
+    }
 
     const setElVal = (id, v, lblId, txt) => {
       const el = document.getElementById(id);
@@ -567,31 +601,20 @@ export function createAnimationsModule(ctx) {
     setElVal("vfx-dir-persp", dirPerspectiveY, "vfx-dir-persp-lbl", Number(dirPerspectiveY).toFixed(2));
     setElVal("vfx-dir-angle", dirAngle, "vfx-dir-angle-lbl", `${dirAngle}°`);
 
-    editSingleDir = isUnlinkedCur;
     const chkSingle = document.getElementById("chk-vfx-edit-single-dir");
     if (chkSingle) chkSingle.checked = isUnlinkedCur;
+    const singleLbl = document.getElementById("vfx-edit-single-dir-label");
+    const dirPt = { down: "BAIXO", left: "ESQUERDA", right: "DIREITA", up: "CIMA" }[heroFacing] || heroFacing.toUpperCase();
+    if (singleLbl) singleLbl.textContent = `Ajustar só a direção atual (${dirPt})`;
+    const resetBtn = document.getElementById("btn-vfx-reset-cur-dir");
+    if (resetBtn) resetBtn.classList.toggle("hidden", !isUnlinkedCur);
+
     const chkBehind = document.getElementById("chk-vfx-behind-hero");
     const curDirOv = dirOverrides?.[heroFacing];
     if (chkBehind) {
       chkBehind.checked = curDirOv?.behindHero !== undefined
         ? Boolean(curDirOv.behindHero)
         : (directionalMode === "sheet4x4" || directionalMode === "auto4" ? heroFacing === "up" : Boolean(behindHero));
-    }
-    const ftBadge = document.getElementById("vfx-dir-finetune-badge");
-    if (ftBadge) {
-      const dirPt = { down: "BAIXO", left: "ESQUERDA", right: "DIREITA", up: "CIMA" }[heroFacing] || heroFacing.toUpperCase();
-      ftBadge.classList.remove("hidden");
-      if (isUnlinkedCur) {
-        ftBadge.textContent = `Desvinculada (${dirPt}) — edição isolada`;
-        ftBadge.style.color = "#fbd38d";
-        ftBadge.style.borderColor = "#ed8936";
-      } else {
-        ftBadge.textContent = directionalMode === "none"
-          ? `Direção atual: ${dirPt}`
-          : `Vinculada ao Automático (${dirPt})`;
-        ftBadge.style.color = "#9ae6b4";
-        ftBadge.style.borderColor = "#48bb78";
-      }
     }
   }
 
@@ -922,7 +945,10 @@ export function createAnimationsModule(ctx) {
         } else {
           heroFacing = dy < 0 ? "up" : "down";
         }
-        document.querySelectorAll(".vfx-dir-btn").forEach((b) => {
+        document.querySelectorAll(".vfx-facing-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.facing === heroFacing);
+        });
+        document.querySelectorAll(".vfx-minicard").forEach((b) => {
           b.classList.toggle("active", b.dataset.dir === heroFacing);
         });
         heroWalkTimer += tickDt * 1000;
@@ -940,9 +966,12 @@ export function createAnimationsModule(ctx) {
     if (simMapLoaded && simMapImg.complete && simMapImg.naturalWidth > 0) {
       const iw = simMapImg.naturalWidth;
       const ih = simMapImg.naturalHeight;
-      const sx = Math.max(0, Math.floor((iw - W) / 2));
-      const sy = Math.max(0, Math.floor((ih - H) / 2));
-      c.drawImage(simMapImg, sx, sy, Math.min(W, iw), Math.min(H, ih), 0, 0, W, H);
+      const scale = Math.max(W / iw, H / ih);
+      const sw = W / scale;
+      const sh = H / scale;
+      const sx = Math.max(0, (iw - sw) / 2);
+      const sy = Math.max(0, (ih - sh) / 2);
+      c.drawImage(simMapImg, sx, sy, sw, sh, 0, 0, W, H);
     } else {
       c.fillStyle = "#1b1611";
       c.fillRect(0, 0, W, H);
@@ -1196,15 +1225,12 @@ export function createAnimationsModule(ctx) {
     }
     if (walkTestMode) {
       c.save();
-      c.fillStyle = "rgba(15, 23, 42, 0.82)";
-      c.fillRect(8, 8, W - 16, 22);
-      c.strokeStyle = "#63b3ed";
-      c.lineWidth = 1;
-      c.strokeRect(8, 8, W - 16, 22);
-      c.font = "bold 11px sans-serif";
+      c.fillStyle = "rgba(15, 23, 42, 0.72)";
+      c.fillRect(8, 8, 430, 20);
+      c.font = "bold 10px sans-serif";
       c.fillStyle = "#90cdf4";
       c.textAlign = "left";
-      c.fillText("MODO TESTE REAL: WASD / Setas = Andar  |  1-8 ou Espaco = Usar Habilidade  |  Arraste o Alvo", 16, 23);
+      c.fillText("WASD / Setas: Andar  |  Espaco ou 1-8: Atacar  |  Arraste Alvo / Caixa", 14, 21);
       c.restore();
     }
 
@@ -1222,6 +1248,86 @@ export function createAnimationsModule(ctx) {
       c.fillStyle = "#fc8181";
       c.beginPath(); c.arc(px, py, 5, 0, Math.PI * 2); c.fill();
       c.font = "bold 9px sans-serif"; c.fillText("CHEGADA", px, py - 8);
+    }
+
+    // Mini-strip ao vivo das 4 direcoes (BAIXO | ESQ | DIR | CIMA)
+    const fullOvForMini = buildFullOverrideObject(vals);
+    const facingMiniRow = { down: 0, left: 1, right: 2, up: 3 };
+    for (const mDir of ["down", "left", "right", "up"]) {
+      const mCvs = document.getElementById(`vfx-mini-${mDir}`);
+      if (!mCvs) continue;
+      const mc = mCvs.getContext("2d");
+      const mW = mCvs.width;
+      const mH = mCvs.height;
+      mc.clearRect(0, 0, mW, mH);
+      mc.fillStyle = "#16110d";
+      mc.fillRect(0, 0, mW, mH);
+
+      const mRes = window.VfxDirectionSync
+        ? window.VfxDirectionSync.resolve({
+            override: fullOvForMini,
+            manifestEntry: vfxMeta || {},
+            facing: mDir,
+            originMode: vals.originMode
+          })
+        : resolvedDir;
+      const mx = mW * 0.5;
+      const my = mH * 0.78;
+      const mScale = 0.55;
+      const drawMiniHero = () => {
+        if (!simHeroImg.complete || simHeroImg.naturalWidth <= 0) return;
+        const hfw = Math.floor(simHeroImg.naturalWidth / 4);
+        const hfh = Math.floor(simHeroImg.naturalHeight / 4);
+        const dh = Math.round(TARGET_GERALT_PX * mScale);
+        const dw = Math.round(hfw * (dh / Math.max(1, hfh)));
+        mc.drawImage(simHeroImg, 0, (facingMiniRow[mDir] ?? 0) * hfh, hfw, hfh, Math.round(mx - dw / 2), Math.round(my - dh), dw, dh);
+      };
+      const drawMiniVfx = () => {
+        if (!vfxSource || !vfxMeta) return;
+        const fw = Math.max(1, vfxMeta.frameWidth || 192);
+        const fh = Math.max(1, vfxMeta.frameHeight || 192);
+        const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
+        const msF = mRes.startFrame;
+        const meF = Math.max(msF, mRes.endFrame);
+        const span = Math.max(1, meF - msF + 1);
+        const relStep = isPlaying ? Math.max(0, curFrameIdx - sF) : Math.floor(span / 2);
+        const mfIdx = msF + (relStep % span);
+        const col = mfIdx % cols;
+        const row = Math.floor(mfIdx / cols);
+        const maxDim = Math.max(fw, fh);
+        const fillRatio = Math.max(0.35, Math.min(1.0, Number(vfxMeta.visualFillRatio || 0.75)));
+        const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
+        const tScaleX = (vals.basePx * fillComp * mRes.scaleX) / maxDim;
+        const tScaleY = (vals.basePx * fillComp * mRes.scaleY) / maxDim;
+        const mdw = fw * tScaleX * mScale;
+        const mdh = fh * tScaleY * mScale;
+
+        let mfx = mx;
+        let mfy = my - (TARGET_GERALT_PX * mScale) * 0.34;
+        if (mRes.useFeetAnchor) {
+          mfx = mx;
+          mfy = my;
+        } else if (vals.originMode === "front") {
+          const fd = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] }[mDir] || [1, 0];
+          mfx = mx + fd[0] * 28 * mScale;
+          mfy = my - (TARGET_GERALT_PX * mScale) * 0.34 + fd[1] * 20 * mScale;
+        }
+        const mcx = mfx + mRes.offsetX * mScale;
+        const mcy = mfy + mRes.offsetY * mScale;
+        mc.save();
+        mc.translate(mcx, mcy);
+        mc.rotate((mRes.rotation * Math.PI) / 180);
+        if (mRes.flipX || mRes.flipY) mc.scale(mRes.flipX ? -1 : 1, mRes.flipY ? -1 : 1);
+        mc.drawImage(vfxSource, col * fw, row * fh, fw, fh, -mdw / 2, -mdh / 2, mdw, mdh);
+        mc.restore();
+      };
+      if (mRes.behindHero) {
+        drawMiniVfx();
+        drawMiniHero();
+      } else {
+        drawMiniHero();
+        drawMiniVfx();
+      }
     }
 
     rafId = requestAnimationFrame(drawSimulatorFrame);
@@ -1638,7 +1744,8 @@ export function createAnimationsModule(ctx) {
 
   const switchTestFacing = (dir) => {
     heroFacing = dir || "down";
-    document.querySelectorAll(".vfx-dir-btn").forEach((b) => b.classList.toggle("active", b.dataset.dir === heroFacing));
+    document.querySelectorAll(".vfx-facing-btn").forEach((b) => b.classList.toggle("active", b.dataset.facing === heroFacing));
+    document.querySelectorAll(".vfx-minicard").forEach((b) => b.classList.toggle("active", b.dataset.dir === heroFacing));
     loadSingleDirSlidersForFacing();
     playOnce();
   };
@@ -1892,38 +1999,70 @@ export function createAnimationsModule(ctx) {
   });
 
   document.getElementById("btn-trigger-vfx-test")?.addEventListener("click", playOnce);
-  document.getElementById("btn-vfx-loop")?.addEventListener("click", () => {
-    const vals = readFormValues();
-    curFrameIdx = vals.startFrame;
-    isLooping = true;
-    isPlaying = true;
-    inFlightTraj = false;
-    lastFrameTs = performance.now();
+  document.getElementById("vfx-origin")?.addEventListener("change", () => {
+    syncDirectionalUI();
+    playOnce();
   });
-  document.getElementById("btn-vfx-pause")?.addEventListener("click", () => { isPlaying = false; isLooping = false; });
 
-  const walkModeBtn = document.getElementById("btn-vfx-walk-mode");
-  const syncWalkModeBtn = () => {
-    if (!walkModeBtn) return;
-    walkModeBtn.textContent = walkTestMode ? "Modo Andar ATIVO (WASD + 1-8)" : "Modo Andar & Testar (WASD + 1-8)";
-    walkModeBtn.style.background = walkTestMode ? "#2f855a" : "#2b6cb0";
-    walkModeBtn.style.borderColor = walkTestMode ? "#68d391" : "#63b3ed";
-  };
-  walkModeBtn?.addEventListener("click", () => {
-    walkTestMode = !walkTestMode;
-    if (!walkTestMode) pressedKeys.clear();
-    syncWalkModeBtn();
-    if (document.activeElement && typeof document.activeElement.blur === "function") {
-      document.activeElement.blur();
-    }
+  // Abas da Coluna Direita (Basico | Avancado | Gemini IA)
+  document.querySelectorAll(".vfx-right-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.vfxRtab || "basic";
+      document.querySelectorAll(".vfx-right-tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".vfx-right-pane").forEach((p) => p.classList.toggle("active", p.id === `vfx-rtab-${target}`));
+    });
   });
+
+  // Clique nos 4 mini-cards e nos botoes de direcao do topo
+  document.querySelectorAll(".vfx-facing-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTestFacing(btn.dataset.facing));
+  });
+  document.querySelectorAll(".vfx-minicard").forEach((btn) => {
+    btn.addEventListener("click", () => switchTestFacing(btn.dataset.dir));
+  });
+
+  // Toggle Loop ON/OFF
+  const loopBtn = document.getElementById("btn-vfx-loop");
+  const syncLoopBtn = () => {
+    if (!loopBtn) return;
+    loopBtn.textContent = isLooping ? "Loop ON" : "Loop OFF";
+    loopBtn.style.background = isLooping ? "#2b6cb0" : "#2d3748";
+    loopBtn.style.borderColor = isLooping ? "#63b3ed" : "#718096";
+  };
+  loopBtn?.addEventListener("click", () => {
+    isLooping = !isLooping;
+    if (isLooping) {
+      const vals = readFormValues();
+      curFrameIdx = vals.startFrame;
+      isPlaying = true;
+      inFlightTraj = false;
+      lastFrameTs = performance.now();
+    } else {
+      isPlaying = false;
+    }
+    syncLoopBtn();
+  });
+
+  // Toggle Caixa Visual ON/OFF
+  const gizmoBtn = document.getElementById("btn-vfx-gizmo-toggle");
+  const gizmoChk = document.getElementById("chk-vfx-gizmo");
+  const syncGizmoBtn = () => {
+    if (!gizmoBtn || !gizmoChk) return;
+    const on = Boolean(gizmoChk.checked);
+    gizmoBtn.textContent = on ? "Caixa Visual ON" : "Caixa Visual OFF";
+    gizmoBtn.style.background = on ? "#2f855a" : "#2d3748";
+    gizmoBtn.style.borderColor = on ? "#68d391" : "#718096";
+  };
+  gizmoBtn?.addEventListener("click", () => {
+    if (!gizmoChk) return;
+    gizmoChk.checked = !gizmoChk.checked;
+    syncGizmoBtn();
+  });
+
   document.getElementById("btn-vfx-reset-pos")?.addEventListener("click", () => {
     vfxOrigin = { x: 200, y: 235 };
     vfxTarget = { x: 350, y: 235 };
-    heroFacing = "right";
-    document.querySelectorAll(".vfx-dir-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.dir === heroFacing);
-    });
+    switchTestFacing("right");
   });
 
   window.addEventListener("keydown", (ev) => {

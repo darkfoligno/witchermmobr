@@ -49,6 +49,8 @@ for fname in files:
             fw, fh = 96, 192
         elif w % 192 == 0 and h % 192 == 0:
             fw, fh = 192, 192
+        elif w % 128 == 0 and h % 128 == 0:
+            fw, fh = 128, 128
         elif w % 96 == 0 and h % 96 == 0:
             fw, fh = 96, 96
         else:

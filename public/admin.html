@@ -1025,13 +1025,16 @@
             <h3 style="margin:0; color:#ecc94b;">Galeria Visual de Animações VFX</h3>
             <button type="button" id="btn-close-vfx-gallery" style="background:none; border:none; color:#cbd5e0; font-size:1.3rem; cursor:pointer;">&times;</button>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
-            <button type="button" class="btn-micro vfx-gal-tab active" data-gal="all_anim" id="vfx-gal-tab-all" style="padding:5px 12px;">Todas de animations/ (0)</button>
-            <button type="button" class="btn-micro vfx-gal-tab" data-gal="fps_packs" style="padding:5px 12px;">30FPS / 60FPS</button>
-            <button type="button" class="btn-micro vfx-gal-tab" data-gal="custom" style="padding:5px 12px;">Gemini Custom</button>
-            <button type="button" class="btn-micro vfx-gal-tab" data-gal="extras" style="padding:5px 12px;">Projéteis / Extras</button>
-            <input type="text" id="vfx-gal-search" placeholder="Filtrar por nome..." style="flex:1; min-width:160px; padding:5px 8px; background:#140f0b; border:1px solid #5a452e; color:#fff; border-radius:4px; font-size:0.78rem;">
+          <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-micro vfx-gal-tab active" data-gal="all_anim" id="vfx-gal-tab-all" style="padding:5px 10px;">Todas (0)</button>
+            <button type="button" class="btn-micro vfx-gal-tab" data-gal="30fps" id="vfx-gal-tab-30fps" style="padding:5px 10px;">30FPS_ (0)</button>
+            <button type="button" class="btn-micro vfx-gal-tab" data-gal="60fps" id="vfx-gal-tab-60fps" style="padding:5px 10px;">60FPS_ (0)</button>
+            <button type="button" class="btn-micro vfx-gal-tab" data-gal="pvfx" id="vfx-gal-tab-pvfx" style="padding:5px 10px;">PVFX (0)</button>
+            <button type="button" class="btn-micro vfx-gal-tab" data-gal="larchrow" id="vfx-gal-tab-larchrow" style="padding:5px 10px;">larchrow-16x16 (0)</button>
+            <button type="button" class="btn-micro vfx-gal-tab" data-gal="custom" id="vfx-gal-tab-custom" style="padding:5px 10px;">Custom / Novas (0)</button>
+            <input type="text" id="vfx-gal-search" placeholder="Pesquisar por nome, subpasta, id ou tag (ex: fire, slash)..." style="flex:1; min-width:200px; padding:5px 8px; background:#140f0b; border:1px solid #5a452e; color:#fff; border-radius:4px; font-size:0.78rem;">
           </div>
+          <div id="vfx-gallery-tags" style="display:flex; gap:5px; align-items:center; margin-bottom:10px; flex-wrap:wrap;"></div>
           <div id="vfx-gallery-grid" class="vfx-gallery-grid" style="max-height:440px; overflow-y:auto;"></div>
         </div>
       </div>
@@ -4752,6 +4755,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261220_vfxStudioV4b"></script>
+  <script type="module" src="/js/admin.js?v=20261220_vfxStudioV4c"></script>
 </body>
 </html>

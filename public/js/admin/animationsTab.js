@@ -45,6 +45,7 @@ export function createAnimationsModule(ctx) {
   let pendingHeroProposals = [];
   let pendingRedraw = null;
   let galFilter = "all_anim";
+  let galTag = "all";
   let galSearch = "";
 
   // Stage simulator & Gizmo state
@@ -70,6 +71,43 @@ export function createAnimationsModule(ctx) {
   let trajProgress = 0;
   let inFlightTraj = false;
 
+  const QUICK_GALLERY_TAGS = [
+    "fire", "slash", "sword", "axe", "dagger", "shield", "ice", "lightning",
+    "arcane", "holy", "shadow", "poison", "blood", "wind", "water",
+    "impact", "explosion", "heal", "projectile", "status"
+  ];
+
+  function inferAnimationTags(rawName, extraTags = []) {
+    const set = new Set((Array.isArray(extraTags) ? extraTags : []).map((t) => String(t || "").trim().toLowerCase()).filter(Boolean));
+    const s = String(rawName || "").toLowerCase();
+    const rules = [
+      [/fire|flame|burn|ember|lava|igni|inferno|pyro/, "fire"],
+      [/slash|cut|cleave|claw|swipe|slice|steel_slash|sword|espada|machado|axe|adaga|dagger/, "slash"],
+      [/sword|espada/, "sword"],
+      [/axe|machado/, "axe"],
+      [/dagger|adaga|knife/, "dagger"],
+      [/shield|escudo|barrier|guard|quen|aegis|bubble/, "shield"],
+      [/ice|frost|freeze|snow|blizzard|glacial|cold/, "ice"],
+      [/lightning|thunder|spark|shock|bolt|electric|storm/, "lightning"],
+      [/arcane|magic|rune|mana|mystic|yrden|axii|teleport/, "arcane"],
+      [/holy|light|divine|heal|sacred|sun|golden|blessing/, "holy"],
+      [/shadow|dark|void|curse|doom|necrom|obsidian|raven|bat|skull/, "shadow"],
+      [/poison|venom|toxic|acid|plague/, "poison"],
+      [/blood|bleed|crimson|gore|vampir/, "blood"],
+      [/wind|gale|tornado|whirl|aard|gust|air/, "wind"],
+      [/water|wave|splash|tidal|aqua|rain/, "water"],
+      [/impact|hit|strike|smash|crush|punch|slam/, "impact"],
+      [/explo|boom|burst|nova|blast|detonat/, "explosion"],
+      [/heal|cure|recover|regen|meditat|level_up/, "heal"],
+      [/arrow|projectile|orb|fireball|dart|throw|missile|beam/, "projectile"],
+      [/status|stun|buff|debuff|aura/, "status"]
+    ];
+    for (const [re, tag] of rules) {
+      if (re.test(s)) set.add(tag);
+    }
+    return [...set];
+  }
+
   function buildAnimationsList() {
     const items = [];
     const seen = new Set();
@@ -78,14 +116,24 @@ export function createAnimationsModule(ctx) {
       const id = `anim_${cleanKey}`;
       seen.add(id);
       const totalCells = Math.max(1, Number(meta.cols || 5) * Number(meta.rows || 3));
+      const is30 = cleanKey.startsWith("30FPS_");
+      const is60 = cleanKey.startsWith("60FPS_");
+      const isLarch = cleanKey.startsWith("larchrow_") || meta.pack === "larchrow-16x16";
+      const packType = is30 ? "30fps" : (is60 ? "60fps" : (isLarch ? "larchrow" : "custom"));
+      const tags = inferAnimationTags(`${cleanKey} ${meta.category || ""} ${meta.description || ""}`, meta.tags || []);
       items.push({
         id,
         cleanKey,
         name: cleanKey,
+        pack: meta.pack || (is30 ? "30FPS_" : (is60 ? "60FPS_" : "animations")),
+        packType,
+        category: meta.category || "",
+        tags,
         isPvfx: false,
         fromAnimationsDir: true,
-        isFpsPack: cleanKey.startsWith("30FPS_") || cleanKey.startsWith("60FPS_"),
-        isCustom: cleanKey.startsWith("custom_"),
+        isFpsPack: is30 || is60,
+        isLarchrow: isLarch,
+        isCustom: packType === "custom",
         url: meta.url || meta.file || `/assets/animations/${cleanKey}.webp`,
         frameWidth: Number(meta.frameWidth || 192),
         frameHeight: Number(meta.frameHeight || 192),
@@ -111,13 +159,19 @@ export function createAnimationsModule(ctx) {
       const fc = Math.max(1, Number(e.frameCount || 1));
       const fw = Math.max(1, Number(e.frameWidth || 128));
       const fh = Math.max(1, Number(e.frameHeight || 128));
+      const tags = inferAnimationTags(`${e.id} ${e.name || ""} ${e.category || ""}`, e.tags || []);
       items.push({
         id: e.id,
         cleanKey: e.id,
         name: e.name || e.id,
+        pack: "pvfx",
+        packType: isCust ? "custom" : "pvfx",
+        category: e.category || "",
+        tags,
         isPvfx: true,
         fromAnimationsDir: true,
         isFpsPack: false,
+        isLarchrow: false,
         isCustom: isCust,
         isExtra: isProj || !isCust,
         url: e.url,
@@ -138,11 +192,16 @@ export function createAnimationsModule(ctx) {
     }
 
     items.sort((a, b) => a.name.localeCompare(b.name));
-    const allTab = document.getElementById("vfx-gal-tab-all");
-    if (allTab) {
-      const dirCount = items.filter((i) => i.fromAnimationsDir).length;
-      allTab.textContent = `Todas de animations/ (${dirCount})`;
-    }
+    const setTabLabel = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    setTabLabel("vfx-gal-tab-all", `Todas (${items.length})`);
+    setTabLabel("vfx-gal-tab-30fps", `30FPS_ (${items.filter((i) => i.packType === "30fps").length})`);
+    setTabLabel("vfx-gal-tab-60fps", `60FPS_ (${items.filter((i) => i.packType === "60fps").length})`);
+    setTabLabel("vfx-gal-tab-pvfx", `PVFX (${items.filter((i) => i.isPvfx).length})`);
+    setTabLabel("vfx-gal-tab-larchrow", `larchrow-16x16 (${items.filter((i) => i.isLarchrow).length})`);
+    setTabLabel("vfx-gal-tab-custom", `Custom / Novas (${items.filter((i) => i.packType === "custom").length})`);
     return items;
   }
 
@@ -934,18 +993,61 @@ export function createAnimationsModule(ctx) {
     }
   }
 
+  function renderGalleryTags() {
+    const bar = document.getElementById("vfx-gallery-tags");
+    if (!bar) return;
+    bar.innerHTML = "";
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = `btn-micro ${galTag === "all" ? "active" : ""}`;
+    allBtn.style.cssText = `padding:2px 8px; font-size:0.7rem; ${galTag === "all" ? "border-color:#ecc94b; color:#ecc94b;" : ""}`;
+    allBtn.textContent = "Todas Tags";
+    allBtn.addEventListener("click", () => {
+      galTag = "all";
+      renderGalleryTags();
+      renderGalleryModal();
+    });
+    bar.appendChild(allBtn);
+
+    QUICK_GALLERY_TAGS.forEach((tag) => {
+      const count = animationsCache.filter((a) => (a.tags || []).includes(tag)).length;
+      if (!count) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `btn-micro ${galTag === tag ? "active" : ""}`;
+      b.style.cssText = `padding:2px 8px; font-size:0.7rem; ${galTag === tag ? "border-color:#ecc94b; color:#ecc94b; background:#2b2116;" : ""}`;
+      b.textContent = `${tag} (${count})`;
+      b.addEventListener("click", () => {
+        galTag = galTag === tag ? "all" : tag;
+        renderGalleryTags();
+        renderGalleryModal();
+      });
+      bar.appendChild(b);
+    });
+  }
+
   function renderGalleryModal() {
     const grid = document.getElementById("vfx-gallery-grid");
     if (!grid) return;
     const q = galSearch.trim().toLowerCase();
     const list = animationsCache.filter((a) => {
-      if (galFilter === "all_anim" && !a.fromAnimationsDir) return false;
-      if (galFilter === "fps_packs" && !a.isFpsPack) return false;
-      if (galFilter === "custom" && !a.isCustom) return false;
-      if (galFilter === "extras" && !a.isExtra) return false;
-      if (q && !`${a.id} ${a.name}`.toLowerCase().includes(q)) return false;
+      if (galFilter === "30fps" && a.packType !== "30fps") return false;
+      if (galFilter === "60fps" && a.packType !== "60fps") return false;
+      if (galFilter === "pvfx" && !a.isPvfx) return false;
+      if (galFilter === "larchrow" && !a.isLarchrow) return false;
+      if (galFilter === "custom" && a.packType !== "custom") return false;
+      if (galTag !== "all" && !(a.tags || []).includes(galTag)) return false;
+      if (q) {
+        const hay = `${a.id} ${a.name} ${a.pack || ""} ${a.category || ""} ${a.url || ""} ${(a.tags || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
+
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1; padding:24px; text-align:center; color:#a0aec0;">Nenhuma animação encontrada para o filtro/tag selecionado.</div>`;
+      return;
+    }
 
     grid.innerHTML = "";
     list.forEach((a) => {
@@ -1314,6 +1416,7 @@ export function createAnimationsModule(ctx) {
 
   // Galeria Completa
   document.getElementById("btn-open-vfx-gallery")?.addEventListener("click", () => {
+    renderGalleryTags();
     renderGalleryModal();
     document.getElementById("modal-vfx-gallery")?.classList.remove("hidden");
   });

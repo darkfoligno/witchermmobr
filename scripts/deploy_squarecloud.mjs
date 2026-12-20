@@ -74,9 +74,18 @@ copyFiltered("public/css");
 copyFiltered("public/index.html");
 copyFiltered("public/admin.html");
 copyFiltered("public/assets/animations", (rel, isDir) => {
-  if (isDir) return rel === "public/assets/animations/vfx" || rel.startsWith("public/assets/animations/vfx/");
+  if (isDir) {
+    return (
+      rel === "public/assets/animations/vfx" ||
+      rel.startsWith("public/assets/animations/vfx/") ||
+      rel === "public/assets/animations/larchrow-16x16-effects-projectiles" ||
+      rel === "public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet" ||
+      rel === "public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet/per_effect"
+    );
+  }
   const name = path.posix.basename(rel);
-  if (name === "manifest.json" || name === "pvfx_catalog.json") return true;
+  if (name === "manifest.json" || name === "pvfx_catalog.json" || name === "animation_index.json") return true;
+  if (rel.startsWith("public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet/per_effect/") && name.endsWith("_3x.png")) return true;
   return name.endsWith(".webp") && !name.startsWith("60FPS_");
 });
 copyFiltered("package.json");

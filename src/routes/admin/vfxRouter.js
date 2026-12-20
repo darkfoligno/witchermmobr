@@ -95,11 +95,38 @@ function scanAllAnimations(rootDir) {
   const animDir = path.join(rootDir, "public", "assets", "animations");
   const combined = { ...manifest };
 
+  const computeGrid = (abs, base) => {
+    const { width, height } = readImageDimensions(abs);
+    let fw = 192;
+    let fh = 192;
+    if (["arcane", "lightning", "meditate"].includes(base) && width === 480 && height === 192) {
+      fw = 96;
+      fh = 192;
+    } else if (width % 192 === 0 && height % 192 === 0) {
+      fw = 192;
+      fh = 192;
+    } else if (width % 128 === 0 && height % 128 === 0) {
+      fw = 128;
+      fh = 128;
+    } else if (width % 96 === 0 && height % 96 === 0) {
+      fw = 96;
+      fh = 96;
+    } else {
+      fw = width;
+      fh = height;
+    }
+    const cols = Math.max(1, Math.floor(width / fw));
+    const rows = Math.max(1, Math.floor(height / fh));
+    return { fw, fh, cols, rows, total: cols * rows };
+  };
+
   if (fs.existsSync(animDir)) {
     const files = fs.readdirSync(animDir).filter((f) => /\.(webp|png)$/i.test(f));
     const dedup = new Map();
     for (const f of files) {
       const base = f.replace(/\.(webp|png)$/i, "");
+      const normKey = base.replace(/\s+/g, "_");
+      if (normKey !== base && combined[normKey]) continue;
       if (!dedup.has(base) || f.toLowerCase().endsWith(".webp")) {
         dedup.set(base, f);
       }
@@ -108,25 +135,7 @@ function scanAllAnimations(rootDir) {
     for (const [base, fname] of dedup.entries()) {
       if (combined[base]) continue;
       const abs = path.join(animDir, fname);
-      const { width, height } = readImageDimensions(abs);
-      let fw = 192;
-      let fh = 192;
-      if (["arcane", "lightning", "meditate"].includes(base) && width === 480 && height === 192) {
-        fw = 96;
-        fh = 192;
-      } else if (width % 192 === 0 && height % 192 === 0) {
-        fw = 192;
-        fh = 192;
-      } else if (width % 96 === 0 && height % 96 === 0) {
-        fw = 96;
-        fh = 96;
-      } else {
-        fw = width;
-        fh = height;
-      }
-      const cols = Math.max(1, Math.floor(width / fw));
-      const rows = Math.max(1, Math.floor(height / fh));
-      const total = cols * rows;
+      const { fw, fh, cols, rows, total } = computeGrid(abs, base);
       combined[base] = {
         url: `/assets/animations/${fname}`,
         file: `/assets/animations/${fname}`,
@@ -147,6 +156,99 @@ function scanAllAnimations(rootDir) {
         fps: base.startsWith("60FPS_") ? 30 : (base.startsWith("30FPS_") ? 26 : 20)
       };
     }
+
+    // Subpasta larchrow-16x16-effects-projectiles
+    const larchDir = path.join(animDir, "larchrow-16x16-effects-projectiles");
+    const larchIdxPath = path.join(larchDir, "animation_index.json");
+    if (fs.existsSync(larchIdxPath)) {
+      try {
+        const larchIdx = JSON.parse(fs.readFileSync(larchIdxPath, "utf8"));
+        for (const eff of (larchIdx.effects || [])) {
+          if (!eff?.name) continue;
+          const cleanName = String(eff.name).trim();
+          const key = `larchrow_${cleanName}`;
+          const fsz = Array.isArray(eff.frame_size) ? eff.frame_size : [16, 16];
+          const baseFw = Number(fsz[0] || 16);
+          const baseFh = Number(fsz[1] || 16);
+          const sheet3xRel = `Spritesheet/per_effect/${cleanName}_${baseFw * 3}x${baseFh * 3}_3x.png`;
+          const sheet3xAbs = path.join(larchDir, sheet3xRel);
+          const has3x = fs.existsSync(sheet3xAbs);
+          const relInsideLarch = has3x ? sheet3xRel : String(eff.sheet || "");
+          const absSheet = path.join(larchDir, relInsideLarch);
+          if (!relInsideLarch || !fs.existsSync(absSheet)) continue;
+
+          const fw = has3x ? baseFw * 3 : baseFw;
+          const fh = has3x ? baseFh * 3 : baseFh;
+          const { width, height } = readImageDimensions(absSheet);
+          const cols = Math.max(1, Math.floor(width / fw));
+          const rows = Math.max(1, Math.floor(height / fh));
+          const firstAnim = Array.isArray(eff.animations) && eff.animations[0] ? eff.animations[0] : null;
+          const framesInRow = firstAnim ? Math.min(cols, Number(firstAnim.frames || cols)) : cols * rows;
+          const url = `/assets/animations/larchrow-16x16-effects-projectiles/${relInsideLarch.replace(/\\/g, "/")}`;
+          combined[key] = {
+            url,
+            file: url,
+            pack: "larchrow-16x16",
+            category: eff.category || "effects",
+            description: eff.description || "",
+            tags: [eff.category, cleanName, ...(String(eff.description || "").toLowerCase().split(/[^a-z0-9]+/))].filter(Boolean),
+            frameWidth: fw,
+            frameHeight: fh,
+            cell_w: fw,
+            cell_h: fh,
+            cols,
+            rows,
+            columns: cols,
+            frames: Math.max(1, framesInRow),
+            frame_count: Math.max(1, framesInRow),
+            startFrame: 0,
+            endFrame: Math.max(0, framesInRow - 1),
+            anchorOffsetX: 0,
+            anchorOffsetY: 0,
+            visualFillRatio: 0.78,
+            fps: Number(firstAnim?.fps || 12)
+          };
+        }
+      } catch {}
+    }
+
+    // Varredura recursiva de segurança para quaisquer outras subpastas futuras em animations/
+    const walkExtra = (dirAbs, relPrefix) => {
+      for (const ent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+        if (ent.isDirectory()) {
+          if (relPrefix === "" && (ent.name === "vfx" || ent.name === "larchrow-16x16-effects-projectiles")) continue;
+          walkExtra(path.join(dirAbs, ent.name), relPrefix ? `${relPrefix}/${ent.name}` : ent.name);
+        } else if (/\.(webp|png)$/i.test(ent.name)) {
+          if (!relPrefix) continue;
+          const base = `${relPrefix}/${ent.name.replace(/\.(webp|png)$/i, "")}`.replace(/[^a-zA-Z0-9_/-]/g, "_");
+          if (combined[base]) continue;
+          const abs = path.join(dirAbs, ent.name);
+          const { fw, fh, cols, rows, total } = computeGrid(abs, base);
+          const url = `/assets/animations/${relPrefix}/${ent.name}`.replace(/\\/g, "/");
+          combined[base] = {
+            url,
+            file: url,
+            pack: relPrefix,
+            frameWidth: fw,
+            frameHeight: fh,
+            cell_w: fw,
+            cell_h: fh,
+            cols,
+            rows,
+            columns: cols,
+            frames: total,
+            frame_count: total,
+            startFrame: 0,
+            endFrame: Math.max(0, total - 1),
+            anchorOffsetX: 0,
+            anchorOffsetY: 0,
+            visualFillRatio: 0.75,
+            fps: 20
+          };
+        }
+      }
+    };
+    walkExtra(animDir, "");
   }
 
   return { path: mPath, manifestOnDisk: manifest, data: combined };

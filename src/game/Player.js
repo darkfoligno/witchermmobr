@@ -1065,7 +1065,7 @@ export class Player {
       return { valid: true };
     }
 
-    const teleportLimit = Math.max(260, Number(CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 260));
+    const teleportLimit = Math.max(320, Number(CONFIG.ANTI_CHEAT.TELEPORT_THRESHOLD || 320));
     if (dist > teleportLimit) {
       return {
         valid: false,
@@ -1097,8 +1097,8 @@ export class Player {
     // Fase 2 (Item 2.6) + Sliding X/Y sincronizado com cliente:
     // Varre o trajeto em passos <= 8px tentando primeiro o deslocamento completo e, se bloqueado,
     // deslizando independentemente nos eixos X e Y (evita travar em parede e causar rubberband).
-    let finalX = newX;
-    let finalY = newY;
+    let finalX = this.x + dx;
+    let finalY = this.y + dy;
     let blockedCompletely = false;
 
     const canPhase = this.canPhaseThroughCollisions();
@@ -1108,7 +1108,7 @@ export class Player {
       const maxW = (curMap && curMap.width && curMap.width > 200) ? curMap.width : ((curMap?.data?.width || 32) * 32);
       const maxH = (curMap && curMap.height && curMap.height > 200) ? curMap.height : ((curMap?.data?.height || 24) * 32);
       const clampX = (v) => Math.max(16, Math.min(maxW - 16, v));
-      const clampY = (v) => Math.max(16, Math.min(maxH - 16, v));
+      const clampY = (v) => Math.max(32, Math.min(maxH - 16, v));
 
       const MAX_STEP = 8;
       const steps = Math.max(1, Math.ceil(dist / MAX_STEP));
@@ -1644,7 +1644,17 @@ export class Player {
     const prevMaxLvl = Number(this.flags.max_unlocked_level || 1);
     if (this.level > prevMaxLvl) {
       this.flags.max_unlocked_level = this.level;
+      this._flagsDirty = true;
       this.markDirty?.("flags");
+    }
+
+    if (leveledUp && this.gameEngine?.io && this.socketId) {
+      const skills = gameData.getSkillsForHero?.(this.heroId) || [];
+      this.gameEngine.io.to(this.socketId).emit("skills_updated", {
+        heroId: this.heroId,
+        level: this.level,
+        skills
+      });
     }
 
     // Sempre marca dirty e persiste EXP/Level imediatamente (exceto quando o chamador já persiste na sequência)

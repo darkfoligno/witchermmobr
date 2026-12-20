@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { db } from "../../db/client.js";
 import { AuthManager } from "../../network/auth.js";
+import { syncCharacterProgression } from "../../game/progressionSync.js";
 
 async function recordAdminAuditLog({ req, action, targetUserId = null, targetUsername = null, details = {} }) {
   try {
@@ -693,6 +694,7 @@ export function registerUsersRoutes(router, { gameEngine, checkAdminAuth }) {
         flagsObj.spentAttributes = {};
       }
 
+      flagsObj.max_unlocked_level = nextLevel;
       await db.execute({
         sql: `UPDATE characters
               SET name = ?, hero_id = ?, level = ?, experience = ?, gold = ?,
@@ -707,13 +709,16 @@ export function registerUsersRoutes(router, { gameEngine, checkAdminAuth }) {
         const { socketId, player } = online;
         player.name = nextName;
         player.heroId = nextHero;
-        player.level = nextLevel;
-        player.experience = nextExp;
         player.gold = nextGold;
         player.hp = nextHp;
         player.energy = nextEnergy;
         player.flags = flagsObj;
-        if (typeof player.recalculateStats === "function") player.recalculateStats();
+        await syncCharacterProgression(charId, nextLevel, {
+          livePlayer: player,
+          io: gameEngine.io,
+          exp: nextExp,
+          healFull: quick === "heal_full"
+        });
 
         if (isTeleport && typeof gameEngine.transferPlayerToMap === "function" && nextMap !== player.mapId) {
           await gameEngine.transferPlayerToMap(socketId, nextMap, nextX, nextY).catch(() => {});
@@ -722,7 +727,6 @@ export function registerUsersRoutes(router, { gameEngine, checkAdminAuth }) {
           player.y = nextY;
           gameEngine.io?.to(socketId).emit("player_teleported", { mapId: nextMap, x: nextX, y: nextY });
         }
-        gameEngine.io?.to(socketId).emit("stats_update", player.getStatsPayload ? player.getStatsPayload() : { level: nextLevel, gold: nextGold, hp: nextHp, energy: nextEnergy });
       }
 
       await recordAdminAuditLog({

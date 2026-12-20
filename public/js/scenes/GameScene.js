@@ -728,7 +728,32 @@ export class GameScene extends Phaser.Scene {
           if (window.__moveDebugEvents.length > 100) window.__moveDebugEvents.shift();
         };
 
-        if (!isExplicitTp && Number.isFinite(seq) && isMovingOrRecent && seq < (this._moveSeq || 0) - 8) {
+        const recordPullDiag = (source, fromX, fromY, toX, toY) => {
+          const dist = Math.round(Math.hypot(toX - fromX, toY - fromY));
+          if (isExplicitTp || dist <= 40) return;
+          const entry = {
+            ts: Date.now(),
+            source,
+            fromX: Math.round(fromX),
+            fromY: Math.round(fromY),
+            toX: Math.round(toX),
+            toY: Math.round(toY),
+            dist,
+            moveSeq: this._moveSeq || 0,
+            serverSeq: Number.isFinite(seq) ? seq : null,
+            reason
+          };
+          if (!Array.isArray(window.__PULL_DIAG)) window.__PULL_DIAG = [];
+          window.__PULL_DIAG.push(entry);
+          if (window.__PULL_DIAG.length > 50) window.__PULL_DIAG.shift();
+          console.warn("[PULL-DETECTED]", entry);
+        };
+
+        if (!isExplicitTp && Number.isFinite(seq) && seq < (this._moveSeq || 0)) {
+          pushDebug(false);
+          return;
+        }
+        if (!isExplicitTp && !Number.isFinite(seq) && isMovingOrRecent) {
           pushDebug(false);
           return;
         }
@@ -741,38 +766,21 @@ export class GameScene extends Phaser.Scene {
           return;
         }
         if (isExplicitTp || drift > 260) {
-          if (drift > 40) {
-            console.warn("[POS-SYNC]", {
-              source: "correct_position",
-              reason,
-              from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-              to: { x: Math.round(px), y: Math.round(py) },
-              dist: Math.round(drift),
-              clientSeq: this._moveSeq || 0,
-              serverSeq: Number.isFinite(seq) ? seq : null
-            });
-          }
+          recordPullDiag("correct_position", this.localPlayerSprite.x, this.localPlayerSprite.y, px, py);
           this.clickMoveTarget = null;
           this.autoWalkTarget = null;
+          this.movePath = null;
           this.isLocalMoving = false;
           this.localPlayerSprite.body?.setVelocity?.(0, 0);
           this.localPlayerSprite.x = px;
           this.localPlayerSprite.y = py;
           pushDebug(true);
         } else if (!isMovingOrRecent) {
-          if (drift > 40) {
-            console.warn("[POS-SYNC]", {
-              source: "correct_position_lerp",
-              reason,
-              from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-              to: { x: Math.round(px), y: Math.round(py) },
-              dist: Math.round(drift),
-              clientSeq: this._moveSeq || 0,
-              serverSeq: Number.isFinite(seq) ? seq : null
-            });
-          }
-          this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, px, 0.28);
-          this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, py, 0.28);
+          const nextLx = Phaser.Math.Linear(this.localPlayerSprite.x, px, 0.28);
+          const nextLy = Phaser.Math.Linear(this.localPlayerSprite.y, py, 0.28);
+          recordPullDiag("correct_position_lerp", this.localPlayerSprite.x, this.localPlayerSprite.y, nextLx, nextLy);
+          this.localPlayerSprite.x = nextLx;
+          this.localPlayerSprite.y = nextLy;
           pushDebug(true);
         } else {
           pushDebug(false);
@@ -5586,6 +5594,15 @@ export class GameScene extends Phaser.Scene {
     return this.collisionGrid[idx] === 1;
   }
 
+  isFootprintSolid(px, py) {
+    return (
+      this.isSolid(px - 9, py) ||
+      this.isSolid(px + 9, py) ||
+      this.isSolid(px, py - 6) ||
+      this.isSolid(px, py + 6)
+    );
+  }
+
   isEntityBlocked(_tx, _ty, _curX = null, _curY = null) {
     // Padrão MMORPG 2D: sem colisão sólida entre entidades (colide apenas com obstáculos do mapa via isSolid)
     return false;
@@ -5738,25 +5755,19 @@ export class GameScene extends Phaser.Scene {
         dy = -dy;
       }
 
-      // Se o jogador pressionar qualquer movimento manual, cancela o modo Seguir Aliado e aproximação de auto-ataque
-      if (hasFx("slippery") && !isImmobilized) {
-      const lenS = Math.hypot(dx, dy);
-      const targetVx = lenS > 0 ? (dx / lenS) : 0;
-      const targetVy = lenS > 0 ? (dy / lenS) : 0;
-      this._slipperyVx = (this._slipperyVx || 0) * 0.90 + targetVx * 0.14;
-      this._slipperyVy = (this._slipperyVy || 0) * 0.90 + targetVy * 0.14;
-      if (Math.hypot(this._slipperyVx, this._slipperyVy) > 0.04) {
-        dx = this._slipperyVx;
-        dy = this._slipperyVy;
-      }
-    } else {
-      this._slipperyVx = 0;
-      this._slipperyVy = 0;
-    }
+      const manualKeyHeld = Boolean(
+        this.cursors.left.isDown || this.wasd.A.isDown ||
+        this.cursors.right.isDown || this.wasd.D.isDown ||
+        this.cursors.up.isDown || this.wasd.W.isDown ||
+        this.cursors.down.isDown || this.wasd.S.isDown ||
+        Math.abs(this.mobileMove.normX || 0) > 0.05 ||
+        Math.abs(this.mobileMove.normY || 0) > 0.05
+      );
 
-    if (dx !== 0 || dy !== 0) {
+      if (manualKeyHeld || dx !== 0 || dy !== 0) {
         this.clickMoveTarget = null;
         this.autoWalkTarget = null;
+        this.movePath = null;
         if (this.followTargetId) {
           this.followTargetId = null;
           this.followTargetName = null;
@@ -5826,17 +5837,16 @@ export class GameScene extends Phaser.Scene {
       let nextX = this.localPlayerSprite.x;
       let nextY = this.localPlayerSprite.y;
 
-      // Colisão em X e Y independente permitindo deslizamento suave nas paredes e contorno de entidades
-      // Testa pontos de pé do personagem (largura 18px) + hitbox sólida nos pés de jogadores/NPCs/monstros
+      // Colisão em X e Y independente 1:1 com Player.validateAndMove (4 pontos: ±9x, ±6y)
       const curX = this.localPlayerSprite.x;
       const curY = this.localPlayerSprite.y;
-      const canMoveX = canPhase || (!this.isSolid(nextX + ndx - 9, nextY) && !this.isSolid(nextX + ndx + 9, nextY)
+      const canMoveX = canPhase || (!this.isFootprintSolid(nextX + ndx, nextY)
         && !this.isEntityBlocked(nextX + ndx, nextY, curX, curY));
       if (canMoveX) {
         nextX += ndx;
       }
 
-      const canMoveY = canPhase || (!this.isSolid(nextX, nextY + ndy - 6) && !this.isSolid(nextX, nextY + ndy + 6)
+      const canMoveY = canPhase || (!this.isFootprintSolid(nextX, nextY + ndy)
         && !this.isEntityBlocked(nextX, nextY + ndy, curX, curY));
       if (canMoveY) {
         nextY += ndy;
@@ -6275,34 +6285,39 @@ export class GameScene extends Phaser.Scene {
             || (Date.now() - (this._lastLocalMoveAt || 0) < 550)
             || (Date.now() - (this._lastSkillCastAt || 0) < 550);
           const serverSeq = Number(p.lastMoveSeq);
-          const serverCaughtUp = !Number.isFinite(serverSeq) || serverSeq >= (this._moveSeq || 0);
+          const clientSeq = this._moveSeq || 0;
+          const serverCaughtUp = clientSeq === 0 ? (!Number.isFinite(serverSeq) || serverSeq >= 0) : (Number.isFinite(serverSeq) && serverSeq >= clientSeq);
           if (serverCaughtUp && !inMoveGrace) {
-            if (drift > 260) {
-              console.warn("[POS-SYNC]", {
+            const recordWorldPull = (reason, toX, toY) => {
+              const d = Math.round(Math.hypot(toX - this.localPlayerSprite.x, toY - this.localPlayerSprite.y));
+              if (d <= 40) return;
+              const entry = {
+                ts: Date.now(),
                 source: "world_update",
-                reason: "desync_gt_260",
-                from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-                to: { x: Math.round(p.x), y: Math.round(p.y) },
-                dist: Math.round(drift),
-                clientSeq: this._moveSeq || 0,
-                serverSeq: Number.isFinite(serverSeq) ? serverSeq : null
-              });
+                fromX: Math.round(this.localPlayerSprite.x),
+                fromY: Math.round(this.localPlayerSprite.y),
+                toX: Math.round(toX),
+                toY: Math.round(toY),
+                dist: d,
+                moveSeq: clientSeq,
+                serverSeq: Number.isFinite(serverSeq) ? serverSeq : null,
+                reason
+              };
+              if (!Array.isArray(window.__PULL_DIAG)) window.__PULL_DIAG = [];
+              window.__PULL_DIAG.push(entry);
+              if (window.__PULL_DIAG.length > 50) window.__PULL_DIAG.shift();
+              console.warn("[PULL-DETECTED]", entry);
+            };
+            if (drift > 260) {
+              recordWorldPull("desync_gt_260", p.x, p.y);
               this.localPlayerSprite.x = p.x;
               this.localPlayerSprite.y = p.y;
             } else if (drift >= 24) {
-              if (drift > 40) {
-                console.warn("[POS-SYNC]", {
-                  source: "world_update",
-                  reason: "idle_lerp",
-                  from: { x: Math.round(this.localPlayerSprite.x), y: Math.round(this.localPlayerSprite.y) },
-                  to: { x: Math.round(p.x), y: Math.round(p.y) },
-                  dist: Math.round(drift),
-                  clientSeq: this._moveSeq || 0,
-                  serverSeq: Number.isFinite(serverSeq) ? serverSeq : null
-                });
-              }
-              this.localPlayerSprite.x = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.22);
-              this.localPlayerSprite.y = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.22);
+              const nextWx = Phaser.Math.Linear(this.localPlayerSprite.x, p.x, 0.22);
+              const nextWy = Phaser.Math.Linear(this.localPlayerSprite.y, p.y, 0.22);
+              recordWorldPull("idle_lerp", nextWx, nextWy);
+              this.localPlayerSprite.x = nextWx;
+              this.localPlayerSprite.y = nextWy;
             }
           }
         }

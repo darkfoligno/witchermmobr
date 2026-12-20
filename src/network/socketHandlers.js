@@ -16,6 +16,7 @@ import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaled
 import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
 import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 import { canSellItemForFlorins, MarketListingInputSchema } from "../game/auctionFlorinsPolicy.js";
+import { syncCharacterProgression } from "../game/progressionSync.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -874,6 +875,14 @@ export function registerSocketHandlers(io, gameEngine) {
 
         player.inventory = preloadedInventory || [];
         player.recalculateStats();
+        if (Number(player.flags?.max_unlocked_level || 1) !== Number(player.level || 1)) {
+          await syncCharacterProgression(player.id, player.level, {
+            livePlayer: player,
+            io: null,
+            exp: player.exp,
+            healFull: false
+          });
+        }
         currentPlayer = player;
         player.isLoadingMap = true;
         player.mapLoadStartedAt = Date.now();
@@ -925,10 +934,10 @@ export function registerSocketHandlers(io, gameEngine) {
       const prevX = currentPlayer.x;
       const prevY = currentPlayer.y;
       const res = currentPlayer.validateAndMove(x, y);
+      if (!res.extremeTeleport && !res.rateLimited && Number.isFinite(Number(seq))) {
+        currentPlayer.lastMoveSeq = Number(seq);
+      }
       if (res.valid) {
-        if (Number.isFinite(Number(seq))) {
-          currentPlayer.lastMoveSeq = Number(seq);
-        }
         if (currentPlayer._gatheringActive && Math.hypot(currentPlayer.x - prevX, currentPlayer.y - prevY) > 4) {
           gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao se mover.");
         }
@@ -995,24 +1004,13 @@ export function registerSocketHandlers(io, gameEngine) {
       if (!target) target = currentPlayer;
       if (!target) return;
       const nextLvl = Math.max(1, Math.min(99, Number(target.level || 1) + d));
-      target.level = nextLvl;
-      target.exp = 0;
-      if (!target.flags || typeof target.flags !== "object") target.flags = {};
-      target.flags.max_unlocked_level = nextLvl;
-      target._flagsDirty = true;
-      target.recalculateStats?.();
-      target.hp = target.maxHp;
-      target.energy = target.maxEnergy;
-      target.markDirty?.("level");
-      target.markDirty?.("flags");
-      await db.execute({
-        sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ?, flags = ? WHERE id = ?",
-        args: [nextLvl, target.hp, target.maxHp, target.energy, target.maxEnergy, JSON.stringify(target.flags), target.id]
+      await syncCharacterProgression(target.id, nextLvl, {
+        livePlayer: target,
+        io: gameEngine.io,
+        exp: 0,
+        healFull: true
       });
       if (target.socketId) {
-        const selfPayload = target.toSelfStats();
-        gameEngine.io.to(target.socketId).emit("self_stats", selfPayload);
-        gameEngine.io.to(target.socketId).emit("player_stats_updated", selfPayload);
         gameEngine.io.to(target.socketId).emit("system_event", { category: "system", text: `👑 GM ajustou o nível de ${target.username || target.name} para Lv.${nextLvl}.` });
       }
       if (target !== currentPlayer) {

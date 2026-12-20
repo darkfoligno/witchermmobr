@@ -20,6 +20,7 @@ import { db } from "../db/client.js";
 import WitcherItemEffects from "./WitcherItemEffects.js";
 import { evaluateSafeFormula } from "../security/formulaParser.js";
 import { performance } from "perf_hooks";
+import { syncCharacterProgression } from "./progressionSync.js";
 
 export class GameEngine {
   constructor(io) {
@@ -5148,28 +5149,12 @@ export class GameEngine {
     if (!Number.isFinite(lvl)) {
       return { ok: false, error: "Nível inválido (use entre 1 e 150)." };
     }
-    player.level = lvl;
-    player.exp = 0;
-    if (typeof player.recalculateStats === "function") {
-      player.recalculateStats();
-    }
-    player.hp = player.maxHp;
-    player.energy = player.maxEnergy;
-    player.isDead = false;
-    player.markDirty?.("stats");
-    await db.execute({
-      sql: "UPDATE characters SET level = ?, experience = 0, current_hp = ?, max_hp = ?, current_energy = ?, max_energy = ? WHERE id = ?",
-      args: [player.level, player.hp, player.maxHp, player.energy, player.maxEnergy, player.id]
-    }).catch(() => {});
-    return {
-      ok: true,
-      level: player.level,
-      maxHp: player.maxHp,
-      maxEnergy: player.maxEnergy,
-      attack: player.attack,
-      magicAtk: player.magicAtk,
-      defense: player.defense
-    };
+    return await syncCharacterProgression(player.id, lvl, {
+      livePlayer: player,
+      io: this.io,
+      exp: 0,
+      healFull: true
+    });
   }
 
   // =====================================================================

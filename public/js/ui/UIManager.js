@@ -369,14 +369,51 @@ export class UIManager {
     const applyStatsSync = (stats) => {
       if (!stats || typeof stats !== "object") return;
       if (this.localPlayerState) {
+        const prevEffLvl = Math.max(
+          Number(this.localPlayerState.level || 1),
+          Number(this.localPlayerState.flags?.max_unlocked_level || 1)
+        );
         Object.assign(this.localPlayerState, stats);
+        if (stats.flags && typeof stats.flags === "object") {
+          this.localPlayerState.flags = { ...(this.localPlayerState.flags || {}), ...stats.flags };
+        }
+        const nextEffLvl = Math.max(
+          Number(this.localPlayerState.level || 1),
+          Number(this.localPlayerState.flags?.max_unlocked_level || this.localPlayerState.level || 1)
+        );
         this.updatePlayerHUD(this.localPlayerState);
         this.updateCharacterSheet(this.localPlayerState);
         this.syncGmHudButton(Boolean(this.localPlayerState.isAdmin));
+        if (nextEffLvl !== prevEffLvl || this._lastHotbarLevel !== nextEffLvl) {
+          if (Array.isArray(this.currentSkills) && this.currentSkills.length > 0) {
+            this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState.heroId);
+          }
+          if (!document.getElementById("modal-inventory")?.classList.contains("hidden")) {
+            this.renderInventory?.();
+          }
+          if (!document.getElementById("modal-map-atlas")?.classList.contains("hidden")) {
+            this.renderMapAtlas?.();
+          }
+        }
       }
     };
 
     this.socket.on("player_stats_updated", applyStatsSync);
+    this.socket.off("skills_updated");
+    this.socket.on("skills_updated", (payload) => {
+      if (!payload) return;
+      if (this.localPlayerState && Number.isFinite(Number(payload.level))) {
+        this.localPlayerState.level = Number(payload.level);
+        this.localPlayerState.flags = this.localPlayerState.flags || {};
+        this.localPlayerState.flags.max_unlocked_level = Number(payload.level);
+      }
+      if (Array.isArray(payload.skills) && payload.skills.length > 0) {
+        this.currentSkills = payload.skills;
+      }
+      if (Array.isArray(this.currentSkills) && this.currentSkills.length > 0) {
+        this.setupHotbar(this.currentSkills, payload.heroId || this.selectedHeroId || this.localPlayerState?.heroId);
+      }
+    });
 
     this.socket.on("self_stats", (stats) => {
       applyStatsSync(stats);

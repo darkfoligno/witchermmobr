@@ -78,6 +78,16 @@ export function createAnimationsModule(ctx) {
   let hitFlashUntil = 0;
   let floatingDmg = null;
 
+  // Sincronia Direcional (4 Direções + Folha 4x4)
+  let directionalMode = "none"; // "none" | "auto4" | "sheet4x4"
+  let baseDirection = "right";
+  let torsoPivotY = -24;
+  let behindHero = false;
+  let flipY = false;
+  let dirOverrides = {};
+  let editSingleDir = false;
+  let baseFormCache = null;
+
   const QUICK_GALLERY_TAGS = [
     "fire", "slash", "sword", "axe", "dagger", "shield", "ice", "lightning",
     "arcane", "holy", "shadow", "poison", "blood", "wind", "water",
@@ -520,7 +530,112 @@ export function createAnimationsModule(ctx) {
     c.drawImage(srcImg, col * fw, row * fh, fw, fh, 2, 2, 44, 44);
   }
 
-  function setCurrentAnimationAsset(animObj) {
+  function syncDirectionalUI() {
+    document.querySelectorAll(".vfx-dirmode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dirmode === directionalMode);
+      b.style.borderColor = (b.dataset.dirmode === directionalMode) ? "#ecc94b" : "";
+    });
+    const modeLbl = document.getElementById("vfx-dir-mode-badge");
+    if (modeLbl) {
+      modeLbl.textContent = directionalMode === "auto4"
+        ? `Auto 4 Dir (Base: ${baseDirection.toUpperCase()})`
+        : (directionalMode === "sheet4x4" ? "Folha 4x4 Direcional" : "Desligada");
+      modeLbl.style.color = directionalMode === "none" ? "#a0aec0" : "#9ae6b4";
+    }
+    const chkSingle = document.getElementById("chk-vfx-edit-single-dir");
+    if (chkSingle) chkSingle.checked = Boolean(editSingleDir);
+    const chkBehind = document.getElementById("chk-vfx-behind-hero");
+    const curDirOv = dirOverrides?.[heroFacing];
+    if (chkBehind) {
+      chkBehind.checked = curDirOv?.behindHero !== undefined
+        ? Boolean(curDirOv.behindHero)
+        : (directionalMode === "sheet4x4" ? heroFacing === "up" : (directionalMode === "auto4" ? heroFacing === "up" : Boolean(behindHero)));
+    }
+    const ftBadge = document.getElementById("vfx-dir-finetune-badge");
+    if (ftBadge) {
+      const dirPt = { down: "BAIXO", left: "ESQUERDA", right: "DIREITA", up: "CIMA" }[heroFacing] || heroFacing.toUpperCase();
+      if (editSingleDir) {
+        ftBadge.textContent = `Editando ajuste fino: ${dirPt}`;
+        ftBadge.classList.remove("hidden");
+      } else {
+        ftBadge.classList.add("hidden");
+      }
+    }
+  }
+
+  function buildFullOverrideObject(vals) {
+    const src = (editSingleDir && baseFormCache) ? baseFormCache : vals;
+    const out = {
+      scale: src.scale,
+      scaleX: src.scaleX,
+      scaleY: src.scaleY,
+      fps: vals.fps,
+      startFrame: vals.startFrame,
+      endFrame: vals.endFrame,
+      tint: vals.tint || undefined,
+      originMode: vals.originMode,
+      offsetX: src.offsetX,
+      offsetY: src.offsetY,
+      ...(startPin ? { startOffsetX: startPin.offX, startOffsetY: startPin.offY } : {}),
+      ...(endPin ? { endOffsetX: endPin.offX, endOffsetY: endPin.offY } : {}),
+      rotation: src.rotation,
+      autoAim: vals.autoAim,
+      flipX: src.flipX,
+      flipY: Boolean(flipY),
+      behindHero: Boolean(behindHero),
+      directionalMode,
+      baseDirection,
+      torsoPivotY,
+      range: vals.range
+    };
+    if (dirOverrides && Object.keys(dirOverrides).length > 0) {
+      out.dirOverrides = dirOverrides;
+    }
+    return out;
+  }
+
+  function commitSingleDirField(fields) {
+    if (!editSingleDir) {
+      baseFormCache = readFormValues();
+      return;
+    }
+    dirOverrides = { ...(dirOverrides || {}) };
+    dirOverrides[heroFacing] = { ...(dirOverrides[heroFacing] || {}), ...fields };
+  }
+
+  function loadSingleDirSlidersForFacing() {
+    if (!editSingleDir || !window.VfxDirectionSync) {
+      syncDirectionalUI();
+      return;
+    }
+    const baseVals = baseFormCache || readFormValues();
+    const res = window.VfxDirectionSync.resolve({
+      override: buildFullOverrideObject(baseVals),
+      manifestEntry: pendingRedraw || currentAnim || {},
+      facing: heroFacing,
+      originMode: baseVals.originMode
+    });
+    const basePx = getBasePxForSkill();
+    applyFormValues({
+      ...baseVals,
+      offsetX: res.offsetX,
+      offsetY: res.offsetY,
+      rotation: res.rotation,
+      flipX: res.flipX,
+      scaleX: res.scaleX,
+      scaleY: res.scaleY,
+      scale: (res.scaleX + res.scaleY) / 2,
+      startFrame: res.startFrame,
+      endFrame: res.endFrame
+    });
+    const wEl = document.getElementById("vfx-width-px");
+    const hEl = document.getElementById("vfx-height-px");
+    if (wEl) wEl.value = Math.round(basePx * res.scaleX);
+    if (hEl) hEl.value = Math.round(basePx * res.scaleY);
+    syncDirectionalUI();
+  }
+
+  function setCurrentAnimationAsset(animObj, { autoDetect = false } = {}) {
     if (!animObj) return;
     currentAnim = animObj;
     pendingRedraw = null;
@@ -532,6 +647,13 @@ export function createAnimationsModule(ctx) {
     simVfxImg.onload = () => drawCurrentAnimThumb();
     simVfxImg.onerror = () => console.error("[VFX Studio] Falha ao carregar spritesheet:", animObj.url);
     simVfxImg.src = animObj.url;
+
+    if (autoDetect && Number(animObj.cols) === 4 && Number(animObj.rows) === 4 && /gemini/i.test(animObj.name || animObj.id || "")) {
+      directionalMode = "sheet4x4";
+      dirOverrides = {};
+      editSingleDir = false;
+      syncDirectionalUI();
+    }
 
     curFrameIdx = Number(animObj.startFrame ?? 0);
     updateFrameControlsBounds(animObj, animObj.startFrame, animObj.endFrame);
@@ -569,6 +691,14 @@ export function createAnimationsModule(ctx) {
     setCurrentAnimationAsset(animObj);
 
     const ov = sk.vfx_override || {};
+    directionalMode = ["none", "auto4", "sheet4x4"].includes(ov.directionalMode) ? ov.directionalMode : "none";
+    baseDirection = ["down", "left", "right", "up"].includes(ov.baseDirection) ? ov.baseDirection : "right";
+    torsoPivotY = Number.isFinite(Number(ov.torsoPivotY)) ? Number(ov.torsoPivotY) : -24;
+    behindHero = Boolean(ov.behindHero);
+    flipY = Boolean(ov.flipY);
+    dirOverrides = (ov.dirOverrides && typeof ov.dirOverrides === "object") ? JSON.parse(JSON.stringify(ov.dirOverrides)) : {};
+    editSingleDir = false;
+
     startPin = (ov.startOffsetX !== undefined || ov.startOffsetY !== undefined)
       ? { offX: Number(ov.startOffsetX || 0), offY: Number(ov.startOffsetY || -21) }
       : null;
@@ -596,6 +726,8 @@ export function createAnimationsModule(ctx) {
       autoAim: Boolean(ov.autoAim),
       flipX: Boolean(ov.flipX)
     });
+    baseFormCache = readFormValues();
+    syncDirectionalUI();
 
     positionTargetForRange(ov.range ?? sk.range ?? 85, sk.target_mode);
     renderLeftEntitiesList();
@@ -834,9 +966,165 @@ export function createAnimationsModule(ctx) {
     const monPx = Math.max(38, Math.min(180, Math.round(TARGET_GERALT_PX * monScale)));
     const heroLabel = editMode === "monster" ? (activeMonsterRef?.name || "Monstro") : (activeSkill?.heroName || "Herói");
     const isTargetHit = nowTs < hitFlashUntil;
+
+    const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
+    const vfxMeta = pendingRedraw || currentAnim;
+    const resolvedDir = window.VfxDirectionSync
+      ? window.VfxDirectionSync.resolve({
+          override: buildFullOverrideObject(vals),
+          manifestEntry: vfxMeta || {},
+          facing: heroFacing,
+          originMode: vals.originMode
+        })
+      : {
+          offsetX: vals.offsetX,
+          offsetY: vals.offsetY,
+          rotation: vals.rotation,
+          flipX: vals.flipX,
+          flipY: Boolean(flipY),
+          scaleX: vals.scaleX,
+          scaleY: vals.scaleY,
+          startFrame: vals.startFrame,
+          endFrame: vals.endFrame,
+          behindHero: Boolean(behindHero)
+        };
+
+    const sF = resolvedDir.startFrame;
+    const eF = Math.max(sF, resolvedDir.endFrame);
+    if (curFrameIdx < sF || curFrameIdx > eF) curFrameIdx = sF;
+    const dt = Math.max(0, nowTs - (lastFrameTs || nowTs));
+    if (isPlaying) {
+      if (inFlightTraj) {
+        trajProgress = Math.min(1, trajProgress + dt / 165);
+        const sx = vfxOrigin.x + (startPin ? startPin.offX : 0);
+        const sy = vfxOrigin.y + (startPin ? startPin.offY : -22);
+        const ex = vfxTarget.x + (endPin ? endPin.offX : 0);
+        const ey = vfxTarget.y + (endPin ? endPin.offY : -22);
+        const bx = sx + (ex - sx) * trajProgress;
+        const by = sy + (ey - sy) * trajProgress;
+        c.save();
+        c.translate(bx, by);
+        c.rotate(Math.atan2(ey - sy, ex - sx));
+        c.fillStyle = vals.tint || "#63b3ed";
+        c.fillRect(-12, -2, 24, 4);
+        c.restore();
+        if (trajProgress >= 1) {
+          inFlightTraj = false;
+          lastFrameTs = nowTs;
+        }
+      } else {
+        const frameDur = 1000 / Math.max(6, vals.fps);
+        if (dt >= frameDur) {
+          lastFrameTs = nowTs;
+          curFrameIdx += 1;
+          if (curFrameIdx > eF) {
+            if (isLooping) curFrameIdx = sF;
+            else { curFrameIdx = eF; isPlaying = false; }
+          }
+          updateFrameCounter();
+        }
+      }
+    }
+
+    const drawVfxAndGizmo = () => {
+      if (!inFlightTraj && vfxSource && vfxMeta) {
+        const fw = Math.max(1, vfxMeta.frameWidth || 192);
+        const fh = Math.max(1, vfxMeta.frameHeight || 192);
+        const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
+        const fIdx = Math.max(sF, Math.min(eF, curFrameIdx));
+        const col = fIdx % cols;
+        const row = Math.floor(fIdx / cols);
+        const maxDim = Math.max(fw, fh);
+        const fillRatio = Math.max(0.35, Math.min(1.0, Number(vfxMeta.visualFillRatio || 0.75)));
+        const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
+        const tScaleX = (vals.basePx * fillComp * resolvedDir.scaleX) / maxDim;
+        const tScaleY = (vals.basePx * fillComp * resolvedDir.scaleY) / maxDim;
+
+        const optOffX = Number(vfxMeta.anchorOffsetX || 0) * fw * tScaleX * (resolvedDir.flipX ? -1 : 1);
+        const optOffY = Number(vfxMeta.anchorOffsetY || 0) * fh * tScaleY;
+
+        let fx = vfxTarget.x;
+        let fy = vfxTarget.y - monPx * 0.34;
+        if (vals.originMode === "caster") {
+          fx = vfxOrigin.x;
+          fy = vfxOrigin.y - TARGET_GERALT_PX * 0.34;
+        } else if (vals.originMode === "caster_ground") {
+          fx = vfxOrigin.x;
+          fy = vfxOrigin.y;
+        } else if (vals.originMode === "ground") {
+          fx = vfxTarget.x;
+          fy = vfxTarget.y;
+        } else if (vals.originMode === "front") {
+          const fDir = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] }[heroFacing] || [1, 0];
+          fx = vfxOrigin.x + fDir[0] * 28;
+          fy = (vfxOrigin.y - TARGET_GERALT_PX * 0.34) + fDir[1] * 20;
+        }
+
+        const cx = fx - optOffX + resolvedDir.offsetX;
+        const cy = fy - optOffY + resolvedDir.offsetY;
+        const dw = fw * tScaleX;
+        const dh = fh * tScaleY;
+        const aimRad = vals.autoAim ? Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x) : 0;
+        const rotRad = aimRad + (resolvedDir.rotation * Math.PI) / 180;
+
+        gizmoState = { cx, cy, dw, dh, rotRad, basePx: vals.basePx, fillComp, maxDim, fw, fh };
+
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(rotRad);
+        if (resolvedDir.flipX || resolvedDir.flipY) c.scale(resolvedDir.flipX ? -1 : 1, resolvedDir.flipY ? -1 : 1);
+        c.drawImage(vfxSource, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
+        if (vals.tint) {
+          c.globalCompositeOperation = "source-atop";
+          c.fillStyle = vals.tint;
+          c.globalAlpha = 0.45;
+          c.fillRect(-dw / 2, -dh / 2, dw, dh);
+        }
+        c.restore();
+
+        // Gizmo Visual Interativo (Caixa + Alças de Redimensionamento e Rotação)
+        if (document.getElementById("chk-vfx-gizmo")?.checked) {
+          c.save();
+          c.translate(cx, cy);
+          c.rotate(rotRad);
+          c.strokeStyle = editSingleDir ? "#63b3ed" : "#ecc94b";
+          c.lineWidth = 1.4;
+          c.setLineDash([4, 3]);
+          c.strokeRect(-dw / 2, -dh / 2, dw, dh);
+          c.setLineDash([]);
+          c.beginPath();
+          c.moveTo(0, -dh / 2);
+          c.lineTo(0, -dh / 2 - 20);
+          c.stroke();
+          c.fillStyle = "#63b3ed";
+          c.beginPath();
+          c.arc(0, -dh / 2 - 20, 5.5, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+          const pts = [
+            [-dw / 2, -dh / 2], [0, -dh / 2], [dw / 2, -dh / 2],
+            [dw / 2, 0], [dw / 2, dh / 2], [0, dh / 2],
+            [-dw / 2, dh / 2], [-dw / 2, 0]
+          ];
+          c.fillStyle = editSingleDir ? "#63b3ed" : "#ecc94b";
+          for (const [hx, hy] of pts) {
+            c.fillRect(hx - 4, hy - 4, 8, 8);
+            c.strokeRect(hx - 4, hy - 4, 8, 8);
+          }
+          c.restore();
+        }
+      }
+    };
+
+    if (resolvedDir.behindHero) {
+      drawVfxAndGizmo();
+    }
     drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false);
     if (!(editMode === "skill" && String(activeSkill?.target_mode || "").toLowerCase() === "self")) {
       drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monOpt?.textContent || "Alvo", 0, 0, isTargetHit);
+    }
+    if (!resolvedDir.behindHero) {
+      drawVfxAndGizmo();
     }
     if (floatingDmg && nowTs < floatingDmg.until) {
       const prog = 1 - (floatingDmg.until - nowTs) / 750;
@@ -880,134 +1168,6 @@ export function createAnimationsModule(ctx) {
       c.fillStyle = "#fc8181";
       c.beginPath(); c.arc(px, py, 5, 0, Math.PI * 2); c.fill();
       c.font = "bold 9px sans-serif"; c.fillText("CHEGADA", px, py - 8);
-    }
-
-    const sF = vals.startFrame;
-    const eF = Math.max(sF, vals.endFrame);
-    const dt = Math.max(0, nowTs - (lastFrameTs || nowTs));
-    if (isPlaying) {
-      if (inFlightTraj) {
-        trajProgress = Math.min(1, trajProgress + dt / 165);
-        const sx = vfxOrigin.x + (startPin ? startPin.offX : 0);
-        const sy = vfxOrigin.y + (startPin ? startPin.offY : -22);
-        const ex = vfxTarget.x + (endPin ? endPin.offX : 0);
-        const ey = vfxTarget.y + (endPin ? endPin.offY : -22);
-        const bx = sx + (ex - sx) * trajProgress;
-        const by = sy + (ey - sy) * trajProgress;
-        c.save();
-        c.translate(bx, by);
-        c.rotate(Math.atan2(ey - sy, ex - sx));
-        c.fillStyle = vals.tint || "#63b3ed";
-        c.fillRect(-12, -2, 24, 4);
-        c.restore();
-        if (trajProgress >= 1) {
-          inFlightTraj = false;
-          lastFrameTs = nowTs;
-        }
-      } else {
-        const frameDur = 1000 / Math.max(6, vals.fps);
-        if (dt >= frameDur) {
-          lastFrameTs = nowTs;
-          curFrameIdx += 1;
-          if (curFrameIdx > eF) {
-            if (isLooping) curFrameIdx = sF;
-            else { curFrameIdx = eF; isPlaying = false; }
-          }
-          updateFrameCounter();
-        }
-      }
-    }
-
-    const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
-    const vfxMeta = pendingRedraw || currentAnim;
-    if (!inFlightTraj && vfxSource && vfxMeta) {
-      const fw = Math.max(1, vfxMeta.frameWidth || 192);
-      const fh = Math.max(1, vfxMeta.frameHeight || 192);
-      const cols = Math.max(1, vfxMeta.cols || Math.floor((vfxSource.width || vfxSource.naturalWidth) / fw));
-      const fIdx = Math.max(sF, Math.min(eF, curFrameIdx));
-      const col = fIdx % cols;
-      const row = Math.floor(fIdx / cols);
-      const maxDim = Math.max(fw, fh);
-      const fillRatio = Math.max(0.35, Math.min(1.0, Number(vfxMeta.visualFillRatio || 0.75)));
-      const fillComp = Math.max(0.85, Math.min(1.55, 0.72 / fillRatio));
-      const tScaleX = (vals.basePx * fillComp * vals.scaleX) / maxDim;
-      const tScaleY = (vals.basePx * fillComp * vals.scaleY) / maxDim;
-
-      const optOffX = Number(vfxMeta.anchorOffsetX || 0) * fw * tScaleX * (vals.flipX ? -1 : 1);
-      const optOffY = Number(vfxMeta.anchorOffsetY || 0) * fh * tScaleY;
-
-      let fx = vfxTarget.x;
-      let fy = vfxTarget.y - monPx * 0.34;
-      if (vals.originMode === "caster") {
-        fx = vfxOrigin.x;
-        fy = vfxOrigin.y - TARGET_GERALT_PX * 0.34;
-      } else if (vals.originMode === "caster_ground") {
-        fx = vfxOrigin.x;
-        fy = vfxOrigin.y;
-      } else if (vals.originMode === "ground") {
-        fx = vfxTarget.x;
-        fy = vfxTarget.y;
-      } else if (vals.originMode === "front") {
-        const fDir = { down: [0, 1], left: [-1, 0], right: [1, 0], up: [0, -1] }[heroFacing] || [1, 0];
-        fx = vfxOrigin.x + fDir[0] * 28;
-        fy = (vfxOrigin.y - TARGET_GERALT_PX * 0.34) + fDir[1] * 20;
-      }
-
-      const cx = fx - optOffX + vals.offsetX;
-      const cy = fy - optOffY + vals.offsetY;
-      const dw = fw * tScaleX;
-      const dh = fh * tScaleY;
-      const aimRad = vals.autoAim ? Math.atan2(vfxTarget.y - vfxOrigin.y, vfxTarget.x - vfxOrigin.x) : 0;
-      const rotRad = aimRad + (vals.rotation * Math.PI) / 180;
-
-      gizmoState = { cx, cy, dw, dh, rotRad, basePx: vals.basePx, fillComp, maxDim, fw, fh };
-
-      c.save();
-      c.translate(cx, cy);
-      c.rotate(rotRad);
-      if (vals.flipX) c.scale(-1, 1);
-      c.drawImage(vfxSource, col * fw, row * fh, fw, fh, -dw / 2, -dh / 2, dw, dh);
-      if (vals.tint) {
-        c.globalCompositeOperation = "source-atop";
-        c.fillStyle = vals.tint;
-        c.globalAlpha = 0.45;
-        c.fillRect(-dw / 2, -dh / 2, dw, dh);
-      }
-      c.restore();
-
-      // Gizmo Visual Interativo (Caixa + Alças de Redimensionamento e Rotação)
-      if (document.getElementById("chk-vfx-gizmo")?.checked) {
-        c.save();
-        c.translate(cx, cy);
-        c.rotate(rotRad);
-        c.strokeStyle = "#ecc94b";
-        c.lineWidth = 1.4;
-        c.setLineDash([4, 3]);
-        c.strokeRect(-dw / 2, -dh / 2, dw, dh);
-        c.setLineDash([]);
-        // Pino de rotação superior
-        c.beginPath();
-        c.moveTo(0, -dh / 2);
-        c.lineTo(0, -dh / 2 - 20);
-        c.stroke();
-        c.fillStyle = "#63b3ed";
-        c.beginPath();
-        c.arc(0, -dh / 2 - 20, 5.5, 0, Math.PI * 2);
-        c.fill();
-        c.stroke();
-        // 8 alças (4 cantos + 4 laterais)
-        const pts = [
-          [-dw / 2, -dh / 2], [0, -dh / 2], [dw / 2, -dh / 2],
-          [dw / 2, 0], [dw / 2, dh / 2], [0, dh / 2],
-          [-dw / 2, dh / 2], [-dw / 2, 0]
-        ];
-        c.fillStyle = "#ecc94b";
-        for (const [hx, hy] of pts) {
-          c.fillRect(hx - 4, hy - 4, 8, 8);
-          c.strokeRect(hx - 4, hy - 4, 8, 8);
-        }
-        c.restore();
-      }
     }
 
     rafId = requestAnimationFrame(drawSimulatorFrame);
@@ -1179,7 +1339,7 @@ export function createAnimationsModule(ctx) {
       });
       card.addEventListener("click", () => {
         clearInterval(hoverTimer);
-        setCurrentAnimationAsset(a);
+        setCurrentAnimationAsset(a, { autoDetect: true });
         document.getElementById("modal-vfx-gallery")?.classList.add("hidden");
         playOnce();
       });
@@ -1191,24 +1351,7 @@ export function createAnimationsModule(ctx) {
     if (!currentAnim) return;
     const vals = readFormValues();
     try {
-      const ovPayload = {
-        scale: vals.scale,
-        scaleX: vals.scaleX,
-        scaleY: vals.scaleY,
-        fps: vals.fps,
-        startFrame: vals.startFrame,
-        endFrame: vals.endFrame,
-        tint: vals.tint || undefined,
-        originMode: vals.originMode,
-        offsetX: vals.offsetX,
-        offsetY: vals.offsetY,
-        ...(startPin ? { startOffsetX: startPin.offX, startOffsetY: startPin.offY } : {}),
-        ...(endPin ? { endOffsetX: endPin.offX, endOffsetY: endPin.offY } : {}),
-        rotation: vals.rotation,
-        autoAim: vals.autoAim,
-        flipX: vals.flipX,
-        range: vals.range
-      };
+      const ovPayload = buildFullOverrideObject(vals);
 
       let res;
       if (editMode === "skill" && activeSkill) {
@@ -1350,8 +1493,139 @@ export function createAnimationsModule(ctx) {
         offsetY: 0
       });
       positionTargetForRange(p.range, p.range === 0 ? "self" : "nearest");
+      if ((btn.dataset.preset === "melee_slash" || btn.dataset.preset === "heavy_impact") && directionalMode !== "sheet4x4") {
+        directionalMode = "auto4";
+        baseDirection = "right";
+        dirOverrides = {};
+        editSingleDir = false;
+      }
+      baseFormCache = readFormValues();
+      syncDirectionalUI();
       playOnce();
     });
+  });
+
+  // Controles de Sincronia Direcional (4 Direções + Folha 4x4 + Ajuste Fino + Copiar para Outros Heróis)
+  document.querySelectorAll(".vfx-dirmode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      directionalMode = btn.dataset.dirmode || "none";
+      if (directionalMode !== "none" && !baseFormCache) baseFormCache = readFormValues();
+      syncDirectionalUI();
+      playOnce();
+    });
+  });
+
+  document.getElementById("btn-vfx-autogen-dirs")?.addEventListener("click", () => {
+    editSingleDir = false;
+    baseFormCache = readFormValues();
+    baseDirection = heroFacing;
+    directionalMode = "auto4";
+    dirOverrides = {};
+    syncDirectionalUI();
+    playOnce();
+    showToast(`3 direções geradas automaticamente a partir de ${heroFacing.toUpperCase()}!`, "success");
+  });
+
+  const switchTestFacing = (dir) => {
+    heroFacing = dir || "down";
+    document.querySelectorAll(".vfx-dir-btn").forEach((b) => b.classList.toggle("active", b.dataset.dir === heroFacing));
+    loadSingleDirSlidersForFacing();
+    playOnce();
+  };
+  document.querySelectorAll(".vfx-quicktest-dir").forEach((btn) => {
+    btn.addEventListener("click", () => switchTestFacing(btn.dataset.dir));
+  });
+
+  document.getElementById("chk-vfx-edit-single-dir")?.addEventListener("change", (e) => {
+    editSingleDir = Boolean(e.target.checked);
+    if (editSingleDir) {
+      if (!baseFormCache) baseFormCache = readFormValues();
+      loadSingleDirSlidersForFacing();
+    } else {
+      if (baseFormCache) applyFormValues(baseFormCache);
+      syncDirectionalUI();
+    }
+  });
+
+  document.getElementById("chk-vfx-behind-hero")?.addEventListener("change", (e) => {
+    const chk = Boolean(e.target.checked);
+    if (editSingleDir) commitSingleDirField({ behindHero: chk });
+    else behindHero = chk;
+    syncDirectionalUI();
+  });
+
+  document.getElementById("btn-vfx-reset-cur-dir")?.addEventListener("click", () => {
+    if (dirOverrides && dirOverrides[heroFacing]) {
+      const next = { ...dirOverrides };
+      delete next[heroFacing];
+      dirOverrides = next;
+    }
+    loadSingleDirSlidersForFacing();
+    playOnce();
+  });
+
+  // Modal: Copiar Ajuste desta Skill para Outros Heróis
+  const renderCloneModal = () => {
+    if (editMode !== "skill" || !activeSkill) return;
+    const listEl = document.getElementById("vfx-clone-targets-list");
+    const srcLbl = document.getElementById("vfx-clone-source-label");
+    if (srcLbl) srcLbl.textContent = `Origem: ${activeSkill.heroName} [${activeSkill.slot}] ${activeSkill.name}`;
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    const curSlot = Number(activeSkill.slot || 1);
+    const candidates = allHeroSkills
+      .filter((s) => s.id !== activeSkill.id && Number(s.slot) === curSlot)
+      .sort((a, b) => String(a.hero_id).localeCompare(String(b.hero_id)));
+
+    candidates.forEach((s) => {
+      const hObj = heroesList.find((h) => h.id === s.hero_id);
+      const row = document.createElement("label");
+      row.style.cssText = "display:flex; align-items:center; gap:6px; background:#140f0b; border:1px solid #3c2e21; border-radius:4px; padding:5px 8px; font-size:0.74rem; color:#f7fafc; cursor:pointer;";
+      row.innerHTML = `<input type="checkbox" class="vfx-clone-chk" value="${s.id}" style="width:auto;"> <span><strong>${hObj?.name || s.hero_id}</strong> <span style="color:#a0aec0;">[${s.slot}] ${s.name}</span></span>`;
+      listEl.appendChild(row);
+    });
+  };
+  document.getElementById("btn-vfx-open-clone")?.addEventListener("click", () => {
+    if (editMode !== "skill" || !activeSkill) {
+      showToast("Selecione uma habilidade de herói primeiro.", "warning");
+      return;
+    }
+    renderCloneModal();
+    document.getElementById("modal-vfx-clone-heroes")?.classList.remove("hidden");
+  });
+  document.getElementById("btn-close-vfx-clone")?.addEventListener("click", () => {
+    document.getElementById("modal-vfx-clone-heroes")?.classList.add("hidden");
+  });
+  document.getElementById("btn-vfx-clone-cancel")?.addEventListener("click", () => {
+    document.getElementById("modal-vfx-clone-heroes")?.classList.add("hidden");
+  });
+  document.getElementById("btn-vfx-clone-select-all")?.addEventListener("click", () => {
+    document.querySelectorAll(".vfx-clone-chk").forEach((c) => { c.checked = true; });
+  });
+  document.getElementById("btn-vfx-clone-clear-all")?.addEventListener("click", () => {
+    document.querySelectorAll(".vfx-clone-chk").forEach((c) => { c.checked = false; });
+  });
+  document.getElementById("btn-vfx-clone-confirm")?.addEventListener("click", async () => {
+    if (!activeSkill) return;
+    const ids = [...document.querySelectorAll(".vfx-clone-chk:checked")].map((c) => c.value);
+    if (!ids.length) {
+      showToast("Marque pelo menos 1 herói de destino.", "warning");
+      return;
+    }
+    try {
+      await saveCurrentVfx();
+      const res = await apiFetch("/api/admin/vfx/clone-skill-override", {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({ sourceSkillId: activeSkill.id, targetSkillIds: ids })
+      });
+      if (!res?.ok) throw new Error(res?.error || "Falha ao clonar ajuste.");
+      document.getElementById("modal-vfx-clone-heroes")?.classList.add("hidden");
+      showToast(res.message || `Copiado para ${res.updatedCount} habilidade(s)!`, "success");
+      await loadAnimations({ preserveSelection: true });
+    } catch (err) {
+      await customAlert("Erro ao copiar ajuste", err.message || String(err));
+    }
   });
 
   // Dimensão Geral / Largura / Altura / Manter Proporção
@@ -1406,16 +1680,25 @@ export function createAnimationsModule(ctx) {
     if (lbl) lbl.textContent = String(e.target.value || "24");
   });
   document.getElementById("vfx-offset-x")?.addEventListener("input", (e) => {
+    const v = parseInt(e.target.value || "0", 10) || 0;
     const lbl = document.getElementById("vfx-ox-label");
-    if (lbl) lbl.textContent = `${e.target.value || 0}px`;
+    if (lbl) lbl.textContent = `${v}px`;
+    commitSingleDirField({ offsetX: v });
   });
   document.getElementById("vfx-offset-y")?.addEventListener("input", (e) => {
+    const v = parseInt(e.target.value || "0", 10) || 0;
     const lbl = document.getElementById("vfx-oy-label");
-    if (lbl) lbl.textContent = `${e.target.value || 0}px`;
+    if (lbl) lbl.textContent = `${v}px`;
+    commitSingleDirField({ offsetY: v });
   });
   document.getElementById("vfx-rotation")?.addEventListener("input", (e) => {
+    const v = parseInt(e.target.value || "0", 10) || 0;
     const lbl = document.getElementById("vfx-rot-label");
-    if (lbl) lbl.textContent = `${e.target.value || 0}°`;
+    if (lbl) lbl.textContent = `${v}°`;
+    commitSingleDirField({ rotation: v });
+  });
+  document.getElementById("vfx-flip-x")?.addEventListener("change", (e) => {
+    commitSingleDirField({ flipX: Boolean(e.target.checked) });
   });
 
   const syncFrameSliders = () => {
@@ -1678,6 +1961,7 @@ export function createAnimationsModule(ctx) {
         if (oyEl) oyEl.value = ny;
         if (oxLbl) oxLbl.textContent = `${nx}px`;
         if (oyLbl) oyLbl.textContent = `${ny}px`;
+        commitSingleDirField({ offsetX: nx, offsetY: ny });
       } else if (dragInfo.mode === "vfx_rot") {
         const deg = Math.round((Math.atan2(pt.y - gizmoState.cy, pt.x - gizmoState.cx) * 180) / Math.PI) + 90;
         const normDeg = Math.max(-180, Math.min(180, ((deg + 180) % 360) - 180));
@@ -1685,6 +1969,7 @@ export function createAnimationsModule(ctx) {
         const rotLbl = document.getElementById("vfx-rot-label");
         if (rotEl) rotEl.value = normDeg;
         if (rotLbl) rotLbl.textContent = `${normDeg}°`;
+        commitSingleDirField({ rotation: normDeg });
       } else if (dragInfo.mode === "vfx_resize") {
         const { lx, ly } = toLocalGizmo(pt);
         const keepRatio = Boolean(document.getElementById("vfx-keep-ratio")?.checked);
@@ -1712,6 +1997,11 @@ export function createAnimationsModule(ctx) {
         if (hEl) hEl.value = newH;
         if (wLbl) wLbl.textContent = `${newW}px`;
         if (hLbl) hLbl.textContent = `${newH}px`;
+        const bPx = getBasePxForSkill();
+        commitSingleDirField({
+          scaleX: Math.round((newW / bPx) * 100) / 100,
+          scaleY: Math.round((newH / bPx) * 100) / 100
+        });
       }
     });
 

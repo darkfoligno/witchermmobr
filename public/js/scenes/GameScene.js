@@ -7821,22 +7821,6 @@ export class GameScene extends Phaser.Scene {
         ? data.vfx_override
         : (skillFromUi?.vfx_override && typeof skillFromUi.vfx_override === "object" ? skillFromUi.vfx_override : {});
 
-      const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
-      const startFrame = Math.max(0, Number(ov.startFrame ?? meta.startFrame ?? 0));
-      const endFrame = Math.max(startFrame, Number(ov.endFrame ?? meta.endFrame ?? (totalFrames - 1)));
-      const fps = Number(ov.fps || meta.fps) || 20;
-      const animPlayKey = (ov.fps || ov.startFrame !== undefined || ov.endFrame !== undefined)
-        ? `${resolvedKey}_f${startFrame}_${endFrame}_fps${fps}`
-        : resolvedKey;
-      if (!this.anims.exists(animPlayKey)) {
-        this.anims.create({
-          key: animPlayKey,
-          frames: this.anims.generateFrameNumbers(resolvedKey, { start: startFrame, end: endFrame }),
-          frameRate: fps,
-          repeat: 0
-        });
-      }
-
       let caster = null;
       if (data.playerId) {
         caster = (data.playerId === this.localPlayer?.id)
@@ -7872,11 +7856,35 @@ export class GameScene extends Phaser.Scene {
       const isRangedLine = originOverride === "projectile"
         || (!isSelfBuff && !isFrontHero && !isAoeSelf && !isAoeArea && !isMelee && (rangeVal > 105 || tMode === "projectile" || tMode === "line"));
 
-      const facing = data.facing || this.localPlayer?.facing || "down";
       const dxAim = tgtX - casterX;
       const dyAim = tgtY - casterY;
       const aimDist = Math.hypot(dxAim, dyAim);
       const hasDistinctTarget = Boolean(target && aimDist > 4);
+      let facing = data.facing || this.localPlayer?.facing || "down";
+      if (hasDistinctTarget) {
+        facing = Math.abs(dxAim) >= Math.abs(dyAim) ? (dxAim < 0 ? "left" : "right") : (dyAim < 0 ? "up" : "down");
+      }
+
+      const effectiveOriginMode = originOverride || (isSelfBuff ? "caster" : (isAoeArea || isGroundFeet ? "ground" : (isFrontHero || isMelee ? "front" : "target")));
+      const dirSync = (window.VfxDirectionSync && (ov.directionalMode === "auto4" || ov.directionalMode === "sheet4x4" || ov.dirOverrides))
+        ? window.VfxDirectionSync.resolve({ override: ov, manifestEntry: meta, facing, originMode: effectiveOriginMode })
+        : null;
+
+      const totalFrames = Math.max(1, Number(meta.frames || meta.frame_count || 10));
+      const startFrame = dirSync ? dirSync.startFrame : Math.max(0, Number(ov.startFrame ?? meta.startFrame ?? 0));
+      const endFrame = dirSync ? dirSync.endFrame : Math.max(startFrame, Number(ov.endFrame ?? meta.endFrame ?? (totalFrames - 1)));
+      const fps = Number(ov.fps || meta.fps) || 20;
+      const animPlayKey = (dirSync || ov.fps || ov.startFrame !== undefined || ov.endFrame !== undefined)
+        ? `${resolvedKey}_f${startFrame}_${endFrame}_fps${fps}`
+        : resolvedKey;
+      if (!this.anims.exists(animPlayKey)) {
+        this.anims.create({
+          key: animPlayKey,
+          frames: this.anims.generateFrameNumbers(resolvedKey, { start: startFrame, end: endFrame }),
+          frameRate: fps,
+          repeat: 0
+        });
+      }
 
       const fw = Math.max(1, Number(meta.frameWidth || 192));
       const fh = Math.max(1, Number(meta.frameHeight || 192));
@@ -7886,19 +7894,23 @@ export class GameScene extends Phaser.Scene {
       let baseDesiredPx = 96;
       if (isUltimateBig) baseDesiredPx = 138;
       else if (isMelee || isBasicAttack) baseDesiredPx = 76;
-      const scaleMultX = Number(ov.scaleX ?? ov.scale ?? meta.scale ?? 1.0);
-      const scaleMultY = Number(ov.scaleY ?? ov.scale ?? meta.scale ?? 1.0);
+      const scaleMultX = dirSync ? dirSync.scaleX : Number(ov.scaleX ?? ov.scale ?? meta.scale ?? 1.0);
+      const scaleMultY = dirSync ? dirSync.scaleY : Number(ov.scaleY ?? ov.scale ?? meta.scale ?? 1.0);
       const targetScaleX = ((baseDesiredPx * fillComp) / maxDim) * (Number.isFinite(scaleMultX) && scaleMultX > 0 ? scaleMultX : 1.0);
       const targetScaleY = ((baseDesiredPx * fillComp) / maxDim) * (Number.isFinite(scaleMultY) && scaleMultY > 0 ? scaleMultY : 1.0);
       const targetScale = (targetScaleX + targetScaleY) / 2;
 
-      const flipLeft = ov.flipX !== undefined
-        ? Boolean(ov.flipX)
-        : ((cleanLower !== "30FPS_FA01_02_Thrust") && isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4)));
+      const flipLeft = dirSync
+        ? dirSync.flipX
+        : (ov.flipX !== undefined
+          ? Boolean(ov.flipX)
+          : ((cleanLower !== "30FPS_FA01_02_Thrust") && isMelee && (facing === "left" || (hasDistinctTarget && dxAim < -4))));
+      const flipTop = dirSync ? Boolean(dirSync.flipY) : Boolean(ov.flipY);
+      const behindHero = dirSync ? Boolean(dirSync.behindHero) : Boolean(ov.behindHero);
       const optOffX = Number(meta.anchorOffsetX || 0) * fw * targetScaleX * (flipLeft ? -1 : 1);
       const optOffY = Number(meta.anchorOffsetY || 0) * fh * targetScaleY;
-      const userOffX = Number(ov.endOffsetX ?? ov.offsetX ?? meta.defaultOffsetX ?? 0);
-      const userOffY = Number(ov.endOffsetY ?? ov.offsetY ?? meta.defaultOffsetY ?? 0);
+      const userOffX = dirSync ? dirSync.offsetX : Number(ov.endOffsetX ?? ov.offsetX ?? meta.defaultOffsetX ?? 0);
+      const userOffY = dirSync ? dirSync.offsetY : Number(ov.endOffsetY ?? ov.offsetY ?? meta.defaultOffsetY ?? 0);
 
       const spawnImpact = () => {
         if (!this.add || !this.textures.exists(resolvedKey)) return;
@@ -7964,18 +7976,23 @@ export class GameScene extends Phaser.Scene {
         animSprite.setOrigin(0.5, 0.5);
         animSprite.setBlendMode(String(ov.blendMode || "").toUpperCase() === "ADD" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
         animSprite.setScale(targetScaleX, targetScaleY);
-        animSprite.setDepth(Math.max(caster?.depth || 100, target?.depth || 100, 100 + Math.floor(fy)) + 6);
+        const computeDepth = (baseY, baseSprite) => {
+          if (behindHero && caster) return Math.max(1, (caster.depth || 100) - 0.5);
+          return Math.max(baseSprite?.depth || 100, caster?.depth || 100, target?.depth || 100, 100 + Math.floor(baseY)) + 6;
+        };
+        animSprite.setDepth(computeDepth(fy, caster));
         if (ov.tint && /^#[0-9a-fA-F]{6}$/.test(String(ov.tint))) {
           animSprite.setTint(parseInt(String(ov.tint).slice(1), 16));
         }
 
-        const extraRad = Phaser.Math.DegToRad(Number(ov.rotation ?? meta.defaultRotation ?? 0));
-        if (cleanLower === "30FPS_FA01_02_Thrust" || ov.autoAim) {
+        const extraRad = Phaser.Math.DegToRad(dirSync ? dirSync.rotation : Number(ov.rotation ?? meta.defaultRotation ?? 0));
+        if ((cleanLower === "30FPS_FA01_02_Thrust" && !dirSync) || ov.autoAim) {
           const fMap = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
           animSprite.setRotation((hasDistinctTarget ? Math.atan2(dyAim, dxAim) : (fMap[facing] ?? 0)) + extraRad);
         } else {
           animSprite.setRotation(extraRad);
           if (flipLeft) animSprite.setFlipX(true);
+          if (flipTop) animSprite.setFlipY(true);
         }
 
         let followFn = null;
@@ -7985,7 +8002,7 @@ export class GameScene extends Phaser.Scene {
             const nx = anchorSprite.x + anchorOffX - optOffX + userOffX;
             const ny = anchorSprite.y + anchorOffY - optOffY + userOffY;
             animSprite.setPosition(nx, ny);
-            animSprite.setDepth(Math.max(anchorSprite.depth || 100, 100 + Math.floor(anchorSprite.y)) + 6);
+            animSprite.setDepth(computeDepth(anchorSprite.y, anchorSprite));
           };
           this.events.on("update", followFn);
         }

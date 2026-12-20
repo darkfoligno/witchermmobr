@@ -428,7 +428,68 @@ function sanitizeVfxOverride(raw = {}) {
     if (om !== "auto") out.originMode = om;
   }
   if (raw.flipX !== undefined && raw.flipX !== null) out.flipX = Boolean(raw.flipX);
+  if (raw.flipY !== undefined && raw.flipY !== null) out.flipY = Boolean(raw.flipY);
+  if (raw.behindHero !== undefined && raw.behindHero !== null) out.behindHero = Boolean(raw.behindHero);
   if (raw.autoAim !== undefined && raw.autoAim !== null) out.autoAim = Boolean(raw.autoAim);
+
+  if (raw.directionalMode !== undefined && raw.directionalMode !== null && raw.directionalMode !== "") {
+    const dm = String(raw.directionalMode).trim();
+    if (!["none", "auto4", "sheet4x4"].includes(dm)) {
+      return { ok: false, error: "directionalMode inválido (use none, auto4 ou sheet4x4)." };
+    }
+    if (dm !== "none") out.directionalMode = dm;
+  }
+  if (raw.baseDirection !== undefined && raw.baseDirection !== null && raw.baseDirection !== "") {
+    const bd = String(raw.baseDirection).trim().toLowerCase();
+    if (!["down", "left", "right", "up"].includes(bd)) {
+      return { ok: false, error: "baseDirection inválido." };
+    }
+    out.baseDirection = bd;
+  }
+  if (raw.torsoPivotY !== undefined && raw.torsoPivotY !== null && raw.torsoPivotY !== "") {
+    const tp = Number(raw.torsoPivotY);
+    if (!Number.isFinite(tp) || tp < -120 || tp > 120) {
+      return { ok: false, error: "torsoPivotY inválido (-120 a 120)." };
+    }
+    out.torsoPivotY = Math.round(tp);
+  }
+  if (raw.dirOverrides !== undefined && raw.dirOverrides !== null) {
+    if (typeof raw.dirOverrides !== "object" || Array.isArray(raw.dirOverrides)) {
+      return { ok: false, error: "dirOverrides deve ser um objeto." };
+    }
+    const cleanDirs = {};
+    for (const dir of ["down", "left", "right", "up"]) {
+      const sub = raw.dirOverrides[dir];
+      if (!sub || typeof sub !== "object" || Array.isArray(sub)) continue;
+      const dOut = {};
+      for (const okKey of ["offsetX", "offsetY"]) {
+        if (sub[okKey] !== undefined && sub[okKey] !== null && sub[okKey] !== "") {
+          const r = checkOffset(sub[okKey], `${dir}.${okKey}`, 300);
+          if (r.err) return { ok: false, error: r.err };
+          dOut[okKey] = r.val;
+        }
+      }
+      if (sub.rotation !== undefined && sub.rotation !== null && sub.rotation !== "") {
+        const rv = Number(sub.rotation);
+        if (!Number.isFinite(rv) || rv < -360 || rv > 360) {
+          return { ok: false, error: `${dir}.rotation inválida.` };
+        }
+        dOut.rotation = Math.round(rv);
+      }
+      for (const skKey of ["scaleX", "scaleY"]) {
+        if (sub[skKey] !== undefined && sub[skKey] !== null && sub[skKey] !== "") {
+          const r = clampScale(sub[skKey], `${dir}.${skKey}`);
+          if (r.err) return { ok: false, error: r.err };
+          dOut[skKey] = r.val;
+        }
+      }
+      if (sub.flipX !== undefined && sub.flipX !== null) dOut.flipX = Boolean(sub.flipX);
+      if (sub.flipY !== undefined && sub.flipY !== null) dOut.flipY = Boolean(sub.flipY);
+      if (sub.behindHero !== undefined && sub.behindHero !== null) dOut.behindHero = Boolean(sub.behindHero);
+      if (Object.keys(dOut).length > 0) cleanDirs[dir] = dOut;
+    }
+    if (Object.keys(cleanDirs).length > 0) out.dirOverrides = cleanDirs;
+  }
   if (raw.blendMode !== undefined && raw.blendMode !== null && raw.blendMode !== "") {
     const bm = String(raw.blendMode).toUpperCase();
     if (bm === "NORMAL" || bm === "ADD") out.blendMode = bm;
@@ -835,6 +896,79 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         animation_id: nextAnimId,
         range: nextRange,
         vfx_override: cleanOv
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/vfx/clone-skill-override", checkAdminAuth, async (req, res) => {
+    try {
+      const { sourceSkillId, targetSkillIds } = req.body || {};
+      const srcId = String(sourceSkillId || "").trim();
+      const targets = Array.isArray(targetSkillIds)
+        ? [...new Set(targetSkillIds.map((x) => String(x || "").trim()).filter((x) => x && x !== srcId))]
+        : [];
+      if (!srcId) return res.status(400).json({ ok: false, error: "sourceSkillId obrigatório." });
+      if (targets.length === 0) return res.status(400).json({ ok: false, error: "Selecione ao menos 1 skill de destino." });
+
+      const srcRes = await db.execute({
+        sql: "SELECT id, hero_id, slot, animation_id, range, vfx_override FROM skills WHERE id = ? LIMIT 1",
+        args: [srcId]
+      });
+      if (srcRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: `Skill origem '${srcId}' não encontrada.` });
+      }
+      const src = srcRes.rows[0];
+      let parsedOv = null;
+      if (src.vfx_override) {
+        try { parsedOv = JSON.parse(src.vfx_override); } catch { parsedOv = null; }
+      }
+      const cleanOv = parsedOv ? sanitizeVfxOverride(parsedOv) : { ok: true, value: null };
+      if (!cleanOv.ok) return res.status(400).json({ ok: false, error: cleanOv.error });
+
+      const animCheck = validateAnimationAsset(rootDir, src.animation_id);
+      const ovJson = cleanOv.value ? JSON.stringify(cleanOv.value) : null;
+      const updatedSkills = [];
+
+      await db.execute("BEGIN");
+      try {
+        for (const tid of targets) {
+          const tRes = await db.execute({ sql: "SELECT id, hero_id, slot FROM skills WHERE id = ? LIMIT 1", args: [tid] });
+          if (tRes.rows.length === 0) continue;
+          const tRow = tRes.rows[0];
+          await db.execute({
+            sql: "UPDATE skills SET animation_id = ?, range = ?, vfx_override = ? WHERE id = ?",
+            args: [src.animation_id, Number(src.range || 85), ovJson, tid]
+          });
+          updatedSkills.push(tRow);
+        }
+        await db.execute("COMMIT");
+      } catch (txErr) {
+        try { await db.execute("ROLLBACK"); } catch {}
+        throw txErr;
+      }
+
+      await gameData.loadAll();
+      for (const u of updatedSkills) {
+        gameEngine?.io?.emit("vfx_runtime_updated", {
+          type: "skill",
+          skillId: u.id,
+          heroId: u.hero_id,
+          slot: Number(u.slot || 1),
+          animation_id: src.animation_id,
+          cleanKey: animCheck.ok ? (animCheck.cleanKey || null) : null,
+          manifestEntry: animCheck.ok ? (animCheck.meta || null) : null,
+          range: Number(src.range || 85),
+          vfx_override: cleanOv.value,
+          timestamp: Date.now()
+        });
+      }
+
+      res.json({
+        ok: true,
+        updatedCount: updatedSkills.length,
+        message: `Ajuste copiado para ${updatedSkills.length} habilidade(s) e sincronizado em tempo real.`
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

@@ -2162,6 +2162,97 @@ const MIGRATIONS = [
 
       console.log(`[Migration 035_chorabash_sprite_and_cap1_6_safezones] Chorabash=newchorabashe; SafeZones geradas em ${fixedSafeZones} mapas.`);
     }
+  },
+  {
+    version: "036_76_monster_scales_and_nocnica_sprite",
+    description: "Aplica reajuste proporcional de escala em 76 monstros (Cap. 1 a 6) e atualiza sprite da Nocnica para nocnicanova.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 036] Backup aviso:", e.message));
+
+      // 1. Troca sprite da Nocnica para nocnicanova
+      await client.execute({
+        sql: "UPDATE monsters SET sprite_key = 'nocnicanova' WHERE id = 'nocnica' OR LOWER(name) = 'nocnica'"
+      });
+
+      // 2. Reajuste proporcional de escala para todos os 76 monstros
+      const SCALE_ADJUSTMENTS = [
+        ["grifo", 1.10], ["rato", 0.75], ["cocatriz", 1.20], ["golem", 1.15], ["liche", 1.10], ["fetulho", 0.70],
+        ["armored_hound", 0.85], ["nekker_warrior", 0.80], ["fiend", 1.25], ["kayran", 1.60], ["zeugl", 1.35],
+        ["draugir", 1.30], ["elemental_da_terra", 1.35], ["elemental_do_fogo", 1.35],
+        ["golyat", 3.00], ["centopeia_gigante", 2.25], ["verme", 2.15], ["tordo", 2.50], ["liche_anciao", 2.00],
+        ["basilisco", 1.70], ["arquegrifo", 2.00], ["pryskirniks", 1.50], ["korrigan", 1.70], ["plumard", 1.70],
+        ["moola", 2.00], ["lamia", 0.80], ["bruxa_ma", 1.45], ["fantasma_da_cinderela", 0.75], ["lobo_mau", 2.00],
+        ["ekhnidea", 2.25], ["abaya", 0.70], ["melusine", 1.55], ["ulfhedinn", 1.20], ["kernun", 1.50],
+        ["chernobog", 2.15], ["hym", 1.30], ["gigante_de_gelo", 5.00], ["ciclope", 1.70], ["morvudd", 1.55],
+        ["fugas", 1.60], ["kraken", 1.60], ["dagon", 1.25],
+        ["caranguejo_das_dunas", 1.80], ["aeschna", 1.30], ["mosca_da_zerrikania", 1.15], ["vibora_de_zerrikania", 2.13],
+        ["anfisbena", 1.75], ["verme_de_areia", 1.50], ["gigaescorpiao", 3.00], ["tatterwing", 1.40], ["chorabash", 1.50],
+        ["hirikka", 1.20], ["therazane", 2.20], ["aranha_gigante_da_zerrikania", 2.00], ["dragao_vermelho", 4.00],
+        ["dao", 1.60], ["manticora", 1.35], ["yghern", 1.20], ["vigilosaur", 1.40], ["peryton", 1.50], ["miasma", 1.40],
+        ["dlc_grigori", 0.55], ["dlc_escuridao_templo", 2.25], ["dlc_mabel", 0.70], ["dlc_shaw_okami", 0.70],
+        ["dlc_aspidochelone", 1.50], ["dlc_boss_nargor", 5.00], ["dlc_bassalto", 1.65], ["dlc_corvino", 0.80],
+        ["dlc_boss_darko", 1.85], ["dlc_asper", 1.70], ["dlc_nightfall", 1.22], ["dlc_boss_verdum", 4.00],
+        ["dlc_soldados_ordem", 0.70], ["dlc_karkan", 2.50], ["dlc_boss_lysandro", 1.20]
+      ];
+
+      const adjustedMap = new Map();
+      for (const [id, mult] of SCALE_ADJUSTMENTS) {
+        const res = await client.execute({ sql: "SELECT id, name, scale, canon_scale_pct FROM monsters WHERE id = ? LIMIT 1", args: [id] });
+        if (!res.rows?.length) {
+          console.warn(`[Migration 036] Monstro não encontrado: ${id}`);
+          continue;
+        }
+        const row = res.rows[0];
+        const oldScale = Number(row.scale || 0.256);
+        const newScale = Number((oldScale * mult).toFixed(4));
+        const oldPct = Number(row.canon_scale_pct || 100);
+        const newPct = Math.max(25, Math.round(oldPct * mult));
+        await client.execute({
+          sql: "UPDATE monsters SET scale = ?, canon_scale_pct = ? WHERE id = ?",
+          args: [newScale, newPct, id]
+        });
+        adjustedMap.set(id, newScale);
+      }
+
+      // 3. Sincroniza overrides de scale nos mapas + sprite da Nocnica em slorvag
+      const mapsRes = await client.execute("SELECT id, published_data, draft_data FROM maps");
+      for (const m of mapsRes.rows) {
+        let changed = false;
+        const patchMap = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          if (Array.isArray(d.spawns)) {
+            d.spawns = d.spawns.map((sp) => {
+              const mid = String(sp?.monsterId || "");
+              if (!mid) return sp;
+              let next = sp;
+              if (mid === "nocnica" && sp.sprite !== "nocnicanova") {
+                next = { ...next, sprite: "nocnicanova" };
+                changed = true;
+              }
+              if (adjustedMap.has(mid) && (sp.scale !== undefined || sp.size_scale !== undefined)) {
+                const { scale: _s, size_scale: _ss, ...rest } = next;
+                next = rest;
+                changed = true;
+              }
+              return next;
+            });
+          }
+          return JSON.stringify(d);
+        };
+        const pub = patchMap(m.published_data);
+        const drf = patchMap(m.draft_data);
+        if (changed) {
+          await client.execute({
+            sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [pub, drf, m.id]
+          });
+        }
+      }
+
+      console.log(`[Migration 036_76_monster_scales_and_nocnica_sprite] ${adjustedMap.size}/76 monstros reescalados e Nocnica=nocnicanova.`);
+    }
   }
 ];
 

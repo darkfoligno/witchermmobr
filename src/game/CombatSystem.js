@@ -2093,7 +2093,7 @@ export class CombatSystem {
     // Default: "nearest" (alvo único)
     if (lockedTarget) {
       const dist = Math.hypot(lockedTarget.x - player.x, lockedTarget.y - player.y);
-      const lockBonus = lockedTarget.isConjunctionBoss ? 64 : 0;
+      const lockBonus = this.getMonsterHitBonus(lockedTarget);
       if (dist <= effectiveRange + 40 + lockBonus) {
         return [lockedTarget];
       }
@@ -2377,6 +2377,17 @@ export class CombatSystem {
     return all.length > 0 ? [all[0]] : [];
   }
 
+  getMonsterHitBonus(mon) {
+    if (!mon) return 0;
+    if (mon.isConjunctionBoss) return 64;
+    const rawScale = Number(mon.template?.scale || mon.scale || 0);
+    const relScale = rawScale > 0 ? (rawScale / 0.256) : (Number(mon.canonScalePct || mon.template?.canon_scale_pct || 100) / 100);
+    if (relScale >= 1.8) {
+      return Math.min(80, Math.round((relScale - 1) * 18));
+    }
+    return 0;
+  }
+
   findMonstersInRange(player, range, originX = null, originY = null, maxTargets = null) {
     const inRange = [];
     const ox = originX !== null ? originX : player.x;
@@ -2385,7 +2396,7 @@ export class CombatSystem {
     for (const mon of this.engine.monsters.values()) {
       if (mon.mapId !== player.mapId || mon.state === "DEAD" || mon.isAlliedSummon || mon.isAllyPet || mon.isUnstuckDisabled?.() || (mon.ownerPlayerId && mon.ownerPlayerId !== player.id)) continue;
       const dist = Math.hypot(mon.x - ox, mon.y - oy);
-      const effRange = mon.isConjunctionBoss ? range + 64 : range;
+      const effRange = range + this.getMonsterHitBonus(mon);
       if (dist <= effRange) {
         inRange.push(mon);
       }

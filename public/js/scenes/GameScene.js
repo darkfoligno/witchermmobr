@@ -1819,8 +1819,8 @@ export class GameScene extends Phaser.Scene {
     const tierStr = String(monsterData.tier || "").toLowerCase();
     const isMini = tierStr === "miniboss" || Boolean(monsterData.isMiniBoss || monsterData.is_mini_boss);
 
-    // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px)
-    const maxPx = TARGET_GERALT_PX * 2.8;
+    // Fonte única de verdade: monsters.scale do banco (calibrada em relação ao Geralt = 60px; suporta gigantes até 8x-10x)
+    const maxPx = Math.max(TARGET_GERALT_PX * 10.0, fh * 8.0);
     const dbScale = Number(monsterData.scale || 0);
     const conjMult = monsterData.isConjunctionBoss ? Math.max(1, Number(monsterData.conjunctionScaleMult || 4.0)) : 1.0;
     let scale;

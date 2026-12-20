@@ -1785,12 +1785,12 @@ function initAdminApp() {
         const sprKey = sp.sprite || tpl?.sprite_key || tpl?.sprite || sp.monsterId;
         const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`, true);
         const codeLow = String(sp.monsterId || "").toLowerCase();
+        const dbScale = Number(sp.scale || sp.size_scale || tpl?.scale || 0);
         const canonPct = Number(tpl?.canon_scale_pct || 0);
-        const explicitScale = Number(sp.scale || sp.size_scale || 0);
         const baseH = canonPct > 0
           ? Math.round(60 * (canonPct / 100))
           : (tpl?.is_boss ? 86 : (codeLow === "lugubre" ? 72 : 54));
-        const targetH = explicitScale > 0 ? Math.round(60 * explicitScale) : baseH;
+        const targetH = dbScale > 0 ? Math.round(256 * dbScale) : baseH;
         if (img) {
           const cols = img.naturalWidth >= 96 ? 4 : 1;
           const rows = img.naturalHeight >= 96 ? 4 : 1;

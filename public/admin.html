@@ -1022,6 +1022,50 @@
                 <button type="button" class="btn-micro vfx-dirmode-btn" data-dirmode="auto4" style="font-size:0.67rem; padding:4px 3px;">Auto 4 Direções</button>
                 <button type="button" class="btn-micro vfx-dirmode-btn" data-dirmode="sheet4x4" style="font-size:0.67rem; padding:4px 3px;">Folha 4x4</button>
               </div>
+              <div id="vfx-dir-canonical-box" style="display:flex; flex-direction:column; gap:5px; background:#0d0907; border:1px solid #3c2e21; border-radius:4px; padding:6px;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                  <div>
+                    <label style="display:block; font-size:0.65rem; color:#a0aec0; margin-bottom:1px;">Direção Nativa</label>
+                    <select id="vfx-dir-native" style="width:100%; font-size:0.69rem; background:#140f0b; color:#fff; border:1px solid #5a452e; border-radius:3px; padding:2px 4px;">
+                      <option value="right">Direita</option>
+                      <option value="left">Esquerda</option>
+                      <option value="down">Baixo</option>
+                      <option value="up">Cima</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.65rem; color:#a0aec0; margin-bottom:1px;">Espelhar Esquerda</label>
+                    <select id="vfx-dir-mirror" style="width:100%; font-size:0.69rem; background:#140f0b; color:#fff; border:1px solid #5a452e; border-radius:3px; padding:2px 4px;">
+                      <option value="flipX">Espelhar (Flip X)</option>
+                      <option value="rotate180">Girar 180°</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#a0aec0;"><span>À Frente</span><strong id="vfx-dir-fwd-lbl" style="color:#ecc94b;">24px</strong></label>
+                    <input type="range" id="vfx-dir-forward" min="-80" max="120" step="2" value="24" style="width:100%;">
+                  </div>
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#a0aec0;"><span>Lateral</span><strong id="vfx-dir-side-lbl" style="color:#ecc94b;">0px</strong></label>
+                    <input type="range" id="vfx-dir-side" min="-80" max="80" step="2" value="0" style="width:100%;">
+                  </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#a0aec0;"><span>Altura Tronco</span><strong id="vfx-dir-torsoy-lbl" style="color:#ecc94b;">-26px</strong></label>
+                    <input type="range" id="vfx-dir-torsoy" min="-70" max="10" step="2" value="-26" style="width:100%;">
+                  </div>
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#a0aec0;"><span>Perspectiva 3/4</span><strong id="vfx-dir-persp-lbl" style="color:#ecc94b;">0.85</strong></label>
+                    <input type="range" id="vfx-dir-persp" min="0.5" max="1.2" step="0.05" value="0.85" style="width:100%;">
+                  </div>
+                </div>
+                <div>
+                  <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#a0aec0;"><span>Ângulo Canônico</span><strong id="vfx-dir-angle-lbl" style="color:#ecc94b;">0°</strong></label>
+                  <input type="range" id="vfx-dir-angle" min="-180" max="180" step="5" value="0" style="width:100%;">
+                </div>
+              </div>
               <button type="button" id="btn-vfx-autogen-dirs" class="btn-micro" style="width:100%; background:#2c5282; border-color:#63b3ed; color:#ebf8ff; font-size:0.69rem; padding:4px 6px; font-weight:bold;">Auto-Gerar 3 Direções desta Base</button>
               <div style="display:flex; align-items:center; gap:3px; flex-wrap:wrap;">
                 <span style="font-size:0.66rem; color:#a0aec0;">Testar:</span>
@@ -1031,15 +1075,15 @@
                 <button type="button" class="btn-micro vfx-quicktest-dir" data-dir="up" style="flex:1; font-size:0.66rem; padding:2px 4px;">Cima</button>
               </div>
               <label style="display:flex; align-items:center; gap:5px; font-size:0.70rem; color:#fbd38d; cursor:pointer;">
-                <input type="checkbox" id="chk-vfx-edit-single-dir" style="width:auto;"> Editar Só a Direção Atual (Ajuste Fino)
+                <input type="checkbox" id="chk-vfx-edit-single-dir" style="width:auto;"> Desvincular só esta direção (Ajuste Fino)
               </label>
               <div id="vfx-dir-finetune-row" style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
                 <label style="display:flex; align-items:center; gap:4px; font-size:0.69rem; color:#cbd5e0; cursor:pointer;">
                   <input type="checkbox" id="chk-vfx-behind-hero" style="width:auto;"> Camada atrás do herói
                 </label>
-                <button type="button" id="btn-vfx-reset-cur-dir" class="btn-micro" style="font-size:0.66rem; padding:2px 6px;">Resetar esta direção</button>
+                <button type="button" id="btn-vfx-reset-cur-dir" class="btn-micro" style="font-size:0.66rem; padding:2px 6px;">Re-vincular direção</button>
               </div>
-              <div id="vfx-dir-finetune-badge" class="hidden" style="font-size:0.67rem; color:#90cdf4; background:rgba(43,108,176,0.28); border:1px solid #4299e1; border-radius:4px; padding:3px 6px;">Editando ajuste fino: BAIXO</div>
+              <div id="vfx-dir-finetune-badge" class="hidden" style="font-size:0.67rem; color:#90cdf4; background:rgba(43,108,176,0.28); border:1px solid #4299e1; border-radius:4px; padding:3px 6px;">Desvinculada: BAIXO</div>
             </div>
 
             <div style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
@@ -4810,7 +4854,7 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261220_vfxDirSync"></script>
-  <script type="module" src="/js/admin.js?v=20261220_vfxDirSync"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261220_vfxDirSyncV2"></script>
+  <script type="module" src="/js/admin.js?v=20261220_vfxDirSyncV2"></script>
 </body>
 </html>

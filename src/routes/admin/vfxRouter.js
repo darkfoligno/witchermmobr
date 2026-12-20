@@ -446,12 +446,40 @@ function sanitizeVfxOverride(raw = {}) {
     }
     out.baseDirection = bd;
   }
-  if (raw.torsoPivotY !== undefined && raw.torsoPivotY !== null && raw.torsoPivotY !== "") {
-    const tp = Number(raw.torsoPivotY);
-    if (!Number.isFinite(tp) || tp < -120 || tp > 120) {
-      return { ok: false, error: "torsoPivotY inválido (-120 a 120)." };
+  if (raw.nativeFacing !== undefined && raw.nativeFacing !== null && raw.nativeFacing !== "") {
+    const nf = String(raw.nativeFacing).trim().toLowerCase();
+    if (!["down", "left", "right", "up"].includes(nf)) {
+      return { ok: false, error: "nativeFacing inválido." };
     }
-    out.torsoPivotY = Math.round(tp);
+    out.nativeFacing = nf;
+  }
+  if (raw.leftMirrorMode !== undefined && raw.leftMirrorMode !== null && raw.leftMirrorMode !== "") {
+    const lm = String(raw.leftMirrorMode).trim();
+    if (!["flipX", "rotate180"].includes(lm)) {
+      return { ok: false, error: "leftMirrorMode inválido." };
+    }
+    out.leftMirrorMode = lm;
+  }
+  for (const [ck, lbl] of [["forward", "Distância à frente"], ["side", "Deslocamento lateral"], ["torsoY", "Altura do tronco"], ["torsoPivotY", "Pivô do tronco"]]) {
+    if (raw[ck] !== undefined && raw[ck] !== null && raw[ck] !== "") {
+      const r = checkOffset(raw[ck], lbl, 240);
+      if (r.err) return { ok: false, error: r.err };
+      out[ck] = r.val;
+    }
+  }
+  if (raw.perspectiveY !== undefined && raw.perspectiveY !== null && raw.perspectiveY !== "") {
+    const py = Number(raw.perspectiveY);
+    if (!Number.isFinite(py) || py < 0.5 || py > 1.2) {
+      return { ok: false, error: "perspectiveY inválido (0.5 a 1.2)." };
+    }
+    out.perspectiveY = Math.round(py * 100) / 100;
+  }
+  if (raw.angle !== undefined && raw.angle !== null && raw.angle !== "") {
+    const av = Number(raw.angle);
+    if (!Number.isFinite(av) || av < -360 || av > 360) {
+      return { ok: false, error: "angle inválido (-360 a 360)." };
+    }
+    out.angle = Math.round(av);
   }
   if (raw.dirOverrides !== undefined && raw.dirOverrides !== null) {
     if (typeof raw.dirOverrides !== "object" || Array.isArray(raw.dirOverrides)) {
@@ -462,6 +490,7 @@ function sanitizeVfxOverride(raw = {}) {
       const sub = raw.dirOverrides[dir];
       if (!sub || typeof sub !== "object" || Array.isArray(sub)) continue;
       const dOut = {};
+      if (sub.locked !== undefined && sub.locked !== null) dOut.locked = Boolean(sub.locked);
       for (const okKey of ["offsetX", "offsetY"]) {
         if (sub[okKey] !== undefined && sub[okKey] !== null && sub[okKey] !== "") {
           const r = checkOffset(sub[okKey], `${dir}.${okKey}`, 300);

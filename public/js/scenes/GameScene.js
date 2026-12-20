@@ -7925,7 +7925,13 @@ export class GameScene extends Phaser.Scene {
         let fx = curTx;
         let fy = curTy - targetH * 0.34;
 
-        if (isSelfBuff || isAoeSelf) {
+        if (dirSync?.useFeetAnchor) {
+          anchorSprite = caster;
+          anchorOffX = 0;
+          anchorOffY = 0;
+          fx = curCx;
+          fy = curCy;
+        } else if (isSelfBuff || isAoeSelf) {
           anchorSprite = caster;
           anchorOffX = 0;
           anchorOffY = isGroundFeet ? 0 : -casterH * 0.34;

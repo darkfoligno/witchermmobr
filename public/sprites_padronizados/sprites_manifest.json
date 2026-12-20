@@ -4159,5 +4159,65 @@
     "scale": 0.28,
     "filter": "linear",
     "category": "hero"
+  },
+  "newchorabashe": {
+    "key": "newchorabashe",
+    "url": "/sprites_padronizados/newchorabashe.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.48,
+    "filter": "linear",
+    "category": "boss"
+  },
+  "nocnicanova": {
+    "key": "nocnicanova",
+    "url": "/sprites_padronizados/nocnicanova.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.48,
+    "filter": "linear",
+    "category": "boss"
+  },
+  "lugosmaluco": {
+    "key": "lugosmaluco",
+    "url": "/sprites_padronizados/lugosmaluco.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "Udalryk": {
+    "key": "Udalryk",
+    "url": "/sprites_padronizados/Udalryk.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.24,
+    "filter": "linear",
+    "category": "npc"
+  },
+  "filhodaputajunior": {
+    "key": "filhodaputajunior",
+    "url": "/sprites_padronizados/filhodaputajunior.png",
+    "cols": 4,
+    "rows": 4,
+    "frameWidth": 256,
+    "frameHeight": 256,
+    "pattern": "4x4",
+    "scale": 0.48,
+    "filter": "linear",
+    "category": "boss"
   }
 }

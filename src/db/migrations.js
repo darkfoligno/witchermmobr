@@ -1999,6 +1999,169 @@ const MIGRATIONS = [
 
       console.log("[Migration 034_vizima_return_portals] Portais de volta adicionados em cripta_real_de_vizima (8) e esgotos_de_vizima (2).");
     }
+  },
+  {
+    version: "035_chorabash_sprite_and_cap1_6_safezones",
+    description: "Atualiza sprite do Chorabash para newchorabashe e garante Safe Zone (16-20 tiles livres) em todos os mapas de capítulos.",
+    async up(client) {
+      await runLocalSqliteBackup().catch((e) => console.warn("[Migration 035] Backup aviso:", e.message));
+
+      // 1. Atualiza Chorabash em monsters
+      await client.execute({
+        sql: "UPDATE monsters SET sprite_key = 'newchorabashe' WHERE id = 'chorabash' OR LOWER(name) = 'chorabash'"
+      });
+
+      // 2. Atualiza referência em canion_das_sombras_escaldantes
+      const canionRes = await client.execute({ sql: "SELECT published_data, draft_data FROM maps WHERE id = ? LIMIT 1", args: ["canion_das_sombras_escaldantes"] });
+      if (canionRes.rows?.length) {
+        const patchCanion = (raw) => {
+          if (!raw) return raw;
+          let d = {};
+          try { d = JSON.parse(raw); } catch { return raw; }
+          if (Array.isArray(d.spawns)) {
+            d.spawns = d.spawns.map((sp) => (String(sp?.monsterId || "").toLowerCase() === "chorabash" ? { ...sp, sprite: "newchorabashe" } : sp));
+          }
+          return JSON.stringify(d);
+        };
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          args: [patchCanion(canionRes.rows[0].published_data), patchCanion(canionRes.rows[0].draft_data), "canion_das_sombras_escaldantes"]
+        });
+      }
+
+      // 3. Garante Safe Zone válida (>= 15 tiles livres) em todos os mapas de capítulos (Cap. 1 a 6)
+      const mapsRes = await client.execute("SELECT id, width, height, published_data, draft_data FROM maps");
+      const specialIds = new Set(["pomarbranco", "taverna", "mapa_cacada_wild_hunt", "ruinas_elficas_instancia"]);
+      let fixedSafeZones = 0;
+
+      for (const row of mapsRes.rows) {
+        if (specialIds.has(row.id)) continue;
+        let d = {};
+        try { d = JSON.parse(row.published_data || row.draft_data || "{}"); } catch { continue; }
+        if (d.isInstanceTemplate || d.isHuntEventMap) continue;
+        const spawns = Array.isArray(d.spawns) ? d.spawns : [];
+        if (!spawns.some((s) => s?.monsterId)) continue;
+
+        const wTiles = Number(d.width) || Math.ceil((Number(row.width) || 1376) / 32);
+        const hTiles = Number(d.height) || Math.ceil((Number(row.height) || 768) / 32);
+        const colArr = Array.isArray(d.collisions) ? d.collisions : (Array.isArray(d.collisionGrid) ? d.collisionGrid : []);
+        const blockedSet = new Set();
+        if (colArr.length > 0 && typeof colArr[0] === "object" && colArr[0] !== null) {
+          for (const c of colArr) {
+            const cx = Number(c.tileX ?? (Number(c.x) > 100 ? Math.floor(Number(c.x) / 32) : c.x));
+            const cy = Number(c.tileY ?? (Number(c.y) > 100 ? Math.floor(Number(c.y) / 32) : c.y));
+            if (Number.isFinite(cx) && Number.isFinite(cy)) blockedSet.add(`${cx},${cy}`);
+          }
+        } else {
+          for (let i = 0; i < colArr.length; i++) {
+            if (colArr[i] === 1) blockedSet.add(`${i % wTiles},${Math.floor(i / wTiles)}`);
+          }
+        }
+        const isFree = (tx, ty) => tx >= 1 && ty >= 1 && tx < wTiles - 1 && ty < hTiles - 1 && !blockedSet.has(`${tx},${ty}`);
+
+        // Conta tiles livres atuais nas safeZones
+        const szList = Array.isArray(d.safeZones) ? d.safeZones : [];
+        const freeSzTiles = new Set();
+        for (const sz of szList) {
+          if (!sz) continue;
+          const zx = Number(sz.x || 0);
+          const zy = Number(sz.y || 0);
+          const zw = Number(sz.w || sz.width || 0);
+          const zh = Number(sz.h || sz.height || 0);
+          if (zw <= 0 || zh <= 0) continue;
+          const stx = Math.floor(zx / 32);
+          const etx = Math.max(stx, Math.floor((zx + zw - 1) / 32));
+          const sty = Math.floor(zy / 32);
+          const ety = Math.max(sty, Math.floor((zy + zh - 1) / 32));
+          for (let tx = stx; tx <= etx; tx++) {
+            for (let ty = sty; ty <= ety; ty++) {
+              if (isFree(tx, ty)) freeSzTiles.add(`${tx},${ty}`);
+            }
+          }
+        }
+
+        if (freeSzTiles.size >= 15) continue;
+
+        // Evita sobrepor spawns de monstros e portais
+        const avoidSet = new Set();
+        for (const sp of spawns) {
+          if (!sp?.monsterId) continue;
+          const mx = Number(sp.tileX ?? (Number(sp.x) > 100 ? Math.floor(Number(sp.x) / 32) : sp.x));
+          const my = Number(sp.tileY ?? (Number(sp.y) > 100 ? Math.floor(Number(sp.y) / 32) : sp.y));
+          if (Number.isFinite(mx) && Number.isFinite(my)) avoidSet.add(`${mx},${my}`);
+        }
+        for (const ev of (d.events || [])) {
+          if (Array.isArray(ev?.actions) && ev.actions.some((a) => a?.type === "teleport")) {
+            avoidSet.add(`${Number(ev.x || 0)},${Number(ev.y || 0)}`);
+          }
+        }
+
+        let startX = Number(d.playerSpawn?.tileX ?? (Number(d.playerSpawn?.x) > 100 ? Math.floor(Number(d.playerSpawn.x) / 32) : (d.playerSpawn?.x ?? Math.floor(wTiles / 2))));
+        let startY = Number(d.playerSpawn?.tileY ?? (Number(d.playerSpawn?.y) > 100 ? Math.floor(Number(d.playerSpawn.y) / 32) : (d.playerSpawn?.y ?? Math.floor(hTiles / 2))));
+        if (!isFree(startX, startY)) {
+          outer: for (let r = 0; r < Math.max(wTiles, hTiles); r++) {
+            for (let dy = -r; dy <= r; dy++) {
+              for (let dx = -r; dx <= r; dx++) {
+                const tx = startX + dx;
+                const ty = startY + dy;
+                if (isFree(tx, ty) && !avoidSet.has(`${tx},${ty}`)) {
+                  startX = tx;
+                  startY = ty;
+                  break outer;
+                }
+              }
+            }
+          }
+        }
+
+        // BFS compacto para 18 tiles contíguos livres
+        const queue = [[startX, startY]];
+        const visited = new Set([`${startX},${startY}`]);
+        const picked = [];
+        while (queue.length > 0 && picked.length < 18) {
+          const [cx, cy] = queue.shift();
+          if (isFree(cx, cy) && !avoidSet.has(`${cx},${cy}`)) {
+            picked.push({
+              id: `sz_${cx}_${cy}`,
+              name: `Safe (${cx},${cy})`,
+              x: cx * 32,
+              y: cy * 32,
+              width: 32,
+              height: 32,
+              shape: "tile",
+              tileX: cx,
+              tileY: cy
+            });
+          }
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            const k = `${nx},${ny}`;
+            if (!visited.has(k) && isFree(nx, ny)) {
+              visited.add(k);
+              queue.push([nx, ny]);
+            }
+          }
+        }
+
+        if (picked.length > 0) {
+          const applySz = (raw) => {
+            if (!raw) return raw;
+            let obj = {};
+            try { obj = JSON.parse(raw); } catch { return raw; }
+            obj.safeZones = picked;
+            return JSON.stringify(obj);
+          };
+          await client.execute({
+            sql: "UPDATE maps SET published_data = ?, draft_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            args: [applySz(row.published_data), applySz(row.draft_data), row.id]
+          });
+          fixedSafeZones++;
+        }
+      }
+
+      console.log(`[Migration 035_chorabash_sprite_and_cap1_6_safezones] Chorabash=newchorabashe; SafeZones geradas em ${fixedSafeZones} mapas.`);
+    }
   }
 ];
 

@@ -371,7 +371,10 @@ export function initMapClonePatchTool(ctx) {
       btnSave.textContent = "⏳ Salvando...";
     }
     try {
-      const base64Data = workCanvas.toDataURL("image/png");
+      let base64Data = workCanvas.toDataURL("image/webp", 0.92);
+      if (!base64Data || !base64Data.startsWith("data:image/webp")) {
+        base64Data = workCanvas.toDataURL("image/png");
+      }
       const res = await fetch(`/api/admin/maps/${encodeURIComponent(map.id)}/patch-image`, {
         method: "POST",
         headers: ctx.getHeaders(),

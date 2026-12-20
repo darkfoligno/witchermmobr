@@ -155,8 +155,8 @@ app.get("/api/csp-report", (req, res) => {
   res.json({ count: cspViolations.length, violations: cspViolations });
 });
 
-app.use(express.json({ limit: "100kb" }));
-app.use(express.urlencoded({ extended: true, limit: "100kb" }));
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
 function computeClientBuildId(pubDir) {
   let maxMtime = 0;

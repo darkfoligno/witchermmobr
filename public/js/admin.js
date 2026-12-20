@@ -1619,14 +1619,16 @@ function initAdminApp() {
   let isInGamePreviewMode = false;
   let inGamePreviewRafId = null;
   const inGamePreviewImgCache = new Map();
+  let inGamePreviewVer = Date.now();
 
-  function getPreviewSpriteImg(url) {
+  function getPreviewSpriteImg(url, cacheBust = false) {
     if (!url) return null;
-    let img = inGamePreviewImgCache.get(url);
+    const finalUrl = cacheBust ? `${url}${url.includes("?") ? "&" : "?"}v=${inGamePreviewVer}` : url;
+    let img = inGamePreviewImgCache.get(finalUrl);
     if (!img) {
       img = new Image();
-      img.src = url;
-      inGamePreviewImgCache.set(url, img);
+      img.src = finalUrl;
+      inGamePreviewImgCache.set(finalUrl, img);
     }
     return (img.complete && img.naturalWidth > 0) ? img : null;
   }
@@ -1634,27 +1636,116 @@ function initAdminApp() {
   function drawInGamePreviewEntities(ctx, now) {
     if (!currentMap?.data) return;
     ctx.imageSmoothingEnabled = false;
+    const d = currentMap.data;
 
-    // Portal animado em Pomar Branco: (21, 3) até (31, 3)
-    if (currentMap.id === "pomarbranco") {
-      const portalImg = getPreviewSpriteImg("/sprites_padronizados/portal.png");
+    // 1. Portais animados (Pomar Branco + todos os eventos de teleporte do mapa)
+    const portalImg = getPreviewSpriteImg("/sprites_padronizados/portal.png");
+    const drawPortalAt = (tx, ty, phase = 0) => {
+      const dx = tx * 32 + 16;
+      const dy = ty * 32 + 16;
       if (portalImg) {
         const cols = 3;
         const fw = Math.floor(portalImg.naturalWidth / cols);
         const fh = portalImg.naturalHeight;
-        for (let tx = 21; tx <= 31; tx++) {
-          const frameIdx = (Math.floor(now / 140) + (tx - 21)) % cols;
-          const dx = tx * 32 + 16;
-          const dy = 3 * 32 + 16;
-          const dw = 40;
-          const dh = 40;
-          ctx.drawImage(portalImg, frameIdx * fw, 0, fw, fh, dx - dw / 2, dy - dh * 0.72, dw, dh);
+        const frameIdx = (Math.floor(now / 140) + phase) % cols;
+        ctx.drawImage(portalImg, frameIdx * fw, 0, fw, fh, dx - 20, dy - 29, 40, 40);
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(dx, dy, 12, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.45)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#a855f7";
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+    if (currentMap.id === "pomarbranco") {
+      for (let tx = 21; tx <= 31; tx++) drawPortalAt(tx, 3, tx - 21);
+    }
+    for (const ev of (d.events || [])) {
+      if (Array.isArray(ev?.actions) && ev.actions.some((a) => a?.type === "teleport")) {
+        const ex = Number(ev.x || 0);
+        const ey = Number(ev.y || 0);
+        const ew = Math.max(1, Number(ev.width || 1));
+        const eh = Math.max(1, Number(ev.height || 1));
+        for (let px = ex; px < ex + ew; px++) {
+          for (let py = ey; py < ey + eh; py++) {
+            drawPortalAt(px, py, px + py);
+          }
         }
       }
     }
 
+    // 2. Pontos de Pesca (brilho animado na água)
+    for (const fs of (d.fishingSpots || [])) {
+      const tx = Number(fs.tileX ?? (Number(fs.x) > 100 ? Math.floor(Number(fs.x) / 32) : Number(fs.x || 0)));
+      const ty = Number(fs.tileY ?? (Number(fs.y) > 100 ? Math.floor(Number(fs.y) / 32) : Number(fs.y || 0)));
+      const fx = tx * 32 + 16;
+      const fy = ty * 32 + 16;
+      const pulse = 0.5 + 0.5 * Math.sin(now / 260 + tx + ty);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(fx, fy + 4, 10 + pulse * 4, 5 + pulse * 2, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(144, 205, 244, ${0.45 + pulse * 0.4})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("🐟", fx, fy + 4);
+      ctx.restore();
+    }
+
+    // 3. Rochas de Mineração
+    for (const mn of (d.miningNodes || [])) {
+      const tx = Number(mn.tileX ?? (Number(mn.x) > 100 ? Math.floor(Number(mn.x) / 32) : Number(mn.x || 0)));
+      const ty = Number(mn.tileY ?? (Number(mn.y) > 100 ? Math.floor(Number(mn.y) / 32) : Number(mn.y || 0)));
+      const mx = tx * 32 + 16;
+      const my = ty * 32 + 18;
+      ctx.save();
+      ctx.fillStyle = "#4a5568";
+      ctx.strokeStyle = "#cbd5e0";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(mx - 12, my + 8);
+      ctx.lineTo(mx - 8, my - 8);
+      ctx.lineTo(mx + 2, my - 11);
+      ctx.lineTo(mx + 12, my - 3);
+      ctx.lineTo(mx + 10, my + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#63b3ed";
+      ctx.fillRect(mx - 3, my - 5, 4, 4);
+      ctx.fillRect(mx + 3, my - 1, 3, 3);
+      ctx.restore();
+    }
+
+    // 4. Baús de Tesouro (chestZones / chests)
+    const chestList = [...(d.chestZones || []), ...(d.chests || [])];
+    for (const ch of chestList) {
+      const rawX = Number(ch.x || 0);
+      const rawY = Number(ch.y || 0);
+      const rawW = Number(ch.w || ch.width || 1);
+      const rawH = Number(ch.h || ch.height || 1);
+      const isTile = rawW <= 60 && rawH <= 60 && rawX <= 60 && rawY <= 60;
+      const cx = (isTile ? rawX * 32 : rawX) + 16;
+      const cy = (isTile ? rawY * 32 : rawY) + 18;
+      ctx.save();
+      ctx.fillStyle = "#744210";
+      ctx.strokeStyle = "#f6e05e";
+      ctx.lineWidth = 2;
+      ctx.fillRect(cx - 10, cy - 8, 20, 14);
+      ctx.strokeRect(cx - 10, cy - 8, 20, 14);
+      ctx.fillStyle = "#ecc94b";
+      ctx.fillRect(cx - 2, cy - 3, 4, 5);
+      ctx.restore();
+    }
+
+    // 5. NPCs, Monstros e Bosses com escala real e cache-busting
     const facingRowMap = { down: 0, left: 1, right: 2, up: 3 };
-    const spawns = currentMap.data.spawns || [];
+    const spawns = d.spawns || [];
     for (const sp of spawns) {
       const tx = Number.isFinite(Number(sp.tileX))
         ? Number(sp.tileX)
@@ -1667,9 +1758,9 @@ function initAdminApp() {
       if (sp.npcId) {
         const tpl = (npcsCache || []).find((n) => n.id === sp.npcId || n.sprite === sp.npcId);
         const sprKey = sp.sprite || tpl?.sprite || sp.npcId;
-        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`);
-        const isTriple = String(sprKey || "").toLowerCase() === "nargor";
-        const targetH = isTriple ? 132 : 44;
+        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`, true);
+        const npcScale = Number(sp.scale || tpl?.scale || (String(sprKey || "").toLowerCase() === "nargor" ? 4.0 : 1.0));
+        const targetH = Math.round(44 * Math.max(0.5, Math.min(5.0, npcScale)));
         if (img) {
           const isGrid4x4 = img.naturalWidth >= 96 && img.naturalHeight >= 96 && img.naturalWidth !== img.naturalHeight * 1;
           const cols = isGrid4x4 ? (img.naturalWidth === 96 ? 3 : 4) : 1;
@@ -1691,11 +1782,15 @@ function initAdminApp() {
         ctx.restore();
       } else if (sp.monsterId) {
         const tpl = (monstersCache || []).find((m) => m.id === sp.monsterId || m.code === sp.monsterId);
-        const sprKey = tpl?.sprite_key || tpl?.sprite || sp.sprite || sp.monsterId;
-        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`);
+        const sprKey = sp.sprite || tpl?.sprite_key || tpl?.sprite || sp.monsterId;
+        const img = getPreviewSpriteImg(`/sprites_padronizados/${sprKey}.png`, true);
         const codeLow = String(sp.monsterId || "").toLowerCase();
-        const isLarge = codeLow === "lugubre" || Boolean(tpl?.is_boss);
-        const targetH = tpl?.is_boss ? 74 : (codeLow === "lugubre" ? 64 : 46);
+        const canonPct = Number(tpl?.canon_scale_pct || 0);
+        const explicitScale = Number(sp.scale || sp.size_scale || 0);
+        const baseH = canonPct > 0
+          ? Math.round(60 * (canonPct / 100))
+          : (tpl?.is_boss ? 86 : (codeLow === "lugubre" ? 72 : 54));
+        const targetH = explicitScale > 0 ? Math.round(60 * explicitScale) : baseH;
         if (img) {
           const cols = img.naturalWidth >= 96 ? 4 : 1;
           const rows = img.naturalHeight >= 96 ? 4 : 1;
@@ -1732,6 +1827,7 @@ function initAdminApp() {
 
   function toggleInGamePreviewMode() {
     isInGamePreviewMode = !isInGamePreviewMode;
+    if (isInGamePreviewMode) inGamePreviewVer = Date.now();
     const btn = document.getElementById("btn-ingame-preview");
     if (btn) {
       btn.classList.toggle("active", isInGamePreviewMode);

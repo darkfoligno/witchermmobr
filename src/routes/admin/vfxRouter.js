@@ -579,6 +579,8 @@ function sanitizeVfxOverride(raw = {}) {
       arcTint,
       arcScale: Math.max(0.4, Math.min(2.2, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
       lungePx: Math.max(0, Math.min(18, Math.round(Number(me.lungePx ?? 6)))),
+      handOffsetX: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetX || 0)))),
+      handOffsetY: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetY || 0)))),
       hitFlash: me.hitFlash !== false
     };
   }
@@ -1657,6 +1659,98 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         manifestEntry,
         updatedSkillIds,
         updatedMonstersCount
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Conversão segura e reversível: aplica Armas 60 FPS canônicas apenas em skills melee físicas (preserva animation_id antigo)
+  router.post("/vfx/apply-canonical-melee", checkAdminAuth, async (req, res) => {
+    try {
+      const skRes = await db.execute("SELECT id, hero_id, slot, code, name, description, target_mode, range, aoe_radius, animation_id, vfx_override FROM skills");
+      const magicRe = /igni|aard|quen|yrden|axii|sinal|sign|cura|heal|buff|escudo mágico|shield|barreira|projétil|projetil|flecha|arrow|arco|bow|tiro|disparo|veneno|poison|bomba|bomb|meteoro|meteor|fogo|fire|gelo|ice|frost|raio|lightning|thunder|arcano|arcane|magia|magic|feitiç|spell|maldiç|curse|teleporte|blink|invoc|summon|totem|armadilha|trap|grito|warcry|aura/i;
+      const thrustRe = /estocada|punhal|perfura|lança|lanca|investida|thrust|pierce|stab|lunge|rapier/i;
+      const spinRe = /redemoinho|giro|ciclone|whirl|spin|tornado|furacão/i;
+      const slamRe = /esmagar|golpe pesado|martelo|impacto|slam|crush|smash|cleave|heavy|devast/i;
+      const casterMages = new Set(["yennefer", "triss", "keira", "philippa", "fringilla"]);
+
+      const pickHeroWeapon = (heroId, skName) => {
+        const h = String(heroId || "").toLowerCase();
+        if (h === "geralt") return { weaponId: "weapon_aerondight", offhandId: "", lengthPx: 46, arcTint: "#ffffff" };
+        if (h === "ciri") return { weaponId: "weapon_zireael", offhandId: "", lengthPx: 46, arcTint: "#4fd1c5" };
+        if (h === "olgierd") {
+          const isBlood = /rubro|sangue|blood|fúria|furia|crimson/i.test(skName);
+          return { weaponId: "weapon_sabre_olgierd", offhandId: "", lengthPx: 46, arcTint: isBlood ? "#ff3b30" : "#ffffff" };
+        }
+        if (h === "eskel" || h === "lambert" || h === "vesemir") return { weaponId: "weapon_silver_sword", offhandId: "", lengthPx: 44, arcTint: "#ffffff" };
+        if (h === "cerys") return { weaponId: "weapon_steel_sword", offhandId: "weapon_shield", lengthPx: 42, arcTint: "#ffffff" };
+        if (h === "zoltan" || h === "hjalmar") return { weaponId: "weapon_axe", offhandId: "", lengthPx: 40, arcTint: "#ffffff" };
+        if (h === "syanna" || h === "letho") return { weaponId: "weapon_dagger", offhandId: "", lengthPx: 32, arcTint: "#ffffff", defaultMotion: "thrust" };
+        if (casterMages.has(h)) return { weaponId: "weapon_staff", offhandId: "", lengthPx: 48, arcTint: "#9f7aea" };
+        if (h === "iorveth" || h === "roche" || h === "vernon" || h === "dandelion") return { weaponId: "weapon_curved_saber", offhandId: "", lengthPx: 44, arcTint: "#ffffff" };
+        return { weaponId: "weapon_steel_sword", offhandId: "", lengthPx: 44, arcTint: "#ffffff" };
+      };
+
+      const updatedHeroes = new Set();
+      let updatedCount = 0;
+
+      for (const sk of skRes.rows) {
+        const slotNum = Number(sk.slot || 0);
+        const rng = Number(sk.range ?? 85);
+        const tm = String(sk.target_mode || "single").toLowerCase();
+        const txt = `${sk.name || ""} ${sk.code || ""}`;
+
+        if (tm === "self" || tm === "ally" || tm === "projectile") continue;
+        if (rng > 95 && slotNum !== 1) continue;
+        if (magicRe.test(txt)) continue;
+        if (casterMages.has(String(sk.hero_id || "").toLowerCase()) && slotNum !== 1) continue;
+
+        let ov = {};
+        try { ov = sk.vfx_override ? JSON.parse(sk.vfx_override) : {}; } catch { ov = {}; }
+        if (!ov || typeof ov !== "object" || Array.isArray(ov)) ov = {};
+
+        const spec = pickHeroWeapon(sk.hero_id, sk.name || "");
+        let motion = spec.defaultMotion || "slash";
+        if (thrustRe.test(txt)) motion = "thrust";
+        else if (spinRe.test(txt)) motion = "spin";
+        else if (slamRe.test(txt)) motion = "slam";
+
+        ov.meleeEngine = {
+          enabled: true,
+          weaponId: spec.weaponId,
+          offhandId: spec.offhandId || "",
+          motion,
+          lengthPx: spec.lengthPx,
+          durationMs: motion === "slam" ? 260 : (motion === "spin" ? 240 : 200),
+          arcEnabled: true,
+          arcTint: spec.arcTint || "#ffffff",
+          arcScale: 1.0,
+          lungePx: motion === "thrust" ? 8 : 6,
+          handOffsetX: 0,
+          handOffsetY: 0,
+          hitFlash: true
+        };
+
+        await db.execute({
+          sql: "UPDATE skills SET vfx_override = ? WHERE id = ?",
+          args: [JSON.stringify(ov), String(sk.id)]
+        });
+        updatedCount += 1;
+        updatedHeroes.add(String(sk.hero_id || ""));
+      }
+
+      await gameData.loadAll();
+      gameEngine?.io?.emit("vfx_runtime_updated", {
+        type: "global",
+        timestamp: Date.now()
+      });
+
+      res.json({
+        ok: true,
+        updatedCount,
+        heroesCount: updatedHeroes.size,
+        message: `${updatedCount} skills melee atualizadas para 60 FPS em ${updatedHeroes.size} heróis.`
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

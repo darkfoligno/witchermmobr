@@ -42,6 +42,8 @@
       arcTint: String(c.arcTint || "#ffffff"),
       arcScale: Math.max(0.4, Math.min(2.2, Number(c.arcScale || 1.0))),
       lungePx: Math.max(0, Math.min(18, Number(c.lungePx ?? 6))),
+      handOffsetX: Math.max(-25, Math.min(25, Math.round(Number(c.handOffsetX || 0)))),
+      handOffsetY: Math.max(-25, Math.min(25, Math.round(Number(c.handOffsetY || 0)))),
       hitFlash: c.hitFlash !== false
     };
   }
@@ -61,20 +63,20 @@
     const fv = FACING_VECTORS[f];
     const t = clamp01(progress);
 
-    const torsoY = -24;
+    const torsoY = -24 + cfg.handOffsetY;
     let handX = 0;
     let handY = torsoY;
     if (f === "down") {
-      handX = 6;
+      handX = 6 + cfg.handOffsetX;
       handY = torsoY + 3;
     } else if (f === "up") {
-      handX = -6;
+      handX = -6 - cfg.handOffsetX;
       handY = torsoY - 3;
     } else if (f === "left") {
-      handX = -6;
+      handX = -6 - cfg.handOffsetX;
       handY = torsoY + 1;
     } else {
-      handX = 6;
+      handX = 6 + cfg.handOffsetX;
       handY = torsoY + 1;
     }
 

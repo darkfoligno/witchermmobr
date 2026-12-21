@@ -138,6 +138,8 @@ export function createAnimationsModule(ctx) {
     arcTint: "#ffffff",
     arcScale: 1.0,
     lungePx: 6,
+    handOffsetX: 0,
+    handOffsetY: 0,
     hitFlash: true
   };
   let meleeAnimStartTs = 0;
@@ -834,8 +836,19 @@ export function createAnimationsModule(ctx) {
     const lunLbl = document.getElementById("vfx-melee-lunge-lbl");
     if (lunEl) lunEl.value = meleeCfg.lungePx;
     if (lunLbl) lunLbl.textContent = `${meleeCfg.lungePx}px`;
+    const hxEl = document.getElementById("vfx-melee-hx");
+    const hxLbl = document.getElementById("vfx-melee-hx-lbl");
+    if (hxEl) hxEl.value = meleeCfg.handOffsetX || 0;
+    if (hxLbl) hxLbl.textContent = `${meleeCfg.handOffsetX || 0}px`;
+    const hyEl = document.getElementById("vfx-melee-hy");
+    const hyLbl = document.getElementById("vfx-melee-hy-lbl");
+    if (hyEl) hyEl.value = meleeCfg.handOffsetY || 0;
+    if (hyLbl) hyLbl.textContent = `${meleeCfg.handOffsetY || 0}px`;
     const tintEl = document.getElementById("vfx-melee-tint");
     if (tintEl) tintEl.value = meleeCfg.arcTint || "#ffffff";
+    document.querySelectorAll(".vfx-legacy-only").forEach((el) => {
+      el.classList.toggle("hidden", Boolean(meleeCfg.enabled));
+    });
     renderMeleeWeaponsGrid();
   }
 
@@ -2322,6 +2335,37 @@ export function createAnimationsModule(ctx) {
     meleeCfg.lungePx = parseInt(e.target.value || "6", 10) || 0;
     const lbl = document.getElementById("vfx-melee-lunge-lbl");
     if (lbl) lbl.textContent = `${meleeCfg.lungePx}px`;
+  });
+  document.getElementById("vfx-melee-hx")?.addEventListener("input", (e) => {
+    meleeCfg.handOffsetX = parseInt(e.target.value || "0", 10) || 0;
+    const lbl = document.getElementById("vfx-melee-hx-lbl");
+    if (lbl) lbl.textContent = `${meleeCfg.handOffsetX}px`;
+  });
+  document.getElementById("vfx-melee-hy")?.addEventListener("input", (e) => {
+    meleeCfg.handOffsetY = parseInt(e.target.value || "0", 10) || 0;
+    const lbl = document.getElementById("vfx-melee-hy-lbl");
+    if (lbl) lbl.textContent = `${meleeCfg.handOffsetY}px`;
+  });
+  document.getElementById("btn-vfx-apply-canonical-melee")?.addEventListener("click", async () => {
+    if (!window.confirm("Ativar o Motor de Arma 60 FPS automaticamente em todas as skills melee físicas dos heróis (preservando o animation_id antigo para reversão)?")) {
+      return;
+    }
+    const btn = document.getElementById("btn-vfx-apply-canonical-melee");
+    try {
+      if (btn) { btn.disabled = true; btn.textContent = "Aplicando armas 60 FPS..."; }
+      const res = await apiFetch("/api/admin/vfx/apply-canonical-melee", {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({})
+      });
+      if (!res?.ok) throw new Error(res?.error || "Falha ao aplicar armas melee.");
+      showToast(res.message || "Armas 60 FPS aplicadas!", "success");
+      await loadAnimations({ preserveSelection: true });
+    } catch (err) {
+      await customAlert("Aplicar Armas 60 FPS", err.message || String(err));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Aplicar Armas 60 FPS em Todos os Melee"; }
+    }
   });
   document.querySelectorAll(".vfx-melee-tint-swatch").forEach((b) => {
     b.addEventListener("click", () => {

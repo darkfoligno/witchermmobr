@@ -7881,6 +7881,7 @@ export class GameScene extends Phaser.Scene {
       const ov = (data.vfx_override && typeof data.vfx_override === "object")
         ? data.vfx_override
         : (skillFromUi?.vfx_override && typeof skillFromUi.vfx_override === "object" ? skillFromUi.vfx_override : {});
+      if (ov?.meleeEngine?.enabled) return;
 
       let caster = null;
       if (data.playerId) {

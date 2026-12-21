@@ -795,10 +795,11 @@
       <div class="vfx-studio-grid">
         <!-- COLUNA 1 (Esquerda ~270px): Seletor de Heróis, Monstros & Skills -->
         <aside class="vfx-col-left">
-          <div style="display:flex; gap:4px; margin-bottom:8px;">
+          <div style="display:flex; gap:4px; margin-bottom:6px;">
             <button type="button" class="btn-micro vfx-source-tab active" data-source="heroes" style="flex:1; padding:5px 4px; font-size:0.74rem; font-weight:bold;">Heróis (26)</button>
             <button type="button" class="btn-micro vfx-source-tab" data-source="monsters" style="flex:1; padding:5px 4px; font-size:0.74rem; font-weight:bold;">Bosses &amp; Monstros</button>
           </div>
+          <button type="button" id="btn-vfx-apply-canonical-melee" class="btn-micro" style="width:100%; margin-bottom:6px; padding:5px 6px; background:linear-gradient(180deg,#975a16,#744210); border-color:#ecc94b; color:#fefcbf; font-size:0.69rem; font-weight:bold;">Aplicar Armas 60 FPS em Todos os Melee</button>
           <input type="text" id="vfx-search-input" placeholder="Buscar herói, monstro ou skill..." style="width:100%; padding:6px 8px; margin-bottom:8px; background:#140f0b; border:1px solid #5a452e; color:#f7fafc; border-radius:4px; font-size:0.78rem; box-sizing:border-box;">
           <div id="vfx-entities-list" style="display:flex; flex-direction:column; gap:6px; overflow-y:auto; flex:1; padding-right:2px;"></div>
         </aside>
@@ -888,8 +889,8 @@
               <button type="button" id="btn-vfx-pick-path" class="btn-micro hidden">Partida/Chegada</button>
             </div>
 
-            <!-- 1. Arte & Ferramentas de Palco + Editor Real de Spritesheet -->
-            <div style="display:flex; align-items:center; gap:8px; background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px;">
+            <!-- 1. Arte & Ferramentas de Palco + Editor Real de Spritesheet (ocultos quando Motor Melee 60 FPS está ativo) -->
+            <div class="vfx-legacy-only" style="display:flex; align-items:center; gap:8px; background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px;">
               <canvas id="vfx-current-thumb" width="44" height="44" style="width:44px; height:44px; background:#090705; border:1px solid #5a452e; border-radius:4px; flex-shrink:0;"></canvas>
               <div style="flex:1; min-width:0;">
                 <div id="vfx-current-anim-label" style="font-size:0.73rem; color:#f7fafc; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">anim_steel_slash</div>
@@ -897,7 +898,7 @@
               </div>
             </div>
 
-            <div style="display:flex; flex-direction:column; gap:4px;">
+            <div class="vfx-legacy-only" style="display:flex; flex-direction:column; gap:4px;">
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
                 <button type="button" class="btn-micro vfx-tool-btn active" data-tool="move" style="font-size:0.69rem; padding:4px; background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold;">Mover</button>
                 <button type="button" class="btn-micro vfx-tool-btn" data-tool="resize" style="font-size:0.69rem; padding:4px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Tamanho/Girar</button>
@@ -905,7 +906,7 @@
               <button type="button" id="btn-open-sheet-editor" class="btn-micro" style="width:100%; padding:5px 8px; background:linear-gradient(180deg,#742a2a,#5a1d1d); border-color:#fc8181; color:#fff; font-size:0.71rem; font-weight:bold;">Editar Spritesheet (Borracha/Desenho)</button>
             </div>
 
-            <div id="vfx-frame-lock-box" style="display:flex; flex-direction:column; gap:4px; background:#110d0a; border:1px solid #4fd1c5; border-radius:5px; padding:6px 7px;">
+            <div id="vfx-frame-lock-box" class="vfx-legacy-only" style="display:flex; flex-direction:column; gap:4px; background:#110d0a; border:1px solid #4fd1c5; border-radius:5px; padding:6px 7px;">
               <div style="display:flex; align-items:center; gap:5px;">
                 <button type="button" id="btn-vfx-frame-prev" class="btn-micro" style="padding:2px 7px;" title="Frame Anterior">&lt;</button>
                 <input type="range" id="vfx-frame-scrubber" min="0" max="10" value="0" style="flex:1; min-width:50px;">
@@ -919,7 +920,7 @@
               <div id="vfx-frame-tweaks-dots" style="display:flex; gap:3px; align-items:center; flex-wrap:wrap;"></div>
             </div>
 
-            <div id="vfx-dir-panel-box" style="background:#110d0a; border:1px solid #4a3828; border-radius:5px; padding:6px; display:flex; flex-direction:column; gap:5px;">
+            <div id="vfx-dir-panel-box" class="vfx-legacy-only" style="background:#110d0a; border:1px solid #4a3828; border-radius:5px; padding:6px; display:flex; flex-direction:column; gap:5px;">
               <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
                 <button type="button" class="btn-micro vfx-dirmode-btn" data-dirmode="auto4" style="font-size:0.66rem; padding:4px 3px;">Auto 4D</button>
                 <button type="button" class="btn-micro vfx-dirmode-btn" data-dirmode="sheet4x4" style="font-size:0.66rem; padding:4px 3px;">Folha 4x4</button>
@@ -946,7 +947,7 @@
             </div>
 
             <!-- 2. Tamanho, Posição, Velocidade & Cor -->
-            <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:6px;">
+            <div class="vfx-legacy-only" style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:6px;">
               <div>
                 <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbd5e0;"><span>Tamanho (%)</span><strong id="vfx-scale-label" style="color:#ecc94b;">100%</strong></label>
                 <input type="range" id="vfx-scale-slider" min="0.20" max="2.50" step="0.05" value="1.0" style="width:100%;">
@@ -998,7 +999,7 @@
             <!-- 3. Origem, Quantidade de Sprites, Alcance & Tipo de Alvo -->
             <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:6px;">
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-                <div>
+                <div class="vfx-legacy-only">
                   <label style="display:block; font-size:0.66rem; color:#a0aec0; margin-bottom:2px;">Origem da Animação</label>
                   <select id="vfx-origin" style="width:100%; font-size:0.70rem; background:#140f0b; color:#f7fafc; border:1px solid #5a452e; border-radius:4px; padding:3px 5px;">
                     <option value="front">Frente do Herói</option>
@@ -1021,7 +1022,7 @@
                   </select>
                 </div>
               </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <div class="vfx-legacy-only" style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                 <div>
                   <label style="display:flex; justify-content:space-between; font-size:0.66rem; color:#a0aec0;"><span>Quadro Inicial</span><strong id="vfx-sf-label">0</strong></label>
                   <input type="range" id="vfx-start-frame" min="0" max="14" step="1" value="0" style="width:100%;">
@@ -1087,6 +1088,16 @@
                   <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Impulso do Herói (px)</span><strong id="vfx-melee-lunge-lbl" style="color:#ecc94b;">6px</strong></label>
                   <input type="range" id="vfx-melee-lunge" min="0" max="14" step="1" value="6" style="width:100%;">
                 </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão X</span><strong id="vfx-melee-hx-lbl" style="color:#ecc94b;">0px</strong></label>
+                    <input type="range" id="vfx-melee-hx" min="-25" max="25" step="1" value="0" style="width:100%;">
+                  </div>
+                  <div>
+                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão Y</span><strong id="vfx-melee-hy-lbl" style="color:#ecc94b;">0px</strong></label>
+                    <input type="range" id="vfx-melee-hy" min="-25" max="25" step="1" value="0" style="width:100%;">
+                  </div>
+                </div>
                 <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
                   <span style="font-size:0.65rem; color:#a0aec0;">Rastro:</span>
                   <button type="button" class="vfx-melee-tint-swatch" data-tint="#ffffff" style="width:15px; height:15px; border-radius:50%; border:1px solid #fff; background:#ffffff; cursor:pointer;" title="Prata"></button>
@@ -1101,7 +1112,7 @@
             </div>
 
             <!-- 5. Assistente Gemini VFX (recolhível na mesma tela) -->
-            <details id="vfx-gemini-details" style="background:linear-gradient(180deg, rgba(43,31,61,0.9), rgba(26,18,38,0.95)); border:1px solid #805ad5; border-radius:6px; padding:7px 9px;">
+            <details id="vfx-gemini-details" class="vfx-legacy-only" style="background:linear-gradient(180deg, rgba(43,31,61,0.9), rgba(26,18,38,0.95)); border:1px solid #805ad5; border-radius:6px; padding:7px 9px;">
               <summary style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-size:0.75rem; font-weight:bold; color:#e9d8fd; list-style:none;">
                 <span>Assistente Gemini VFX</span>
                 <span id="vfx-gemini-status-badge" style="font-size:0.64rem; padding:1px 6px; border-radius:10px; background:#2d3748; color:#e2e8f0;">Verificando...</span>
@@ -4998,8 +5009,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261221_meleeEngine60fps"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261221_meleeEngine60fps"></script>
-  <script type="module" src="/js/admin.js?v=20261221_meleeEngine60fps"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261221_meleeEngineReady"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261221_meleeEngineReady"></script>
+  <script type="module" src="/js/admin.js?v=20261221_meleeEngineReady"></script>
 </body>
 </html>

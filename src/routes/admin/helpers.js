@@ -289,7 +289,7 @@ export function createAdminValidationAndAuditMiddleware() {
     { method: "POST", re: /^\/animations$/, schema: AnimationPayloadSchema },
     { method: "PUT",  re: /^\/animations\/.+$/, schema: AnimationPayloadSchema },
     { method: "POST", re: /^\/animations\/clone$/, schema: AnimationCloneSchema },
-    { method: "POST", re: /^\/vfx\/(?:save-global|save-skill-override|clone-skill-override|save-monster-skill|gemini-suggest|gemini-optimize-hero|gemini-redraw)$/, schema: EmptyOrOptionalObj },
+    { method: "POST", re: /^\/vfx\/(?:save-global|save-skill-override|clone-skill-override|save-monster-skill|apply-canonical-melee|gemini-suggest|gemini-optimize-hero|gemini-redraw)$/, schema: EmptyOrOptionalObj },
     { method: "POST", re: /^\/vfx\/(?:gemini-vision-align|save-generated-sheet)$/, schema: VfxImagePayloadSchema },
     { method: "POST", re: /^\/bestiary$/, schema: BestiaryPayloadSchema },
     { method: "POST", re: /^\/bestiary\/upload-icon$/, schema: UploadBase64Schema },

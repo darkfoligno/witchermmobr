@@ -7659,28 +7659,9 @@ export class GameScene extends Phaser.Scene {
           });
         }
       } else if (data.castAnim === "spin") {
-        // Nunca rotaciona nem altera x/y do sprite do jogador; arco de corte independente na direção do ataque
+        // Nunca rotaciona nem altera x/y do sprite do jogador (sem arco amarelo sobre o personagem)
         this.localPlayerSprite.angle = 0;
         this.localPlayerSprite.rotation = 0;
-        const facing = this.localPlayer.facing || "down";
-        const origX = this.localPlayerSprite.x;
-        const origY = this.localPlayerSprite.y;
-        const dx = facing === "left" ? -5 : (facing === "right" ? 5 : 0);
-        const dy = facing === "up" ? -5 : (facing === "down" ? 5 : 0);
-        const slashG = this.add.graphics().setDepth(this.localPlayerSprite.depth + 3);
-        const baseDeg = facing === "right" ? 0 : (facing === "down" ? 90 : (facing === "left" ? 180 : 270));
-        slashG.lineStyle(4, 0xf6e05e, 0.9);
-        slashG.beginPath();
-        slashG.arc(origX + dx * 2, origY - 22 + dy * 2, 34, Phaser.Math.DegToRad(baseDeg - 95), Phaser.Math.DegToRad(baseDeg + 95), false);
-        slashG.strokePath();
-        this.tweens.add({
-          targets: slashG,
-          alpha: 0,
-          scaleX: 1.18,
-          scaleY: 1.18,
-          duration: 210,
-          onComplete: () => slashG.destroy()
-        });
       } else if (data.castAnim === "cast" || ["keira", "yennefer", "triss", "filippa", "fringilla"].includes(this.localPlayer?.sprite)) {
         // Pulso Arcano suave proporcional ao tamanho real do herói (+6% apenas)
         const baseScale = this.getHeroScale(this.localPlayer?.sprite || "geralt");
@@ -8898,8 +8879,8 @@ export class GameScene extends Phaser.Scene {
       const cx = heroSprite.x + Math.cos(dirAngle) * arcDist;
       const cy = heroSprite.y - Math.round(18 * zoltanMult) + Math.sin(dirAngle) * arcDist;
       const radius = (style === "dagger" ? 16 : (style === "axe" ? 24 : 22)) * zoltanMult;
-      const bladeColor = style === "saber" ? 0xfbbf24 : (cleanKey === "ciri" ? 0x6ee7b7 : 0xf1f5f9);
-      const trailColor = style === "saber" ? 0xf59e0b : (cleanKey === "saskia" ? 0xfb923c : 0x94a3b8);
+      const bladeColor = cleanKey === "ciri" ? 0x6ee7b7 : 0xe2e8f0;
+      const trailColor = cleanKey === "saskia" ? 0xfb923c : 0x94a3b8;
 
       const slashGfx = this.add.graphics().setDepth(dir === "up" ? (heroSprite.depth - 1) : (heroSprite.depth + 3));
       this.tweens.add({

@@ -43,7 +43,8 @@ export class Monster {
     // MMO Clássico: parado no spawn por padrão (roamRadius = 0); só perambula se configurado no /admin
     const roamPx = Math.max(0, Number(spawnOpts?.roamRadiusPx ?? spawnOpts?.roamRadius ?? 0) || 0);
     this.stationary = Boolean(spawnOpts?.stationary || spawnOpts?.pinned);
-    this.pinned = Boolean(spawnOpts?.pinned || spawnOpts?.stationary);
+    this.pinned = Boolean(spawnOpts?.pinned);
+    this.isShowcase = Boolean(spawnOpts?.isShowcase || spawnOpts?.pinned);
     this.moveMode = this.stationary ? "stationary" : (spawnOpts?.moveMode || (roamPx > 0 ? "roam" : "stationary"));
     this.roamRadius = (!this.stationary && this.moveMode === "roam") ? roamPx : 0;
 
@@ -289,7 +290,7 @@ export class Monster {
   isUnstuckDisabled() {
     const code = String(this.code || this.template?.code || this.templateId || "").toLowerCase();
     if (code === "verdum" || code === "lugubre") return true;
-    if (this.stationary || this.pinned) return true;
+    if (this.pinned || this.isShowcase) return true;
     if (this.mapId === "taverna" && Number(this.spawnY || this.y || 0) <= 9 * 32) return true;
     return false;
   }

@@ -420,16 +420,20 @@ export class MapManager {
         const roamTiles = Math.max(0, Number(sp.roamRadius ?? sp.roam_radius ?? (sp.moveMode === "roam" ? (sp.radius ?? 0) : 0)) || 0);
         const rawBaseX = Number.isFinite(Number(sp.tileX)) ? (Number(sp.tileX) * 32 + 16) : (Number(sp.x) > 100 ? Number(sp.x) : (Number(sp.x || 0) * 32 + 16));
         const rawBaseY = Number.isFinite(Number(sp.tileY)) ? (Number(sp.tileY) * 32 + 16) : (Number(sp.y) > 100 ? Number(sp.y) : (Number(sp.y || 0) * 32 + 16));
-        const isStationary = Boolean(
-          sp.stationary ||
+        const isShowcaseSpawn = Boolean(
           sp.pinned ||
-          sp.moveMode === "stationary" ||
-          sp.move_mode === "stationary" ||
+          sp.isShowcase ||
           (mapId === "taverna" && rawBaseY <= 8 * 32 + 24)
+        );
+        const isStationary = Boolean(
+          isShowcaseSpawn ||
+          sp.stationary ||
+          sp.moveMode === "stationary" ||
+          sp.move_mode === "stationary"
         );
         const moveMode = isStationary ? "stationary" : (sp.moveMode || (roamTiles > 0 ? "roam" : "stationary"));
         const roamRadiusPx = (!isStationary && moveMode === "roam") ? Math.round(roamTiles * 32 * mapScale) : 0;
-        const spawnBehavior = isStationary ? "passive" : (sp.behavior || null);
+        const spawnBehavior = isShowcaseSpawn ? "passive" : (sp.behavior || null);
 
         const baseX = Math.round(rawBaseX * mapScale);
         const baseY = Math.round(rawBaseY * mapScale);
@@ -453,7 +457,8 @@ export class MapManager {
             roamRadiusPx,
             behavior: spawnBehavior,
             stationary: isStationary,
-            pinned: Boolean(sp.pinned || isStationary)
+            pinned: isShowcaseSpawn,
+            isShowcase: isShowcaseSpawn
           });
           monster.gameEngine = this.engine;
           if (sp.monsterId === "udalryk") {

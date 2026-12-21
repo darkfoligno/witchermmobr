@@ -819,8 +819,9 @@
           </div>
 
           <!-- Linha 2: Palco Principal 100% preenchido + barras Vision flutuantes -->
-          <div id="vfx-stage-wrap" style="position:relative; width:100%; flex:1 1 auto; min-height:360px; background:#120e0a; border:1px solid #705335; border-radius:6px; overflow:hidden; box-sizing:border-box;">
-            <canvas id="anim-test-canvas" width="800" height="440" style="width:100%; height:100%; cursor:grab; display:block;"></canvas>
+          <div id="vfx-stage-wrap" style="position:relative; width:100%; flex:1 1 auto; min-height:420px; background:#120e0a; border:1px solid #705335; border-radius:6px; overflow:hidden; box-sizing:border-box;">
+            <canvas id="anim-test-canvas" width="800" height="480" style="width:100%; height:100%; cursor:grab; display:block;"></canvas>
+            <div id="vfx-arena-zoom-badge" style="position:absolute; right:8px; top:8px; z-index:4; background:rgba(16,12,8,0.82); border:1px solid #5a452e; color:#ecc94b; font-size:0.68rem; font-weight:bold; padding:3px 8px; border-radius:4px; pointer-events:none;">Zoom: 1.0x (Scroll p/ Zoom)</div>
 
             <div id="vfx-vision-error-banner" class="hidden" style="position:absolute; left:8px; right:8px; top:8px; z-index:6; background:rgba(120,24,24,0.95); border:1px solid #fc8181; color:#fed7d7; border-radius:5px; padding:6px 10px; font-size:0.74rem; font-weight:bold;"></div>
 
@@ -861,49 +862,33 @@
               <canvas id="vfx-mini-up" width="180" height="114" style="width:100%; height:100%; display:block;"></canvas>
             </button>
           </div>
-
-          <!-- Linha 4: Barra de Controle Compacta (42px) -->
-          <div style="display:flex; gap:5px; align-items:center; min-height:42px; flex-wrap:wrap; background:#140f0b; border:1px solid #3c2e21; border-radius:5px; padding:5px 8px; box-sizing:border-box; flex-shrink:0;">
-            <div style="display:flex; gap:3px; border-right:1px solid #3c2e21; padding-right:5px;">
-              <button type="button" class="btn-micro vfx-tool-btn active" data-tool="move" style="background:#2b6cb0; border-color:#63b3ed; color:#fff; padding:4px 8px; font-weight:bold;">Mover</button>
-              <button type="button" class="btn-micro vfx-tool-btn" data-tool="resize" style="background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 8px;">Tamanho/Girar</button>
-              <button type="button" class="btn-micro vfx-tool-btn" data-tool="eraser" style="background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 8px;">Borracha</button>
-            </div>
-            <button type="button" id="btn-trigger-vfx-test" class="btn-micro" style="background:#a2741d; border-color:#ecc94b; color:#fff; padding:4px 8px; font-weight:bold;">Atacar</button>
-            <button type="button" id="btn-vfx-loop" class="btn-micro" style="background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 8px;">Loop</button>
-            <button type="button" id="btn-vfx-undo" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 7px;" title="Desfazer (Ctrl+Z)">Desfazer</button>
-            <button type="button" id="btn-vfx-reset-pos" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 7px;">Reset</button>
-            <button type="button" id="btn-vfx-pick-path" class="btn-micro hidden" style="background:#22543d; border-color:#48bb78; color:#9ae6b4; padding:4px 7px; font-weight:bold;">Partida/Chegada</button>
-            <input type="checkbox" id="chk-vfx-gizmo" checked class="hidden">
-            <button type="button" id="btn-vfx-frame-prev" class="btn-micro" style="padding:3px 6px;" title="Frame Anterior">&lt;</button>
-            <input type="range" id="vfx-frame-scrubber" min="0" max="10" value="0" style="flex:1; min-width:55px;">
-            <button type="button" id="btn-vfx-frame-next" class="btn-micro" style="padding:3px 6px;" title="Próximo Frame">&gt;</button>
-            <span id="anim-frame-counter" style="font-size:0.70rem; color:#ecc94b; white-space:nowrap;">Quadro 1/1 [F0]</span>
-            <button type="button" id="btn-vfx-edit-frame" class="btn-micro" style="background:#1c2530; border-color:#4fd1c5; color:#81e6d9; padding:3px 7px; font-size:0.68rem;">Travar Só Este Frame (F0)</button>
-            <button type="button" id="btn-vfx-reset-frame" class="btn-micro hidden" style="background:#742a2a; border-color:#fc8181; color:#fff; padding:3px 6px; font-size:0.66rem;">Reset Frame</button>
-            <div id="vfx-frame-tweaks-dots" style="display:flex; gap:3px; align-items:center;"></div>
-          </div>
-          <!-- Barra contextual da Borracha (aparece só quando ferramenta Borracha está ativa) -->
-          <div id="vfx-eraser-bar" class="hidden" style="display:none; gap:8px; align-items:center; flex-wrap:wrap; background:#231414; border:1px solid #fc8181; border-radius:5px; padding:5px 8px; flex-shrink:0;">
-            <span style="font-size:0.71rem; color:#feb2b2; font-weight:bold;">Borracha (Zoom 2.5x):</span>
-            <label style="display:flex; align-items:center; gap:5px; font-size:0.70rem; color:#cbd5e0;">Raio: <input type="range" id="vfx-eraser-radius" min="2" max="24" step="1" value="8" style="width:85px;"><strong id="vfx-eraser-radius-lbl" style="color:#ecc94b;">8px</strong></label>
-            <span id="vfx-eraser-edited-info" style="font-size:0.69rem; color:#9ae6b4;">0 quadro(s) editado(s)</span>
-            <button type="button" id="btn-vfx-eraser-undo" class="btn-micro" style="padding:3px 8px;">Desfazer Traço</button>
-            <button type="button" id="btn-vfx-eraser-save" class="btn-micro" style="background:#2f855a; border-color:#48bb78; color:#fff; padding:4px 10px; font-weight:bold;">Validar &amp; Salvar Cópia Editada</button>
-            <button type="button" id="btn-vfx-eraser-exit" class="btn-micro" style="padding:3px 8px;">Sair da Borracha</button>
-          </div>
-          <div style="font-size:11px; color:#718096; text-align:center;">WASD / Setas: Andar | Espaço ou 1-8: Atacar | Ferramenta padrão: Mover</div>
-
-          <div id="vfx-also-used-wrap" class="hidden" style="background:rgba(20,15,11,0.85); border:1px solid #3c2e21; border-radius:5px; padding:6px 8px;">
-            <div style="font-size:0.71rem; color:#a0aec0; margin-bottom:4px;">Também usam esta animação:</div>
-            <div id="vfx-usage-chips" style="display:flex; flex-wrap:wrap; gap:5px; max-height:64px; overflow-y:auto;"></div>
-          </div>
         </section>
 
         <!-- COLUNA 3 (Direita ~340px): UMA ÚNICA TELA LIMPA + Rodapé Fixo -->
         <aside class="vfx-col-right">
           <div class="vfx-right-body">
-            <!-- 1. Arte & Ferramentas Rápidas -->
+            <!-- 0. Execução & Zoom da Arena (consolidados na coluna direita) -->
+            <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px; display:flex; flex-direction:column; gap:5px;">
+              <div style="display:grid; grid-template-columns:1.2fr 0.9fr 0.9fr 1fr; gap:4px;">
+                <button type="button" id="btn-trigger-vfx-test" class="btn-micro" style="background:#a2741d; border-color:#ecc94b; color:#fff; padding:4px 6px; font-weight:bold;">Atacar</button>
+                <button type="button" id="btn-vfx-loop" class="btn-micro" style="background:#2d3748; border-color:#718096; color:#e2e8f0; padding:4px 6px;">Loop</button>
+                <button type="button" id="btn-vfx-undo" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 5px;" title="Desfazer (Ctrl+Z)">Desfazer</button>
+                <button type="button" id="btn-vfx-reset-pos" class="btn-micro" style="background:#2d2018; border-color:#705335; color:#cbd5e0; padding:4px 5px;">Reset Pos</button>
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:5px; border-top:1px solid #2b2118; padding-top:4px;">
+                <span style="font-size:0.68rem; color:#a0aec0;">Zoom Arena:</span>
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <button type="button" id="btn-vfx-zoom-out" class="btn-micro" style="padding:2px 8px; font-weight:bold;">-</button>
+                  <strong id="vfx-zoom-label" style="font-size:0.72rem; color:#ecc94b; min-width:34px; text-align:center;">1.0x</strong>
+                  <button type="button" id="btn-vfx-zoom-in" class="btn-micro" style="padding:2px 8px; font-weight:bold;">+</button>
+                  <button type="button" id="btn-vfx-zoom-reset" class="btn-micro" style="padding:2px 6px; font-size:0.64rem;">1x</button>
+                </div>
+              </div>
+              <input type="checkbox" id="chk-vfx-gizmo" checked class="hidden">
+              <button type="button" id="btn-vfx-pick-path" class="btn-micro hidden">Partida/Chegada</button>
+            </div>
+
+            <!-- 1. Arte & Ferramentas de Palco + Editor Real de Spritesheet -->
             <div style="display:flex; align-items:center; gap:8px; background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:6px;">
               <canvas id="vfx-current-thumb" width="44" height="44" style="width:44px; height:44px; background:#090705; border:1px solid #5a452e; border-radius:4px; flex-shrink:0;"></canvas>
               <div style="flex:1; min-width:0;">
@@ -912,17 +897,26 @@
               </div>
             </div>
 
-            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
-              <button type="button" class="btn-micro vfx-tool-btn active" data-tool="move" style="font-size:0.68rem; padding:4px;">Mover</button>
-              <button type="button" class="btn-micro vfx-tool-btn" data-tool="resize" style="font-size:0.68rem; padding:4px;">Tamanho/Girar</button>
-              <button type="button" class="btn-micro vfx-tool-btn" data-tool="eraser" style="font-size:0.68rem; padding:4px;">Borracha</button>
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
+                <button type="button" class="btn-micro vfx-tool-btn active" data-tool="move" style="font-size:0.69rem; padding:4px; background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold;">Mover</button>
+                <button type="button" class="btn-micro vfx-tool-btn" data-tool="resize" style="font-size:0.69rem; padding:4px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Tamanho/Girar</button>
+              </div>
+              <button type="button" id="btn-open-sheet-editor" class="btn-micro" style="width:100%; padding:5px 8px; background:linear-gradient(180deg,#742a2a,#5a1d1d); border-color:#fc8181; color:#fff; font-size:0.71rem; font-weight:bold;">Editar Spritesheet (Borracha/Desenho)</button>
             </div>
 
-            <div id="vfx-frame-lock-box" style="display:flex; justify-content:space-between; align-items:center; gap:5px; background:#110d0a; border:1px solid #4fd1c5; border-radius:5px; padding:5px 7px;">
-              <button type="button" id="btn-vfx-edit-frame-side" class="btn-micro" style="flex:1; background:#1c2530; border-color:#4fd1c5; color:#81e6d9; font-size:0.69rem; padding:4px 6px; font-weight:bold;">Travar Edição no Frame Único (F0)</button>
-              <button type="button" id="btn-vfx-frame-prev-side" class="btn-micro" style="padding:3px 6px;">&lt;</button>
-              <button type="button" id="btn-vfx-frame-next-side" class="btn-micro" style="padding:3px 6px;">&gt;</button>
-              <button type="button" id="btn-vfx-reset-frame-side" class="btn-micro hidden" style="background:#742a2a; border-color:#fc8181; color:#fff; padding:3px 6px; font-size:0.65rem;">Reset</button>
+            <div id="vfx-frame-lock-box" style="display:flex; flex-direction:column; gap:4px; background:#110d0a; border:1px solid #4fd1c5; border-radius:5px; padding:6px 7px;">
+              <div style="display:flex; align-items:center; gap:5px;">
+                <button type="button" id="btn-vfx-frame-prev" class="btn-micro" style="padding:2px 7px;" title="Frame Anterior">&lt;</button>
+                <input type="range" id="vfx-frame-scrubber" min="0" max="10" value="0" style="flex:1; min-width:50px;">
+                <button type="button" id="btn-vfx-frame-next" class="btn-micro" style="padding:2px 7px;" title="Próximo Frame">&gt;</button>
+                <span id="anim-frame-counter" style="font-size:0.68rem; color:#ecc94b; white-space:nowrap; font-weight:bold;">Quadro 1/1 [F0]</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
+                <button type="button" id="btn-vfx-edit-frame" class="btn-micro" style="flex:1; background:#1c2530; border-color:#4fd1c5; color:#81e6d9; font-size:0.69rem; padding:4px 6px; font-weight:bold;">Travar Só Este Frame (F0)</button>
+                <button type="button" id="btn-vfx-reset-frame" class="btn-micro hidden" style="background:#742a2a; border-color:#fc8181; color:#fff; padding:4px 7px; font-size:0.65rem;">Limpar Frame</button>
+              </div>
+              <div id="vfx-frame-tweaks-dots" style="display:flex; gap:3px; align-items:center; flex-wrap:wrap;"></div>
             </div>
 
             <div id="vfx-dir-panel-box" style="background:#110d0a; border:1px solid #4a3828; border-radius:5px; padding:6px; display:flex; flex-direction:column; gap:5px;">
@@ -1136,6 +1130,106 @@
           <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
             <button type="button" id="btn-cancel-vfx-hero-opt" class="btn-micro" style="padding:6px 14px;">Cancelar</button>
             <button type="button" id="btn-apply-vfx-hero-opt" class="btn-action save" style="padding:6px 14px; background:#2f855a; color:#fff;">Aplicar Tudo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Editor Real de Spritesheet (Borracha + Pincel + Gemini + Escopo) -->
+      <div id="modal-vfx-sheet-editor" class="rpg-modal hidden" style="z-index:100000;">
+        <div class="rpg-modal-content" style="width:96vw; max-width:1280px; height:90vh; display:flex; flex-direction:column; gap:8px; padding:12px;">
+          <!-- Header -->
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid #5a452e; padding-bottom:8px; flex-wrap:wrap; flex-shrink:0;">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+              <h3 id="se-modal-title" style="margin:0; color:#ecc94b; font-size:0.95rem;">Editor Real de Spritesheet</h3>
+              <div style="display:flex; gap:4px;">
+                <button type="button" id="btn-se-view-frame" class="btn-micro se-view-btn active" style="padding:4px 9px; background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold;">Quadro Atual (F0)</button>
+                <button type="button" id="btn-se-view-full" class="btn-micro se-view-btn" style="padding:4px 9px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Folha Inteira</button>
+              </div>
+              <label style="display:flex; align-items:center; gap:5px; font-size:0.74rem; color:#fbd38d; cursor:pointer;">
+                <input type="checkbox" id="chk-se-ghost-hero" style="width:auto;">
+                <span>Herói Fantasma (35%)</span>
+              </label>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-size:0.72rem; color:#a0aec0;">Zoom:</span>
+              <button type="button" id="btn-se-zoom-out" class="btn-micro" style="padding:3px 8px;">-</button>
+              <strong id="se-zoom-label" style="font-size:0.76rem; color:#ecc94b; min-width:36px; text-align:center;">3.0x</strong>
+              <button type="button" id="btn-se-zoom-in" class="btn-micro" style="padding:3px 8px;">+</button>
+              <button type="button" id="btn-se-zoom-reset" class="btn-micro" style="padding:3px 7px; font-size:0.68rem;">Reset</button>
+              <button type="button" id="btn-close-sheet-editor" style="background:none; border:none; color:#cbd5e0; font-size:1.4rem; cursor:pointer; margin-left:6px;">&times;</button>
+            </div>
+          </div>
+
+          <!-- Body -->
+          <div style="display:flex; flex:1; min-height:0; gap:10px;">
+            <!-- Painel Esquerdo de Ferramentas -->
+            <aside style="width:225px; flex-shrink:0; display:flex; flex-direction:column; gap:7px; overflow-y:auto; padding-right:3px;">
+              <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:5px;">
+                <div style="font-size:0.70rem; color:#ecc94b; font-weight:bold;">Ferramentas de Pixel</div>
+                <button type="button" class="btn-micro se-tool-btn active" data-setool="eraser" style="text-align:left; padding:5px 8px; background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold;">Borracha (Pincel)</button>
+                <button type="button" class="btn-micro se-tool-btn" data-setool="rect_erase" style="text-align:left; padding:5px 8px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Borracha Retangular</button>
+                <button type="button" class="btn-micro se-tool-btn" data-setool="brush" style="text-align:left; padding:5px 8px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Pincel (Desenho)</button>
+                <button type="button" class="btn-micro se-tool-btn" data-setool="eyedropper" style="text-align:left; padding:5px 8px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Conta-Gotas</button>
+                <button type="button" class="btn-micro se-tool-btn" data-setool="pan" style="text-align:left; padding:5px 8px; background:#2d3748; border-color:#718096; color:#e2e8f0;">Pan (Arrastar Tela)</button>
+                <button type="button" id="btn-se-clear-frame" class="btn-micro" style="padding:5px 8px; background:#742a2a; border-color:#fc8181; color:#fff; font-weight:bold; margin-top:2px;">Limpar Quadro Atual</button>
+              </div>
+
+              <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:6px;">
+                <div>
+                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Tamanho</span><strong id="se-size-label" style="color:#ecc94b;">8px</strong></label>
+                  <input type="range" id="se-size-slider" min="1" max="48" step="1" value="8" style="width:100%;">
+                </div>
+                <div>
+                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Opacidade Pincel</span><strong id="se-opacity-label" style="color:#ecc94b;">100%</strong></label>
+                  <input type="range" id="se-opacity-slider" min="10" max="100" step="5" value="100" style="width:100%;">
+                </div>
+                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                  <input type="color" id="se-color-picker" value="#cbd5e0" style="width:28px; height:22px; padding:0; border:1px solid #5a452e; background:#140f0b;">
+                  <button type="button" class="se-color-swatch" data-color="#cbd5e0" style="width:18px; height:18px; border-radius:3px; border:1px solid #fff; background:#cbd5e0; cursor:pointer;" title="Aço"></button>
+                  <button type="button" class="se-color-swatch" data-color="#e53e3e" style="width:18px; height:18px; border-radius:3px; border:1px solid #fff; background:#e53e3e; cursor:pointer;" title="Sangue"></button>
+                  <button type="button" class="se-color-swatch" data-color="#ff6b35" style="width:18px; height:18px; border-radius:3px; border:1px solid #fff; background:#ff6b35; cursor:pointer;" title="Fogo"></button>
+                  <button type="button" class="se-color-swatch" data-color="#ecc94b" style="width:18px; height:18px; border-radius:3px; border:1px solid #fff; background:#ecc94b; cursor:pointer;" title="Ouro"></button>
+                  <button type="button" class="se-color-swatch" data-color="#111111" style="width:18px; height:18px; border-radius:3px; border:1px solid #fff; background:#111111; cursor:pointer;" title="Preto"></button>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                  <button type="button" id="btn-se-undo" class="btn-micro" style="padding:4px;">Desfazer (Ctrl+Z)</button>
+                  <button type="button" id="btn-se-redo" class="btn-micro" style="padding:4px;">Refazer (Ctrl+Y)</button>
+                </div>
+              </div>
+
+              <!-- Gemini Inline -->
+              <div style="background:linear-gradient(180deg, rgba(43,31,61,0.9), rgba(26,18,38,0.95)); border:1px solid #805ad5; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:5px;">
+                <div style="font-size:0.71rem; color:#e9d8fd; font-weight:bold;">Editar com Gemini</div>
+                <label style="font-size:0.66rem; color:#cbd5e0;">Referência:
+                  <select id="se-gemini-ref" style="width:100%; margin-top:2px; font-size:0.70rem; background:#120d1a; color:#fff; border:1px solid #553c9a; border-radius:3px; padding:3px;">
+                    <option value="vfx">Folha Atual</option>
+                    <option value="both">Herói + Folha</option>
+                  </select>
+                </label>
+                <textarea id="se-gemini-prompt" rows="2" placeholder="Descreva o ajuste na folha..." style="width:100%; box-sizing:border-box; padding:4px; background:#120d1a; border:1px solid #6b46c1; color:#f7fafc; border-radius:4px; font-size:0.70rem; resize:vertical;"></textarea>
+                <button type="button" id="btn-se-gemini-redraw" class="btn-micro" style="width:100%; padding:5px; background:linear-gradient(180deg,#805ad5,#553c9a); border-color:#d6bcfa; color:#fff; font-weight:bold;">Redesenhar com Gemini</button>
+                <div style="font-size:0.63rem; color:#a0aec0;">O resultado cai direto aqui para passar borracha ou Ctrl+Z.</div>
+              </div>
+            </aside>
+
+            <!-- Centro: Canvas + Miniaturas -->
+            <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;">
+              <div id="se-canvas-wrap" style="flex:1; min-height:0; position:relative; border:1px solid #705335; border-radius:5px; overflow:hidden; background-color:#1a1c20; background-image:linear-gradient(45deg, #25282e 25%, transparent 25%), linear-gradient(-45deg, #25282e 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #25282e 75%), linear-gradient(-45deg, transparent 75%, #25282e 75%); background-size:16px 16px; background-position:0 0, 0 8px, 8px -8px, -8px 0;">
+                <canvas id="se-main-canvas" width="900" height="520" style="width:100%; height:100%; display:block; cursor:crosshair;"></canvas>
+                <div style="position:absolute; left:8px; bottom:8px; background:rgba(16,12,8,0.8); border:1px solid #3c2e21; color:#cbd5e0; font-size:0.66rem; padding:2px 7px; border-radius:4px; pointer-events:none;">Scroll: Zoom | Espaço ou Botão Direito: Arrastar | Ctrl+Z / Ctrl+Y</div>
+              </div>
+              <div id="se-frame-strip" style="display:flex; gap:5px; overflow-x:auto; padding:4px; background:#110d0a; border:1px solid #3c2e21; border-radius:5px; min-height:58px; flex-shrink:0;"></div>
+            </div>
+          </div>
+
+          <!-- Footer: Escopo de Salvamento -->
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px solid #5a452e; padding-top:8px; flex-wrap:wrap; flex-shrink:0;">
+            <span id="se-usage-info" style="font-size:0.75rem; color:#9ae6b4; font-weight:bold;">Usada por 1 skill no jogo</span>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" id="btn-se-cancel" class="btn-micro" style="padding:6px 12px;">Cancelar</button>
+              <button type="button" id="btn-se-save-single" class="btn-action save" style="padding:6px 12px; background:#2b6cb0; border-color:#63b3ed; color:#fff; font-weight:bold;">Salvar Cópia SÓ para Skill Atual</button>
+              <button type="button" id="btn-se-save-all" class="btn-action save" style="padding:6px 12px; background:#2f855a; border-color:#48bb78; color:#fff; font-weight:bold;">Salvar e Aplicar a TODOS Que Usam (1)</button>
+            </div>
           </div>
         </div>
       </div>
@@ -4841,7 +4935,7 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261221_vfxStudioFinal"></script>
-  <script type="module" src="/js/admin.js?v=20261221_vfxStudioFinal"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261221_vfxSpriteEditor"></script>
+  <script type="module" src="/js/admin.js?v=20261221_vfxSpriteEditor"></script>
 </body>
 </html>

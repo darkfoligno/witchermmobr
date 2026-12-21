@@ -686,15 +686,20 @@ export class GameScene extends Phaser.Scene {
           this.anims.remove(upd.animId);
         }
       }
-      if (upd.type === "skill" && upd.skillId) {
+      if ((upd.type === "skill" && upd.skillId) || upd.type === "all") {
         const lists = [window.uiManager?.currentHeroSkills, window.uiManager?.currentSkills];
+        const idSet = Array.isArray(upd.updatedSkillIds) ? new Set(upd.updatedSkillIds) : null;
         for (const arr of lists) {
           if (!Array.isArray(arr)) continue;
-          const sk = arr.find((s) => s && (s.id === upd.skillId || s.code === upd.skillId));
-          if (sk) {
-            if (upd.animation_id) sk.animation_id = upd.animation_id;
-            if (upd.range !== undefined) sk.range = upd.range;
-            sk.vfx_override = upd.vfx_override || null;
+          for (const sk of arr) {
+            if (!sk) continue;
+            const matchSingle = upd.skillId && (sk.id === upd.skillId || sk.code === upd.skillId);
+            const matchAll = upd.type === "all" && ((idSet && (idSet.has(sk.id) || idSet.has(sk.code))) || (upd.sourceAnimId && sk.animation_id === upd.sourceAnimId));
+            if (matchSingle || matchAll) {
+              if (upd.animation_id) sk.animation_id = upd.animation_id;
+              if (upd.range !== undefined && matchSingle) sk.range = upd.range;
+              if (matchSingle && upd.vfx_override !== undefined) sk.vfx_override = upd.vfx_override || null;
+            }
           }
         }
       }

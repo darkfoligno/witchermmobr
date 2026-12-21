@@ -168,7 +168,11 @@ export function createAdminValidationAndAuditMiddleware() {
 
   const EmptyOrOptionalObj = z.object({}).passthrough();
   const VfxImagePayloadSchema = z.object({
-    imageBase64: z.string().max(7_500_000).optional()
+    imageBase64: z.string().max(11_000_000).optional(),
+    dataUrl: z.string().max(11_000_000).optional(),
+    applyScope: z.enum(["single", "all"]).optional(),
+    sourceAnimId: z.string().max(200).nullable().optional(),
+    skillCode: z.string().max(120).nullable().optional()
   }).passthrough();
   const UploadBase64Schema = z.object({
     filename: z.string().min(1).max(200),

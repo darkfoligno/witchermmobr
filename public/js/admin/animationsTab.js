@@ -122,15 +122,9 @@ export function createAnimationsModule(ctx) {
   let editSingleFrame = false;
   let preFrameLockFormVals = null;
   let baseFormCache = null;
-  let stageTool = "move"; // "move" | "resize" | "eraser"
-  let eraserCanvas = null;
-  let eraserCtx = null;
-  let eraserUndoStack = [];
-  let eraserEditedFrames = new Set();
-  let eraserRadius = 8;
-  let isErasingStroke = false;
-  let lastMouseCanvasPt = null;
-  let eraserZoomState = { active: false, scale: 1, ox: 0, oy: 0 };
+  let stageTool = "move"; // "move" | "resize"
+  let arenaZoom = 1.0;
+  let arenaCamTransform = { scale: 1, ox: 0, oy: 0 };
   const undoStack = [];
 
   const QUICK_GALLERY_TAGS = [
@@ -586,39 +580,23 @@ export function createAnimationsModule(ctx) {
   }
 
   function setStageTool(nextTool) {
-    const validTool = ["move", "resize", "eraser"].includes(nextTool) ? nextTool : "move";
-    if (validTool === "eraser") {
-      const src = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
-      if (!src) {
-        showToast("Aguarde a animação carregar para usar a borracha.", "warning");
-        return;
-      }
-      isPlaying = false;
-      isLooping = false;
-      eraserCanvas = document.createElement("canvas");
-      eraserCanvas.width = src.width || src.naturalWidth;
-      eraserCanvas.height = src.height || src.naturalHeight;
-      eraserCtx = eraserCanvas.getContext("2d");
-      eraserCtx.drawImage(src, 0, 0);
-      eraserUndoStack = [];
-      eraserEditedFrames = new Set();
-      const infoEl = document.getElementById("vfx-eraser-edited-info");
-      if (infoEl) infoEl.textContent = "0 quadro(s) editado(s)";
-      const eBar = document.getElementById("vfx-eraser-bar");
-      if (eBar) { eBar.classList.remove("hidden"); eBar.style.display = "flex"; }
-      const cvs = document.getElementById("anim-test-canvas");
-      if (cvs) cvs.style.cursor = "crosshair";
-    } else {
-      const eBar = document.getElementById("vfx-eraser-bar");
-      if (eBar) { eBar.classList.add("hidden"); eBar.style.display = "none"; }
-      eraserZoomState = { active: false, scale: 1, ox: 0, oy: 0 };
-      const cvs = document.getElementById("anim-test-canvas");
-      if (cvs) cvs.style.cursor = "default";
-    }
-    stageTool = validTool;
+    stageTool = nextTool === "resize" ? "resize" : "move";
     document.querySelectorAll(".vfx-tool-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tool === stageTool);
+      const isAct = b.dataset.tool === stageTool;
+      b.classList.toggle("active", isAct);
+      b.style.background = isAct ? "#2b6cb0" : "#2d3748";
+      b.style.borderColor = isAct ? "#63b3ed" : "#718096";
+      b.style.color = isAct ? "#fff" : "#e2e8f0";
+      b.style.fontWeight = isAct ? "bold" : "normal";
     });
+  }
+
+  function setArenaZoom(nextZ) {
+    arenaZoom = Math.max(1.0, Math.min(4.0, Math.round(Number(nextZ || 1.0) * 10) / 10));
+    const lbl = document.getElementById("vfx-zoom-label");
+    if (lbl) lbl.textContent = `${arenaZoom.toFixed(1)}x`;
+    const badge = document.getElementById("vfx-arena-zoom-badge");
+    if (badge) badge.textContent = `Zoom: ${arenaZoom.toFixed(1)}x (Scroll p/ Zoom)`;
   }
 
   function drawCurrentAnimThumb() {
@@ -1033,9 +1011,7 @@ export function createAnimationsModule(ctx) {
 
   function renderFrameTweaksBar() {
     const editBtn = document.getElementById("btn-vfx-edit-frame");
-    const editSideBtn = document.getElementById("btn-vfx-edit-frame-side");
     const resetBtn = document.getElementById("btn-vfx-reset-frame");
-    const resetSideBtn = document.getElementById("btn-vfx-reset-frame-side");
     const dotsEl = document.getElementById("vfx-frame-tweaks-dots");
     const curKey = String(curFrameIdx);
     const hasTweak = Boolean(frameTweaks && frameTweaks[curKey]);
@@ -1044,13 +1020,7 @@ export function createAnimationsModule(ctx) {
       editBtn.style.background = editSingleFrame ? "#234e52" : "#1c2530";
       editBtn.style.borderColor = editSingleFrame ? "#81e6d9" : "#4fd1c5";
     }
-    if (editSideBtn) {
-      editSideBtn.textContent = editSingleFrame ? `Travado no Frame Único (F${curFrameIdx})` : `Travar Edição no Frame Único (F${curFrameIdx})`;
-      editSideBtn.style.background = editSingleFrame ? "#234e52" : "#1c2530";
-      editSideBtn.style.borderColor = editSingleFrame ? "#81e6d9" : "#4fd1c5";
-    }
     if (resetBtn) resetBtn.classList.toggle("hidden", !hasTweak);
-    if (resetSideBtn) resetSideBtn.classList.toggle("hidden", !hasTweak);
     if (dotsEl) {
       dotsEl.innerHTML = "";
       Object.keys(frameTweaks || {}).sort((a, b) => Number(a) - Number(b)).forEach((fk) => {
@@ -1164,17 +1134,17 @@ export function createAnimationsModule(ctx) {
 
     c.clearRect(0, 0, W, H);
     c.save();
-    if (stageTool === "eraser") {
-      const zScale = 2.5;
+    c.imageSmoothingEnabled = arenaZoom < 2.0;
+    if (arenaZoom > 1.0) {
       const focusX = vfxOrigin.x;
       const focusY = vfxOrigin.y - 24;
-      const ox = W / 2 - focusX * zScale;
-      const oy = H / 2 - focusY * zScale;
-      eraserZoomState = { active: true, scale: zScale, ox, oy };
+      const ox = W / 2 - focusX * arenaZoom;
+      const oy = H / 2 - focusY * arenaZoom;
+      arenaCamTransform = { scale: arenaZoom, ox, oy };
       c.translate(ox, oy);
-      c.scale(zScale, zScale);
+      c.scale(arenaZoom, arenaZoom);
     } else {
-      eraserZoomState = { active: false, scale: 1, ox: 0, oy: 0 };
+      arenaCamTransform = { scale: 1, ox: 0, oy: 0 };
     }
 
     if (simMapLoaded && simMapImg.complete && simMapImg.naturalWidth > 0) {
@@ -1268,9 +1238,7 @@ export function createAnimationsModule(ctx) {
     const heroLabel = editMode === "monster" ? (activeMonsterRef?.name || "Monstro") : (activeSkill?.heroName || "Herói");
     const isTargetHit = nowTs < hitFlashUntil;
 
-    const vfxSource = (stageTool === "eraser" && eraserCanvas)
-      ? eraserCanvas
-      : (pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null));
+    const vfxSource = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
     const vfxMeta = pendingRedraw || currentAnim;
     const resolvedDir = window.VfxDirectionSync
       ? window.VfxDirectionSync.resolve({
@@ -1408,7 +1376,7 @@ export function createAnimationsModule(ctx) {
         c.restore();
 
         // Gizmo Visual Interativo (Mover: só caixa; Tamanho/Girar: caixa + 8 alças + pino de rotação)
-        if (document.getElementById("chk-vfx-gizmo")?.checked && stageTool !== "eraser") {
+        if (document.getElementById("chk-vfx-gizmo")?.checked) {
           c.save();
           c.translate(cx, cy);
           c.rotate(rotRad);
@@ -1452,15 +1420,6 @@ export function createAnimationsModule(ctx) {
     }
     if (!resolvedDir.behindHero) {
       drawVfxAndGizmo();
-    }
-    if (stageTool === "eraser" && lastMouseCanvasPt) {
-      c.save();
-      c.beginPath();
-      c.arc(lastMouseCanvasPt.x, lastMouseCanvasPt.y, Math.max(1.5, eraserRadius / eraserZoomState.scale), 0, Math.PI * 2);
-      c.strokeStyle = "#fc8181";
-      c.lineWidth = 1.2;
-      c.stroke();
-      c.restore();
     }
     if (floatingDmg && nowTs < floatingDmg.until) {
       const prog = 1 - (floatingDmg.until - nowTs) / 750;
@@ -2440,86 +2399,16 @@ export function createAnimationsModule(ctx) {
 
   document.getElementById("btn-vfx-frame-prev")?.addEventListener("click", () => stepFrame(-1));
   document.getElementById("btn-vfx-frame-next")?.addEventListener("click", () => stepFrame(1));
-  document.getElementById("btn-vfx-frame-prev-side")?.addEventListener("click", () => stepFrame(-1));
-  document.getElementById("btn-vfx-frame-next-side")?.addEventListener("click", () => stepFrame(1));
   document.getElementById("btn-vfx-edit-frame")?.addEventListener("click", toggleEditSingleFrame);
-  document.getElementById("btn-vfx-edit-frame-side")?.addEventListener("click", toggleEditSingleFrame);
   document.getElementById("btn-vfx-reset-frame")?.addEventListener("click", resetCurrentFrameTweak);
-  document.getElementById("btn-vfx-reset-frame-side")?.addEventListener("click", resetCurrentFrameTweak);
 
   document.querySelectorAll(".vfx-tool-btn").forEach((btn) => {
     btn.addEventListener("click", () => setStageTool(btn.dataset.tool || "move"));
   });
 
-  document.getElementById("vfx-eraser-radius")?.addEventListener("input", (e) => {
-    eraserRadius = Math.max(2, Math.min(24, parseInt(e.target.value || "8", 10) || 8));
-    const lbl = document.getElementById("vfx-eraser-radius-lbl");
-    if (lbl) lbl.textContent = `${eraserRadius}px`;
-  });
-
-  document.getElementById("btn-vfx-eraser-exit")?.addEventListener("click", () => setStageTool("move"));
-
-  document.getElementById("btn-vfx-eraser-undo")?.addEventListener("click", () => {
-    if (!eraserCtx || eraserUndoStack.length === 0) return;
-    const snap = eraserUndoStack.pop();
-    eraserCtx.putImageData(snap.imgData, snap.col * snap.fw, snap.row * snap.fh);
-    showToast("Traço da borracha desfeito.", "info");
-  });
-
-  document.getElementById("btn-vfx-eraser-save")?.addEventListener("click", async () => {
-    if (!eraserCanvas || eraserEditedFrames.size < 1) {
-      showToast("Apague ao menos 1 quadro com a borracha antes de salvar.", "warning");
-      return;
-    }
-    const fullData = eraserCtx.getImageData(0, 0, eraserCanvas.width, eraserCanvas.height).data;
-    let hasVisiblePixel = false;
-    for (let i = 3; i < fullData.length; i += 4) {
-      if (fullData[i] >= 12) { hasVisiblePixel = true; break; }
-    }
-    if (!hasVisiblePixel) {
-      await customAlert("Folha Vazia", "A folha inteira ficou transparente. Desfaça ou cancele antes de salvar.");
-      return;
-    }
-    if (!window.confirm(`${eraserEditedFrames.size} quadro(s) editado(s). Será salva uma CÓPIA nova sem sobrescrever a folha original. Continuar?`)) {
-      return;
-    }
-    try {
-      const vals = readFormValues();
-      const vfxMeta = pendingRedraw || currentAnim;
-      const fw = Math.max(1, vfxMeta.frameWidth || 192);
-      const fh = Math.max(1, vfxMeta.frameHeight || 192);
-      const cols = Math.max(1, vfxMeta.cols || Math.floor(eraserCanvas.width / fw));
-      const rows = Math.max(1, vfxMeta.rows || Math.floor(eraserCanvas.height / fh));
-      const webpUrl = eraserCanvas.toDataURL("image/webp", 0.92);
-      const res = await apiFetch("/api/admin/vfx/save-generated-sheet", {
-        method: "POST",
-        headers: getHeaders(true),
-        body: JSON.stringify({
-          skillId: activeSkill?.id || null,
-          monsterId: activeMonsterRef?.monsterId || null,
-          sourceType: activeMonsterRef?.sourceType || null,
-          skillKey: activeMonsterRef?.skillKey || null,
-          ruleIndex: activeMonsterRef?.ruleIndex ?? null,
-          actionIndex: activeMonsterRef?.actionIndex ?? null,
-          prefix: "erased",
-          imageBase64: webpUrl,
-          frameWidth: fw,
-          frameHeight: fh,
-          cols,
-          rows,
-          startFrame: vals.startFrame,
-          endFrame: vals.endFrame,
-          fps: vals.fps
-        })
-      });
-      if (!res?.ok) throw new Error(res?.error || "Falha ao salvar cópia editada.");
-      setStageTool("move");
-      showToast(res.message || "Cópia editada salva e sincronizada!", "success");
-      await loadAnimations({ preserveSelection: true });
-    } catch (err) {
-      await customAlert("Salvar Borracha", err.message || String(err));
-    }
-  });
+  document.getElementById("btn-vfx-zoom-in")?.addEventListener("click", () => setArenaZoom(arenaZoom + 0.5));
+  document.getElementById("btn-vfx-zoom-out")?.addEventListener("click", () => setArenaZoom(arenaZoom - 0.5));
+  document.getElementById("btn-vfx-zoom-reset")?.addEventListener("click", () => setArenaZoom(1.0));
 
   window.addEventListener("keydown", (ev) => {
     if (!walkTestMode) return;
@@ -2611,9 +2500,9 @@ export function createAnimationsModule(ctx) {
       const r = simCanvas.getBoundingClientRect();
       let x = ((ev.clientX - r.left) / r.width) * simCanvas.width;
       let y = ((ev.clientY - r.top) / r.height) * simCanvas.height;
-      if (eraserZoomState.active) {
-        x = (x - eraserZoomState.ox) / eraserZoomState.scale;
-        y = (y - eraserZoomState.oy) / eraserZoomState.scale;
+      if (arenaCamTransform.scale > 1.0) {
+        x = (x - arenaCamTransform.ox) / arenaCamTransform.scale;
+        y = (y - arenaCamTransform.oy) / arenaCamTransform.scale;
       }
       return {
         x: Math.max(0, Math.min(simCanvas.width, x)),
@@ -2621,41 +2510,11 @@ export function createAnimationsModule(ctx) {
       };
     };
 
-    const eraseAtCanvasPoint = (pt) => {
-      if (!eraserCtx || !eraserCanvas) return;
-      const vfxMeta = pendingRedraw || currentAnim;
-      if (!vfxMeta || !gizmoState.dw || !gizmoState.dh) return;
-      const fw = Math.max(1, vfxMeta.frameWidth || 192);
-      const fh = Math.max(1, vfxMeta.frameHeight || 192);
-      const cols = Math.max(1, vfxMeta.cols || Math.floor(eraserCanvas.width / fw));
-      const fIdx = gizmoState.fIdx ?? curFrameIdx;
-      const col = fIdx % cols;
-      const row = Math.floor(fIdx / cols);
-
-      const { lx, ly } = toLocalGizmo(pt);
-      const sx = gizmoState.flipX ? -lx : lx;
-      const u = (sx + gizmoState.dw / 2) / gizmoState.dw;
-      const v = (ly + gizmoState.dh / 2) / gizmoState.dh;
-      if (u < -0.1 || u > 1.1 || v < -0.1 || v > 1.1) return;
-
-      const px = col * fw + u * fw;
-      const py = row * fh + v * fh;
-      const brushInSheet = Math.max(1.5, (eraserRadius / eraserZoomState.scale) * (fw / gizmoState.dw));
-
-      eraserCtx.save();
-      eraserCtx.beginPath();
-      eraserCtx.rect(col * fw, row * fh, fw, fh);
-      eraserCtx.clip();
-      eraserCtx.globalCompositeOperation = "destination-out";
-      eraserCtx.beginPath();
-      eraserCtx.arc(px, py, brushInSheet, 0, Math.PI * 2);
-      eraserCtx.fill();
-      eraserCtx.restore();
-
-      eraserEditedFrames.add(fIdx);
-      const infoEl = document.getElementById("vfx-eraser-edited-info");
-      if (infoEl) infoEl.textContent = `${eraserEditedFrames.size} quadro(s) editado(s)`;
-    };
+    simCanvas.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      const delta = ev.deltaY < 0 ? 0.25 : -0.25;
+      setArenaZoom(arenaZoom + delta);
+    }, { passive: false });
 
     const toLocalGizmo = (pt) => {
       const dx = pt.x - gizmoState.cx;
@@ -2667,25 +2526,6 @@ export function createAnimationsModule(ctx) {
 
     simCanvas.addEventListener("mousedown", (ev) => {
       const pt = getCanvasCoords(ev);
-
-      if (stageTool === "eraser") {
-        if (!eraserCtx || !eraserCanvas) return;
-        const vfxMeta = pendingRedraw || currentAnim;
-        const fw = Math.max(1, vfxMeta?.frameWidth || 192);
-        const fh = Math.max(1, vfxMeta?.frameHeight || 192);
-        const cols = Math.max(1, vfxMeta?.cols || Math.floor(eraserCanvas.width / fw));
-        const fIdx = gizmoState.fIdx ?? curFrameIdx;
-        const col = fIdx % cols;
-        const row = Math.floor(fIdx / cols);
-        eraserUndoStack.push({
-          col, row, fw, fh,
-          imgData: eraserCtx.getImageData(col * fw, row * fh, fw, fh)
-        });
-        if (eraserUndoStack.length > 25) eraserUndoStack.shift();
-        isErasingStroke = true;
-        eraseAtCanvasPoint(pt);
-        return;
-      }
 
       if (pathPickStep === 1) {
         startPin = { offX: Math.round(pt.x - vfxOrigin.x), offY: Math.round(pt.y - vfxOrigin.y) };
@@ -2756,13 +2596,8 @@ export function createAnimationsModule(ctx) {
     });
 
     simCanvas.addEventListener("mousemove", (ev) => {
-      const pt = getCanvasCoords(ev);
-      lastMouseCanvasPt = pt;
-      if (stageTool === "eraser") {
-        if (isErasingStroke) eraseAtCanvasPoint(pt);
-        return;
-      }
       if (!dragInfo) return;
+      const pt = getCanvasCoords(ev);
       if (dragInfo.mode === "hero") {
         vfxOrigin = pt;
       } else if (dragInfo.mode === "target") {
@@ -2883,10 +2718,7 @@ export function createAnimationsModule(ctx) {
       }
     });
 
-    window.addEventListener("mouseup", () => {
-      dragInfo = null;
-      isErasingStroke = false;
-    });
+    window.addEventListener("mouseup", () => { dragInfo = null; });
   }
 
   window.addEventListener("keydown", (ev) => {
@@ -2899,6 +2731,679 @@ export function createAnimationsModule(ctx) {
       if (sk) selectHeroSkill(sk);
     }
   });
+
+  // =========================================================================
+  // EDITOR REAL DE SPRITESHEET (#modal-vfx-sheet-editor)
+  // =========================================================================
+  const seState = {
+    open: false,
+    canvas: null,
+    ctx: null,
+    fw: 192,
+    fh: 192,
+    cols: 1,
+    rows: 1,
+    totalFrames: 1,
+    viewMode: "frame", // "frame" | "full"
+    curFrame: 0,
+    tool: "eraser", // "eraser" | "rect_erase" | "brush" | "eyedropper" | "pan"
+    size: 8,
+    opacity: 100,
+    color: "#cbd5e0",
+    ghostHero: false,
+    zoom: 3.0,
+    panX: 0,
+    panY: 0,
+    undoStack: [],
+    redoStack: [],
+    drawing: false,
+    panning: false,
+    spaceDown: false,
+    panStart: null,
+    lastSheetPt: null,
+    rectStart: null,
+    rectCur: null
+  };
+
+  function countAnimUsage(animId) {
+    if (!animId) return 1;
+    let count = 0;
+    for (const sk of allHeroSkills) {
+      if (sk.animation_id === animId) count += 1;
+    }
+    for (const m of monstersList) {
+      for (const msk of (m.skills || [])) {
+        if (msk.vfx === animId || msk.animation_id === animId) count += 1;
+      }
+    }
+    return Math.max(1, count);
+  }
+
+  function sePushUndo() {
+    if (!seState.ctx || !seState.canvas) return;
+    seState.undoStack.push(seState.ctx.getImageData(0, 0, seState.canvas.width, seState.canvas.height));
+    if (seState.undoStack.length > 25) seState.undoStack.shift();
+    seState.redoStack = [];
+  }
+
+  function sePerformUndo() {
+    if (!seState.ctx || seState.undoStack.length === 0) return;
+    seState.redoStack.push(seState.ctx.getImageData(0, 0, seState.canvas.width, seState.canvas.height));
+    const snap = seState.undoStack.pop();
+    if (snap.width !== seState.canvas.width || snap.height !== seState.canvas.height) {
+      seState.canvas.width = snap.width;
+      seState.canvas.height = snap.height;
+    }
+    seState.ctx.putImageData(snap, 0, 0);
+    seRenderFrameStrip();
+    seDraw();
+    showToast("Desfeito no Editor de Spritesheet.", "info");
+  }
+
+  function sePerformRedo() {
+    if (!seState.ctx || seState.redoStack.length === 0) return;
+    seState.undoStack.push(seState.ctx.getImageData(0, 0, seState.canvas.width, seState.canvas.height));
+    const snap = seState.redoStack.pop();
+    if (snap.width !== seState.canvas.width || snap.height !== seState.canvas.height) {
+      seState.canvas.width = snap.width;
+      seState.canvas.height = snap.height;
+    }
+    seState.ctx.putImageData(snap, 0, 0);
+    seRenderFrameStrip();
+    seDraw();
+    showToast("Refeito no Editor de Spritesheet.", "info");
+  }
+
+  function seGetViewMetrics(cvs) {
+    const W = cvs.width;
+    const H = cvs.height;
+    const srcW = seState.viewMode === "frame" ? seState.fw : seState.canvas.width;
+    const srcH = seState.viewMode === "frame" ? seState.fh : seState.canvas.height;
+    const col = seState.curFrame % seState.cols;
+    const row = Math.floor(seState.curFrame / seState.cols);
+    const sx = seState.viewMode === "frame" ? col * seState.fw : 0;
+    const sy = seState.viewMode === "frame" ? row * seState.fh : 0;
+    const drawW = srcW * seState.zoom;
+    const drawH = srcH * seState.zoom;
+    const dx = Math.round((W - drawW) / 2 + seState.panX);
+    const dy = Math.round((H - drawH) / 2 + seState.panY);
+    return { W, H, srcW, srcH, sx, sy, drawW, drawH, dx, dy, col, row };
+  }
+
+  function seScreenToSheet(clientX, clientY) {
+    const cvs = document.getElementById("se-main-canvas");
+    if (!cvs || !seState.canvas) return null;
+    const r = cvs.getBoundingClientRect();
+    const cx = ((clientX - r.left) / r.width) * cvs.width;
+    const cy = ((clientY - r.top) / r.height) * cvs.height;
+    const m = seGetViewMetrics(cvs);
+    const localX = (cx - m.dx) / seState.zoom;
+    const localY = (cy - m.dy) / seState.zoom;
+    return {
+      cx, cy,
+      localX, localY,
+      sheetX: m.sx + localX,
+      sheetY: m.sy + localY
+    };
+  }
+
+  function seDraw() {
+    if (!seState.open || !seState.canvas) return;
+    const cvs = document.getElementById("se-main-canvas");
+    if (!cvs) return;
+    const c = cvs.getContext("2d");
+    const m = seGetViewMetrics(cvs);
+    c.clearRect(0, 0, m.W, m.H);
+    c.save();
+    c.imageSmoothingEnabled = seState.zoom < 2.0;
+
+    // Borda externa da área editável
+    c.fillStyle = "rgba(0,0,0,0.22)";
+    c.fillRect(m.dx, m.dy, m.drawW, m.drawH);
+
+    // Herói Fantasma (35% opacidade) no modo Quadro Atual
+    if (seState.ghostHero && seState.viewMode === "frame" && simHeroImg.complete && simHeroImg.naturalWidth > 0) {
+      const hfw = Math.floor(simHeroImg.naturalWidth / 4);
+      const hfh = Math.floor(simHeroImg.naturalHeight / 4);
+      const facingRow = { down: 0, left: 1, right: 2, up: 3 }[heroFacing] ?? 0;
+      const ghostH = m.drawH * 0.62;
+      const ghostW = hfw * (ghostH / Math.max(1, hfh));
+      c.save();
+      c.globalAlpha = 0.35;
+      c.drawImage(simHeroImg, 0, facingRow * hfh, hfw, hfh, m.dx + (m.drawW - ghostW) / 2, m.dy + (m.drawH - ghostH) * 0.72, ghostW, ghostH);
+      c.restore();
+    }
+
+    // Conteúdo real da spritesheet
+    c.drawImage(seState.canvas, m.sx, m.sy, m.srcW, m.srcH, m.dx, m.dy, m.drawW, m.drawH);
+
+    // Grade pontilhada das células
+    c.strokeStyle = "rgba(236, 201, 75, 0.5)";
+    c.lineWidth = 1;
+    c.setLineDash([4, 4]);
+    if (seState.viewMode === "full") {
+      for (let ci = 0; ci <= seState.cols; ci++) {
+        const gx = Math.round(m.dx + ci * seState.fw * seState.zoom);
+        c.beginPath(); c.moveTo(gx, m.dy); c.lineTo(gx, m.dy + m.drawH); c.stroke();
+      }
+      for (let ri = 0; ri <= seState.rows; ri++) {
+        const gy = Math.round(m.dy + ri * seState.fh * seState.zoom);
+        c.beginPath(); c.moveTo(m.dx, gy); c.lineTo(m.dx + m.drawW, gy); c.stroke();
+      }
+      c.setLineDash([]);
+      c.font = "bold 11px sans-serif";
+      for (let f = 0; f < seState.totalFrames; f++) {
+        const fc = f % seState.cols;
+        const fr = Math.floor(f / seState.cols);
+        const fx = m.dx + fc * seState.fw * seState.zoom + 4;
+        const fy = m.dy + fr * seState.fh * seState.zoom + 13;
+        c.fillStyle = f === seState.curFrame ? "#4fd1c5" : "rgba(236, 201, 75, 0.85)";
+        c.fillText(`F${f}`, fx, fy);
+      }
+    } else {
+      c.strokeRect(m.dx, m.dy, m.drawW, m.drawH);
+      c.setLineDash([]);
+    }
+
+    // Preview de Borracha Retangular
+    if (seState.tool === "rect_erase" && seState.rectStart && seState.rectCur) {
+      const rx = m.dx + (Math.min(seState.rectStart.sheetX, seState.rectCur.sheetX) - m.sx) * seState.zoom;
+      const ry = m.dy + (Math.min(seState.rectStart.sheetY, seState.rectCur.sheetY) - m.sy) * seState.zoom;
+      const rw = Math.abs(seState.rectCur.sheetX - seState.rectStart.sheetX) * seState.zoom;
+      const rh = Math.abs(seState.rectCur.sheetY - seState.rectStart.sheetY) * seState.zoom;
+      c.fillStyle = "rgba(245, 101, 101, 0.25)";
+      c.fillRect(rx, ry, rw, rh);
+      c.strokeStyle = "#fc8181";
+      c.lineWidth = 1.5;
+      c.strokeRect(rx, ry, rw, rh);
+    }
+
+    // Cursor circular de Borracha / Pincel
+    if (seState.lastSheetPt && (seState.tool === "eraser" || seState.tool === "brush")) {
+      const curX = m.dx + (seState.lastSheetPt.sheetX - m.sx) * seState.zoom;
+      const curY = m.dy + (seState.lastSheetPt.sheetY - m.sy) * seState.zoom;
+      const rad = Math.max(1.5, (seState.size / 2) * seState.zoom);
+      c.beginPath();
+      c.arc(curX, curY, rad, 0, Math.PI * 2);
+      c.strokeStyle = seState.tool === "eraser" ? "#fc8181" : seState.color;
+      c.lineWidth = 1.4;
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  function seRenderFrameStrip() {
+    const strip = document.getElementById("se-frame-strip");
+    if (!strip || !seState.canvas) return;
+    strip.innerHTML = "";
+    for (let f = 0; f < seState.totalFrames; f++) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-micro";
+      const isAct = f === seState.curFrame;
+      btn.style.cssText = `display:flex; flex-direction:column; align-items:center; gap:2px; padding:3px; flex-shrink:0; background:${isAct ? "#234e52" : "#16110d"}; border-color:${isAct ? "#4fd1c5" : "#4a3828"};`;
+      const thumb = document.createElement("canvas");
+      thumb.width = 40;
+      thumb.height = 40;
+      const tc = thumb.getContext("2d");
+      const col = f % seState.cols;
+      const row = Math.floor(f / seState.cols);
+      tc.drawImage(seState.canvas, col * seState.fw, row * seState.fh, seState.fw, seState.fh, 2, 2, 36, 36);
+      const lbl = document.createElement("span");
+      lbl.style.cssText = `font-size:0.62rem; color:${isAct ? "#81e6d9" : "#cbd5e0"}; font-weight:bold;`;
+      lbl.textContent = `F${f}`;
+      btn.appendChild(thumb);
+      btn.appendChild(lbl);
+      btn.addEventListener("click", () => {
+        seState.curFrame = f;
+        const vfBtn = document.getElementById("btn-se-view-frame");
+        if (vfBtn) vfBtn.textContent = `Quadro Atual (F${f})`;
+        seRenderFrameStrip();
+        seDraw();
+      });
+      strip.appendChild(btn);
+    }
+  }
+
+  function seSetTool(t) {
+    seState.tool = t;
+    document.querySelectorAll(".se-tool-btn").forEach((b) => {
+      const act = b.dataset.setool === t;
+      b.classList.toggle("active", act);
+      b.style.background = act ? "#2b6cb0" : "#2d3748";
+      b.style.borderColor = act ? "#63b3ed" : "#718096";
+      b.style.color = act ? "#fff" : "#e2e8f0";
+      b.style.fontWeight = act ? "bold" : "normal";
+    });
+    const cvs = document.getElementById("se-main-canvas");
+    if (cvs) cvs.style.cursor = t === "pan" ? "grab" : (t === "eyedropper" ? "copy" : "crosshair");
+  }
+
+  function seSetViewMode(mode) {
+    seState.viewMode = mode === "full" ? "full" : "frame";
+    seState.panX = 0;
+    seState.panY = 0;
+    if (seState.viewMode === "frame") {
+      seState.zoom = Math.max(1.0, Math.min(8.0, Math.round((320 / Math.max(1, seState.fw, seState.fh)) * 2) / 2 || 3.0));
+    } else {
+      seState.zoom = Math.max(0.5, Math.min(4.0, Math.round((460 / Math.max(1, seState.canvas.width, seState.canvas.height)) * 4) / 4 || 1.0));
+    }
+    const zLbl = document.getElementById("se-zoom-label");
+    if (zLbl) zLbl.textContent = `${seState.zoom.toFixed(1)}x`;
+    const bf = document.getElementById("btn-se-view-frame");
+    const bu = document.getElementById("btn-se-view-full");
+    if (bf) {
+      const act = seState.viewMode === "frame";
+      bf.style.background = act ? "#2b6cb0" : "#2d3748";
+      bf.style.borderColor = act ? "#63b3ed" : "#718096";
+      bf.style.color = act ? "#fff" : "#e2e8f0";
+    }
+    if (bu) {
+      const act = seState.viewMode === "full";
+      bu.style.background = act ? "#2b6cb0" : "#2d3748";
+      bu.style.borderColor = act ? "#63b3ed" : "#718096";
+      bu.style.color = act ? "#fff" : "#e2e8f0";
+    }
+    seDraw();
+  }
+
+  function seApplyStrokeSegment(p1, p2) {
+    if (!seState.ctx || !seState.canvas) return;
+    const ctx = seState.ctx;
+    ctx.save();
+    if (seState.viewMode === "frame") {
+      const col = seState.curFrame % seState.cols;
+      const row = Math.floor(seState.curFrame / seState.cols);
+      ctx.beginPath();
+      ctx.rect(col * seState.fw, row * seState.fh, seState.fw, seState.fh);
+      ctx.clip();
+    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = seState.size;
+    if (seState.tool === "eraser") {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.strokeStyle = "rgba(0,0,0,1)";
+      ctx.fillStyle = "rgba(0,0,0,1)";
+    } else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = seState.opacity / 100;
+      ctx.strokeStyle = seState.color;
+      ctx.fillStyle = seState.color;
+    }
+    ctx.beginPath();
+    ctx.moveTo(p1.sheetX, p1.sheetY);
+    ctx.lineTo(p2.sheetX, p2.sheetY);
+    ctx.stroke();
+    if (Math.hypot(p2.sheetX - p1.sheetX, p2.sheetY - p1.sheetY) < 0.5) {
+      ctx.beginPath();
+      ctx.arc(p2.sheetX, p2.sheetY, seState.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function openSheetEditorModal() {
+    const src = pendingRedraw?.processedCanvas || (simVfxImg.complete && simVfxImg.naturalWidth > 0 ? simVfxImg : null);
+    const meta = pendingRedraw || currentAnim;
+    if (!src || !meta) {
+      showToast("Selecione e aguarde carregar uma animação primeiro.", "warning");
+      return;
+    }
+    const w = src.width || src.naturalWidth;
+    const h = src.height || src.naturalHeight;
+    seState.fw = Math.max(16, meta.frameWidth || w);
+    seState.fh = Math.max(16, meta.frameHeight || h);
+    seState.cols = Math.max(1, meta.cols || Math.floor(w / seState.fw));
+    seState.rows = Math.max(1, meta.rows || Math.floor(h / seState.fh));
+    seState.totalFrames = Math.max(1, seState.cols * seState.rows);
+    seState.curFrame = Math.max(0, Math.min(seState.totalFrames - 1, curFrameIdx));
+
+    seState.canvas = document.createElement("canvas");
+    seState.canvas.width = w;
+    seState.canvas.height = h;
+    seState.ctx = seState.canvas.getContext("2d");
+    seState.ctx.drawImage(src, 0, 0);
+    seState.undoStack = [];
+    seState.redoStack = [];
+    seState.open = true;
+
+    const wrap = document.getElementById("se-canvas-wrap");
+    const cvs = document.getElementById("se-main-canvas");
+    if (wrap && cvs) {
+      cvs.width = Math.max(400, wrap.clientWidth || 900);
+      cvs.height = Math.max(300, wrap.clientHeight || 520);
+    }
+
+    const titleEl = document.getElementById("se-modal-title");
+    if (titleEl) titleEl.textContent = `Editor Real de Spritesheet — ${meta.id || "Nova"} (${w}x${h} • ${seState.cols}x${seState.rows})`;
+    const vfBtn = document.getElementById("btn-se-view-frame");
+    if (vfBtn) vfBtn.textContent = `Quadro Atual (F${seState.curFrame})`;
+
+    const usageCount = countAnimUsage(currentAnim?.id);
+    const actorLabel = editMode === "skill" && activeSkill ? `${activeSkill.heroName} [${activeSkill.slot}]` : (activeMonsterRef?.name || "Atual");
+    const usageInfo = document.getElementById("se-usage-info");
+    if (usageInfo) usageInfo.textContent = `Usada por ${usageCount} skill(s)/monstro(s) no jogo`;
+    const btnSingle = document.getElementById("btn-se-save-single");
+    if (btnSingle) btnSingle.textContent = `Salvar Cópia SÓ para ${actorLabel}`;
+    const btnAll = document.getElementById("btn-se-save-all");
+    if (btnAll) btnAll.textContent = `Salvar e Aplicar a TODOS Que Usam (${usageCount})`;
+
+    seSetTool("eraser");
+    seSetViewMode("frame");
+    seRenderFrameStrip();
+    document.getElementById("modal-vfx-sheet-editor")?.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      if (wrap && cvs) {
+        cvs.width = Math.max(400, wrap.clientWidth || 900);
+        cvs.height = Math.max(300, wrap.clientHeight || 520);
+      }
+      seDraw();
+    });
+  }
+
+  document.getElementById("btn-open-sheet-editor")?.addEventListener("click", openSheetEditorModal);
+  const closeSheetEditor = () => {
+    seState.open = false;
+    document.getElementById("modal-vfx-sheet-editor")?.classList.add("hidden");
+  };
+  document.getElementById("btn-close-sheet-editor")?.addEventListener("click", closeSheetEditor);
+  document.getElementById("btn-se-cancel")?.addEventListener("click", closeSheetEditor);
+
+  document.getElementById("btn-se-view-frame")?.addEventListener("click", () => seSetViewMode("frame"));
+  document.getElementById("btn-se-view-full")?.addEventListener("click", () => seSetViewMode("full"));
+  document.getElementById("chk-se-ghost-hero")?.addEventListener("change", (e) => {
+    seState.ghostHero = Boolean(e.target.checked);
+    seDraw();
+  });
+  document.getElementById("btn-se-zoom-in")?.addEventListener("click", () => {
+    seState.zoom = Math.min(8.0, Math.round((seState.zoom + 0.5) * 10) / 10);
+    const zLbl = document.getElementById("se-zoom-label");
+    if (zLbl) zLbl.textContent = `${seState.zoom.toFixed(1)}x`;
+    seDraw();
+  });
+  document.getElementById("btn-se-zoom-out")?.addEventListener("click", () => {
+    seState.zoom = Math.max(0.5, Math.round((seState.zoom - 0.5) * 10) / 10);
+    const zLbl = document.getElementById("se-zoom-label");
+    if (zLbl) zLbl.textContent = `${seState.zoom.toFixed(1)}x`;
+    seDraw();
+  });
+  document.getElementById("btn-se-zoom-reset")?.addEventListener("click", () => seSetViewMode(seState.viewMode));
+
+  document.querySelectorAll(".se-tool-btn").forEach((btn) => {
+    btn.addEventListener("click", () => seSetTool(btn.dataset.setool || "eraser"));
+  });
+  document.getElementById("se-size-slider")?.addEventListener("input", (e) => {
+    seState.size = Math.max(1, Math.min(48, parseInt(e.target.value || "8", 10) || 8));
+    const lbl = document.getElementById("se-size-label");
+    if (lbl) lbl.textContent = `${seState.size}px`;
+    seDraw();
+  });
+  document.getElementById("se-opacity-slider")?.addEventListener("input", (e) => {
+    seState.opacity = Math.max(10, Math.min(100, parseInt(e.target.value || "100", 10) || 100));
+    const lbl = document.getElementById("se-opacity-label");
+    if (lbl) lbl.textContent = `${seState.opacity}%`;
+  });
+  document.getElementById("se-color-picker")?.addEventListener("input", (e) => {
+    seState.color = e.target.value || "#cbd5e0";
+  });
+  document.querySelectorAll(".se-color-swatch").forEach((b) => {
+    b.addEventListener("click", () => {
+      seState.color = b.dataset.color || "#cbd5e0";
+      const cp = document.getElementById("se-color-picker");
+      if (cp) cp.value = seState.color;
+    });
+  });
+  document.getElementById("btn-se-clear-frame")?.addEventListener("click", () => {
+    if (!seState.ctx) return;
+    sePushUndo();
+    const col = seState.curFrame % seState.cols;
+    const row = Math.floor(seState.curFrame / seState.cols);
+    seState.ctx.clearRect(col * seState.fw, row * seState.fh, seState.fw, seState.fh);
+    seRenderFrameStrip();
+    seDraw();
+    showToast(`Quadro F${seState.curFrame} limpo.`, "info");
+  });
+  document.getElementById("btn-se-undo")?.addEventListener("click", sePerformUndo);
+  document.getElementById("btn-se-redo")?.addEventListener("click", sePerformRedo);
+
+  const seCanvas = document.getElementById("se-main-canvas");
+  if (seCanvas) {
+    seCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    seCanvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.35 : -0.35;
+      seState.zoom = Math.max(0.5, Math.min(8.0, Math.round((seState.zoom + delta) * 100) / 100));
+      const zLbl = document.getElementById("se-zoom-label");
+      if (zLbl) zLbl.textContent = `${seState.zoom.toFixed(1)}x`;
+      seDraw();
+    }, { passive: false });
+
+    seCanvas.addEventListener("mousedown", (e) => {
+      if (!seState.open || !seState.canvas) return;
+      if (e.button === 2 || seState.spaceDown || seState.tool === "pan") {
+        seState.panning = true;
+        seState.panStart = { clientX: e.clientX, clientY: e.clientY, origPanX: seState.panX, origPanY: seState.panY };
+        return;
+      }
+      const pt = seScreenToSheet(e.clientX, e.clientY);
+      if (!pt) return;
+      if (seState.tool === "eyedropper") {
+        const px = Math.floor(pt.sheetX);
+        const py = Math.floor(pt.sheetY);
+        if (px >= 0 && py >= 0 && px < seState.canvas.width && py < seState.canvas.height) {
+          const d = seState.ctx.getImageData(px, py, 1, 1).data;
+          if (d[3] > 0) {
+            const hex = `#${[d[0], d[1], d[2]].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+            seState.color = hex;
+            const cp = document.getElementById("se-color-picker");
+            if (cp) cp.value = hex;
+            showToast(`Cor copiada: ${hex}`, "info");
+          }
+        }
+        return;
+      }
+      if (seState.tool === "rect_erase") {
+        seState.rectStart = pt;
+        seState.rectCur = pt;
+        seDraw();
+        return;
+      }
+      sePushUndo();
+      seState.drawing = true;
+      seState.lastSheetPt = pt;
+      seApplyStrokeSegment(pt, pt);
+      seDraw();
+    });
+
+    seCanvas.addEventListener("mousemove", (e) => {
+      if (!seState.open || !seState.canvas) return;
+      if (seState.panning && seState.panStart) {
+        const r = seCanvas.getBoundingClientRect();
+        const scaleX = seCanvas.width / Math.max(1, r.width);
+        const scaleY = seCanvas.height / Math.max(1, r.height);
+        seState.panX = seState.panStart.origPanX + (e.clientX - seState.panStart.clientX) * scaleX;
+        seState.panY = seState.panStart.origPanY + (e.clientY - seState.panStart.clientY) * scaleY;
+        seDraw();
+        return;
+      }
+      const pt = seScreenToSheet(e.clientX, e.clientY);
+      if (!pt) return;
+      if (seState.tool === "rect_erase" && seState.rectStart) {
+        seState.rectCur = pt;
+        seDraw();
+        return;
+      }
+      if (seState.drawing && (seState.tool === "eraser" || seState.tool === "brush")) {
+        seApplyStrokeSegment(seState.lastSheetPt || pt, pt);
+        seState.lastSheetPt = pt;
+        seDraw();
+      } else {
+        seState.lastSheetPt = pt;
+        seDraw();
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (seState.panning) {
+        seState.panning = false;
+        seState.panStart = null;
+      }
+      if (seState.tool === "rect_erase" && seState.rectStart && seState.rectCur) {
+        const rx = Math.min(seState.rectStart.sheetX, seState.rectCur.sheetX);
+        const ry = Math.min(seState.rectStart.sheetY, seState.rectCur.sheetY);
+        const rw = Math.abs(seState.rectCur.sheetX - seState.rectStart.sheetX);
+        const rh = Math.abs(seState.rectCur.sheetY - seState.rectStart.sheetY);
+        if (rw >= 2 && rh >= 2) {
+          sePushUndo();
+          seState.ctx.save();
+          if (seState.viewMode === "frame") {
+            const col = seState.curFrame % seState.cols;
+            const row = Math.floor(seState.curFrame / seState.cols);
+            seState.ctx.beginPath();
+            seState.ctx.rect(col * seState.fw, row * seState.fh, seState.fw, seState.fh);
+            seState.ctx.clip();
+          }
+          seState.ctx.clearRect(rx, ry, rw, rh);
+          seState.ctx.restore();
+          seRenderFrameStrip();
+        }
+        seState.rectStart = null;
+        seState.rectCur = null;
+        seDraw();
+      }
+      if (seState.drawing) {
+        seState.drawing = false;
+        seRenderFrameStrip();
+      }
+    });
+  }
+
+  window.addEventListener("keydown", (ev) => {
+    if (!seState.open) return;
+    const tag = String(document.activeElement?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const k = String(ev.key || "").toLowerCase();
+    if (ev.code === "Space" || k === " ") {
+      ev.preventDefault();
+      seState.spaceDown = true;
+    } else if ((ev.ctrlKey || ev.metaKey) && k === "z") {
+      ev.preventDefault();
+      sePerformUndo();
+    } else if ((ev.ctrlKey || ev.metaKey) && k === "y") {
+      ev.preventDefault();
+      sePerformRedo();
+    }
+  });
+  window.addEventListener("keyup", (ev) => {
+    if (ev.code === "Space" || String(ev.key || "").toLowerCase() === " ") {
+      seState.spaceDown = false;
+    }
+  });
+
+  document.getElementById("btn-se-gemini-redraw")?.addEventListener("click", async () => {
+    if (!currentAnim) return;
+    const btn = document.getElementById("btn-se-gemini-redraw");
+    const userPrompt = document.getElementById("se-gemini-prompt")?.value?.trim() || "";
+    const referenceMode = document.getElementById("se-gemini-ref")?.value || "vfx";
+    try {
+      if (btn) { btn.disabled = true; btn.textContent = "Gerando com Gemini..."; }
+      const res = await apiFetch("/api/admin/vfx/gemini-redraw", {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({
+          animation_id: currentAnim.id,
+          skillName: activeSkill?.name || activeMonsterRef?.skillName || currentAnim.name,
+          heroName: activeSkill?.heroName || activeMonsterRef?.name || "",
+          heroClass: activeSkill?.hero_id || selectedHeroId || "geralt",
+          mode: "edit_copy",
+          referenceMode,
+          userPrompt
+        })
+      });
+      if (!res?.ok || !res.imageBase64) throw new Error(res?.error || "Gemini não retornou imagem.");
+      const rawImg = new Image();
+      await new Promise((resolve, reject) => {
+        rawImg.onload = resolve;
+        rawImg.onerror = () => reject(new Error("Falha ao decodificar imagem do Gemini."));
+        rawImg.src = `data:${res.mimeType || "image/png"};base64,${res.imageBase64}`;
+      });
+      const processed = applyChromaKeyOnCanvas(rawImg, res.cols, res.rows, res.frameWidth, res.frameHeight, 95);
+      sePushUndo();
+      seState.cols = res.cols;
+      seState.rows = res.rows;
+      seState.fw = res.frameWidth;
+      seState.fh = res.frameHeight;
+      seState.totalFrames = Math.max(1, res.cols * res.rows);
+      seState.canvas.width = processed.width;
+      seState.canvas.height = processed.height;
+      seState.ctx = seState.canvas.getContext("2d");
+      seState.ctx.drawImage(processed, 0, 0);
+      seRenderFrameStrip();
+      seDraw();
+      showToast(`Resultado do Gemini (${res.model}) carregado no Editor! Passe a borracha ou use Ctrl+Z se precisar.`, "success");
+    } catch (err) {
+      await customAlert("Gemini no Editor de Spritesheet", err.message || String(err));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Redesenhar com Gemini"; }
+    }
+  });
+
+  async function saveSheetEditor(applyScope) {
+    if (!seState.canvas || !seState.ctx) return;
+    const fullData = seState.ctx.getImageData(0, 0, seState.canvas.width, seState.canvas.height).data;
+    let hasVisiblePixel = false;
+    for (let i = 3; i < fullData.length; i += 4) {
+      if (fullData[i] >= 12) { hasVisiblePixel = true; break; }
+    }
+    if (!hasVisiblePixel) {
+      await customAlert("Folha Vazia", "A spritesheet inteira está transparente. Desfaça ou desenhe antes de salvar.");
+      return;
+    }
+    const usageCount = countAnimUsage(currentAnim?.id);
+    if (applyScope === "all") {
+      if (!window.confirm(`Isso vai atualizar a animação para todas as ${usageCount} skill(s)/monstro(s) que usam ${currentAnim?.id}. Continuar?`)) {
+        return;
+      }
+    }
+    try {
+      const vals = readFormValues();
+      const webpUrl = seState.canvas.toDataURL("image/webp", 0.92);
+      const res = await apiFetch("/api/admin/vfx/save-generated-sheet", {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({
+          applyScope,
+          sourceAnimId: currentAnim?.id || null,
+          skillId: activeSkill?.id || null,
+          skillCode: activeSkill?.code || null,
+          monsterId: activeMonsterRef?.monsterId || null,
+          sourceType: activeMonsterRef?.sourceType || null,
+          skillKey: activeMonsterRef?.skillKey || null,
+          ruleIndex: activeMonsterRef?.ruleIndex ?? null,
+          actionIndex: activeMonsterRef?.actionIndex ?? null,
+          prefix: "erased",
+          imageBase64: webpUrl,
+          frameWidth: seState.fw,
+          frameHeight: seState.fh,
+          cols: seState.cols,
+          rows: seState.rows,
+          startFrame: Math.min(vals.startFrame, seState.totalFrames - 1),
+          endFrame: Math.min(vals.endFrame, seState.totalFrames - 1),
+          fps: vals.fps
+        })
+      });
+      if (!res?.ok) throw new Error(res?.error || "Falha ao salvar spritesheet.");
+      closeSheetEditor();
+      showToast(res.message || "Spritesheet salva e sincronizada!", "success");
+      await loadAnimations({ preserveSelection: true });
+    } catch (err) {
+      await customAlert("Salvar Spritesheet", err.message || String(err));
+    }
+  }
+
+  document.getElementById("btn-se-save-single")?.addEventListener("click", () => saveSheetEditor("single"));
+  document.getElementById("btn-se-save-all")?.addEventListener("click", () => saveSheetEditor("all"));
 
   // Gemini: Editar Folha (Cópia) ou Criar Nova Folha 4x4 (Do Zero)
   async function triggerGeminiRedraw(mode, btnId, defaultLabel) {

@@ -1465,25 +1465,33 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
   router.post("/vfx/save-generated-sheet", checkAdminAuth, async (req, res) => {
     try {
       const {
-        skillId, monsterId, sourceType, skillKey, ruleIndex, actionIndex,
-        imageBase64, frameWidth, frameHeight, cols, rows, startFrame, endFrame, fps, prefix
+        skillId, skillCode, monsterId, sourceType, skillKey, ruleIndex, actionIndex,
+        imageBase64, dataUrl, frameWidth, frameHeight, cols, rows, startFrame, endFrame, fps, prefix,
+        applyScope, sourceAnimId
       } = req.body || {};
-      const b64 = String(imageBase64 || "").replace(/^data:image\/\w+;base64,/, "");
+      const rawImgStr = String(imageBase64 || dataUrl || "");
+      const b64 = rawImgStr.replace(/^data:image\/\w+;base64,/, "");
       if (!b64 || b64.length < 100) {
         return res.status(400).json({ ok: false, error: "Imagem base64 inválida ou vazia." });
       }
 
-      const fw = Math.max(32, Math.min(512, Math.round(Number(frameWidth || 192))));
-      const fh = Math.max(32, Math.min(512, Math.round(Number(frameHeight || 192))));
-      const c = Math.max(1, Math.min(16, Math.round(Number(cols || 5))));
-      const r = Math.max(1, Math.min(16, Math.round(Number(rows || 3))));
+      const fw = Math.max(16, Math.min(512, Math.round(Number(frameWidth || 192))));
+      const fh = Math.max(16, Math.min(512, Math.round(Number(frameHeight || 192))));
+      const c = Math.max(1, Math.min(32, Math.round(Number(cols || 5))));
+      const r = Math.max(1, Math.min(32, Math.round(Number(rows || 3))));
       const total = c * r;
       const sF = Math.max(0, Math.min(total - 1, Math.round(Number(startFrame ?? 0))));
       const eF = Math.max(sF, Math.min(total - 1, Math.round(Number(endFrame ?? (total - 1)))));
       const safeFps = Math.max(6, Math.min(45, Math.round(Number(fps || 24))));
+      const scope = applyScope === "all" && sourceAnimId ? "all" : "single";
 
-      const slug = String(skillId || monsterId || "vfx").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
-      const safePrefix = ["erased", "copy", "new"].includes(String(prefix)) ? `custom_${prefix}` : "custom";
+      const slugSource = scope === "all"
+        ? String(sourceAnimId).replace(/^anim_/, "")
+        : String(skillCode || skillId || monsterId || "vfx");
+      const slug = slugSource.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      const safePrefix = scope === "all"
+        ? "custom_shared"
+        : (["erased", "copy", "new"].includes(String(prefix)) ? `custom_${prefix}` : "custom");
       const cleanKey = `${safePrefix}_${slug}_${Date.now()}`;
       const fileName = `${cleanKey}.webp`;
       const absOut = path.join(rootDir, "public", "assets", "animations", fileName);
@@ -1513,7 +1521,60 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       fs.writeFileSync(mPath, JSON.stringify(manifestOnDisk, null, 2), "utf8");
 
       const animId = `anim_${cleanKey}`;
-      if (skillId) {
+      let updatedSkillIds = [];
+      let updatedMonstersCount = 0;
+
+      if (scope === "all") {
+        const srcId = String(sourceAnimId);
+        const skMatch = await db.execute({ sql: "SELECT id FROM skills WHERE animation_id = ?", args: [srcId] });
+        updatedSkillIds = skMatch.rows.map((row) => String(row.id));
+        if (updatedSkillIds.length > 0) {
+          await db.execute({ sql: "UPDATE skills SET animation_id = ? WHERE animation_id = ?", args: [animId, srcId] });
+        }
+        const mAll = await db.execute("SELECT id, skills, special_behaviors FROM monsters");
+        for (const mRow of mAll.rows) {
+          let dirtySk = false;
+          let dirtySb = false;
+          let skObj = null;
+          let sbObj = null;
+          if (mRow.skills && String(mRow.skills).includes(srcId)) {
+            try {
+              skObj = JSON.parse(mRow.skills);
+              for (const k of Object.keys(skObj || {})) {
+                if (skObj[k] && (skObj[k].vfx === srcId || skObj[k].animation_id === srcId)) {
+                  if (skObj[k].vfx === srcId) skObj[k].vfx = animId;
+                  if (skObj[k].animation_id === srcId) skObj[k].animation_id = animId;
+                  dirtySk = true;
+                }
+              }
+            } catch (_) {}
+          }
+          if (mRow.special_behaviors && String(mRow.special_behaviors).includes(srcId)) {
+            try {
+              sbObj = JSON.parse(mRow.special_behaviors);
+              for (const rule of (sbObj?.rules || [])) {
+                for (const act of (rule?.actions || [])) {
+                  if (act && act.vfx === srcId) {
+                    act.vfx = animId;
+                    dirtySb = true;
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+          if (dirtySk || dirtySb) {
+            updatedMonstersCount += 1;
+            if (dirtySk && dirtySb) {
+              await db.execute({ sql: "UPDATE monsters SET skills = ?, special_behaviors = ? WHERE id = ?", args: [JSON.stringify(skObj), JSON.stringify(sbObj), String(mRow.id)] });
+            } else if (dirtySk) {
+              await db.execute({ sql: "UPDATE monsters SET skills = ? WHERE id = ?", args: [JSON.stringify(skObj), String(mRow.id)] });
+            } else {
+              await db.execute({ sql: "UPDATE monsters SET special_behaviors = ? WHERE id = ?", args: [JSON.stringify(sbObj), String(mRow.id)] });
+            }
+          }
+        }
+      } else if (skillId) {
+        updatedSkillIds = [String(skillId)];
         await db.execute({
           sql: "UPDATE skills SET animation_id = ? WHERE id = ?",
           args: [animId, String(skillId)]
@@ -1528,12 +1589,14 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
               skObj[skillKey].vfx = animId;
               skObj[skillKey].animation_id = animId;
               await db.execute({ sql: "UPDATE monsters SET skills = ? WHERE id = ?", args: [JSON.stringify(skObj), String(monsterId)] });
+              updatedMonstersCount = 1;
             }
           } else {
             const sb = mRow.special_behaviors ? JSON.parse(mRow.special_behaviors) : null;
             if (sb?.rules?.[Number(ruleIndex)]?.actions?.[Number(actionIndex)]) {
               sb.rules[Number(ruleIndex)].actions[Number(actionIndex)].vfx = animId;
               await db.execute({ sql: "UPDATE monsters SET special_behaviors = ? WHERE id = ?", args: [JSON.stringify(sb), String(monsterId)] });
+              updatedMonstersCount = 1;
             }
           }
         }
@@ -1541,7 +1604,10 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       await gameData.loadAll();
       gameEngine?.io?.emit("vfx_runtime_updated", {
-        type: skillId ? "skill" : "global",
+        type: scope === "all" ? "all" : (skillId ? "skill" : "global"),
+        applyScope: scope,
+        sourceAnimId: sourceAnimId || null,
+        updatedSkillIds,
         skillId: skillId || null,
         animId,
         cleanKey,
@@ -1552,10 +1618,14 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
       res.json({
         ok: true,
-        message: `Nova VFX gerada, salva e sincronizada (${animId})`,
+        message: scope === "all"
+          ? `Spritesheet atualizada para ${updatedSkillIds.length} skill(s) e ${updatedMonstersCount} monstro(s) (${animId})`
+          : `Nova spritesheet salva e sincronizada (${animId})`,
         animId,
         cleanKey,
-        manifestEntry
+        manifestEntry,
+        updatedSkillIds,
+        updatedMonstersCount
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });

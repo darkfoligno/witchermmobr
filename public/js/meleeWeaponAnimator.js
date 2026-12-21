@@ -23,11 +23,17 @@
   };
 
   const FACING_VECTORS = {
-    down:  { dx: 0,  dy: 1,  baseDeg: 180 },
-    up:    { dx: 0,  dy: -1, baseDeg: 0 },
-    left:  { dx: -1, dy: 0,  baseDeg: -90 },
-    right: { dx: 1,  dy: 0,  baseDeg: 90 }
+    down:  { dx: 0,  dy: 1,  baseDeg: 180, arcBaseDeg: 90 },
+    up:    { dx: 0,  dy: -1, baseDeg: 0,   arcBaseDeg: -90 },
+    left:  { dx: -1, dy: 0,  baseDeg: -90, arcBaseDeg: 0 },
+    right: { dx: 1,  dy: 0,  baseDeg: 90,  arcBaseDeg: 0 }
   };
+
+  function arcAlphaCurve(t) {
+    if (t <= 0.08 || t >= 0.88) return 0;
+    if (t <= 0.35) return 0.92 * ((t - 0.08) / 0.27);
+    return 0.92 * (1 - (t - 0.35) / 0.53);
+  }
 
   function normalizeConfig(raw = {}) {
     const c = raw && typeof raw === "object" ? raw : {};
@@ -85,9 +91,10 @@
     let behindHero = f === "up";
     let arcVisible = false;
     let arcAlpha = 0;
-    let arcX = fv.dx * 18;
-    let arcY = torsoY + fv.dy * 14;
-    let arcAngleDeg = fv.baseDeg;
+    let arcX = handX + fv.dx * (cfg.lengthPx * 0.42);
+    let arcY = handY + fv.dy * (cfg.lengthPx * 0.42);
+    let arcAngleDeg = fv.arcBaseDeg;
+    let arcFlipX = f === "left";
     let arcScaleX = cfg.arcScale;
     let arcScaleY = cfg.arcScale;
     let arcBehind = behindHero;
@@ -104,13 +111,35 @@
         weaponAngleDeg = lerp(-75, 75, e);
         behindHero = true;
       }
-      if (cfg.arcEnabled && t >= 0.15 && t <= 0.85) {
+      if (cfg.arcEnabled && t >= 0.10 && t <= 0.88) {
         arcVisible = true;
-        const localT = (t - 0.15) / 0.70;
-        arcAlpha = Math.sin(localT * Math.PI) * 0.92;
-        arcAngleDeg = fv.baseDeg;
-        arcX = fv.dx * 18;
-        arcY = torsoY + fv.dy * 14;
+        const localT = clamp01((t - 0.10) / 0.78);
+        arcAlpha = arcAlphaCurve(t);
+        if (f === "right") {
+          arcAngleDeg = lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX + cfg.lengthPx * 0.42;
+          arcY = handY;
+          arcBehind = false;
+        } else if (f === "left") {
+          arcAngleDeg = lerp(12, -12, localT);
+          arcFlipX = true;
+          arcX = handX - cfg.lengthPx * 0.42;
+          arcY = handY;
+          arcBehind = false;
+        } else if (f === "down") {
+          arcAngleDeg = 90 + lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX;
+          arcY = handY + cfg.lengthPx * 0.38;
+          arcBehind = false;
+        } else {
+          arcAngleDeg = -90 + lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX;
+          arcY = handY - cfg.lengthPx * 0.42;
+          arcBehind = true;
+        }
       }
     } else if (m === "thrust") {
       weaponAngleDeg = fv.baseDeg;
@@ -124,15 +153,16 @@
       }
       handX += fv.dx * reach;
       handY += fv.dy * reach;
-      if (cfg.arcEnabled && t >= 0.20 && t <= 0.72) {
+      if (cfg.arcEnabled && t >= 0.18 && t <= 0.80) {
         arcVisible = true;
-        const localT = (t - 0.20) / 0.52;
-        arcAlpha = Math.sin(localT * Math.PI) * 0.88;
-        arcScaleX = cfg.arcScale * 0.45;
-        arcScaleY = cfg.arcScale * 1.35;
-        arcX = fv.dx * (22 + reach * 0.5);
-        arcY = torsoY + fv.dy * (18 + reach * 0.5);
-        arcAngleDeg = fv.baseDeg;
+        arcAlpha = arcAlphaCurve(t);
+        arcScaleX = cfg.arcScale * 0.55;
+        arcScaleY = cfg.arcScale * 1.10;
+        arcAngleDeg = fv.arcBaseDeg;
+        arcFlipX = f === "left";
+        arcX = handX + fv.dx * (cfg.lengthPx * 0.55);
+        arcY = handY + fv.dy * (cfg.lengthPx * 0.55);
+        arcBehind = f === "up";
       }
     } else if (m === "spin") {
       const e = easeInOutCubic(t);
@@ -144,13 +174,14 @@
       handY = torsoY - Math.cos(rad) * (orbitR * 0.65);
       const nDeg = normDeg180(weaponAngleDeg);
       behindHero = Math.abs(nDeg) < 68;
-      if (cfg.arcEnabled && t >= 0.08 && t <= 0.92) {
+      if (cfg.arcEnabled && t >= 0.08 && t <= 0.90) {
         arcVisible = true;
-        const localT = (t - 0.08) / 0.84;
-        arcAlpha = Math.sin(localT * Math.PI) * 0.85;
-        arcAngleDeg = weaponAngleDeg;
-        arcX = Math.sin(rad) * 18;
-        arcY = torsoY - Math.cos(rad) * 12;
+        arcAlpha = arcAlphaCurve(t);
+        // Compensa os 90° de diferença entre a textura vertical da arma e o arco apontando para a direita
+        arcAngleDeg = weaponAngleDeg - 90;
+        arcFlipX = false;
+        arcX = handX + Math.sin(rad) * (cfg.lengthPx * 0.42);
+        arcY = handY - Math.cos(rad) * (cfg.lengthPx * 0.36);
         arcBehind = behindHero;
       }
     } else if (m === "slam") {
@@ -176,15 +207,37 @@
         handY = torsoY + lerp(5, 0, holdE);
         behindHero = f === "up";
       }
-      if (cfg.arcEnabled && t >= 0.42 && t <= 0.94) {
+      if (cfg.arcEnabled && t >= 0.40 && t <= 0.90) {
         arcVisible = true;
-        const localT = (t - 0.42) / 0.52;
-        arcAlpha = Math.sin(localT * Math.PI);
-        arcScaleX = cfg.arcScale * 1.25;
-        arcScaleY = cfg.arcScale * 1.15;
-        arcX = fv.dx * 22;
-        arcY = (torsoY + 8) + fv.dy * 16;
-        arcAngleDeg = fv.baseDeg;
+        const localT = clamp01((t - 0.40) / 0.50);
+        arcAlpha = Math.sin(localT * Math.PI) * 0.95;
+        arcScaleX = cfg.arcScale * 1.12;
+        arcScaleY = cfg.arcScale * 1.05;
+        if (f === "right") {
+          arcAngleDeg = lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX + cfg.lengthPx * 0.42;
+          arcY = handY + 4;
+          arcBehind = false;
+        } else if (f === "left") {
+          arcAngleDeg = lerp(12, -12, localT);
+          arcFlipX = true;
+          arcX = handX - cfg.lengthPx * 0.42;
+          arcY = handY + 4;
+          arcBehind = false;
+        } else if (f === "down") {
+          arcAngleDeg = 90 + lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX;
+          arcY = handY + cfg.lengthPx * 0.38;
+          arcBehind = false;
+        } else {
+          arcAngleDeg = -90 + lerp(-12, 12, localT);
+          arcFlipX = false;
+          arcX = handX;
+          arcY = handY - cfg.lengthPx * 0.42;
+          arcBehind = true;
+        }
       }
     }
 
@@ -233,7 +286,7 @@
         scaleX: arcScaleX,
         scaleY: arcScaleY,
         alpha: arcAlpha,
-        flipX,
+        flipX: arcFlipX,
         behindHero: arcBehind
       },
       offhand: {
@@ -294,7 +347,7 @@
     }
 
     if (pose.arc.visible && arcImg && pose.arc.behindHero === wantBehind) {
-      const aLen = Number(arcMeta?.targetLength || 64) * (cfg.lengthPx / 46);
+      const aLen = cfg.lengthPx * 1.12;
       drawSpriteCanvas2D(
         c, arcImg,
         ox + pose.arc.x, oy + pose.arc.y,
@@ -342,7 +395,7 @@
     if (cfg.arcEnabled && scene.textures.exists("vfx_slash_arc")) {
       const aTex = scene.textures.get("vfx_slash_arc").getSourceImage();
       const aNatH = Math.max(1, aTex?.naturalHeight || aTex?.height || 128);
-      const aBaseScale = (Number(arcMeta.targetLength || 64) * (cfg.lengthPx / 46)) / aNatH;
+      const aBaseScale = (cfg.lengthPx * 1.12) / aNatH;
       arcSprite = scene.add.sprite(casterSprite.x, casterSprite.y - 24, "vfx_slash_arc")
         .setOrigin(0.5, 0.5)
         .setScale(aBaseScale)

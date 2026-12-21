@@ -1662,9 +1662,14 @@ export function createAnimationsModule(ctx) {
         : resolvedDir;
       const badgeEl = document.getElementById(`vfx-mini-badge-${mDir}`);
       if (badgeEl) {
-        const isManual = Boolean(dirOverrides?.[mDir]) || directionalMode === "none";
-        badgeEl.textContent = isManual ? "MANUAL" : "AUTO";
-        badgeEl.style.color = isManual ? "#fbd38d" : "#9ae6b4";
+        if (useMeleeEngine) {
+          badgeEl.textContent = "60 FPS";
+          badgeEl.style.color = "#ecc94b";
+        } else {
+          const isManual = Boolean(dirOverrides?.[mDir]) || directionalMode === "none";
+          badgeEl.textContent = isManual ? "MANUAL" : "AUTO";
+          badgeEl.style.color = isManual ? "#fbd38d" : "#9ae6b4";
+        }
       }
       const mx = mW * 0.5;
       const my = mH * 0.80;

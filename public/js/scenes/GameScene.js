@@ -7466,7 +7466,11 @@ export class GameScene extends Phaser.Scene {
 
       if (Number(slot) === 1) {
         const slot1Meta = window.uiManager?.currentHeroSkills?.[0];
-        const hasMeleeEngine = Boolean(slot1Meta?.vfx_override?.meleeEngine?.enabled);
+        const slot1Ov = slot1Meta?.vfx_override;
+        const hasMeleeEngine = Boolean(
+          slot1Ov?.meleeEngine?.enabled === true ||
+          (slot1Ov?.meleeEngine?.enabled !== false && window.MeleeWeaponAnimator?.getAutoConfig?.(spriteKey, slot1Meta))
+        );
         const slot1Vfx = resolvePvfxKey(slot1Meta?.animation_id || "");
         const hasSlot1Pvfx = Boolean(slot1Vfx && (this.pvfxCatalogMap?.has(slot1Vfx) || this.vfx?.hasProceduralPvfx?.(slot1Vfx) || this.anims.exists(slot1Vfx)));
         if (!hasMeleeEngine && !hasSlot1Pvfx) {
@@ -7720,38 +7724,46 @@ export class GameScene extends Phaser.Scene {
       ? data.vfx_override
       : (uiSkillMatch?.vfx_override && typeof uiSkillMatch.vfx_override === "object" ? uiSkillMatch.vfx_override : null);
 
-    if (effectiveOv?.meleeEngine?.enabled && window.MeleeWeaponAnimator) {
+    if (window.MeleeWeaponAnimator) {
       const casterSprite = (data.playerId && data.playerId === this.localPlayer?.id)
         ? this.localPlayerSprite
         : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
-      const targetSprite = data.targetId
-        ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
-        : null;
-      if (casterSprite && casterSprite.active) {
-        const meCfg = effectiveOv.meleeEngine;
-        const manifest = this.weaponsManifest || window.WEAPONS_MANIFEST || {};
-        const needed = [meCfg.weaponId, meCfg.offhandId, meCfg.arcEnabled !== false ? "vfx_slash_arc" : ""].filter(Boolean);
-        let needLoad = false;
-        for (const k of needed) {
-          if (!this.textures.exists(k) && manifest[k]?.url) {
-            this.load.image(k, manifest[k].url);
-            needLoad = true;
+      const heroKey = casterSprite?.heroKey || casterSprite?.heroClass || uiSkillMatch?.hero_id || this.localPlayer?.heroClass || this.localPlayer?.sprite || "";
+      let meCfg = null;
+      if (effectiveOv?.meleeEngine?.enabled === true) {
+        meCfg = effectiveOv.meleeEngine;
+      } else if (effectiveOv?.meleeEngine?.enabled !== false && casterSprite && !this.monsters?.has?.(data.playerId)) {
+        meCfg = window.MeleeWeaponAnimator.getAutoConfig(heroKey, uiSkillMatch || data);
+      }
+      if (meCfg && meCfg.enabled) {
+        const targetSprite = data.targetId
+          ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
+          : null;
+        if (casterSprite && casterSprite.active) {
+          const manifest = this.weaponsManifest || window.WEAPONS_MANIFEST || {};
+          const needed = [meCfg.weaponId, meCfg.offhandId, meCfg.arcEnabled ? "vfx_slash_arc" : ""].filter(Boolean);
+          let needLoad = false;
+          for (const k of needed) {
+            if (!this.textures.exists(k) && manifest[k]?.url) {
+              this.load.image(k, manifest[k].url);
+              needLoad = true;
+            }
           }
+          const runMelee = () => window.MeleeWeaponAnimator.playPhaser(this, {
+            casterSprite,
+            targetSprite,
+            facing: data.facing || casterSprite.facing || "down",
+            config: meCfg,
+            manifest
+          });
+          if (needLoad) {
+            this.load.once("complete", runMelee);
+            this.load.start();
+          } else {
+            runMelee();
+          }
+          return;
         }
-        const runMelee = () => window.MeleeWeaponAnimator.playPhaser(this, {
-          casterSprite,
-          targetSprite,
-          facing: data.facing || casterSprite.facing || "down",
-          config: meCfg,
-          manifest
-        });
-        if (needLoad) {
-          this.load.once("complete", runMelee);
-          this.load.start();
-        } else {
-          runMelee();
-        }
-        return;
       }
     }
 

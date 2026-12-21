@@ -573,12 +573,12 @@ function sanitizeVfxOverride(raw = {}) {
       weaponId: String(me.weaponId || "weapon_steel_sword").slice(0, 80),
       offhandId: String(me.offhandId || "").slice(0, 80),
       motion,
-      lengthPx: Math.max(18, Math.min(96, Math.round(Number(me.lengthPx || 46)))),
-      durationMs: Math.max(120, Math.min(500, Math.round(Number(me.durationMs || 200)))),
-      arcEnabled: me.arcEnabled !== false,
+      lengthPx: Math.max(14, Math.min(56, Math.round(Number(me.lengthPx || 30)))),
+      durationMs: Math.max(120, Math.min(400, Math.round(Number(me.durationMs || 200)))),
+      arcEnabled: Boolean(me.arcEnabled),
       arcTint,
-      arcScale: Math.max(0.4, Math.min(2.2, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
-      lungePx: Math.max(0, Math.min(18, Math.round(Number(me.lungePx ?? 6)))),
+      arcScale: Math.max(0.4, Math.min(2.0, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
+      lungePx: Math.max(0, Math.min(14, Math.round(Number(me.lungePx ?? 5)))),
       handOffsetX: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetX || 0)))),
       handOffsetY: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetY || 0)))),
       hitFlash: me.hitFlash !== false
@@ -1756,4 +1756,62 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       res.status(500).json({ ok: false, error: err.message });
     }
   });
+
+  // Limpeza automática única ao iniciar: remove meleeEngine errado (Morkvarg/garras/magias) e ajusta tamanhos chibi
+  setTimeout(async () => {
+    try {
+      const skRes = await db.execute("SELECT id, hero_id, slot, code, name, target_mode, range, animation_id, vfx_override FROM skills WHERE vfx_override IS NOT NULL AND vfx_override LIKE '%meleeEngine%'");
+      const exclPrefixes = ["anim_thunder", "anim_fire", "anim_breath", "anim_wind", "anim_magic", "anim_cure", "anim_recovery", "anim_state", "anim_mist", "anim_earth", "anim_30fps_fa01_"];
+      const exclRe = /garra|mordida|dilacera|ulvo|claw|bite|faro|salto predat|igni|aard|quen|yrden|axii|sinal|cura|heal|buff|escudo|barreira|projétil|projetil|flecha|arrow|arco|bow|tiro|disparo|veneno|poison|bomba|meteoro|fogo|fire|gelo|ice|frost|raio|relampago|lightning|thunder|arcano|arcane|magia|magic|feitiç|spell|maldiç|curse|teleporte|blink|invoc|summon|totem|armadilha|trap|grito|warcry|aura|centelha/i;
+      const mages = new Set(["yennefer", "triss", "keira", "philippa", "fringilla"]);
+      let fixed = 0;
+
+      for (const sk of skRes.rows) {
+        let ov = null;
+        try { ov = JSON.parse(sk.vfx_override); } catch { continue; }
+        if (!ov || typeof ov !== "object" || !ov.meleeEngine) continue;
+
+        const h = String(sk.hero_id || "").toLowerCase();
+        const tm = String(sk.target_mode || "single").toLowerCase();
+        const rng = Number(sk.range ?? 85);
+        const animId = String(sk.animation_id || "").toLowerCase();
+        const txt = `${sk.name || ""} ${sk.code || ""} ${animId}`;
+        const isExcluded = (
+          h === "morkvarg" ||
+          mages.has(h) ||
+          tm === "self" || tm === "ally" || tm === "ranged" || tm === "projectile" ||
+          rng > 105 ||
+          exclPrefixes.some((p) => animId.startsWith(p)) ||
+          exclRe.test(txt)
+        );
+
+        let dirty = false;
+        if (isExcluded && ov.meleeEngine.enabled === true) {
+          delete ov.meleeEngine;
+          dirty = true;
+        } else if (ov.meleeEngine.enabled === true) {
+          if (Number(ov.meleeEngine.lengthPx || 0) >= 36) {
+            const wid = String(ov.meleeEngine.weaponId || "");
+            ov.meleeEngine.lengthPx = wid === "weapon_dagger" ? 21 : (wid === "weapon_axe" ? 26 : (["weapon_aerondight", "weapon_zireael", "weapon_sabre_olgierd"].includes(wid) ? 31 : 30));
+            dirty = true;
+          }
+          if (ov.meleeEngine.arcEnabled === true) {
+            ov.meleeEngine.arcEnabled = false;
+            dirty = true;
+          }
+        }
+        if (dirty) {
+          const nextJson = Object.keys(ov).length > 0 ? JSON.stringify(ov) : null;
+          await db.execute({ sql: "UPDATE skills SET vfx_override = ? WHERE id = ?", args: [nextJson, String(sk.id)] });
+          fixed += 1;
+        }
+      }
+      if (fixed > 0) {
+        await gameData.loadAll();
+        console.log(`[VFX Cleanup] ${fixed} override(s) meleeEngine ajustado(s) para padrão chibi limpo.`);
+      }
+    } catch (err) {
+      console.warn("[VFX Cleanup] Aviso:", err.message);
+    }
+  }, 1500);
 }

@@ -6417,6 +6417,7 @@ export class UIManager {
         const nick = String(data?.username || "JOGADOR").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 8) || "USER";
         const refCode = data?.pendingPicpayRequest?.reference_code || `VIP-${nick}-${String(Math.floor(1000 + Math.random() * 9000))}`;
         const picpayUrl = "https://link.picpay.com/p/e97cb105-61ed-4597-bca1-bae6abc1efbe";
+        const paypalUrl = "https://ko-fi.com/s/565aad43e0";
         body.innerHTML = `
           <div class="dev-gm-card legendary" style="margin-bottom:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -6424,20 +6425,23 @@ export class UIManager {
                 <h4 style="margin:0; color:#f6e05e;">👑 Plano VIP Mensal (30 Dias) — R$ 20,00</h4>
                 <span style="font-size:11.5px; color:#cbd5e0;">Libera os 3 Heróis VIP (Saskia, Iorveth e Vivienne) + TODAS as Skins grátis durante 30 dias!</span>
               </div>
-              <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block;">💳 Abrir Pagamento PicPay (R$ 20,00)</a>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block;">💳 Pagar com PicPay (R$ 20,00)</a>
+                <a href="${paypalUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block; background:linear-gradient(180deg,#0070ba,#004d82); border-color:#4fc3f7;">Pagar com PayPal</a>
+              </div>
             </div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(10,7,5,0.85); border:1px solid rgba(212,175,55,0.35); border-radius:6px; padding:8px 10px;">
               <span style="font-size:12px; color:#cbd5e0;">Código de Referência:</span>
               <b id="vip-ref-code" style="color:#f6e05e; font-size:13px; letter-spacing:0.6px;">${refCode}</b>
               <button type="button" id="btn-copy-vip-ref" class="witcher-btn" style="padding:4px 10px; font-size:11px; margin-left:auto;">📋 Copiar</button>
             </div>
-            <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay e envie o comprovante abaixo após concluir o pagamento.</div>
+            <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay ou PayPal e envie o comprovante abaixo após concluir o pagamento.</div>
           </div>
           ${data?.pendingPicpayRequest ? `<div style="padding:8px 12px; background:rgba(236,201,75,0.14); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:12px;">⏳ Pedido pendente em análise: <b>${escapeHtml(data.pendingPicpayRequest.reference_code)}</b></div>` : ""}
           <div class="dev-gm-grid">
             <div class="dev-gm-card">
               <h4 style="margin:0; color:#f6e05e; font-size:13px;">📨 Já Paguei — Enviar para Aprovação</h4>
-              <input type="text" id="vip-picpay-payer" class="dev-gm-input" placeholder="Seu nome ou @ no PicPay">
+              <input type="text" id="vip-picpay-payer" class="dev-gm-input" placeholder="Seu nome / @ no PicPay ou PayPal">
               <input type="text" id="vip-picpay-note" class="dev-gm-input" placeholder="Observação / ID opcional">
               <button type="button" id="btn-submit-picpay-vip" class="witcher-btn primary-btn" style="margin-top:auto; width:100%; padding:8px;">Enviar para Aprovação</button>
             </div>

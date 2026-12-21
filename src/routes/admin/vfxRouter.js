@@ -559,6 +559,29 @@ function sanitizeVfxOverride(raw = {}) {
     }
     if (Object.keys(cleanTweaks).length > 0) out.frameTweaks = cleanTweaks;
   }
+  if (raw.meleeEngine !== undefined && raw.meleeEngine !== null) {
+    if (typeof raw.meleeEngine !== "object" || Array.isArray(raw.meleeEngine)) {
+      return { ok: false, error: "meleeEngine deve ser um objeto JSON." };
+    }
+    const me = raw.meleeEngine;
+    const motion = ["slash", "thrust", "spin", "slam"].includes(me.motion) ? me.motion : "slash";
+    const arcTint = /^#[0-9a-fA-F]{6}$/.test(String(me.arcTint || "").trim())
+      ? String(me.arcTint).trim().toLowerCase()
+      : "#ffffff";
+    out.meleeEngine = {
+      enabled: Boolean(me.enabled),
+      weaponId: String(me.weaponId || "weapon_steel_sword").slice(0, 80),
+      offhandId: String(me.offhandId || "").slice(0, 80),
+      motion,
+      lengthPx: Math.max(18, Math.min(96, Math.round(Number(me.lengthPx || 46)))),
+      durationMs: Math.max(120, Math.min(500, Math.round(Number(me.durationMs || 200)))),
+      arcEnabled: me.arcEnabled !== false,
+      arcTint,
+      arcScale: Math.max(0.4, Math.min(2.2, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
+      lungePx: Math.max(0, Math.min(18, Math.round(Number(me.lungePx ?? 6)))),
+      hitFlash: me.hitFlash !== false
+    };
+  }
   if (raw.followTarget !== undefined && raw.followTarget !== null) out.followTarget = Boolean(raw.followTarget);
   if (raw.range !== undefined && raw.range !== null && raw.range !== "") {
     const r = Number(raw.range);
@@ -779,7 +802,15 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       };
     });
 
-    return { manifest, pvfx, usageMap, heroes, monsters, allHeroSkills, monsterBehaviors, testTargets, simMaps };
+    let weapons = {};
+    try {
+      const wManifestPath = path.join(rootDir, "public", "assets", "weapons", "weapons_manifest.json");
+      if (fs.existsSync(wManifestPath)) {
+        weapons = JSON.parse(fs.readFileSync(wManifestPath, "utf8"));
+      }
+    } catch (_) {}
+
+    return { manifest, pvfx, weapons, usageMap, heroes, monsters, allHeroSkills, monsterBehaviors, testTargets, simMaps };
   }
 
   router.get("/vfx/gemini-status", checkAdminAuth, (req, res) => {

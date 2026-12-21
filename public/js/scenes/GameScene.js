@@ -114,6 +114,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.textures.exists("pomar_portal_sheet")) {
       this.load.spritesheet("pomar_portal_sheet", "/sprites_padronizados/portal.png", { frameWidth: 80, frameHeight: 80 });
     }
+    this.load.json("weapons_manifest", `/assets/weapons/weapons_manifest.json?v=${v}`);
   }
 
   create() {
@@ -155,8 +156,21 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.roundPixels = false;
     this.cameras.main.setRoundPixels(false);
 
-    // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX)
+    // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX) & Manifesto de Armas 60 FPS
     this.vfx = new VFXManager(this);
+    const wMan = this.cache.json?.get?.("weapons_manifest");
+    if (wMan && typeof wMan === "object") {
+      this.weaponsManifest = wMan;
+      window.WEAPONS_MANIFEST = wMan;
+      let queued = false;
+      for (const [wid, wMeta] of Object.entries(wMan)) {
+        if (wMeta?.url && !this.textures.exists(wid)) {
+          this.load.image(wid, wMeta.url);
+          queued = true;
+        }
+      }
+      if (queued) this.load.start();
+    }
 
     // 2. Anel de Seleção de Alvo (Dourado/Vermelho sob os pés)
     this.targetSelectionSprite = this.add.graphics().setDepth(5).setVisible(false);
@@ -7452,15 +7466,16 @@ export class GameScene extends Phaser.Scene {
 
       if (Number(slot) === 1) {
         const slot1Meta = window.uiManager?.currentHeroSkills?.[0];
+        const hasMeleeEngine = Boolean(slot1Meta?.vfx_override?.meleeEngine?.enabled);
         const slot1Vfx = resolvePvfxKey(slot1Meta?.animation_id || "");
         const hasSlot1Pvfx = Boolean(slot1Vfx && (this.pvfxCatalogMap?.has(slot1Vfx) || this.vfx?.hasProceduralPvfx?.(slot1Vfx) || this.anims.exists(slot1Vfx)));
-        if (!hasSlot1Pvfx) {
+        if (!hasMeleeEngine && !hasSlot1Pvfx) {
           this.playWeaponSwing(this.localPlayerSprite, spriteKey, this.localPlayer.facing, {
             targetX: aimX !== null ? aimX : worldPoint.x,
             targetY: aimY !== null ? aimY : worldPoint.y,
             targetId: activeTargetId
           });
-        } else if (!this.localPlayerSprite._inBasicLunge) {
+        } else if (!hasMeleeEngine && !this.localPlayerSprite._inBasicLunge) {
           this.localPlayerSprite._inBasicLunge = true;
           const baseSx = this.localPlayerSprite.scaleX || 1;
           const baseSy = this.localPlayerSprite.scaleY || 1;
@@ -7699,6 +7714,47 @@ export class GameScene extends Phaser.Scene {
     const isBasicAttack = (Number(data.slot) === 1);
     const rawImpactX = data.targetX || data.x;
     const rawImpactY = data.targetY || data.y;
+
+    const uiSkillMatch = (window.uiManager?.currentHeroSkills || []).find((s) => s && (s.id === data.skillId || s.code === data.skillId));
+    const effectiveOv = (data.vfx_override && typeof data.vfx_override === "object")
+      ? data.vfx_override
+      : (uiSkillMatch?.vfx_override && typeof uiSkillMatch.vfx_override === "object" ? uiSkillMatch.vfx_override : null);
+
+    if (effectiveOv?.meleeEngine?.enabled && window.MeleeWeaponAnimator) {
+      const casterSprite = (data.playerId && data.playerId === this.localPlayer?.id)
+        ? this.localPlayerSprite
+        : (data.playerId ? this.otherPlayers?.get(data.playerId) : null);
+      const targetSprite = data.targetId
+        ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
+        : null;
+      if (casterSprite && casterSprite.active) {
+        const meCfg = effectiveOv.meleeEngine;
+        const manifest = this.weaponsManifest || window.WEAPONS_MANIFEST || {};
+        const needed = [meCfg.weaponId, meCfg.offhandId, meCfg.arcEnabled !== false ? "vfx_slash_arc" : ""].filter(Boolean);
+        let needLoad = false;
+        for (const k of needed) {
+          if (!this.textures.exists(k) && manifest[k]?.url) {
+            this.load.image(k, manifest[k].url);
+            needLoad = true;
+          }
+        }
+        const runMelee = () => window.MeleeWeaponAnimator.playPhaser(this, {
+          casterSprite,
+          targetSprite,
+          facing: data.facing || casterSprite.facing || "down",
+          config: meCfg,
+          manifest
+        });
+        if (needLoad) {
+          this.load.once("complete", runMelee);
+          this.load.start();
+        } else {
+          runMelee();
+        }
+        return;
+      }
+    }
+
     const rawAnimKeyRaw = data.vfx_key || data.animationId || "anim_steel_slash";
     const rawAnimKey = resolvePvfxKey(rawAnimKeyRaw);
     const hasProceduralPvfx = Boolean(this.vfx?.hasProceduralPvfx?.(rawAnimKey));
@@ -8393,21 +8449,54 @@ export class GameScene extends Phaser.Scene {
         this.time.delayedCall(120, () => targetSprite.clearTint());
       }
 
-      // Animação de ataque do monstro: avanço físico rápido (lunge) e golpe de garra/impacto
+      // Animação de ataque do monstro: bote procedural limpo (-5px -> +14px -> retorno em 220ms) + hitFlash
       if (evt.monsterId && targetSprite) {
         const mSprite = this.monsters.get(evt.monsterId);
-        if (mSprite && mSprite.visible && !mSprite.isDying) {
+        const skillVfx = (evt.vfx && this.anims.exists(evt.vfx)) ? evt.vfx : null;
+        if (mSprite && mSprite.visible && !mSprite.isDying && !mSprite._inMeleeBote) {
           const angle = Phaser.Math.Angle.Between(mSprite.x, mSprite.y, targetSprite.x, targetSprite.y);
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+          const baseX = mSprite.x;
+          const baseY = mSprite.y;
+          mSprite._inMeleeBote = true;
           this.tweens.add({
             targets: mSprite,
-            x: mSprite.x + Math.cos(angle) * 14,
-            y: mSprite.y + Math.sin(angle) * 14,
-            duration: 80,
-            yoyo: true,
-            ease: "Quad.easeOut"
+            x: baseX - cosA * 5,
+            y: baseY - sinA * 5,
+            duration: 55,
+            ease: "Quad.easeOut",
+            onComplete: () => {
+              if (!mSprite || !mSprite.active) return;
+              this.tweens.add({
+                targets: mSprite,
+                x: baseX + cosA * 14,
+                y: baseY + sinA * 14,
+                duration: 75,
+                ease: "Quad.easeOut",
+                onComplete: () => {
+                  if (Number(evt.damage || 0) > 0 && targetSprite && targetSprite.active) {
+                    try {
+                      targetSprite.setTintFill(0xffffff);
+                      this.time.delayedCall(70, () => {
+                        if (targetSprite && targetSprite.active) targetSprite.clearTint();
+                      });
+                    } catch (_) {}
+                  }
+                  if (!mSprite || !mSprite.active) return;
+                  this.tweens.add({
+                    targets: mSprite,
+                    x: baseX,
+                    y: baseY,
+                    duration: 90,
+                    ease: "Quad.easeInOut",
+                    onComplete: () => { if (mSprite) mSprite._inMeleeBote = false; }
+                  });
+                }
+              });
+            }
           });
         }
-        const skillVfx = (evt.vfx && this.anims.exists(evt.vfx)) ? evt.vfx : null;
         const clawAnim = skillVfx || (this.anims.exists("anim_claw") ? "anim_claw" : (this.anims.exists("anim_hit") ? "anim_hit" : "anim_slash"));
         if (clawAnim && this.anims.exists(clawAnim)) {
           const claw = this.add.sprite(targetSprite.x, targetSprite.y - 20, clawAnim)

@@ -125,6 +125,23 @@ export function createAnimationsModule(ctx) {
   let stageTool = "move"; // "move" | "resize"
   let arenaZoom = 1.0;
   let arenaCamTransform = { scale: 1, ox: 0, oy: 0 };
+  let weaponsManifest = {};
+  const weaponImgs = {};
+  let meleeCfg = {
+    enabled: false,
+    weaponId: "weapon_steel_sword",
+    offhandId: "",
+    motion: "slash",
+    lengthPx: 46,
+    durationMs: 200,
+    arcEnabled: true,
+    arcTint: "#ffffff",
+    arcScale: 1.0,
+    lungePx: 6,
+    hitFlash: true
+  };
+  let meleeAnimStartTs = 0;
+  let meleeAnimPlaying = false;
   const undoStack = [];
 
   const QUICK_GALLERY_TAGS = [
@@ -738,7 +755,88 @@ export function createAnimationsModule(ctx) {
     if (frameTweaks && Object.keys(frameTweaks).length > 0) {
       out.frameTweaks = frameTweaks;
     }
+    if (meleeCfg && meleeCfg.enabled) {
+      out.meleeEngine = { ...meleeCfg };
+    }
     return out;
+  }
+
+  function getWeaponImage(wid) {
+    if (!wid) return null;
+    if (weaponImgs[wid]) return weaponImgs[wid];
+    const meta = weaponsManifest[wid];
+    if (!meta?.url) return null;
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.src = meta.url;
+    weaponImgs[wid] = im;
+    return im;
+  }
+
+  function renderMeleeWeaponsGrid() {
+    const grid = document.getElementById("vfx-melee-weapons-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    const entries = Object.values(weaponsManifest).filter((w) => w && !w.isArc && !w.isShield);
+    entries.forEach((w) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-micro";
+      const isAct = meleeCfg.weaponId === w.id;
+      btn.style.cssText = `display:flex; flex-direction:column; align-items:center; gap:2px; padding:3px; background:${isAct ? "#2b6cb0" : "#140f0b"}; border-color:${isAct ? "#ecc94b" : "#4a3828"}; cursor:pointer;`;
+      btn.title = w.name;
+      btn.innerHTML = `<img src="${escapeHtml(w.url)}" alt="${escapeHtml(w.name)}" style="height:28px; width:auto; object-fit:contain;"><span style="font-size:0.56rem; color:#f7fafc; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(w.name)}</span>`;
+      btn.addEventListener("click", () => {
+        meleeCfg.weaponId = w.id;
+        if (w.targetLength) {
+          meleeCfg.lengthPx = w.targetLength;
+          const lenEl = document.getElementById("vfx-melee-len");
+          const lenLbl = document.getElementById("vfx-melee-len-lbl");
+          if (lenEl) lenEl.value = w.targetLength;
+          if (lenLbl) lenLbl.textContent = `${w.targetLength}px`;
+        }
+        renderMeleeWeaponsGrid();
+        playOnce();
+      });
+      grid.appendChild(btn);
+    });
+  }
+
+  function syncMeleeUI() {
+    const enChk = document.getElementById("vfx-melee-enabled");
+    const bodyEl = document.getElementById("vfx-melee-body");
+    if (enChk) enChk.checked = Boolean(meleeCfg.enabled);
+    if (bodyEl) {
+      bodyEl.classList.toggle("hidden", !meleeCfg.enabled);
+      bodyEl.style.display = meleeCfg.enabled ? "flex" : "none";
+    }
+    const offEl = document.getElementById("vfx-melee-offhand");
+    if (offEl) offEl.value = meleeCfg.offhandId || "";
+    const hfEl = document.getElementById("vfx-melee-hitflash");
+    if (hfEl) hfEl.checked = meleeCfg.hitFlash !== false;
+    document.querySelectorAll(".vfx-melee-motion-btn").forEach((b) => {
+      const act = b.dataset.motion === meleeCfg.motion;
+      b.classList.toggle("active", act);
+      b.style.background = act ? "#2b6cb0" : "#2d3748";
+      b.style.borderColor = act ? "#63b3ed" : "#718096";
+      b.style.color = act ? "#fff" : "#e2e8f0";
+      b.style.fontWeight = act ? "bold" : "normal";
+    });
+    const lenEl = document.getElementById("vfx-melee-len");
+    const lenLbl = document.getElementById("vfx-melee-len-lbl");
+    if (lenEl) lenEl.value = meleeCfg.lengthPx;
+    if (lenLbl) lenLbl.textContent = `${meleeCfg.lengthPx}px`;
+    const durEl = document.getElementById("vfx-melee-dur");
+    const durLbl = document.getElementById("vfx-melee-dur-lbl");
+    if (durEl) durEl.value = meleeCfg.durationMs;
+    if (durLbl) durLbl.textContent = `${meleeCfg.durationMs}ms`;
+    const lunEl = document.getElementById("vfx-melee-lunge");
+    const lunLbl = document.getElementById("vfx-melee-lunge-lbl");
+    if (lunEl) lunEl.value = meleeCfg.lungePx;
+    if (lunLbl) lunLbl.textContent = `${meleeCfg.lungePx}px`;
+    const tintEl = document.getElementById("vfx-melee-tint");
+    if (tintEl) tintEl.value = meleeCfg.arcTint || "#ffffff";
+    renderMeleeWeaponsGrid();
   }
 
   function commitSingleDirField(fields) {
@@ -839,6 +937,10 @@ export function createAnimationsModule(ctx) {
     setCurrentAnimationAsset(animObj);
 
     const ov = sk.vfx_override || {};
+    meleeCfg = window.MeleeWeaponAnimator
+      ? window.MeleeWeaponAnimator.normalizeConfig(ov.meleeEngine || {})
+      : { enabled: false, weaponId: "weapon_steel_sword", offhandId: "", motion: "slash", lengthPx: 46, durationMs: 200, arcEnabled: true, arcTint: "#ffffff", arcScale: 1.0, lungePx: 6, hitFlash: true };
+    syncMeleeUI();
     directionalMode = ["none", "auto4", "sheet4x4"].includes(ov.directionalMode) ? ov.directionalMode : "none";
     nativeFacing = ["down", "left", "right", "up"].includes(ov.nativeFacing || ov.baseDirection) ? (ov.nativeFacing || ov.baseDirection) : "right";
     leftMirrorMode = ov.leftMirrorMode === "rotate180" ? "rotate180" : "flipX";
@@ -855,6 +957,10 @@ export function createAnimationsModule(ctx) {
     preFrameLockFormVals = null;
     setStageTool("move");
     editSingleDir = Boolean(dirOverrides[heroFacing]);
+    meleeCfg = window.MeleeWeaponAnimator
+      ? window.MeleeWeaponAnimator.normalizeConfig(ov.meleeEngine || {})
+      : { enabled: false, weaponId: "weapon_steel_sword", offhandId: "", motion: "slash", lengthPx: 46, durationMs: 200, arcEnabled: true, arcTint: "#ffffff", arcScale: 1.0, lungePx: 6, hitFlash: true };
+    syncMeleeUI();
     const ttEl = document.getElementById("vfx-target-type");
     if (ttEl) ttEl.value = inferTargetTypeKey(sk);
 
@@ -918,6 +1024,10 @@ export function createAnimationsModule(ctx) {
     const animObj = animationsCache.find((a) => a.id === sk.vfx) || animationsCache[0];
     setCurrentAnimationAsset(animObj);
     const ov = sk.vfx_override || {};
+    meleeCfg = window.MeleeWeaponAnimator
+      ? window.MeleeWeaponAnimator.normalizeConfig(ov.meleeEngine || {})
+      : { enabled: false, weaponId: "weapon_steel_sword", offhandId: "", motion: "slash", lengthPx: 46, durationMs: 200, arcEnabled: true, arcTint: "#ffffff", arcScale: 1.0, lungePx: 6, hitFlash: true };
+    syncMeleeUI();
     applyFormValues({
       scale: ov.scale ?? animObj?.scale ?? 1.0,
       scaleX: ov.scaleX,
@@ -1072,6 +1182,8 @@ export function createAnimationsModule(ctx) {
     curFrameIdx = sF;
     isLooping = false;
     isPlaying = true;
+    meleeAnimStartTs = performance.now();
+    meleeAnimPlaying = Boolean(meleeCfg.enabled);
     inFlightTraj = isRanged;
     trajProgress = 0;
     lastFrameTs = performance.now();
@@ -1411,14 +1523,74 @@ export function createAnimationsModule(ctx) {
       }
     };
 
-    if (resolvedDir.behindHero) {
+    const useMeleeEngine = Boolean(meleeCfg.enabled && window.MeleeWeaponAnimator);
+    let meleeProg = 0.45;
+    let meleePose = null;
+    const meleeWImg = useMeleeEngine ? getWeaponImage(meleeCfg.weaponId) : null;
+    const meleeOffImg = (useMeleeEngine && meleeCfg.offhandId) ? getWeaponImage(meleeCfg.offhandId) : null;
+    const meleeArcImg = useMeleeEngine ? getWeaponImage("vfx_slash_arc") : null;
+    if (useMeleeEngine) {
+      if (meleeAnimPlaying || isLooping) {
+        if (!meleeAnimStartTs) meleeAnimStartTs = nowTs;
+        const elapsed = Math.max(0, nowTs - meleeAnimStartTs);
+        meleeProg = elapsed / Math.max(120, meleeCfg.durationMs);
+        if (meleeProg >= 1) {
+          if (isLooping) {
+            meleeAnimStartTs = nowTs;
+            meleeProg = 0;
+          } else {
+            meleeProg = 1;
+            meleeAnimPlaying = false;
+          }
+        }
+      }
+      meleePose = window.MeleeWeaponAnimator.samplePose({
+        motion: meleeCfg.motion,
+        facing: heroFacing,
+        progress: meleeProg,
+        config: meleeCfg
+      });
+    }
+
+    if (useMeleeEngine) {
+      window.MeleeWeaponAnimator.drawCanvas2DLayer(c, "behind", {
+        heroX: vfxOrigin.x,
+        heroY: vfxOrigin.y,
+        facing: heroFacing,
+        progress: meleeProg,
+        config: meleeCfg,
+        weaponImg: meleeWImg,
+        offhandImg: meleeOffImg,
+        arcImg: meleeArcImg,
+        weaponMeta: weaponsManifest[meleeCfg.weaponId],
+        offhandMeta: weaponsManifest[meleeCfg.offhandId],
+        arcMeta: weaponsManifest.vfx_slash_arc
+      });
+    } else if (resolvedDir.behindHero) {
       drawVfxAndGizmo();
     }
-    drawActor(simHeroImg, vfxOrigin.x, vfxOrigin.y, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false);
+    const heroDrawX = vfxOrigin.x + (meleePose ? meleePose.heroOffsetX : 0);
+    const heroDrawY = vfxOrigin.y + (meleePose ? meleePose.heroOffsetY : 0);
+    drawActor(simHeroImg, heroDrawX, heroDrawY, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false);
     if (!(editMode === "skill" && String(activeSkill?.target_mode || "").toLowerCase() === "self")) {
-      drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monLabel, 0, 0, isTargetHit);
+      const meleeHitFlash = Boolean(useMeleeEngine && meleeCfg.hitFlash && meleeAnimPlaying && meleePose?.isHitWindow);
+      drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monLabel, 0, 0, isTargetHit || meleeHitFlash);
     }
-    if (!resolvedDir.behindHero) {
+    if (useMeleeEngine) {
+      window.MeleeWeaponAnimator.drawCanvas2DLayer(c, "front", {
+        heroX: vfxOrigin.x,
+        heroY: vfxOrigin.y,
+        facing: heroFacing,
+        progress: meleeProg,
+        config: meleeCfg,
+        weaponImg: meleeWImg,
+        offhandImg: meleeOffImg,
+        arcImg: meleeArcImg,
+        weaponMeta: weaponsManifest[meleeCfg.weaponId],
+        offhandMeta: weaponsManifest[meleeCfg.offhandId],
+        arcMeta: weaponsManifest.vfx_slash_arc
+      });
+    } else if (!resolvedDir.behindHero) {
       drawVfxAndGizmo();
     }
     if (floatingDmg && nowTs < floatingDmg.until) {
@@ -1536,7 +1708,36 @@ export function createAnimationsModule(ctx) {
         mc.drawImage(vfxSource, col * fw, row * fh, fw, fh, -mdw / 2, -mdh / 2, mdw, mdh);
         mc.restore();
       };
-      if (mRes.behindHero) {
+      if (useMeleeEngine) {
+        const mPose = window.MeleeWeaponAnimator.samplePose({ motion: meleeCfg.motion, facing: mDir, progress: meleeProg, config: meleeCfg });
+        mc.save();
+        mc.translate(mx, my);
+        mc.scale(mScale, mScale);
+        mc.translate(-mx, -my);
+        window.MeleeWeaponAnimator.drawCanvas2DLayer(mc, "behind", {
+          heroX: mx, heroY: my, facing: mDir, progress: meleeProg, config: meleeCfg,
+          weaponImg: meleeWImg, offhandImg: meleeOffImg, arcImg: meleeArcImg,
+          weaponMeta: weaponsManifest[meleeCfg.weaponId], offhandMeta: weaponsManifest[meleeCfg.offhandId], arcMeta: weaponsManifest.vfx_slash_arc
+        });
+        mc.restore();
+        if (simHeroImg.complete && simHeroImg.naturalWidth > 0) {
+          const hfw = Math.floor(simHeroImg.naturalWidth / 4);
+          const hfh = Math.floor(simHeroImg.naturalHeight / 4);
+          const dh = Math.round(TARGET_GERALT_PX * mScale);
+          const dw = Math.round(hfw * (dh / Math.max(1, hfh)));
+          mc.drawImage(simHeroImg, 0, (facingMiniRow[mDir] ?? 0) * hfh, hfw, hfh, Math.round(mx + mPose.heroOffsetX * mScale - dw / 2), Math.round(my + mPose.heroOffsetY * mScale - dh), dw, dh);
+        }
+        mc.save();
+        mc.translate(mx, my);
+        mc.scale(mScale, mScale);
+        mc.translate(-mx, -my);
+        window.MeleeWeaponAnimator.drawCanvas2DLayer(mc, "front", {
+          heroX: mx, heroY: my, facing: mDir, progress: meleeProg, config: meleeCfg,
+          weaponImg: meleeWImg, offhandImg: meleeOffImg, arcImg: meleeArcImg,
+          weaponMeta: weaponsManifest[meleeCfg.weaponId], offhandMeta: weaponsManifest[meleeCfg.offhandId], arcMeta: weaponsManifest.vfx_slash_arc
+        });
+        mc.restore();
+      } else if (mRes.behindHero) {
         drawMiniVfx();
         drawMiniHero();
       } else {
@@ -1781,6 +1982,9 @@ export function createAnimationsModule(ctx) {
 
       manifestData = snap.manifest || {};
       pvfxCatalog = snap.pvfx || { effects: [] };
+      weaponsManifest = snap.weapons || {};
+      Object.keys(weaponsManifest).forEach((wid) => getWeaponImage(wid));
+      renderMeleeWeaponsGrid();
       usageMap = snap.usageMap || {};
       heroesList = snap.heroes || [];
       monstersList = snap.monsters || [];
@@ -2082,6 +2286,53 @@ export function createAnimationsModule(ctx) {
     } catch (err) {
       await customAlert("Erro ao copiar ajuste", err.message || String(err));
     }
+  });
+
+  // Listeners do Motor Híbrido Melee 60 FPS
+  document.getElementById("vfx-melee-enabled")?.addEventListener("change", (e) => {
+    meleeCfg.enabled = Boolean(e.target.checked);
+    syncMeleeUI();
+    playOnce();
+  });
+  document.getElementById("vfx-melee-offhand")?.addEventListener("change", (e) => {
+    meleeCfg.offhandId = e.target.value || "";
+    playOnce();
+  });
+  document.getElementById("vfx-melee-hitflash")?.addEventListener("change", (e) => {
+    meleeCfg.hitFlash = Boolean(e.target.checked);
+  });
+  document.querySelectorAll(".vfx-melee-motion-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      meleeCfg.motion = btn.dataset.motion || "slash";
+      syncMeleeUI();
+      playOnce();
+    });
+  });
+  document.getElementById("vfx-melee-len")?.addEventListener("input", (e) => {
+    meleeCfg.lengthPx = parseInt(e.target.value || "46", 10) || 46;
+    const lbl = document.getElementById("vfx-melee-len-lbl");
+    if (lbl) lbl.textContent = `${meleeCfg.lengthPx}px`;
+  });
+  document.getElementById("vfx-melee-dur")?.addEventListener("input", (e) => {
+    meleeCfg.durationMs = parseInt(e.target.value || "200", 10) || 200;
+    const lbl = document.getElementById("vfx-melee-dur-lbl");
+    if (lbl) lbl.textContent = `${meleeCfg.durationMs}ms`;
+  });
+  document.getElementById("vfx-melee-lunge")?.addEventListener("input", (e) => {
+    meleeCfg.lungePx = parseInt(e.target.value || "6", 10) || 0;
+    const lbl = document.getElementById("vfx-melee-lunge-lbl");
+    if (lbl) lbl.textContent = `${meleeCfg.lungePx}px`;
+  });
+  document.querySelectorAll(".vfx-melee-tint-swatch").forEach((b) => {
+    b.addEventListener("click", () => {
+      meleeCfg.arcTint = b.dataset.tint || "#ffffff";
+      const cp = document.getElementById("vfx-melee-tint");
+      if (cp) cp.value = meleeCfg.arcTint;
+      playOnce();
+    });
+  });
+  document.getElementById("vfx-melee-tint")?.addEventListener("input", (e) => {
+    meleeCfg.arcTint = e.target.value || "#ffffff";
   });
 
   // Dimensão Geral / Largura / Altura / Manter Proporção (com suporte a Trava de Frame Único)

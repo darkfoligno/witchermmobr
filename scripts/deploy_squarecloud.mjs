@@ -88,6 +88,11 @@ copyFiltered("public/assets/animations", (rel, isDir) => {
   if (rel.startsWith("public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet/per_effect/") && name.endsWith("_3x.png")) return true;
   return name.endsWith(".webp") && !name.startsWith("60FPS_");
 });
+copyFiltered("public/assets/weapons", (rel, isDir) => {
+  if (isDir) return false;
+  const name = path.posix.basename(rel);
+  return name === "weapons_manifest.json" || name.endsWith(".webp");
+});
 copyFiltered("package.json");
 copyFiltered("scripts/backup_json.mjs");
 

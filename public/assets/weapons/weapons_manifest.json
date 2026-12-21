@@ -6,8 +6,8 @@
     "width": 62,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 30,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -18,8 +18,8 @@
     "width": 61,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 30,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -30,8 +30,8 @@
     "width": 45,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 30,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -42,8 +42,8 @@
     "width": 61,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 30,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -54,8 +54,8 @@
     "width": 71,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 21,
+    "pivotY": 0.84,
+    "targetLength": 27,
     "isShield": false,
     "isArc": false
   },
@@ -66,8 +66,8 @@
     "width": 107,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 26,
+    "pivotY": 0.84,
+    "targetLength": 33,
     "isShield": false,
     "isArc": false
   },
@@ -79,7 +79,7 @@
     "height": 192,
     "pivotX": 0.5,
     "pivotY": 0.5,
-    "targetLength": 18,
+    "targetLength": 22,
     "isShield": true,
     "isArc": false
   },
@@ -90,8 +90,8 @@
     "width": 35,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.8,
-    "targetLength": 36,
+    "pivotY": 0.76,
+    "targetLength": 42,
     "isShield": false,
     "isArc": false
   },
@@ -102,8 +102,8 @@
     "width": 36,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.8,
-    "targetLength": 36,
+    "pivotY": 0.76,
+    "targetLength": 42,
     "isShield": false,
     "isArc": false
   },
@@ -114,8 +114,8 @@
     "width": 64,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 31,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -126,8 +126,8 @@
     "width": 61,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 31,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -138,8 +138,8 @@
     "width": 44,
     "height": 192,
     "pivotX": 0.5,
-    "pivotY": 0.85,
-    "targetLength": 31,
+    "pivotY": 0.84,
+    "targetLength": 38,
     "isShield": false,
     "isArc": false
   },
@@ -151,7 +151,7 @@
     "height": 192,
     "pivotX": 0.5,
     "pivotY": 0.5,
-    "targetLength": 36,
+    "targetLength": 38,
     "isShield": false,
     "isArc": true
   }

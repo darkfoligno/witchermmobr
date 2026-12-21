@@ -573,8 +573,8 @@ function sanitizeVfxOverride(raw = {}) {
       weaponId: String(me.weaponId || "weapon_steel_sword").slice(0, 80),
       offhandId: String(me.offhandId || "").slice(0, 80),
       motion,
-      lengthPx: Math.max(14, Math.min(56, Math.round(Number(me.lengthPx || 30)))),
-      durationMs: Math.max(110, Math.min(400, Math.round(Number(me.durationMs || 165)))),
+      lengthPx: Math.max(16, Math.min(64, Math.round(Number(me.lengthPx || 38)))),
+      durationMs: Math.max(110, Math.min(400, Math.round(Number(me.durationMs || 220)))),
       arcEnabled: Boolean(me.arcEnabled),
       arcTint,
       arcScale: Math.max(0.4, Math.min(2.0, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
@@ -1760,7 +1760,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
   // Limpeza automática única ao iniciar: remove meleeEngine errado (Morkvarg/garras/magias) e ajusta tamanhos chibi
   setTimeout(async () => {
     try {
-      const skRes = await db.execute("SELECT id, hero_id, slot, code, name, target_mode, range, animation_id, vfx_override FROM skills WHERE vfx_override IS NOT NULL AND vfx_override LIKE '%meleeEngine%'");
+      const skRes = await db.execute("SELECT id, hero_id, slot, name, target_mode, range, animation_id, vfx_override FROM skills WHERE vfx_override IS NOT NULL AND vfx_override LIKE '%meleeEngine%'");
       const exclPrefixes = ["anim_thunder", "anim_fire", "anim_breath", "anim_wind", "anim_magic", "anim_cure", "anim_recovery", "anim_state", "anim_mist", "anim_earth", "anim_30fps_fa01_"];
       const exclRe = /garra|mordida|dilacera|ulvo|claw|bite|faro|salto predat|igni|aard|quen|yrden|axii|sinal|cura|heal|buff|escudo|barreira|projétil|projetil|flecha|arrow|arco|bow|tiro|disparo|veneno|poison|bomba|meteoro|fogo|fire|gelo|ice|frost|raio|relampago|lightning|thunder|arcano|arcane|magia|magic|feitiç|spell|maldiç|curse|teleporte|blink|invoc|summon|totem|armadilha|trap|grito|warcry|aura|centelha/i;
       const mages = new Set(["yennefer", "triss", "keira", "philippa", "fringilla"]);
@@ -1775,7 +1775,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         const tm = String(sk.target_mode || "single").toLowerCase();
         const rng = Number(sk.range ?? 85);
         const animId = String(sk.animation_id || "").toLowerCase();
-        const txt = `${sk.name || ""} ${sk.code || ""} ${animId}`;
+        const txt = `${sk.name || ""} ${sk.id || ""} ${animId}`;
         const isExcluded = (
           h === "morkvarg" ||
           mages.has(h) ||
@@ -1792,16 +1792,17 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         } else if (ov.meleeEngine.enabled === true) {
           if (h.includes("vlodimir") && ov.meleeEngine.weaponId === "weapon_dagger") {
             ov.meleeEngine.weaponId = "weapon_sabre_olgierd";
-            ov.meleeEngine.lengthPx = 30;
+            ov.meleeEngine.lengthPx = 38;
             dirty = true;
           }
-          if (Number(ov.meleeEngine.lengthPx || 0) >= 36) {
-            const wid = String(ov.meleeEngine.weaponId || "");
-            ov.meleeEngine.lengthPx = wid === "weapon_dagger" ? 22 : (wid === "weapon_axe" ? 26 : (["weapon_aerondight", "weapon_zireael", "weapon_sabre_olgierd"].includes(wid) ? 30 : 29));
+          const wid = String(ov.meleeEngine.weaponId || "");
+          const targetLen = wid === "weapon_dagger" ? 27 : (wid === "weapon_axe" ? 33 : (wid === "weapon_spear" || wid === "weapon_staff" ? 42 : 38));
+          if (Number(ov.meleeEngine.lengthPx || 0) !== targetLen) {
+            ov.meleeEngine.lengthPx = targetLen;
             dirty = true;
           }
-          if (Number(ov.meleeEngine.durationMs || 200) === 200) {
-            ov.meleeEngine.durationMs = 165;
+          if (Number(ov.meleeEngine.durationMs || 0) < 200) {
+            ov.meleeEngine.durationMs = 220;
             dirty = true;
           }
           if (ov.meleeEngine.arcEnabled === true) {

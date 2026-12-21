@@ -92,6 +92,37 @@ export class GameScene extends Phaser.Scene {
     this._loadedMapTextureKeys = new Set();
     this._buildingMapId = null;
     this._activeWeaponOverlays = new Set();
+    this._loadingWeaponUrls = new Set();
+  }
+
+  _ensureWeaponTextureImg(key, url) {
+    if (!key || !url || !this.textures || this.textures.exists(key)) return;
+    if (this._loadingWeaponUrls?.has(key)) return;
+    this._loadingWeaponUrls?.add(key);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        if (this.textures && !this.textures.exists(key)) {
+          this.textures.addImage(key, img);
+        }
+      } catch (_) {}
+    };
+    img.src = url;
+  }
+
+  async _preloadWeaponsAsync() {
+    try {
+      const resp = await fetch("/assets/weapons/weapons_manifest.json");
+      if (!resp.ok) return;
+      const wMan = await resp.json();
+      if (!wMan || typeof wMan !== "object") return;
+      this.weaponsManifest = wMan;
+      window.WEAPONS_MANIFEST = wMan;
+      for (const [wid, wMeta] of Object.entries(wMan)) {
+        if (wMeta?.url) this._ensureWeaponTextureImg(wid, wMeta.url);
+      }
+    } catch (_) {}
   }
 
   preload() {
@@ -114,7 +145,6 @@ export class GameScene extends Phaser.Scene {
     if (!this.textures.exists("pomar_portal_sheet")) {
       this.load.spritesheet("pomar_portal_sheet", "/sprites_padronizados/portal.png", { frameWidth: 80, frameHeight: 80 });
     }
-    this.load.json("weapons_manifest", `/assets/weapons/weapons_manifest.json?v=${v}`);
   }
 
   create() {
@@ -156,21 +186,9 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.roundPixels = false;
     this.cameras.main.setRoundPixels(false);
 
-    // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX) & Manifesto de Armas 60 FPS
+    // 1.1 Inicializa Gerenciador de Efeitos Visuais (VFX) & carrega armas 60 FPS sem tocar no Phaser.Loader
     this.vfx = new VFXManager(this);
-    const wMan = this.cache.json?.get?.("weapons_manifest");
-    if (wMan && typeof wMan === "object") {
-      this.weaponsManifest = wMan;
-      window.WEAPONS_MANIFEST = wMan;
-      let queued = false;
-      for (const [wid, wMeta] of Object.entries(wMan)) {
-        if (wMeta?.url && !this.textures.exists(wid)) {
-          this.load.image(wid, wMeta.url);
-          queued = true;
-        }
-      }
-      if (queued) this.load.start();
-    }
+    setTimeout(() => this._preloadWeaponsAsync(), 700);
 
     // 2. Anel de Seleção de Alvo (Dourado/Vermelho sob os pés)
     this.targetSelectionSprite = this.add.graphics().setDepth(5).setVisible(false);
@@ -7520,24 +7538,28 @@ export class GameScene extends Phaser.Scene {
       this._predictedSkillVfx.set(`slot_${Number(actualSlot)}`, nowPred);
       const predTargetX = aimX !== null ? aimX : worldPoint.x;
       const predTargetY = aimY !== null ? aimY : worldPoint.y;
-      this.playSkillVfxPayload({
-        playerId: this.localPlayer?.id,
-        slot: Number(actualSlot),
-        skillId: skillCode,
-        skillName: skillMeta.name,
-        vfx_key: skillMeta.animation_id,
-        animationId: skillMeta.animation_id,
-        vfx_override: skillMeta.vfx_override || null,
-        range: skillMeta.range,
-        aoeRadius: skillMeta.aoe_radius,
-        targetMode: skillMeta.target_mode,
-        x: this.localPlayerSprite?.x ?? predTargetX,
-        y: this.localPlayerSprite?.y ?? predTargetY,
-        targetX: predTargetX,
-        targetY: predTargetY,
-        targetId: activeTargetId,
-        facing: this.localPlayer?.facing || "down"
-      });
+      try {
+        this.playSkillVfxPayload({
+          playerId: this.localPlayer?.id,
+          slot: Number(actualSlot),
+          skillId: skillCode,
+          skillName: skillMeta.name,
+          vfx_key: skillMeta.animation_id,
+          animationId: skillMeta.animation_id,
+          vfx_override: skillMeta.vfx_override || null,
+          range: skillMeta.range,
+          aoeRadius: skillMeta.aoe_radius,
+          targetMode: skillMeta.target_mode,
+          x: this.localPlayerSprite?.x ?? predTargetX,
+          y: this.localPlayerSprite?.y ?? predTargetY,
+          targetX: predTargetX,
+          targetY: predTargetY,
+          targetId: activeTargetId,
+          facing: this.localPlayer?.facing || "down"
+        });
+      } catch (err) {
+        console.warn("[MeleeVFX Pred]", err);
+      }
     }
 
     this.socket.emit("player_cast_skill", {
@@ -7682,7 +7704,11 @@ export class GameScene extends Phaser.Scene {
     const rawImpactY = data.targetY || data.y;
 
     if (!skipPredictedVfx) {
-      this.playSkillVfxPayload(data);
+      try {
+        this.playSkillVfxPayload(data);
+      } catch (err) {
+        console.warn("[MeleeVFX]", err);
+      }
     }
 
     // 2.1 Áudio de combate (autorizado pelo servidor)
@@ -7741,26 +7767,22 @@ export class GameScene extends Phaser.Scene {
           : null;
         if (casterSprite && casterSprite.active) {
           const manifest = this.weaponsManifest || window.WEAPONS_MANIFEST || {};
-          const needed = [meCfg.weaponId, meCfg.offhandId, meCfg.arcEnabled ? "vfx_slash_arc" : ""].filter(Boolean);
-          let needLoad = false;
-          for (const k of needed) {
-            if (!this.textures.exists(k) && manifest[k]?.url) {
-              this.load.image(k, manifest[k].url);
-              needLoad = true;
+          const wId = meCfg.weaponId || "weapon_steel_sword";
+          if (this.textures.exists(wId)) {
+            try {
+              window.MeleeWeaponAnimator.playPhaser(this, {
+                casterSprite,
+                targetSprite,
+                facing: data.facing || casterSprite.facing || "down",
+                config: meCfg,
+                manifest
+              });
+            } catch (err) {
+              console.warn("[MeleeVFX playPhaser]", err);
             }
-          }
-          const runMelee = () => window.MeleeWeaponAnimator.playPhaser(this, {
-            casterSprite,
-            targetSprite,
-            facing: data.facing || casterSprite.facing || "down",
-            config: meCfg,
-            manifest
-          });
-          if (needLoad) {
-            this.load.once("complete", runMelee);
-            this.load.start();
           } else {
-            runMelee();
+            this._ensureWeaponTextureImg(wId, manifest[wId]?.url);
+            if (meCfg.offhandId) this._ensureWeaponTextureImg(meCfg.offhandId, manifest[meCfg.offhandId]?.url);
           }
           return;
         }
@@ -8462,53 +8484,57 @@ export class GameScene extends Phaser.Scene {
         this.time.delayedCall(120, () => targetSprite.clearTint());
       }
 
-      // Animação de ataque do monstro: bote procedural limpo (-5px -> +14px -> retorno em 220ms) + hitFlash
+      // Animação de ataque do monstro: bote procedural isolado em try/catch
       if (evt.monsterId && targetSprite) {
         const mSprite = this.monsters.get(evt.monsterId);
         const skillVfx = (evt.vfx && this.anims.exists(evt.vfx)) ? evt.vfx : null;
-        if (mSprite && mSprite.visible && !mSprite.isDying && !mSprite._inMeleeBote) {
-          const angle = Phaser.Math.Angle.Between(mSprite.x, mSprite.y, targetSprite.x, targetSprite.y);
-          const cosA = Math.cos(angle);
-          const sinA = Math.sin(angle);
-          const baseX = mSprite.x;
-          const baseY = mSprite.y;
-          mSprite._inMeleeBote = true;
-          this.tweens.add({
-            targets: mSprite,
-            x: baseX - cosA * 5,
-            y: baseY - sinA * 5,
-            duration: 55,
-            ease: "Quad.easeOut",
-            onComplete: () => {
-              if (!mSprite || !mSprite.active) return;
-              this.tweens.add({
-                targets: mSprite,
-                x: baseX + cosA * 14,
-                y: baseY + sinA * 14,
-                duration: 75,
-                ease: "Quad.easeOut",
-                onComplete: () => {
-                  if (Number(evt.damage || 0) > 0 && targetSprite && targetSprite.active) {
-                    try {
-                      targetSprite.setTintFill(0xffffff);
-                      this.time.delayedCall(70, () => {
-                        if (targetSprite && targetSprite.active) targetSprite.clearTint();
-                      });
-                    } catch (_) {}
+        try {
+          if (mSprite && mSprite.visible && !mSprite.isDying && !mSprite._inMeleeBote) {
+            const angle = Phaser.Math.Angle.Between(mSprite.x, mSprite.y, targetSprite.x, targetSprite.y);
+            const cosA = Math.cos(angle);
+            const sinA = Math.sin(angle);
+            const baseX = mSprite.x;
+            const baseY = mSprite.y;
+            mSprite._inMeleeBote = true;
+            this.tweens.add({
+              targets: mSprite,
+              x: baseX - cosA * 5,
+              y: baseY - sinA * 5,
+              duration: 55,
+              ease: "Quad.easeOut",
+              onComplete: () => {
+                if (!mSprite || !mSprite.active) return;
+                this.tweens.add({
+                  targets: mSprite,
+                  x: baseX + cosA * 14,
+                  y: baseY + sinA * 14,
+                  duration: 75,
+                  ease: "Quad.easeOut",
+                  onComplete: () => {
+                    if (Number(evt.damage || 0) > 0 && targetSprite && targetSprite.active) {
+                      try {
+                        targetSprite.setTintFill(0xffffff);
+                        this.time.delayedCall(70, () => {
+                          if (targetSprite && targetSprite.active) targetSprite.clearTint();
+                        });
+                      } catch (_) {}
+                    }
+                    if (!mSprite || !mSprite.active) return;
+                    this.tweens.add({
+                      targets: mSprite,
+                      x: baseX,
+                      y: baseY,
+                      duration: 90,
+                      ease: "Quad.easeInOut",
+                      onComplete: () => { if (mSprite) mSprite._inMeleeBote = false; }
+                    });
                   }
-                  if (!mSprite || !mSprite.active) return;
-                  this.tweens.add({
-                    targets: mSprite,
-                    x: baseX,
-                    y: baseY,
-                    duration: 90,
-                    ease: "Quad.easeInOut",
-                    onComplete: () => { if (mSprite) mSprite._inMeleeBote = false; }
-                  });
-                }
-              });
-            }
-          });
+                });
+              }
+            });
+          }
+        } catch (err) {
+          console.warn("[MonsterBote]", err);
         }
         const clawAnim = skillVfx || (this.anims.exists("anim_claw") ? "anim_claw" : (this.anims.exists("anim_hit") ? "anim_hit" : "anim_slash"));
         if (clawAnim && this.anims.exists(clawAnim)) {

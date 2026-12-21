@@ -133,11 +133,11 @@ export function createAnimationsModule(ctx) {
     offhandId: "",
     motion: "slash",
     lengthPx: 30,
-    durationMs: 200,
+    durationMs: 165,
     arcEnabled: false,
     arcTint: "#ffffff",
     arcScale: 1.0,
-    lungePx: 5,
+    lungePx: 6,
     handOffsetX: 0,
     handOffsetY: 0,
     hitFlash: true
@@ -787,9 +787,9 @@ export function createAnimationsModule(ctx) {
       btn.type = "button";
       btn.className = "btn-micro";
       const isAct = meleeCfg.weaponId === w.id;
-      btn.style.cssText = `display:flex; flex-direction:column; align-items:center; gap:2px; padding:3px; background:${isAct ? "#2b6cb0" : "#140f0b"}; border-color:${isAct ? "#ecc94b" : "#4a3828"}; cursor:pointer;`;
+      btn.style.cssText = `display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:2px 3px; height:44px; background:${isAct ? "#2b6cb0" : "#140f0b"}; border-color:${isAct ? "#ecc94b" : "#4a3828"}; cursor:pointer;`;
       btn.title = w.name;
-      btn.innerHTML = `<img src="${escapeHtml(w.url)}" alt="${escapeHtml(w.name)}" style="height:28px; width:auto; object-fit:contain;"><span style="font-size:0.56rem; color:#f7fafc; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(w.name)}</span>`;
+      btn.innerHTML = `<img src="${escapeHtml(w.url)}" alt="${escapeHtml(w.name)}" style="height:24px; width:auto; object-fit:contain;"><span style="font-size:0.54rem; color:#f7fafc; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(w.name)}</span>`;
       btn.addEventListener("click", () => {
         meleeCfg.weaponId = w.id;
         if (w.targetLength) {
@@ -1038,10 +1038,15 @@ export function createAnimationsModule(ctx) {
       autoAim: Boolean(ov.autoAim),
       flipX: Boolean(ov.flipX)
     });
+    heroFacing = "right";
     baseFormCache = readFormValues();
     syncDirectionalUI();
 
     positionTargetForRange(ov.range ?? sk.range ?? 85, sk.target_mode);
+    if (String(sk.target_mode || "").toLowerCase() !== "self" && Number(ov.range ?? sk.range ?? 85) <= 105) {
+      vfxOrigin = { x: 260, y: 240 };
+      vfxTarget = { x: 320, y: 240 };
+    }
     renderLeftEntitiesList();
     renderAlsoUsedChips(sk.animation_id);
     playOnce();
@@ -1372,7 +1377,7 @@ export function createAnimationsModule(ctx) {
       distBadge.style.color = inRange ? "#68d391" : "#fc8181";
     }
 
-    const drawActor = (img, x, y, targetPx, label, rowIdx = 0, colIdx = 0, flash = false) => {
+    const drawActor = (img, x, y, targetPx, label, rowIdx = 0, colIdx = 0, flash = false, tiltDeg = 0) => {
       c.fillStyle = "rgba(0,0,0,0.42)";
       c.beginPath();
       c.ellipse(x, y, 16, 6, 0, 0, Math.PI * 2);
@@ -1384,7 +1389,13 @@ export function createAnimationsModule(ctx) {
         const drawW = Math.round(fw * (drawH / Math.max(1, fh)));
         c.save();
         if (flash) c.filter = "brightness(1.85) saturate(1.4)";
-        c.drawImage(img, colIdx * fw, rowIdx * fh, fw, fh, Math.round(x - drawW / 2), Math.round(y - drawH), drawW, drawH);
+        if (tiltDeg) {
+          c.translate(x, y);
+          c.rotate((tiltDeg * Math.PI) / 180);
+          c.drawImage(img, colIdx * fw, rowIdx * fh, fw, fh, Math.round(-drawW / 2), Math.round(-drawH), drawW, drawH);
+        } else {
+          c.drawImage(img, colIdx * fw, rowIdx * fh, fw, fh, Math.round(x - drawW / 2), Math.round(y - drawH), drawW, drawH);
+        }
         c.restore();
       }
       c.font = "bold 11px sans-serif";
@@ -1625,7 +1636,7 @@ export function createAnimationsModule(ctx) {
     }
     const heroDrawX = vfxOrigin.x + (meleePose ? meleePose.heroOffsetX : 0);
     const heroDrawY = vfxOrigin.y + (meleePose ? meleePose.heroOffsetY : 0);
-    drawActor(simHeroImg, heroDrawX, heroDrawY, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false);
+    drawActor(simHeroImg, heroDrawX, heroDrawY, TARGET_GERALT_PX, heroLabel, facingRowMap[heroFacing] ?? 0, heroWalkFrame, false, meleePose?.bodyTiltDeg || 0);
     if (!(editMode === "skill" && String(activeSkill?.target_mode || "").toLowerCase() === "self")) {
       const meleeHitFlash = Boolean(useMeleeEngine && meleeCfg.hitFlash && meleeAnimPlaying && meleePose?.isHitWindow);
       drawActor(simMonsterImg, vfxTarget.x, vfxTarget.y, monPx, monLabel, 0, 0, isTargetHit || meleeHitFlash);

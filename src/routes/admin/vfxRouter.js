@@ -574,11 +574,11 @@ function sanitizeVfxOverride(raw = {}) {
       offhandId: String(me.offhandId || "").slice(0, 80),
       motion,
       lengthPx: Math.max(14, Math.min(56, Math.round(Number(me.lengthPx || 30)))),
-      durationMs: Math.max(120, Math.min(400, Math.round(Number(me.durationMs || 200)))),
+      durationMs: Math.max(110, Math.min(400, Math.round(Number(me.durationMs || 165)))),
       arcEnabled: Boolean(me.arcEnabled),
       arcTint,
       arcScale: Math.max(0.4, Math.min(2.0, Math.round(Number(me.arcScale || 1.0) * 100) / 100)),
-      lungePx: Math.max(0, Math.min(14, Math.round(Number(me.lungePx ?? 5)))),
+      lungePx: Math.max(0, Math.min(14, Math.round(Number(me.lungePx ?? 6)))),
       handOffsetX: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetX || 0)))),
       handOffsetY: Math.max(-25, Math.min(25, Math.round(Number(me.handOffsetY || 0)))),
       hitFlash: me.hitFlash !== false
@@ -1790,9 +1790,18 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
           delete ov.meleeEngine;
           dirty = true;
         } else if (ov.meleeEngine.enabled === true) {
+          if (h.includes("vlodimir") && ov.meleeEngine.weaponId === "weapon_dagger") {
+            ov.meleeEngine.weaponId = "weapon_sabre_olgierd";
+            ov.meleeEngine.lengthPx = 30;
+            dirty = true;
+          }
           if (Number(ov.meleeEngine.lengthPx || 0) >= 36) {
             const wid = String(ov.meleeEngine.weaponId || "");
-            ov.meleeEngine.lengthPx = wid === "weapon_dagger" ? 21 : (wid === "weapon_axe" ? 26 : (["weapon_aerondight", "weapon_zireael", "weapon_sabre_olgierd"].includes(wid) ? 31 : 30));
+            ov.meleeEngine.lengthPx = wid === "weapon_dagger" ? 22 : (wid === "weapon_axe" ? 26 : (["weapon_aerondight", "weapon_zireael", "weapon_sabre_olgierd"].includes(wid) ? 30 : 29));
+            dirty = true;
+          }
+          if (Number(ov.meleeEngine.durationMs || 200) === 200) {
+            ov.meleeEngine.durationMs = 165;
             dirty = true;
           }
           if (ov.meleeEngine.arcEnabled === true) {

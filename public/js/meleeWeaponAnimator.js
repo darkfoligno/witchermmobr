@@ -25,7 +25,7 @@
   const EXCLUDED_ANIM_PREFIXES = [
     "anim_thunder", "anim_fire", "anim_breath", "anim_wind",
     "anim_magic", "anim_cure", "anim_recovery", "anim_state",
-    "anim_mist", "anim_earth", "anim_30fps_fa01_"
+    "anim_mist", "anim_earth"
   ];
   const EXCLUDED_BEAST_OR_MAGIC_RE = /garra|mordida|dilacera|ulvo|claw|bite|faro|salto predat|igni|aard|quen|yrden|axii|sinal|cura|heal|buff|escudo|barreira|projétil|projetil|flecha|arrow|arco|bow|tiro|disparo|veneno|poison|bomba|meteoro|fogo|fire|gelo|ice|frost|raio|relampago|lightning|thunder|arcano|arcane|magia|magic|feitiç|spell|maldiç|curse|teleporte|blink|invoc|summon|totem|armadilha|trap|grito|warcry|aura|centelha/i;
   const THRUST_RE = /estocada|punhal|perfura|lança|lanca|investida|thrust|pierce|stab|lunge|rapier/i;
@@ -162,13 +162,13 @@
     let arcBehind = behindHero;
 
     if (m === "slash") {
-      // Chicotada 135° à frente do personagem: preparo curto (0..0.18), chicote (0.18..0.55), freio firme (0.55..1.0)
-      const prepSpan = 16;
-      let startAng = 22;
-      let endAng = 157;
-      if (f === "left") { startAng = -22; endAng = -157; }
-      else if (f === "down") { startAng = 112; endAng = 248; }
-      else if (f === "up") { startAng = -68; endAng = 68; }
+      // Chicotada frontal (~125°): nunca passa de 155° para trás das pernas
+      const prepSpan = 8;
+      let startAng = 20;
+      let endAng = 145;
+      if (f === "left") { startAng = -20; endAng = -145; }
+      else if (f === "down") { startAng = 115; endAng = 245; }
+      else if (f === "up") { startAng = -65; endAng = 65; }
       const dirSign = endAng >= startAng ? 1 : -1;
       const windupAng = startAng - dirSign * prepSpan;
 
@@ -177,7 +177,7 @@
       } else if (t < 0.55) {
         weaponAngleDeg = lerp(windupAng, endAng, easeOutQuart((t - 0.18) / 0.37));
       } else {
-        weaponAngleDeg = lerp(endAng, endAng + dirSign * 4, easeOutCubic((t - 0.55) / 0.45));
+        weaponAngleDeg = lerp(endAng, endAng + dirSign * 3, easeOutCubic((t - 0.55) / 0.45));
       }
 
       if (cfg.arcEnabled && t >= 0.14 && t <= 0.84) {

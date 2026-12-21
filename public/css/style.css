@@ -3911,7 +3911,7 @@ body {
   position: absolute;
   inset: 0;
   background: radial-gradient(circle at 60% 40%, rgba(30, 25, 20, 0.7) 0%, rgba(6, 7, 9, 0.95) 100%),
-              url('/assets/tilesets/browserquest/tilesheet_32.png');
+              url('/assets/maps/pomarbranco.webp');
   background-size: cover;
   filter: blur(12px) brightness(0.28);
   pointer-events: none;

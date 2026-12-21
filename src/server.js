@@ -327,6 +327,16 @@ app.use((req, res, next) => {
       }
     }
   }
+  if (req.path.startsWith("/assets/tilesets/") && /\.(png|jpe?g)$/i.test(req.path)) {
+    const origTs = path.join(rootDir, "public", cleanRel);
+    if (!fs.existsSync(origTs)) {
+      const tsWebp = origTs.replace(/\.[^./\\]+$/, ".webp");
+      if (fs.existsSync(tsWebp)) {
+        res.type("image/webp");
+        return res.sendFile(tsWebp);
+      }
+    }
+  }
   if (req.path.startsWith("/assets/vfx/")) {
     const vfxSub = req.path.slice("/assets/vfx/".length);
     const vfxOrig = path.join(rootDir, "public", "assets", "animations", "vfx", vfxSub);

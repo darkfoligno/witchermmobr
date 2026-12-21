@@ -906,11 +906,11 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
 
   router.post("/vfx/save-skill-override", checkAdminAuth, async (req, res) => {
     try {
-      const { skillId, animation_id, vfx_override, range } = req.body || {};
+      const { skillId, animation_id, vfx_override, range, target_mode, aoe_radius } = req.body || {};
       const sid = String(skillId || "").trim();
       if (!sid) return res.status(400).json({ ok: false, error: "skillId obrigatório." });
 
-      const sRes = await db.execute({ sql: "SELECT id, hero_id, slot, name, animation_id, range FROM skills WHERE id = ? LIMIT 1", args: [sid] });
+      const sRes = await db.execute({ sql: "SELECT id, hero_id, slot, name, animation_id, range, target_mode, aoe_radius FROM skills WHERE id = ? LIMIT 1", args: [sid] });
       if (sRes.rows.length === 0) return res.status(404).json({ ok: false, error: `Skill '${sid}' não encontrada.` });
       const prevSkill = sRes.rows[0];
 
@@ -933,9 +933,23 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         ? Math.max(0, Math.min(1200, Math.round(Number(range) ?? prevSkill.range ?? 85)))
         : Number(prevSkill.range || 85);
 
+      const allowedTargetModes = new Set(["self", "ally", "single", "nearest", "line", "cone", "dash", "projectile", "aoe_self", "area_target"]);
+      let nextTargetMode = String(prevSkill.target_mode || "single");
+      if (target_mode !== undefined && target_mode !== null && String(target_mode).trim() !== "") {
+        const tm = String(target_mode).trim().toLowerCase();
+        if (!allowedTargetModes.has(tm)) {
+          return res.status(400).json({ ok: false, error: `target_mode inválido: '${tm}'.` });
+        }
+        nextTargetMode = tm;
+      }
+
+      const nextAoeRadius = (aoe_radius !== undefined && aoe_radius !== null && aoe_radius !== "")
+        ? Math.max(0, Math.min(600, Math.round(Number(aoe_radius) || 0)))
+        : Number(prevSkill.aoe_radius || 0);
+
       const upd = await db.execute({
-        sql: "UPDATE skills SET animation_id = ?, range = ?, vfx_override = ? WHERE id = ?",
-        args: [nextAnimId, nextRange, cleanOv ? JSON.stringify(cleanOv) : null, sid]
+        sql: "UPDATE skills SET animation_id = ?, range = ?, target_mode = ?, aoe_radius = ?, vfx_override = ? WHERE id = ?",
+        args: [nextAnimId, nextRange, nextTargetMode, nextAoeRadius, cleanOv ? JSON.stringify(cleanOv) : null, sid]
       });
       if ((upd?.rowsAffected ?? 0) < 1) {
         return res.status(500).json({ ok: false, error: "Nenhuma linha atualizada na tabela skills." });
@@ -951,6 +965,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         cleanKey,
         manifestEntry,
         range: nextRange,
+        target_mode: nextTargetMode,
+        aoe_radius: nextAoeRadius,
         vfx_override: cleanOv,
         timestamp: Date.now()
       });
@@ -961,6 +977,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         skillId: sid,
         animation_id: nextAnimId,
         range: nextRange,
+        target_mode: nextTargetMode,
+        aoe_radius: nextAoeRadius,
         vfx_override: cleanOv
       });
     } catch (err) {
@@ -1125,23 +1143,27 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         return res.status(400).json({ ok: false, error: "imageBase64 diagnóstica obrigatória." });
       }
 
+      const isSheet4x4 = Number(animMeta?.cols) === 4 && Number(animMeta?.rows) === 4 && /gemini/i.test(String(animId || ""));
       const prompt = [
-        "Você é o Diretor Técnico de VFX de um MMORPG 2D top-down (The Witcher, estilo 3/4 com herói de ~60px de altura).",
+        "Você é o Diretor Técnico de VFX de um MMORPG 2D top-down (The Witcher, estilo 3/4).",
+        "GEOMETRIA EXATA DO HERÓI NO CANVAS DIAGNÓSTICO:",
+        "- Pés do herói = (0, 0) [cruz vermelha]",
+        "- Centro do tronco / mão = (0, -28) [ponto ciano]",
+        "- Topo da cabeça = (0, -58) | Altura total do herói = 60px | Cada quadrado fino da grade = 10px reais (linha forte = 20px).",
         "Analise visualmente a imagem diagnóstica 512x640:",
-        "- PARTE SUPERIOR (512x384, 4 quadrantes 256x192): DOWN, LEFT, RIGHT, UP mostrando o herói + o frame de maior área da VFX.",
+        "- PARTE SUPERIOR (512x384, 4 quadrantes 256x192): DOWN, LEFT, RIGHT, UP mostrando o herói + quadro mais visível da VFX.",
         "- FAIXA INFERIOR (512x256): tira com TODOS os frames ativos (F0, F1, F2...) desenhados sobre o herói na direção atual.",
-        "RÉGUA DA GRADE: cada quadrado fino = 10px reais do jogo (linha mais forte = 20px). Cruz vermelha = pés (0,0). Ponto ciano = tronco (0, torsoY).",
         `Skill: heroClass=${heroClass || "?"}, code=${skillCode || "?"}, name=${skillName || "?"}, targetMode=${targetMode || "nearest"}, range=${range || 85}, animId=${animId || "?"}.`,
         skillDescription ? `Descrição: ${skillDescription}` : "",
-        animMeta ? `AnimMeta: frameWidth=${animMeta.frameWidth || 192}, frameHeight=${animMeta.frameHeight || 192}, cols=${animMeta.cols || 1}, rows=${animMeta.rows || 1}` : "",
+        `Tipo de folha: ${isSheet4x4 ? "FOLHA 4x4 DIRECIONAL (sheet4x4): a célula inteira deve medir ~78-88px centrada em (0, -28) para a arma ficar nas mãos e nunca sobre a cabeça!" : `1 direção (frameWidth=${animMeta?.frameWidth || 192}, cols=${animMeta?.cols || 1}, rows=${animMeta?.rows || 1}): em golpes melee, o ataque sai à frente do tronco (forward ~18..28px) com tamanho visual 50-65px.`}`,
         `Estado atual (JSON): ${JSON.stringify(currentOverride || {})}`,
         userNote ? `OBSERVAÇÃO DO DONO DO JOGO: "${String(userNote).trim()}"` : "",
-        "INSTRUÇÕES OBRIGATÓRIAS DE CORREÇÃO VISUAL (NÃO repita valores se houver desalinhamento na imagem!):",
-        "1) Orientação & Espelho: verifique se a lâmina/corte/efeito está apontando para o lado errado ou de ponta-cabeça em DOWN, LEFT, RIGHT, UP. Se for folha 4x4 direcional (4 cols x 4 rows), use directionalMode='sheet4x4'. Se for efeito de 1 direção, ative directionalMode='auto4' e ajuste nativeFacing ('right'|'left'|'down'|'up'), leftMirrorMode ('flipX'|'rotate180') e angle (-180..180).",
-        "2) Encaixe na Mão/Corpo: se o golpe está cobrindo o rosto/peito ou flutuando longe demais, ajuste forward (-80..120), side (-80..80), torsoY (-70..10) e perspectiveY (0.5..1.2) usando a grade de 10px como régua exata.",
-        "3) Tamanho proporcional ao herói de 60px: ajuste scaleX e scaleY (0.25..2.5) para ficar natural de MMORPG 2D (nunca gigante nem minúsculo).",
-        "4) Camada e Ajuste por Frame: coloque dirOverrides.up.behindHero=true quando em UP o golpe sai por trás/cima do herói. Só preencha dirOverrides se algum quadrante específico ainda ficar desalinhado. Se na FAIXA INFERIOR algum frame específico (ex: F0, F1, F2) estiver deslocado ou desproporcional aos demais, retorne frameTweaks: {\"0\": {\"dx\": 0, \"dy\": 0, \"scaleMult\": 1.0, \"rot\": 0}}.",
-        "Retorne JSON ESTRITO: {\"diagnosis\":\"resumo curto em PT-BR do que estava errado\",\"patch\":{\"directionalMode\":\"auto4\",\"nativeFacing\":\"right\",\"leftMirrorMode\":\"flipX\",\"forward\":24,\"side\":0,\"torsoY\":-26,\"perspectiveY\":0.85,\"angle\":0,\"scaleX\":0.85,\"scaleY\":0.85,\"originMode\":\"front\",\"behindHero\":false,\"dirOverrides\":{},\"frameTweaks\":{}}}"
+        "INSTRUÇÕES OBRIGATÓRIAS (NÃO repita valores se houver qualquer desalinhamento na imagem!):",
+        isSheet4x4
+          ? "1) Mantenha directionalMode='sheet4x4', offsetX=0, forward=0, side=0, torsoY=-28 e ajuste scaleX/scaleY (~0.78..1.1) para a arma encaixar nas mãos. Coloque dirOverrides.up.behindHero=true."
+          : "1) Use directionalMode='auto4', ajuste nativeFacing ('right'|'left'|'down'|'up'), leftMirrorMode ('flipX'|'rotate180'), angle (-180..180), forward (14..32), torsoY (-30..-22) e scaleX/scaleY para ficar proporcional ao herói de 60px.",
+        "2) Analise a FAIXA INFERIOR (F0, F1, ...): se algum frame específico estiver torto, deslocado ou desproporcional aos demais, retorne frameTweaks: {\"0\": {\"dx\": 0, \"dy\": 0, \"scaleMult\": 1.0, \"rot\": 0}} corrigindo-o!",
+        "Retorne JSON ESTRITO: {\"diagnosis\":\"resumo curto em PT-BR do que estava errado e o que foi corrigido\",\"patch\":{\"directionalMode\":\"auto4\",\"nativeFacing\":\"right\",\"leftMirrorMode\":\"flipX\",\"forward\":22,\"side\":0,\"torsoY\":-26,\"perspectiveY\":0.85,\"angle\":0,\"scaleX\":0.85,\"scaleY\":0.85,\"originMode\":\"front\",\"behindHero\":false,\"dirOverrides\":{},\"frameTweaks\":{}}}"
       ].filter(Boolean).join("\n");
 
       const gem = await callGeminiJson(
@@ -1334,12 +1356,15 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
         });
       }
 
-      const { animation_id, skillName, heroName, heroClass, referenceMode = "vfx", userPrompt } = req.body || {};
-      const refMode = ["vfx", "hero", "both"].includes(String(referenceMode)) ? String(referenceMode) : "vfx";
+      const { animation_id, skillName, heroName, heroClass, referenceMode = "vfx", mode = "edit_copy", userPrompt } = req.body || {};
+      const isCreateNew = mode === "create_new";
+      const refMode = isCreateNew ? "hero" : (["vfx", "hero", "both"].includes(String(referenceMode)) ? String(referenceMode) : "vfx");
 
       const chk = validateAnimationAsset(rootDir, animation_id || "anim_steel_slash");
-      const meta = chk.ok ? (chk.isPvfx ? chk.entry : chk.meta) : { cols: 5, rows: 3, frameWidth: 192, frameHeight: 192, startFrame: 0, endFrame: 11, fps: 24 };
-      const cols = Math.max(1, Number(meta?.cols || meta?.columns || 5));
+      const meta = isCreateNew
+        ? { cols: 4, rows: 4, frameWidth: 192, frameHeight: 192, startFrame: 0, endFrame: 15, fps: 12 }
+        : (chk.ok ? (chk.isPvfx ? chk.entry : chk.meta) : { cols: 5, rows: 3, frameWidth: 192, frameHeight: 192, startFrame: 0, endFrame: 11, fps: 24 });
+      const cols = Math.max(1, Number(meta?.cols || meta?.columns || (isCreateNew ? 4 : 5)));
       const rows = Math.max(1, Number(meta?.rows || Math.ceil(Number(meta?.frames || meta?.frameCount || 10) / cols)));
       const fw = Math.max(32, Number(meta?.frameWidth || 192));
       const fh = Math.max(32, Number(meta?.frameHeight || 192));
@@ -1441,7 +1466,7 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
     try {
       const {
         skillId, monsterId, sourceType, skillKey, ruleIndex, actionIndex,
-        imageBase64, frameWidth, frameHeight, cols, rows, startFrame, endFrame, fps
+        imageBase64, frameWidth, frameHeight, cols, rows, startFrame, endFrame, fps, prefix
       } = req.body || {};
       const b64 = String(imageBase64 || "").replace(/^data:image\/\w+;base64,/, "");
       if (!b64 || b64.length < 100) {
@@ -1458,7 +1483,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const safeFps = Math.max(6, Math.min(45, Math.round(Number(fps || 24))));
 
       const slug = String(skillId || monsterId || "vfx").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
-      const cleanKey = `custom_${slug}_${Date.now()}`;
+      const safePrefix = ["erased", "copy", "new"].includes(String(prefix)) ? `custom_${prefix}` : "custom";
+      const cleanKey = `${safePrefix}_${slug}_${Date.now()}`;
       const fileName = `${cleanKey}.webp`;
       const absOut = path.join(rootDir, "public", "assets", "animations", fileName);
       fs.writeFileSync(absOut, Buffer.from(b64, "base64"));

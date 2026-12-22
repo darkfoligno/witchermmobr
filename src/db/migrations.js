@@ -4494,6 +4494,85 @@ const MIGRATIONS = [
       }
     }
   }
+  ,
+  {
+    version: "057_arminho_cap15_resources",
+    description: "Registra cadeia fixa e progressiva de 50 missões do Arminho (Cap. 1 a Cap. 5, categoria arminho_resources) 100% validada contra drops reais.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_057_arminho_cap15_resources");
+      const ARMINHO_ROWS = [
+        ["q_arminho_01","Recursos: Carne (Encruzilhada do Pomar)","encruzilhadadopomar","food_carne",12,null,430,320,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 12x Carne. Cace Lobo Selvagem em Encruzilhada do Pomar para obter este ingrediente."],
+        ["q_arminho_02","Recursos: Cérebro de Monstro (Ilha Tarrafa)","ilhatarrafa","alch_cerebro_monstro",8,"q_arminho_01",610,1154,"","Estou destilando um elixir contra maldições antigas usando 8x Cérebro de Monstro. Cace Aparição em Ilha Tarrafa para obter este ingrediente."],
+        ["q_arminho_03","Recursos: Olho de Monstro (Midcopse)","midcopse","alch_olho_monstro",8,"q_arminho_02",790,2442,"","Os espíritos da natureza revelaram que preciso estudar 8x Olho de Monstro. Cace Barghest em Midcopse para obter este ingrediente."],
+        ["q_arminho_04","Recursos: Olho de Monstro (Ruínas Carbonizadas)","ruinascarbonizadas","alch_olho_monstro",8,"q_arminho_03",970,4159,"","Para equilibrar meus compostos alquímicos de campo, traga-me 8x Olho de Monstro. Cace Carniçal em Ruínas Carbonizadas para obter este ingrediente."],
+        ["q_arminho_05","Recursos: Prata Meteórica (Lindenvale)","lindenvale","mat_prata_meteorica",1,"q_arminho_04",1150,6284,"alch_mutagenico_azul","Preciso purificar uma essência rara para os bruxos usando 1x Prata Meteórica. Cace Bruxa Sepulcral em Lindenvale para obter este ingrediente."],
+        ["q_arminho_06","Recursos: Essência Mágica (Byways)","byways","alch_essencia_magica",8,"q_arminho_05",1330,8805,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Essência Mágica. Cace Gárgula em Byways para obter este ingrediente."],
+        ["q_arminho_07","Recursos: Cérebro de Monstro (Mina do Irmão Desaparecido)","minadoirmao","alch_cerebro_monstro",8,"q_arminho_06",1510,11711,"","Estou destilando um elixir contra maldições antigas usando 8x Cérebro de Monstro. Cace Nekker em Mina do Irmão Desaparecido para obter este ingrediente."],
+        ["q_arminho_08","Recursos: Mutagênico Azul (Carvalho Ancestral)","carvalhoancestral","alch_mutagenico_azul",8,"q_arminho_07",1690,14992,"","Os espíritos da natureza revelaram que preciso estudar 8x Mutagênico Azul. Cace Pantera Negra em Carvalho Ancestral para obter este ingrediente."],
+        ["q_arminho_09","Recursos: Éter (Pântano Retorcido)","pantanoretorcido","mat_eter",1,"q_arminho_08",1870,18642,"","Para equilibrar meus compostos alquímicos de campo, traga-me 1x Éter. Cace Demônio em Pântano Retorcido para obter este ingrediente."],
+        ["q_arminho_10","Recursos: Prata Meteórica (Poleiro do Corvo)","poleirodocorvo","mat_prata_meteorica",1,"q_arminho_09",2050,22654,"alch_mutagenico_vermelho","Preciso purificar uma essência rara para os bruxos usando 1x Prata Meteórica. Cace Fetulho em Poleiro do Corvo para obter este ingrediente."],
+        ["q_arminho_11","Recursos: Vitriol (Apiário de Honeyfill (Arredores de Novigrad))","apiario_de_honeyfill","mat_vitriol",8,"q_arminho_10",2230,27023,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Vitriol. Cace Javali Selvagem em Apiário de Honeyfill (Arredores de Novigrad) para obter este ingrediente."],
+        ["q_arminho_12","Recursos: Rubedo (Florestas de Flotsam (Teméria))","florestas_de_flotsam","mat_rubedo",8,"q_arminho_11",2410,31742,"","Estou destilando um elixir contra maldições antigas usando 8x Rubedo. Cace Endriúga Macho em Florestas de Flotsam (Teméria) para obter este ingrediente."],
+        ["q_arminho_13","Recursos: Coração de Monstro (Margens do Rio Pontar (Teméria))","margens_do_rio_pontar","alch_coracao_monstro",8,"q_arminho_12",2590,36808,"","Os espíritos da natureza revelaram que preciso estudar 8x Coração de Monstro. Cace Afogador Mortal em Margens do Rio Pontar (Teméria) para obter este ingrediente."],
+        ["q_arminho_14","Recursos: Cérebro de Monstro (Catacumbas da Ilha do Templo (Novigrad))","catacumbas_da_ilha_do_templo","alch_cerebro_monstro",8,"q_arminho_13",2770,42217,"","Para equilibrar meus compostos alquímicos de campo, traga-me 8x Cérebro de Monstro. Cace Aracnomorfo em Catacumbas da Ilha do Templo (Novigrad) para obter este ingrediente."],
+        ["q_arminho_15","Recursos: Prata Meteórica (Cripta Real de Vizima (Teméria))","cripta_real_de_vizima","mat_prata_meteorica",1,"q_arminho_14",2950,47964,"alch_mutagenico_vermelho","Preciso purificar uma essência rara para os bruxos usando 1x Prata Meteórica. Cace Bullvore em Cripta Real de Vizima (Teméria) para obter este ingrediente."],
+        ["q_arminho_16","Recursos: Sangue de Monstro (Esgotos de Vizima (Teméria))","esgotos_de_vizima","alch_sangue_monstro",8,"q_arminho_15",3130,54047,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Sangue de Monstro. Cace Perfuroso em Esgotos de Vizima (Teméria) para obter este ingrediente."],
+        ["q_arminho_17","Recursos: Couro de Monstro (Planície da Névoa (Kaedwen))","planicie_da_nevoa_kaedwen","alch_couro_monstro",8,"q_arminho_16",3310,60462,"","Estou destilando um elixir contra maldições antigas usando 8x Couro de Monstro. Cace Equinope em Planície da Névoa (Kaedwen) para obter este ingrediente."],
+        ["q_arminho_18","Recursos: Essência Mágica (Ruas e Esgotos de Oxenfurt (Redânia))","ruas_e_esgotos_de_oxenfurt","alch_essencia_magica",8,"q_arminho_17",3490,67205,"","Os espíritos da natureza revelaram que preciso estudar 8x Essência Mágica. Cace Nevoloso em Ruas e Esgotos de Oxenfurt (Redânia) para obter este ingrediente."],
+        ["q_arminho_19","Recursos: Olho de Monstro (Mundo Pintado da Mansão Von Everec (Redânia Oriental))","mansao_von_everec","alch_olho_monstro",1,"q_arminho_18",3670,74275,"","Para equilibrar meus compostos alquímicos de campo, traga-me 1x Olho de Monstro. Cace Koshchey em Mundo Pintado da Mansão Von Everec (Redânia Oriental) para obter este ingrediente."],
+        ["q_arminho_20","Recursos: Essência Mágica (Ruínas de Kaer Morhen / Montanhas de Kaedwen)","ruinas_de_kaer_morhen","alch_essencia_magica",1,"q_arminho_19",3850,81669,"alch_mutagenico_verde","Preciso purificar uma essência rara para os bruxos usando 1x Essência Mágica. Cace Espanto em Ruínas de Kaer Morhen / Montanhas de Kaedwen para obter este ingrediente."],
+        ["q_arminho_21","Recursos: Mutagênico Vermelho (Arena do Torneio de Beauclair)","arena_do_torneio_de_beauclair","alch_mutagenico_vermelho",8,"q_arminho_20",4030,89383,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Mutagênico Vermelho. Cace Centopeia Gigante em Arena do Torneio de Beauclair para obter este ingrediente."],
+        ["q_arminho_22","Recursos: Mutagênico Azul (Moinho de Dulcinea)","moinho_de_dulcinea","alch_mutagenico_azul",8,"q_arminho_21",4210,97416,"","Estou destilando um elixir contra maldições antigas usando 8x Mutagênico Azul. Cace Javali de Toussaint em Moinho de Dulcinea para obter este ingrediente."],
+        ["q_arminho_23","Recursos: Mutagênico Verde (Vinhedos de Coronata e Vermentino)","vinhedos_de_coronata_e_vermentino","alch_mutagenico_verde",8,"q_arminho_22",4390,105766,"","Os espíritos da natureza revelaram que preciso estudar 8x Mutagênico Verde. Cace Verme em Vinhedos de Coronata e Vermentino para obter este ingrediente."],
+        ["q_arminho_24","Recursos: Vitriol (Monte Gorgon)","monte_gorgon","mat_vitriol",8,"q_arminho_23",4570,114430,"","Para equilibrar meus compostos alquímicos de campo, traga-me 8x Vitriol. Cace Royal Wyvern em Monte Gorgon para obter este ingrediente."],
+        ["q_arminho_25","Recursos: Troféu de Monstro (Picos de Sansretour)","picos_de_sansretour","alch_trofeu_monstro",1,"q_arminho_24",4750,123407,"alch_mutagenico_verde","Preciso purificar uma essência rara para os bruxos usando 1x Troféu de Monstro. Cace Opinicus em Picos de Sansretour para obter este ingrediente."],
+        ["q_arminho_26","Recursos: Éter (Ruínas de Trastamara)","ruinas_de_trastamara","mat_eter",8,"q_arminho_25",4930,132694,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Éter. Cace Tordo em Ruínas de Trastamara para obter este ingrediente."],
+        ["q_arminho_27","Recursos: Coração de Monstro (Ruínas do Castelo de Zurbarrán)","ruinas_do_castelo_de_zurbarran","alch_coracao_monstro",8,"q_arminho_26",5110,142290,"","Estou destilando um elixir contra maldições antigas usando 8x Coração de Monstro. Cace Barbegazi em Ruínas do Castelo de Zurbarrán para obter este ingrediente."],
+        ["q_arminho_28","Recursos: Cérebro de Monstro (Caverna do Sonegado Ancião)","caverna_do_sonegado_anciao","alch_cerebro_monstro",8,"q_arminho_27",5290,152192,"","Os espíritos da natureza revelaram que preciso estudar 8x Cérebro de Monstro. Cace Moola em Caverna do Sonegado Ancião para obter este ingrediente."],
+        ["q_arminho_29","Recursos: Vitriol (Terra das Mil Fábulas)","terra_das_mil_fabulas","mat_vitriol",1,"q_arminho_28",5470,162400,"","Para equilibrar meus compostos alquímicos de campo, traga-me 1x Vitriol. Cace Cachinhos Dourados em Terra das Mil Fábulas para obter este ingrediente."],
+        ["q_arminho_30","Recursos: Mutagênico Verde (Tesham Mutna)","tesham_mutna","alch_mutagenico_verde",1,"q_arminho_29",5650,172912,"pot_andorinha","Preciso purificar uma essência rara para os bruxos usando 1x Mutagênico Verde. Cace Protofleder em Tesham Mutna para obter este ingrediente."],
+        ["q_arminho_31","Recursos: Poção Trovoada (Altar Submerso de Skellige)","altar_submerso_de_skellige","pot_trovoada",8,"q_arminho_30",5830,183725,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Poção Trovoada. Cace Guerreiro Vodyanoi em Altar Submerso de Skellige para obter este ingrediente."],
+        ["q_arminho_32","Recursos: Sangue de Monstro (Costa de Ard Skellig)","costa_de_ard_skellig","alch_sangue_monstro",8,"q_arminho_31",6010,194840,"","Estou destilando um elixir contra maldições antigas usando 8x Sangue de Monstro. Cace Sereia em Costa de Ard Skellig para obter este ingrediente."],
+        ["q_arminho_33","Recursos: Couro de Monstro (Floresta de Fayrlund)","floresta_de_fayrlund","alch_couro_monstro",8,"q_arminho_32",6190,206253,"","Os espíritos da natureza revelaram que preciso estudar 8x Couro de Monstro. Cace Ulfhedinn em Floresta de Fayrlund para obter este ingrediente."],
+        ["q_arminho_34","Recursos: Cérebro de Monstro (Ilha de Eldberg)","ilha_de_eldberg","alch_cerebro_monstro",8,"q_arminho_33",6370,217965,"","Para equilibrar meus compostos alquímicos de campo, traga-me 8x Cérebro de Monstro. Cace Warg em Ilha de Eldberg para obter este ingrediente."],
+        ["q_arminho_35","Recursos: Fragmento Élfico (Jardim de Freya)","jardim_de_freya","item_fragmento_elfico",1,"q_arminho_34",6550,229972,"pot_andorinha","Preciso purificar uma essência rara para os bruxos usando 1x Fragmento Élfico. Cace Sylvano em Jardim de Freya para obter este ingrediente."],
+        ["q_arminho_36","Recursos: Mutagênico Vermelho (Montanha Careca — Ilha Sagrada)","montanha_careca_ilha_sagrada","alch_mutagenico_vermelho",8,"q_arminho_35",6730,242276,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Mutagênico Vermelho. Cace Fugas em Montanha Careca — Ilha Sagrada para obter este ingrediente."],
+        ["q_arminho_37","Recursos: Mutagênico Azul (Montanhas de An Skellig)","montanhas_de_an_skellig","alch_mutagenico_azul",8,"q_arminho_36",6910,254873,"","Estou destilando um elixir contra maldições antigas usando 8x Mutagênico Azul. Cace Knocker em Montanhas de An Skellig para obter este ingrediente."],
+        ["q_arminho_38","Recursos: Essência Mágica (Penhascos de Spikeroog)","penhascos_de_spikeroog","alch_essencia_magica",8,"q_arminho_37",7090,267762,"","Os espíritos da natureza revelaram que preciso estudar 8x Essência Mágica. Cace Erínia em Penhascos de Spikeroog para obter este ingrediente."],
+        ["q_arminho_39","Recursos: Essência de Freya (Slorvag)","slorvag","ess_freya",1,"q_arminho_38",7270,280944,"","Para equilibrar meus compostos alquímicos de campo, traga-me 1x Essência de Freya. Cace Nocnica em Slorvag para obter este ingrediente."],
+        ["q_arminho_40","Recursos: Troféu de Monstro (Undvik)","undvik_skellige","alch_trofeu_monstro",1,"q_arminho_39",7450,294416,"pot_trovoada","Preciso purificar uma essência rara para os bruxos usando 1x Troféu de Monstro. Cace Gigante de Gelo em Undvik para obter este ingrediente."],
+        ["q_arminho_41","Recursos: Troféu de Monstro (Dunas da Costa de Ofieri)","dunas_da_costa_de_ofieri","alch_trofeu_monstro",8,"q_arminho_40",7630,308177,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Troféu de Monstro. Cace Caranguejo das Dunas em Dunas da Costa de Ofieri para obter este ingrediente."],
+        ["q_arminho_42","Recursos: Mutagênico Vermelho (Oásis de Zangvebar)","oasis_de_zangvebar","alch_mutagenico_vermelho",8,"q_arminho_41",7810,322226,"","Estou destilando um elixir contra maldições antigas usando 8x Mutagênico Vermelho. Cace Víbora de Zerrikania em Oásis de Zangvebar para obter este ingrediente."],
+        ["q_arminho_43","Recursos: Mutagênico Azul (Deserto de Korath)","deserto_de_korath","alch_mutagenico_azul",8,"q_arminho_42",7990,336563,"","Os espíritos da natureza revelaram que preciso estudar 8x Mutagênico Azul. Cace Tatterwing em Deserto de Korath para obter este ingrediente."],
+        ["q_arminho_44","Recursos: Rubedo (Ruínas do Templo Solar)","ruinas_do_templo_solar","mat_rubedo",8,"q_arminho_43",8170,351186,"","Para equilibrar meus compostos alquímicos de campo, traga-me 8x Rubedo. Cace Assassino da Salamandra em Ruínas do Templo Solar para obter este ingrediente."],
+        ["q_arminho_45","Recursos: Mutagênico Vermelho (Cânion das Sombras Escaldantes)","canion_das_sombras_escaldantes","alch_mutagenico_vermelho",1,"q_arminho_44",8350,366094,"pot_trovoada","Preciso purificar uma essência rara para os bruxos usando 1x Mutagênico Vermelho. Cace Esfinge em Cânion das Sombras Escaldantes para obter este ingrediente."],
+        ["q_arminho_46","Recursos: Rubedo (Catacumbas dos Sultões Antigos)","catacumbas_dos_sultoes_antigos","mat_rubedo",8,"q_arminho_45",8530,381287,"","Para estabilizar minha nova tintura de Skellige, preciso analisar 8x Rubedo. Cace Cavaleiro Amaldiçoado em Catacumbas dos Sultões Antigos para obter este ingrediente."],
+        ["q_arminho_47","Recursos: Prata Meteórica (Fortaleza de Obsidiana)","fortaleza_de_obsidiana","mat_prata_meteorica",8,"q_arminho_46",8710,396763,"","Estou destilando um elixir contra maldições antigas usando 8x Prata Meteórica. Cace Bés em Fortaleza de Obsidiana para obter este ingrediente."],
+        ["q_arminho_48","Recursos: Lingote de Meteorito (Palácio Astral de Ofieri)","palacio_astral_de_ofieri","mat_lingote_meteorito",8,"q_arminho_47",8890,412521,"","Os espíritos da natureza revelaram que preciso estudar 8x Lingote de Meteorito. Cace Miasma em Palácio Astral de Ofieri para obter este ingrediente."],
+        ["q_arminho_49","Recursos: Vitriol (Sea of Sands)","sea_of_sands","mat_vitriol",1,"q_arminho_48",9070,428561,"","Para equilibrar meus compostos alquímicos de campo, traga-me 1x Vitriol. Cace Yghern em Sea of Sands para obter este ingrediente."],
+        ["q_arminho_50","Recursos: Fragmento Élfico (Torre dos Ventos de Ofieri)","torre_dos_ventos_de_ofieri","item_fragmento_elfico",1,"q_arminho_49",9250,444882,"alch_mutagenico_azul","Preciso purificar uma essência rara para os bruxos usando 1x Fragmento Élfico. Cace Djinn em Torre dos Ventos de Ofieri para obter este ingrediente."]
+      ];
+      for (const [id, title, map_id, target_item_id, target_count, prereq, reward_gold, reward_exp, reward_item_id, desc] of ARMINHO_ROWS) {
+        await client.execute({
+          sql: `INSERT INTO game_quests (
+                  id, category, title, level_req, min_level, max_level, description, lore,
+                  target_type, target_id, target_monster_code, target_count, required_count,
+                  reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id,
+                  status, prerequisite_quest_id, target_item_id, is_fixed, created_at
+                ) VALUES (?, 'arminho_resources', ?, 'Nv. 1+', 1, 99, ?, ?, 'collect_item', ?, '', ?, ?, ?, ?, ?, 1, ?, 'arminho', 'active', ?, ?, 0, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                  category='arminho_resources', title=excluded.title, description=excluded.description,
+                  lore=excluded.lore, target_type='collect_item', target_id=excluded.target_id,
+                  target_count=excluded.target_count, required_count=excluded.required_count,
+                  reward_gold=excluded.reward_gold, reward_exp=excluded.reward_exp,
+                  reward_item_id=excluded.reward_item_id, map_id=excluded.map_id, npc_id='arminho',
+                  status='active', prerequisite_quest_id=excluded.prerequisite_quest_id,
+                  target_item_id=excluded.target_item_id`,
+          args: [id, title, desc, desc, target_item_id, target_count, target_count, reward_gold, reward_exp, reward_item_id || '', map_id, prereq, target_item_id]
+        });
+      }
+    }
+  }
 ];
 
 export async function runMigrations() {
@@ -4621,6 +4700,7 @@ export async function runMigrations() {
         { itemId: "vara_pesca", price: 90, name: "Vara de Pesca", icon_url: "/assets/items/vara_pesca.png", description: "Vara rústica para pescar nos pontos com bolhas na beira da água (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 90 },
         { itemId: "picareta", price: 185, name: "Picareta", icon_url: "/assets/items/picareta.png", description: "Picareta resistente usada para extrair minérios em rochas de cavernas (10 usos).", rarity: "common", stat_bonus: "{}", equip_slot: "none", type: "tool", value: 185 },
         { itemId: "pergaminho_viagem_rapida", price: 300, name: "Pergaminho de Viagem Rápida", icon_url: "📜", description: "Permite teleportar instantaneamente para qualquer mapa já desbloqueado sem precisar retornar ao Pomar Branco.", rarity: "uncommon", stat_bonus: "{}", equip_slot: "none", type: "consumable", value: 300 }
+
       ];
       let changed = false;
       for (const t of tools) {

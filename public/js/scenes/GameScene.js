@@ -5297,22 +5297,27 @@ export class GameScene extends Phaser.Scene {
             } else if (act === "arminho_collect") {
               this.socket?.once("arminho_collect_data", ({ quests = [] } = {}) => {
                 const liveProg = uiMgr?.characterQuestProgress || {};
+                const inv = uiMgr?.inventoryItems || [];
+                const countItem = (itemId) => itemId
+                  ? inv.filter((i) => i.item_id === itemId).reduce((s, i) => s + Number(i.quantity || 0), 0)
+                  : 0;
                 const aOpts = quests
                   .filter((q) => liveProg[q.id]?.status !== "completed")
                   .map((q) => {
                     const cq = liveProg[q.id];
+                    const t = Math.max(1, Number(cq?.target_count || q.target_count || 1));
+                    const owned = q.target_item_id ? countItem(q.target_item_id) : Number(cq?.progress || 0);
                     if (cq?.status === "active") {
-                      const p = Number(cq.progress || 0);
-                      const t = Math.max(1, Number(cq.target_count || q.target_count || 1));
                       return {
-                        text: p >= t
-                          ? `🎁 [ENTREGAR] ${q.title} (${p}/${t})`
-                          : `⚔️ [Em Progresso ${p}/${t}] ${q.title}`,
-                        questId: q.id
+                        text: owned >= t
+                          ? `Entregar Recursos / Concluir: ${q.title} (${Math.min(owned, t)}/${t})`
+                          : `[Em Progresso ${Math.min(owned, t)}/${t}] ${q.title}`,
+                        questId: q.id,
+                        ready: owned >= t
                       };
                     }
                     return {
-                      text: `📜 ${q.title} (${q.map_id})`,
+                      text: `${q.title} (${owned}/${t})`,
                       questId: q.id
                     };
                   });
@@ -5320,20 +5325,30 @@ export class GameScene extends Phaser.Scene {
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                   detail: {
                     speaker: npcData.name,
-                    title: "Coleta de Recursos",
-                    text: "Escolha em qual das regiões você deseja buscar recursos para meus rituais:",
+                    title: "Buscar Recursos para o Arminho",
+                    text: quests.length > 0
+                      ? (quests[0]?.description || "Traga-me os ingredientes corretos de cada região para minhas pesquisas alquímicas:")
+                      : "Você já concluiu todas as minhas pesquisas de recursos do Continente!",
                     avatar: defaultAvatar,
                     options: aOpts,
                     onSelectOption: (aOpt) => {
                       if (aOpt.questId) {
                         const cq = (uiMgr?.characterQuestProgress || {})[aOpt.questId];
                         if (cq?.status === "active") {
+                          if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
+                          this._turnInLockUntil = Date.now() + 1800;
+                          this.socket?.once("quest_completed", () => {
+                            this._turnInLockUntil = 0;
+                            this.socket?.emit("quest_sync");
+                            showPage("page_intro");
+                          });
                           this.socket?.emit("quest_turn_in", { questId: aOpt.questId, npcId });
                         } else {
                           const qObj = quests.find((item) => item.id === aOpt.questId) || {};
                           const rewards = [];
                           if (Number(qObj.reward_gold || 0) > 0) rewards.push(`${qObj.reward_gold} Coroas`);
                           if (Number(qObj.reward_exp || 0) > 0) rewards.push(`${qObj.reward_exp} EXP`);
+                          if (qObj.reward_item_id) rewards.push(`1x ${qObj.reward_item_id}`);
                           window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                             detail: {
                               speaker: npcData.name,
@@ -5346,8 +5361,14 @@ export class GameScene extends Phaser.Scene {
                               ],
                               onSelectOption: (choice) => {
                                 if (!choice.confirm) return showPage("page_intro");
+                                if (this._acceptLockUntil && Date.now() < this._acceptLockUntil) return;
+                                this._acceptLockUntil = Date.now() + 1500;
+                                this.socket?.once("quest_accepted", () => {
+                                  this._acceptLockUntil = 0;
+                                  this.socket?.emit("quest_sync");
+                                  showPage("page_intro");
+                                });
                                 this.socket?.emit("quest_accept", { questId: aOpt.questId });
-                                showPage("page_intro");
                               }
                             }
                           }));

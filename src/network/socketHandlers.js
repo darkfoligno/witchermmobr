@@ -7511,16 +7511,19 @@ export function registerSocketHandlers(io, gameEngine) {
 
     socket.on("arminho_collect_list", async () => {
       if (!currentPlayer) return;
-      const discovered = new Set(
-        Array.isArray(currentPlayer.flags?.discovered_maps) && currentPlayer.flags.discovered_maps.length > 0
-          ? currentPlayer.flags.discovered_maps
-          : ["pomarbranco", "encruzilhadadopomar"]
-      );
-      discovered.add("encruzilhadadopomar");
-      if (currentPlayer.mapId) discovered.add(currentPlayer.mapId);
-      const rs = await db.execute("SELECT id, title, description, map_id FROM game_quests WHERE id LIKE 'q_arminho_%' ORDER BY min_level ASC");
-      const filtered = (rs.rows || []).filter((q) => !q.map_id || discovered.has(q.map_id));
-      socket.emit("arminho_collect_data", { quests: filtered });
+      const [rs, cqRs] = await Promise.all([
+        db.execute("SELECT id, title, description, map_id, target_item_id, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, prerequisite_quest_id FROM game_quests WHERE id LIKE 'q_arminho_%' ORDER BY id ASC"),
+        db.execute({ sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ? AND quest_id LIKE 'q_arminho_%'", args: [currentPlayer.id] })
+      ]);
+      const cqMap = new Map((cqRs.rows || []).map((r) => [r.quest_id, r]));
+      const doneSet = new Set((cqRs.rows || []).filter((r) => r.status === "completed").map((r) => r.quest_id));
+      const available = (rs.rows || []).filter((q) => {
+        const cq = cqMap.get(q.id);
+        if (cq?.status === "completed") return false;
+        if (cq?.status === "active") return true;
+        return !q.prerequisite_quest_id || doneSet.has(q.prerequisite_quest_id);
+      });
+      socket.emit("arminho_collect_data", { quests: available });
     });
 
     // 6. CRACH AN CRAITE: Treino Offline (2, 4, 8, 12h) + Resgatar + Drakkar 3v3

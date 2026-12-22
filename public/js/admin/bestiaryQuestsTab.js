@@ -291,7 +291,7 @@ export function createBestiaryQuestsModule(ctx) {
       if (cat === "bestiary" || cat === "bestiario" || id.includes("best")) return { key: "bestiario_vesemir", label: "Bestiário - Vesemir" };
       return { key: "principal_vesemir", label: "Principal - Vesemir" };
     }
-    if (npc === "arminho" || id.startsWith("q_arminho_")) return { key: "recursos_arminho", label: "Recursos - Arminho" };
+    if (npc === "arminho" || id.startsWith("q_arminho_") || cat === "arminho_resources") return { key: "recursos_arminho", label: "Recursos - Arminho" };
     if (npc === "vernonroche" || id.startsWith("q_roche_")) return { key: "diaria_roche", label: "Diária - Vernon Roche" };
     if (npc === "ves" || id.startsWith("q_ves_")) return { key: "diaria_ves", label: "Diária - Ves" };
     if (npc === "gaunter" || id.startsWith("q_gaunter_")) return { key: "pactos_gaunter", label: "Pactos - Gaunter" };

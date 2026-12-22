@@ -3762,6 +3762,124 @@ const MIGRATIONS = [
         args: [JSON.stringify(cleanDialogue)]
       });
     }
+  },
+  {
+    version: "052_crach_and_dama_drakkar_fixes",
+    description: "Atualiza diálogo do Crach an Craite (opção informativa + Sala 3v3 sem TP direto), limpa Dama do Lago e posiciona Dama do Lago no mapa drakkar.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_052_crach_and_dama_drakkar_fixes");
+
+      const crachDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Crach an Craite",
+            title: "Jarl de Skellige",
+            avatar: "/sprites_padronizados/crach.png",
+            text: "Pelas barbas de Modron Freya, um bruxo de verdade! Em Skellige valorizamos quem enfrenta a tempestade de frente e honra sua palavra com aço. Mostre-me sua disposição e treinaremos seu corpo até os ossos cantarem!",
+            options: [
+              { text: "Treinar um personagem (Offline)", action: "crach_train" },
+              { text: "Resgatar herói em treinamento", action: "crach_claim" },
+              { text: "Fale sobre o modo Battle Royale do Drakkar", action: "goto_page", target: "page_drakkar_info" },
+              { text: "Entrar na Sala de Pareamento do Drakkar (3v3)", action: "open_drakkar_lobby" },
+              { text: "Fale-me sobre Skellige e sua cultura.", action: "goto_page", target: "page_culture" },
+              { text: "Até logo, Crach.", action: "close" }
+            ]
+          },
+          {
+            id: "page_drakkar_info",
+            speaker: "Crach an Craite",
+            title: "Jarl de Skellige",
+            avatar: "/sprites_padronizados/crach.png",
+            text: "No Battle Royale do Drakkar, dois grupos de 3 guerreiros (Time do Lobo contra Time do Corvo) disputam o convés de Skellige! A partida só começa quando todas as 6 vagas estiverem preenchidas e todos marcarem PRONTO na Sala de Pareamento — ninguém entra sozinho à toa. Você pode inscrever seu grupo de 3 ou completar um trio na sala para conquistar glória, pontos de Arena e recompensas!",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          },
+          {
+            id: "page_culture",
+            speaker: "Crach an Craite",
+            title: "Jarl de Skellige",
+            avatar: "/sprites_padronizados/crach.png",
+            text: "Um an Craite nunca foge de um desafio, nem na mesa de hidromel, nem no convés de um drakkar sob flechas inimigas. Em Kaer Trolde, a glória não se compra com ouro — conquista-se com cicatrizes e coragem.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'crach'",
+        args: [JSON.stringify(crachDialogue)]
+      });
+
+      const damaDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Dama do Lago",
+            title: "Guardiã das Águas",
+            avatar: "/sprites_padronizados/damadolago.png",
+            text: "As águas antigas refletem o peso da tua lâmina, bruxo. Fala com honra e respeito diante da guardiã do lago.",
+            options: [
+              { text: "Conversar sobre suas histórias", action: "goto_page", target: "page_lore" },
+              { text: "Pode me curar?", action: "support_heal" },
+              { text: "Retornar ao Pomar Branco", action: "teleport_pomar_branco" }
+            ]
+          },
+          {
+            id: "page_lore",
+            speaker: "Dama do Lago",
+            title: "Guardiã das Águas",
+            avatar: "/sprites_padronizados/damadolago.png",
+            text: "Há eras entrego o destino nas mãos dos dignos — não pelo poder da espada, mas pela virtude de quem a empunha. Só os puros de propósito merecem erguer Aerondight das profundezas.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'damadolago'",
+        args: [JSON.stringify(damaDialogue)]
+      });
+
+      const drakkarRes = await client.execute({
+        sql: "SELECT published_data, draft_data FROM maps WHERE id = 'drakkar' LIMIT 1",
+        args: []
+      });
+      if (drakkarRes.rows?.length > 0) {
+        const row = drakkarRes.rows[0];
+        const ensureDamaInMap = (raw) => {
+          if (!raw) return raw;
+          let obj = {};
+          try { obj = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return raw; }
+          const npcs = Array.isArray(obj.npcs) ? obj.npcs : [];
+          if (!npcs.some((n) => n && (n.npcId === "damadolago" || n.id === "damadolago"))) {
+            npcs.push({
+              id: "npc_drakkar_damadolago",
+              npcId: "damadolago",
+              name: "Dama do Lago",
+              sprite: "damadolago",
+              tileX: 8,
+              tileY: 13,
+              x: 272,
+              y: 432
+            });
+          }
+          obj.npcs = npcs;
+          return JSON.stringify(obj);
+        };
+        const nextPub = ensureDamaInMap(row.published_data);
+        const nextDraft = ensureDamaInMap(row.draft_data);
+        await client.execute({
+          sql: "UPDATE maps SET published_data = ?, draft_data = ? WHERE id = 'drakkar'",
+          args: [nextPub, nextDraft]
+        });
+      }
+    }
   }
 ];
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CombatSystem } from "./CombatSystem.js";
 import { resolveSafeSpawn } from "./spawnUtils.js";
 import { ArenaManager } from "./ArenaManager.js";
+import { DrakkarLobbyManager } from "./DrakkarLobbyManager.js";
 import { LootSystem } from "./LootSystem.js";
 import { MapManager } from "./MapManager.js";
 import { GatheringSystem } from "./GatheringSystem.js";
@@ -33,6 +34,7 @@ export class GameEngine {
 
     this.combat = new CombatSystem(this);
     this.arenaManager = new ArenaManager(this);
+    this.drakkarLobby = new DrakkarLobbyManager(this);
     this.loot = new LootSystem(this);
     this.mapManager = new MapManager(this);
     this.gatheringSystem = new GatheringSystem(this);
@@ -3129,6 +3131,7 @@ export class GameEngine {
 
       // A7/A8: Limpeza centralizada de Arena, timers, pets/summons, duelo e estado online
       this.arenaManager?.leaveRoom?.(player);
+      this.drakkarLobby?.leaveRoom?.(player);
       this.gatheringSystem?.cancel?.(player.id);
       if (player.combatLogTimer) {
         clearTimeout(player.combatLogTimer);

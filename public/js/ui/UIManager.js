@@ -54,6 +54,7 @@ export class UIManager {
     this.initQuestTracker();
     this.initQuestSocketEvents();
     this.initModals();
+    this.initDrakkarLobby();
     this.initRegionalMaps();
     this.initMobileControls();
     this.setupSwordToggle();
@@ -8070,6 +8071,224 @@ const HERO_STANCE_SUMMARIES = {
           if (idx > 0) node.remove();
         });
       }
+    }
+  }
+
+  initDrakkarLobby() {
+    if (this._drakkarLobbyBound) return;
+    this._drakkarLobbyBound = true;
+    this._drakkarRooms = [];
+    this._drakkarCurrentRoom = null;
+
+    document.getElementById("btn-drakkar-exit-arena")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_exit_to_pomar");
+    });
+
+    document.getElementById("btn-close-drakkar-lobby")?.addEventListener("click", () => {
+      document.getElementById("modal-drakkar-lobby")?.classList.add("hidden");
+    });
+    document.getElementById("btn-drakkar-create-room")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_create", { withParty: false });
+    });
+    document.getElementById("btn-drakkar-create-party")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_create", { withParty: true });
+    });
+    document.getElementById("btn-drakkar-refresh-rooms")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_list");
+    });
+    document.getElementById("btn-drakkar-toggle-ready")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_toggle_ready");
+    });
+    document.getElementById("btn-drakkar-switch-team")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_switch_team");
+    });
+    document.getElementById("btn-drakkar-leave-room")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_leave");
+    });
+    document.getElementById("btn-drakkar-admin-test-list")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_admin_test");
+    });
+    document.getElementById("btn-drakkar-admin-test-room")?.addEventListener("click", () => {
+      this.socket?.emit("drakkar_lobby_admin_test");
+    });
+
+    const sendRoomChat = () => {
+      const inp = document.getElementById("drakkar-chat-input");
+      const txt = String(inp?.value || "").trim();
+      if (!txt) return;
+      this.socket?.emit("drakkar_lobby_chat", { text: txt });
+      if (inp) inp.value = "";
+    };
+    document.getElementById("btn-drakkar-chat-send")?.addEventListener("click", sendRoomChat);
+    document.getElementById("drakkar-chat-input")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); sendRoomChat(); }
+    });
+
+    this.socket.off("drakkar_rooms_list");
+    this.socket.on("drakkar_rooms_list", ({ rooms = [] } = {}) => {
+      this._drakkarRooms = Array.isArray(rooms) ? rooms : [];
+      this.renderDrakkarLobbyUI();
+    });
+
+    this.socket.off("drakkar_lobby_state");
+    this.socket.on("drakkar_lobby_state", ({ rooms = [], room = null } = {}) => {
+      this._drakkarRooms = Array.isArray(rooms) ? rooms : [];
+      this._drakkarCurrentRoom = room || null;
+      this.renderDrakkarLobbyUI();
+    });
+
+    this.socket.off("drakkar_lobby_update");
+    this.socket.on("drakkar_lobby_update", ({ room = null } = {}) => {
+      this._drakkarCurrentRoom = room || null;
+      this.renderDrakkarLobbyUI();
+    });
+
+    this.socket.off("drakkar_lobby_left");
+    this.socket.on("drakkar_lobby_left", () => {
+      this._drakkarCurrentRoom = null;
+      this.renderDrakkarLobbyUI();
+    });
+
+    this.socket.off("drakkar_lobby_action_result");
+    this.socket.on("drakkar_lobby_action_result", (res = {}) => {
+      if (res.room) {
+        this._drakkarCurrentRoom = res.room;
+        this.renderDrakkarLobbyUI();
+      } else if (!res.ok && res.error) {
+        this.showGameToast(res.error, "warning");
+      }
+    });
+
+    this.socket.off("drakkar_match_started");
+    this.socket.on("drakkar_match_started", () => {
+      this._drakkarCurrentRoom = null;
+      document.getElementById("modal-drakkar-lobby")?.classList.add("hidden");
+    });
+  }
+
+  openDrakkarLobbyModal() {
+    this.openModal("modal-drakkar-lobby");
+    this.socket?.emit("drakkar_lobby_list");
+    this.renderDrakkarLobbyUI();
+  }
+
+  renderDrakkarLobbyUI() {
+    const roomsView = document.getElementById("drakkar-rooms-view");
+    const roomView = document.getElementById("drakkar-room-view");
+    if (!roomsView || !roomView) return;
+
+    const isAdmin = Boolean(this.localPlayerState?.isAdmin);
+    document.getElementById("btn-drakkar-admin-test-list")?.classList.toggle("hidden", !isAdmin);
+    document.getElementById("btn-drakkar-admin-test-room")?.classList.toggle("hidden", !isAdmin);
+
+    const room = this._drakkarCurrentRoom;
+    if (!room) {
+      roomsView.classList.remove("hidden");
+      roomView.classList.add("hidden");
+      const listEl = document.getElementById("drakkar-rooms-list");
+      if (!listEl) return;
+      const rooms = Array.isArray(this._drakkarRooms) ? this._drakkarRooms : [];
+      if (rooms.length === 0) {
+        listEl.innerHTML = `<div class="drakkar-empty-msg">Nenhuma sala aberta no momento. Crie uma nova sala 3v3 ou inscreva seu grupo!</div>`;
+        return;
+      }
+      listEl.innerHTML = rooms.map((r) => `
+        <div class="drakkar-room-card">
+          <div>
+            <strong style="color:#e6cf99;font-family:'Cinzel',serif;font-size:0.86rem;">${escapeHtml(r.name)}</strong>
+            <div style="font-size:0.74rem;color:#a99b84;">${r.totalPlayers}/6 Guerreiros (Lobo ${r.countA}/3 • Corvo ${r.countB}/3) • ${r.status === "countdown" ? `Iniciando em ${r.countdownSec}s` : "Aguardando"}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-secondary drakkar-join-btn" data-room="${escapeHtml(r.id)}" data-party="0" data-team="A">Entrar Lobo</button>
+            <button type="button" class="btn-secondary drakkar-join-btn" data-room="${escapeHtml(r.id)}" data-party="0" data-team="B">Entrar Corvo</button>
+            <button type="button" class="btn-primary drakkar-join-btn" data-room="${escapeHtml(r.id)}" data-party="1">Inscrever Grupo</button>
+          </div>
+        </div>
+      `).join("");
+      listEl.querySelectorAll(".drakkar-join-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this.socket?.emit("drakkar_lobby_join", {
+            roomId: btn.dataset.room,
+            withParty: btn.dataset.party === "1",
+            preferredTeam: btn.dataset.team || null
+          });
+        });
+      });
+      return;
+    }
+
+    roomsView.classList.add("hidden");
+    roomView.classList.remove("hidden");
+
+    const myId = this.localPlayerState?.id;
+    const renderSlots = (arr, containerId) => {
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      let html = "";
+      for (let i = 0; i < 3; i++) {
+        const m = arr[i];
+        if (!m) {
+          html += `<div class="drakkar-slot-card is-empty">Vaga Aberta (Aguardando Guerreiro)</div>`;
+        } else {
+          const sk = encodeURIComponent(m.sprite || m.heroId || "geralt");
+          html += `
+            <div class="drakkar-slot-card ${m.ready ? "is-ready" : ""}">
+              <img class="drakkar-slot-avatar" src="/assets/portraits/${sk}_bust.png" data-fallback="/sprites_padronizados/${sk}.png" alt="${escapeHtml(m.name)}">
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:0.78rem;font-weight:700;color:#efe2c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.name)}</div>
+                <div style="font-size:0.68rem;color:#a99b84;">Nv. ${Number(m.level || 1)}</div>
+              </div>
+              <span class="drakkar-ready-pill ${m.ready ? "ok" : "wait"}">${m.ready ? "PRONTO" : "Aguardando"}</span>
+            </div>
+          `;
+        }
+      }
+      box.innerHTML = html;
+    };
+
+    renderSlots(room.teamA || [], "drakkar-team-a-slots");
+    renderSlots(room.teamB || [], "drakkar-team-b-slots");
+
+    const countA = (room.teamA || []).length;
+    const countB = (room.teamB || []).length;
+    const readyCount = [...(room.teamA || []), ...(room.teamB || [])].filter((m) => m.ready).length;
+    const missing = Math.max(0, 6 - (countA + countB));
+
+    const aCntEl = document.getElementById("drakkar-team-a-count");
+    const bCntEl = document.getElementById("drakkar-team-b-count");
+    if (aCntEl) aCntEl.textContent = `${countA}/3`;
+    if (bCntEl) bCntEl.textContent = `${countB}/3`;
+
+    const titleEl = document.getElementById("drakkar-room-title");
+    if (titleEl) titleEl.textContent = room.name || "Sala 3v3";
+
+    const statusEl = document.getElementById("drakkar-room-status");
+    const cdEl = document.getElementById("drakkar-countdown-box");
+    if (room.status === "countdown") {
+      if (statusEl) statusEl.textContent = "6/6 Prontos! Teleportando para o Drakkar...";
+      if (cdEl) {
+        cdEl.textContent = `${room.countdownSec}s`;
+        cdEl.classList.remove("hidden");
+      }
+    } else {
+      if (cdEl) cdEl.classList.add("hidden");
+      if (statusEl) {
+        statusEl.textContent = missing > 0
+          ? `Aguardando completar 3 jogadores em cada equipe — Faltam ${missing}`
+          : `Equipes completas (6/6) — ${readyCount}/6 Prontos`;
+      }
+    }
+
+    const mySlot = [...(room.teamA || []), ...(room.teamB || [])].find((m) => m.playerId === myId);
+    const readyBtn = document.getElementById("btn-drakkar-toggle-ready");
+    if (readyBtn) {
+      readyBtn.textContent = mySlot?.ready ? "CANCELAR PRONTO" : "PRONTO";
+    }
+
+    const chatLog = document.getElementById("drakkar-chat-log");
+    if (chatLog) {
+      chatLog.innerHTML = (room.chat || []).map((c) => `<div><strong style="color:#c8a258;">${escapeHtml(c.sender)}:</strong> ${escapeHtml(c.text)}</div>`).join("");
+      chatLog.scrollTop = chatLog.scrollHeight;
     }
   }
 

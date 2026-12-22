@@ -2759,6 +2759,10 @@ export class GameScene extends Phaser.Scene {
       ? map.events
       : (Array.isArray(map.data?.events) ? map.data.events : []);
 
+    const drakkarExitBtn = document.getElementById("btn-drakkar-exit-arena");
+    if (drakkarExitBtn) {
+      drakkarExitBtn.classList.toggle("hidden", String(map?.id || "") !== "drakkar");
+    }
     if (!this.weatherParallax) {
       this.weatherParallax = new WeatherParallaxManager(this);
     }
@@ -5267,24 +5271,9 @@ export class GameScene extends Phaser.Scene {
                 }));
               });
               this.socket?.emit("crach_train_claim");
-            } else if (act === "crach_drakkar") {
-              this.socket?.once("crach_drakkar_result", (res) => {
-                if (res && !res.ok) {
-                  window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                    detail: {
-                      speaker: npcData.name,
-                      title: npcData.title,
-                      text: res.text,
-                      avatar: defaultAvatar,
-                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
-                      onSelectOption: () => showPage("page_intro")
-                    }
-                  }));
-                } else {
-                  document.getElementById("modal-npc-dialog")?.classList.add("hidden");
-                }
-              });
-              this.socket?.emit("crach_drakkar_enter");
+            } else if (act === "open_drakkar_lobby" || act === "crach_drakkar") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.uiManager?.openDrakkarLobbyModal?.();
             } else if (act === "lucius_mission") {
               const cq = (uiMgr?.characterQuestProgress || {}).q_lucius_trovoada;
               const inv = uiMgr?.inventoryItems || [];

@@ -7460,11 +7460,34 @@ export function registerSocketHandlers(io, gameEngine) {
     });
 
     safeOn("npc_teleport_pomar", async () => {
-      if (!currentPlayer || currentPlayer.isDead || currentPlayer.hp <= 0) return;
-      if (currentPlayer.arenaRoomId || currentPlayer._inBaraoDuel) {
-        return socket.emit("fast_travel_error", "Não é possível usar este teleporte durante duelo ou Arena.");
+      if (!currentPlayer) return;
+      if (currentPlayer._inBaraoDuel) {
+        return socket.emit("fast_travel_error", "Não é possível usar este teleporte durante duelo.");
       }
+      if (currentPlayer.mapId === "drakkar" || currentPlayer.arenaRoomId) {
+        gameEngine.arenaManager?.leaveRoom?.(currentPlayer);
+        gameEngine.drakkarLobby?.leaveRoom?.(currentPlayer);
+        currentPlayer.isDead = false;
+        currentPlayer.hp = currentPlayer.maxHp;
+        currentPlayer.energy = currentPlayer.maxEnergy;
+        currentPlayer.inCombat = false;
+        await doFastTravel("pomarbranco", { bypassCombatCheck: true, bypassUnlockCheck: true });
+        return;
+      }
+      if (currentPlayer.isDead || currentPlayer.hp <= 0) return;
       await doFastTravel("pomarbranco");
+    });
+
+    safeOn("drakkar_exit_to_pomar", async () => {
+      if (!currentPlayer) return;
+      if (currentPlayer.mapId !== "drakkar" && !currentPlayer.arenaRoomId) return;
+      gameEngine.arenaManager?.leaveRoom?.(currentPlayer);
+      gameEngine.drakkarLobby?.leaveRoom?.(currentPlayer);
+      currentPlayer.isDead = false;
+      currentPlayer.hp = currentPlayer.maxHp;
+      currentPlayer.energy = currentPlayer.maxEnergy;
+      currentPlayer.inCombat = false;
+      await doFastTravel("pomarbranco", { bypassCombatCheck: true, bypassUnlockCheck: true });
     });
 
     socket.on("arminho_collect_list", async () => {
@@ -7603,52 +7626,65 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("crach_claim_result", { ok: true, text: `Haha! ${tr.heroId} voltou mais forte que um urso de Ard Skellig e ganhou +${expGain} EXP!` });
     });
 
-    socket.on("crach_drakkar_enter", async ({ vsBots = false, roomId = null } = {}) => {
+    socket.on("crach_drakkar_enter", async () => {
       if (!currentPlayer) return;
-      const partyMembers = [];
-      if (currentPlayer.partyId && gameEngine.parties.has(currentPlayer.partyId)) {
-        const party = gameEngine.parties.get(currentPlayer.partyId);
-        if (party.members.size > 3) {
-          return socket.emit("crach_drakkar_result", { ok: false, text: "A Arena 3v3 aceita no máximo grupos de até 3 jogadores!" });
-        }
-        for (const mid of party.members) {
-          for (const p of gameEngine.players.values()) {
-            if (p.id === mid && p.id !== currentPlayer.id) partyMembers.push(p);
-          }
-        }
-      }
-      const res = gameEngine.arenaManager.createOrJoinRoom(currentPlayer, { roomId, vsBots: Boolean(vsBots), partyMembers });
-      socket.emit("crach_drakkar_result", res);
-      if (res.ok) {
-        await doFastTravel("drakkar", { bypassCombatCheck: true, bypassUnlockCheck: true });
-        // Teleporta também os aliados do grupo que entraram na sala do Drakkar
-        const drakkarMap = gameEngine.mapManager.getMap("drakkar");
-        if (drakkarMap) {
-          for (const ally of partyMembers) {
-            if (!ally || !ally.socketId || ally.arenaRoomId !== res.roomId) continue;
-            const allySock = io.sockets.sockets.get(ally.socketId);
-            if (!allySock) continue;
-            const prevMap = ally.mapId;
-            allySock.leave(prevMap);
-            io.to(prevMap).emit("player_left", ally.id);
-            const aPos = gameEngine.findFreeSpawnPoint("drakkar", drakkarMap.spawnX || 360, drakkarMap.spawnY || 380, ally.id);
-            ally.mapId = "drakkar";
-            ally.x = aPos.x;
-            ally.y = aPos.y;
-            ally.hp = ally.maxHp;
-            ally.spawnProtectionUntil = Date.now() + 3000;
-            gameEngine.resetPlayerAoi(ally.socketId);
-            allySock.join("drakkar");
-            allySock.emit("map_changed", {
-              player: ally.toSnapshot(),
-              map: { id: drakkarMap.id, name: drakkarMap.name, version: drakkarMap.version, nativeWidth: drakkarMap.nativeWidth, nativeHeight: drakkarMap.nativeHeight, mapScale: drakkarMap.mapScale, map_scale: drakkarMap.mapScale, requiredSprites: collectRequiredSpritesForMap(drakkarMap), ...drakkarMap.data },
-              chests: gameEngine.getMapChests?.("drakkar") || []
-            });
-          }
-        }
-        const activeRoom = gameEngine.arenaManager.getRoom(res.roomId);
-        if (activeRoom) gameEngine.arenaManager._broadcastRoomState(activeRoom);
-      }
+      const existing = gameEngine.drakkarLobby?.findPlayerRoom?.(currentPlayer.id);
+      socket.emit("drakkar_lobby_state", {
+        rooms: gameEngine.drakkarLobby?.listRooms?.() || [],
+        room: existing ? gameEngine.drakkarLobby._serializeRoom(existing) : null
+      });
+    });
+
+    socket.on("drakkar_lobby_list", () => {
+      if (!currentPlayer) return;
+      const existing = gameEngine.drakkarLobby?.findPlayerRoom?.(currentPlayer.id);
+      socket.emit("drakkar_lobby_state", {
+        rooms: gameEngine.drakkarLobby?.listRooms?.() || [],
+        room: existing ? gameEngine.drakkarLobby._serializeRoom(existing) : null
+      });
+    });
+
+    safeOn("drakkar_lobby_create", async ({ withParty = false } = {}) => {
+      if (!currentPlayer) return;
+      const res = gameEngine.drakkarLobby.createRoom(currentPlayer, { withParty: Boolean(withParty) });
+      socket.emit("drakkar_lobby_action_result", res);
+    });
+
+    safeOn("drakkar_lobby_join", async ({ roomId, withParty = false, preferredTeam = null } = {}) => {
+      if (!currentPlayer || !roomId) return;
+      const res = gameEngine.drakkarLobby.joinRoom(currentPlayer, roomId, {
+        withParty: Boolean(withParty),
+        preferredTeam: preferredTeam === "A" || preferredTeam === "B" ? preferredTeam : null
+      });
+      socket.emit("drakkar_lobby_action_result", res);
+    });
+
+    safeOn("drakkar_lobby_leave", async () => {
+      if (!currentPlayer) return;
+      gameEngine.drakkarLobby.leaveRoom(currentPlayer);
+    });
+
+    safeOn("drakkar_lobby_toggle_ready", async () => {
+      if (!currentPlayer) return;
+      const res = gameEngine.drakkarLobby.toggleReady(currentPlayer);
+      if (!res.ok) socket.emit("drakkar_lobby_action_result", res);
+    });
+
+    safeOn("drakkar_lobby_switch_team", async () => {
+      if (!currentPlayer) return;
+      const res = gameEngine.drakkarLobby.switchTeam(currentPlayer);
+      if (!res.ok) socket.emit("drakkar_lobby_action_result", res);
+    });
+
+    safeOn("drakkar_lobby_chat", async ({ text } = {}) => {
+      if (!currentPlayer) return;
+      gameEngine.drakkarLobby.sendChat(currentPlayer, text);
+    });
+
+    safeOn("drakkar_lobby_admin_test", async () => {
+      if (!currentPlayer) return;
+      const res = gameEngine.drakkarLobby.startAdminTest(currentPlayer);
+      if (!res.ok) socket.emit("drakkar_lobby_action_result", res);
     });
 
     // Arena 3v3 Drakkar: Listar salas, escolher carta do Deck Builder, atacar bot IA e sair da sala

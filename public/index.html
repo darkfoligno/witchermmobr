@@ -2123,6 +2123,83 @@
       </div>
     </div>
 
+    <!-- Botão Discreto de Saída de Segurança do Drakkar -->
+    <button type="button" id="btn-drakkar-exit-arena" class="drakkar-exit-btn hidden" title="Retornar ao Pomar Branco">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      <span>Sair da Arena (Pomar Branco)</span>
+    </button>
+
+    <!-- MODAL: SALA DE PAREAMENTO 3v3 DO DRAKKAR (ESTILO GRAND CHASE / WITCHER 3) -->
+    <div id="modal-drakkar-lobby" class="witcher-modal hidden" role="dialog" aria-label="Sala de Pareamento Drakkar 3v3">
+      <div class="modal-backdrop"></div>
+      <div class="witcher-window medieval-panel drakkar-lobby-modal">
+        <header class="drakkar-lobby-header">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/></svg>
+            <div>
+              <h2 style="margin:0;font-family:'Cinzel',serif;font-size:1.05rem;color:#e6cf99;letter-spacing:0.06em;">ARENA DO DRAKKAR — PAREAMENTO 3V3</h2>
+              <div style="font-size:0.74rem;color:#a99b84;">Requer 3 guerreiros prontos em cada equipe (6/6) para iniciar a partida</div>
+            </div>
+          </div>
+          <button type="button" id="btn-close-drakkar-lobby" class="modal-close-btn" title="Fechar">&times;</button>
+        </header>
+
+        <!-- Vista 1: Lista de Salas Abertas -->
+        <div id="drakkar-rooms-view" class="drakkar-lobby-body">
+          <div class="drakkar-rooms-toolbar">
+            <button type="button" id="btn-drakkar-create-room" class="btn-primary drakkar-btn-gold">Criar Nova Sala 3v3</button>
+            <button type="button" id="btn-drakkar-create-party" class="btn-primary drakkar-btn-party">Inscrever Grupo (até 3)</button>
+            <button type="button" id="btn-drakkar-refresh-rooms" class="btn-secondary">Atualizar Salas</button>
+            <button type="button" id="btn-drakkar-admin-test-list" class="btn-secondary drakkar-btn-adm hidden">Iniciar Teste GM</button>
+          </div>
+          <div id="drakkar-rooms-list" class="drakkar-rooms-list">
+            <div class="drakkar-empty-msg">Nenhuma sala aberta no momento. Crie uma nova sala 3v3!</div>
+          </div>
+        </div>
+
+        <!-- Vista 2: Sala de Espera 3v3 (Esquerda Lobo | Centro VS | Direita Corvo) -->
+        <div id="drakkar-room-view" class="drakkar-lobby-body hidden">
+          <div class="drakkar-arena-grid">
+            <section class="drakkar-team-col team-a">
+              <div class="drakkar-team-hdr">
+                <span>TIME DO LOBO — CLÃ AN CRAITE</span>
+                <span id="drakkar-team-a-count">0/3</span>
+              </div>
+              <div id="drakkar-team-a-slots" class="drakkar-slots-list"></div>
+            </section>
+
+            <section class="drakkar-center-col">
+              <div id="drakkar-room-title" class="drakkar-room-name">Sala #1</div>
+              <div class="drakkar-vs-badge">VS 3v3</div>
+              <div id="drakkar-room-status" class="drakkar-room-status">Aguardando 2 equipes de 3 jogadores</div>
+              <div id="drakkar-countdown-box" class="drakkar-countdown hidden">5</div>
+              <div class="drakkar-center-actions">
+                <button type="button" id="btn-drakkar-toggle-ready" class="btn-primary drakkar-btn-ready">PRONTO</button>
+                <button type="button" id="btn-drakkar-switch-team" class="btn-secondary">Trocar de Time</button>
+                <button type="button" id="btn-drakkar-leave-room" class="btn-secondary">Sair da Sala</button>
+                <button type="button" id="btn-drakkar-admin-test-room" class="btn-secondary drakkar-btn-adm hidden">Iniciar Teste GM</button>
+              </div>
+              <div class="drakkar-chat-box">
+                <div id="drakkar-chat-log" class="drakkar-chat-log"></div>
+                <div class="drakkar-chat-input-row">
+                  <input type="text" id="drakkar-chat-input" maxlength="140" placeholder="Mensagem rápida da sala...">
+                  <button type="button" id="btn-drakkar-chat-send" class="btn-secondary">Enviar</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="drakkar-team-col team-b">
+              <div class="drakkar-team-hdr">
+                <span>TIME DO CORVO — CLÃ DRUMMOND</span>
+                <span id="drakkar-team-b-count">0/3</span>
+              </div>
+              <div id="drakkar-team-b-slots" class="drakkar-slots-list"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Tooltip Tradicional Flutuante Estilo The Witcher 3 -->
@@ -2145,10 +2222,10 @@
   <script src="/socket.io/socket.io.js?v=20261217_atlas_fix12"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script src="/js/vfxDirectionSync.js?v=20261222_hattoriWipe"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261222_hattoriWipe"></script>
-  <script src="/js/weatherAtmosphere.js?v=20261222_hattoriWipe"></script>
-  <script type="module" src="/js/main.js?v=20261222_hattoriWipe"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261222_drakkarLobby3v3"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261222_drakkarLobby3v3"></script>
+  <script src="/js/weatherAtmosphere.js?v=20261222_drakkarLobby3v3"></script>
+  <script type="module" src="/js/main.js?v=20261222_drakkarLobby3v3"></script>
 
 </body>
 </html>

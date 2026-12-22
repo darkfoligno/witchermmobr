@@ -2708,28 +2708,195 @@ html, body.rpg-maker-desktop {
   background: #2b2116;
   box-shadow: 0 0 0 1px rgba(236, 201, 75, 0.35);
 }
-.vfx-gallery-grid {
+.vfx-studio-grid input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: #24211d;
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+.vfx-studio-grid input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c8a258;
+  border: 1px solid #121110;
+  cursor: pointer;
+}
+.vfx-studio-grid input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c8a258;
+  border: 1px solid #121110;
+  cursor: pointer;
+}
+.vfx-studio-grid strong,
+.vfx-studio-grid .vfx-num {
+  font-variant-numeric: tabular-nums;
+}
+.vfx-advanced-accordion {
+  background: #121110;
+  border: 1px solid #2e261b;
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+.vfx-advanced-accordion summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #c5a059;
+  user-select: none;
+  list-style: none;
+}
+.vfx-advanced-accordion summary::-webkit-details-marker {
+  display: none;
+}
+.vfx-advanced-accordion[open] summary {
+  margin-bottom: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #262421;
+}
+.vfx-freetest-hotbar {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  padding: 4px 6px;
+  background: rgba(14, 12, 10, 0.92);
+  border: 1px solid #5a4829;
+  border-radius: 4px;
+}
+.vfx-freetest-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  background: #1b1815;
+  border: 1px solid #383026;
+  border-radius: 3px;
+  color: #cbbda2;
+  font-size: 0.67rem;
+  cursor: pointer;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vfx-freetest-slot.active,
+.vfx-freetest-slot:hover {
+  border-color: #c5a059;
+  color: #f6e05e;
+  background: #282118;
+}
+.vfx-gallery-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(6, 5, 4, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vfx-gallery-backdrop.hidden {
+  display: none;
+}
+.vfx-gallery-modal-box {
+  width: 92vw;
+  max-width: 1180px;
+  height: 86vh;
+  background: #141210;
+  border: 1px solid #5a4829;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.92);
+}
+.vfx-gallery-body {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  grid-template-columns: 210px 1fr;
+}
+.vfx-gallery-sidebar {
+  background: #100e0c;
+  border-right: 1px solid #2e261b;
+  padding: 10px 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.vfx-gal-cat-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 6px 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #b8ad99;
+  font-size: 0.74rem;
+  cursor: pointer;
+  text-align: left;
+}
+.vfx-gal-cat-btn:hover {
+  background: #1b1713;
+  color: #f3e9d2;
+}
+.vfx-gal-cat-btn.active {
+  background: #262018;
+  border-color: #c5a059;
+  color: #f6e05e;
+  font-weight: 700;
+}
+.vfx-gallery-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px;
   gap: 8px;
+  background: #141210;
+}
+.vfx-gallery-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  align-content: start;
 }
 .vfx-gallery-card {
+  width: 140px;
+  height: 150px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
-  padding: 6px;
-  border: 1px solid #4a3828;
-  border-radius: 6px;
-  background: #140f0b;
+  padding: 7px;
+  border: 1px solid #3a3024;
+  border-radius: 5px;
+  background: #181512;
   cursor: pointer;
   color: #e2e8f0;
   font-size: 0.71rem;
+  box-sizing: border-box;
 }
 .vfx-gallery-card:hover,
 .vfx-gallery-card.active {
-  border-color: #ecc94b;
-  background: #251c14;
+  border-color: #c5a059;
+  background: #241d15;
 }
 @media (max-width: 1180px) {
   .vfx-studio-grid {

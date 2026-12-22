@@ -99,6 +99,7 @@ export function createAnimationsModule(ctx) {
   let trajProgress = 0;
   let inFlightTraj = false;
   let walkTestMode = true;
+  let arenaTestMode = false;
   const pressedKeys = new Set();
   let heroWalkFrame = 0;
   let heroWalkTimer = 0;
@@ -963,6 +964,7 @@ export function createAnimationsModule(ctx) {
 
     const titleEl = document.getElementById("vfx-stage-title");
     if (titleEl) titleEl.textContent = `${sk.heroName} — [${sk.slot}] ${sk.name}`;
+    renderFreeTestHotbar();
     const cardTitle = document.getElementById("vfx-right-card-title");
     if (cardTitle) cardTitle.textContent = `Ajustes: ${sk.heroName} [${sk.slot}]`;
 
@@ -1340,37 +1342,39 @@ export function createAnimationsModule(ctx) {
     const ttPreset = TARGET_TYPE_PRESETS[ttKey] || null;
     const previewAoeR = ttPreset ? ttPreset.aoe_radius : Number(activeSkill?.aoe_radius || 0);
 
-    c.save();
-    if (vals.range > 0) {
-      c.beginPath();
-      c.arc(vfxOrigin.x, vfxOrigin.y, vals.range, 0, Math.PI * 2);
-      c.strokeStyle = inRange ? "rgba(72, 187, 120, 0.7)" : "rgba(245, 101, 101, 0.7)";
-      c.lineWidth = 1.6;
-      c.setLineDash([6, 4]);
-      c.stroke();
-      c.setLineDash([]);
+    if (!arenaTestMode) {
+      c.save();
+      if (vals.range > 0) {
+        c.beginPath();
+        c.arc(vfxOrigin.x, vfxOrigin.y, vals.range, 0, Math.PI * 2);
+        c.strokeStyle = inRange ? "rgba(72, 187, 120, 0.7)" : "rgba(245, 101, 101, 0.7)";
+        c.lineWidth = 1.6;
+        c.setLineDash([6, 4]);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      if (previewAoeR > 0) {
+        const aoeCenter = (ttPreset?.target_mode === "aoe_self" || String(activeSkill?.target_mode || "") === "aoe_self") ? vfxOrigin : vfxTarget;
+        c.beginPath();
+        c.arc(aoeCenter.x, aoeCenter.y, previewAoeR, 0, Math.PI * 2);
+        c.fillStyle = "rgba(99, 179, 237, 0.10)";
+        c.fill();
+        c.strokeStyle = "rgba(99, 179, 237, 0.75)";
+        c.lineWidth = 1.4;
+        c.setLineDash([4, 3]);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      if (dist > 8) {
+        c.beginPath();
+        c.moveTo(vfxOrigin.x, vfxOrigin.y - 20);
+        c.lineTo(vfxTarget.x, vfxTarget.y - 20);
+        c.strokeStyle = inRange ? "rgba(236, 201, 75, 0.65)" : "rgba(245, 101, 101, 0.75)";
+        c.lineWidth = 1.5;
+        c.stroke();
+      }
+      c.restore();
     }
-    if (previewAoeR > 0) {
-      const aoeCenter = (ttPreset?.target_mode === "aoe_self" || String(activeSkill?.target_mode || "") === "aoe_self") ? vfxOrigin : vfxTarget;
-      c.beginPath();
-      c.arc(aoeCenter.x, aoeCenter.y, previewAoeR, 0, Math.PI * 2);
-      c.fillStyle = "rgba(99, 179, 237, 0.10)";
-      c.fill();
-      c.strokeStyle = "rgba(99, 179, 237, 0.75)";
-      c.lineWidth = 1.4;
-      c.setLineDash([4, 3]);
-      c.stroke();
-      c.setLineDash([]);
-    }
-    if (dist > 8) {
-      c.beginPath();
-      c.moveTo(vfxOrigin.x, vfxOrigin.y - 20);
-      c.lineTo(vfxTarget.x, vfxTarget.y - 20);
-      c.strokeStyle = inRange ? "rgba(236, 201, 75, 0.65)" : "rgba(245, 101, 101, 0.75)";
-      c.lineWidth = 1.5;
-      c.stroke();
-    }
-    c.restore();
 
     const distBadge = document.getElementById("vfx-sim-distance-badge");
     if (distBadge) {
@@ -1553,8 +1557,8 @@ export function createAnimationsModule(ctx) {
         }
         c.restore();
 
-        // Gizmo Visual Interativo (Mover: só caixa; Tamanho/Girar: caixa + 8 alças + pino de rotação)
-        if (document.getElementById("chk-vfx-gizmo")?.checked) {
+        // Gizmo Visual Interativo (oculto no Modo Teste Livre)
+        if (!arenaTestMode && document.getElementById("chk-vfx-gizmo")?.checked) {
           c.save();
           c.translate(cx, cy);
           c.rotate(rotRad);
@@ -1676,15 +1680,15 @@ export function createAnimationsModule(ctx) {
     // Faixa de dica WASD removida do canvas para liberar 100% da visao do mapa (dica exibida no rodape)
     c.restore();
 
-    // Desenha pinos PARTIDA / CHEGADA quando marcados
-    if (startPin) {
+    // Desenha pinos PARTIDA / CHEGADA quando marcados (ocultos no Modo Teste Livre)
+    if (!arenaTestMode && startPin) {
       const px = vfxOrigin.x + startPin.offX;
       const py = vfxOrigin.y + startPin.offY;
       c.fillStyle = "#48bb78";
       c.beginPath(); c.arc(px, py, 5, 0, Math.PI * 2); c.fill();
       c.font = "bold 9px sans-serif"; c.fillText("PARTIDA", px, py - 8);
     }
-    if (endPin) {
+    if (!arenaTestMode && endPin) {
       const px = vfxTarget.x + endPin.offX;
       const py = vfxTarget.y + endPin.offY;
       c.fillStyle = "#fc8181";
@@ -1886,29 +1890,52 @@ export function createAnimationsModule(ctx) {
   }
 
   const GALLERY_CATEGORIES = [
-    "Todas", "Clássicas", "Explosões", "Impactos", "Cortes", "Magias",
-    "Cargas", "Cura e Buffs", "Fumaça", "Status", "Pickups", "Símbolos UI"
+    { key: "all", label: "Todas" },
+    { key: "Explosões", label: "Explosões" },
+    { key: "Impactos", label: "Impactos" },
+    { key: "Cortes", label: "Cortes" },
+    { key: "Magias", label: "Magias" },
+    { key: "Cargas", label: "Cargas" },
+    { key: "Cura e Buffs", label: "Cura e Buffs" },
+    { key: "Fumaça", label: "Fumaça" },
+    { key: "Status", label: "Status" },
+    { key: "Pickups", label: "Pickups" },
+    { key: "Símbolos UI", label: "Símbolos UI" },
+    { key: "Clássicas", label: "Clássicas (RPG Maker)" },
+    { key: "Personalizadas", label: "Personalizadas / IA" }
   ];
+
+  const ELEMENT_FILTER_TAGS = [
+    { key: "all", label: "Todos" },
+    { key: "fire", label: "Fogo" },
+    { key: "ice", label: "Gelo" },
+    { key: "lightning", label: "Raio" },
+    { key: "poison", label: "Veneno" },
+    { key: "arcane", label: "Arcano" },
+    { key: "blood", label: "Sangue" },
+    { key: "holy", label: "Sagrado" }
+  ];
+
+  function countForGalleryCat(key) {
+    if (key === "all") return animationsCache.length;
+    if (key === "Clássicas") return animationsCache.filter((a) => a.pack !== "aw_vfx" && a.packType !== "custom").length;
+    if (key === "Personalizadas") return animationsCache.filter((a) => a.packType === "custom").length;
+    return animationsCache.filter((a) => a.category === key).length;
+  }
 
   function renderGalleryCategories() {
     const bar = document.getElementById("vfx-gallery-categories");
     if (!bar) return;
     bar.innerHTML = "";
     GALLERY_CATEGORIES.forEach((cat) => {
-      const key = cat === "Todas" ? "all" : cat;
-      const count = key === "all"
-        ? animationsCache.length
-        : (key === "Clássicas"
-          ? animationsCache.filter((a) => a.pack !== "aw_vfx").length
-          : animationsCache.filter((a) => a.category === key).length);
-      if (key !== "all" && count === 0) return;
+      const count = countForGalleryCat(cat.key);
+      if (cat.key !== "all" && count === 0) return;
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `btn-micro ${galCategory === key ? "active" : ""}`;
-      b.style.cssText = `padding:3px 9px; font-size:0.72rem; ${galCategory === key ? "border-color:#d4af37; color:#f6e05e; background:#2b2116; font-weight:700;" : "color:#cbd5e0;"}`;
-      b.textContent = `${cat} (${count})`;
+      b.className = `vfx-gal-cat-btn ${galCategory === cat.key ? "active" : ""}`;
+      b.innerHTML = `<span>${escapeHtml(cat.label)}</span><span class="vfx-num" style="font-size:0.68rem; opacity:0.75;">${count}</span>`;
       b.addEventListener("click", () => {
-        galCategory = key;
+        galCategory = cat.key;
         renderGalleryCategories();
         renderGalleryModal();
       });
@@ -1920,28 +1947,14 @@ export function createAnimationsModule(ctx) {
     const bar = document.getElementById("vfx-gallery-tags");
     if (!bar) return;
     bar.innerHTML = "";
-    const allBtn = document.createElement("button");
-    allBtn.type = "button";
-    allBtn.className = `btn-micro ${galTag === "all" ? "active" : ""}`;
-    allBtn.style.cssText = `padding:2px 8px; font-size:0.7rem; ${galTag === "all" ? "border-color:#ecc94b; color:#ecc94b;" : ""}`;
-    allBtn.textContent = "Todas Tags";
-    allBtn.addEventListener("click", () => {
-      galTag = "all";
-      renderGalleryTags();
-      renderGalleryModal();
-    });
-    bar.appendChild(allBtn);
-
-    QUICK_GALLERY_TAGS.forEach((tag) => {
-      const count = animationsCache.filter((a) => (a.tags || []).includes(tag)).length;
-      if (!count) return;
+    ELEMENT_FILTER_TAGS.forEach((el) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `btn-micro ${galTag === tag ? "active" : ""}`;
-      b.style.cssText = `padding:2px 8px; font-size:0.7rem; ${galTag === tag ? "border-color:#ecc94b; color:#ecc94b; background:#2b2116;" : ""}`;
-      b.textContent = `${tag} (${count})`;
+      b.className = `btn-micro ${galTag === el.key ? "active" : ""}`;
+      b.style.cssText = `padding:4px 9px; font-size:0.70rem; ${galTag === el.key ? "border-color:#c5a059; color:#f6e05e; background:#262018; font-weight:700;" : "background:#181512; border-color:#3a3024; color:#b8ad99;"}`;
+      b.textContent = el.label;
       b.addEventListener("click", () => {
-        galTag = galTag === tag ? "all" : tag;
+        galTag = el.key;
         renderGalleryTags();
         renderGalleryModal();
       });
@@ -1954,13 +1967,9 @@ export function createAnimationsModule(ctx) {
     if (!grid) return;
     const q = galSearch.trim().toLowerCase();
     const list = animationsCache.filter((a) => {
-      if (galFilter === "30fps" && a.packType !== "30fps") return false;
-      if (galFilter === "60fps" && a.packType !== "60fps") return false;
-      if (galFilter === "pvfx" && !a.isPvfx) return false;
-      if (galFilter === "larchrow" && !a.isLarchrow) return false;
-      if (galFilter === "custom" && a.packType !== "custom") return false;
-      if (galCategory === "Clássicas" && a.pack === "aw_vfx") return false;
-      if (galCategory !== "all" && galCategory !== "Clássicas" && a.category !== galCategory) return false;
+      if (galCategory === "Clássicas" && (a.pack === "aw_vfx" || a.packType === "custom")) return false;
+      if (galCategory === "Personalizadas" && a.packType !== "custom") return false;
+      if (galCategory !== "all" && galCategory !== "Clássicas" && galCategory !== "Personalizadas" && a.category !== galCategory) return false;
       if (galTag !== "all" && !(a.tags || []).includes(galTag)) return false;
       if (q) {
         const hay = `${a.id} ${a.name} ${a.pack || ""} ${a.category || ""} ${a.url || ""} ${(a.tags || []).join(" ")}`.toLowerCase();
@@ -1970,7 +1979,7 @@ export function createAnimationsModule(ctx) {
     });
 
     if (!list.length) {
-      grid.innerHTML = `<div style="grid-column:1/-1; padding:24px; text-align:center; color:#a0aec0;">Nenhuma animação encontrada para o filtro/tag selecionado.</div>`;
+      grid.innerHTML = `<div style="grid-column:1/-1; padding:32px; text-align:center; color:#9e9482;">Nenhuma animação encontrada para o filtro selecionado.</div>`;
       return;
     }
 
@@ -1980,26 +1989,40 @@ export function createAnimationsModule(ctx) {
       card.type = "button";
       card.className = `vfx-gallery-card ${currentAnim?.id === a.id ? "active" : ""}`;
       const cvs = document.createElement("canvas");
-      cvs.width = 76;
-      cvs.height = 76;
-      cvs.style.cssText = "width:76px; height:76px; background:#090705; border-radius:4px;";
-      const lbl = document.createElement("span");
-      lbl.textContent = a.name;
-      lbl.style.cssText = "max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
+      cvs.width = 96;
+      cvs.height = 96;
+      cvs.style.cssText = "width:96px; height:96px; background:#0b0907; border:1px solid #262421; border-radius:4px; flex-shrink:0;";
+
+      const cleanTitle = String(a.name || a.id)
+        .replace(/^anim_aw_[a-z]+_/, "")
+        .replace(/^30FPS_FA01_\d+_/i, "")
+        .replace(/^60FPS_FA01_\d+_/i, "")
+        .replace(/_/g, " ");
+
+      const metaRow = document.createElement("div");
+      metaRow.style.cssText = "width:100%; display:flex; flex-direction:column; gap:2px; text-align:left;";
+      metaRow.innerHTML = `
+        <span style="font-size:0.71rem; font-weight:700; color:#f3e9d2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(cleanTitle)}</span>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; font-size:0.62rem; color:#9e9482;">
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(a.category || a.pack || "VFX")}</span>
+          <span class="vfx-num" style="color:#c5a059; flex-shrink:0;">${Number(a.fps || 15)}fps/${Number(a.frames || 1)}q</span>
+        </div>
+      `;
+
       card.appendChild(cvs);
-      card.appendChild(lbl);
+      card.appendChild(metaRow);
 
       const img = new Image();
       const drawFrame = (fIdx) => {
         const c = cvs.getContext("2d");
-        c.clearRect(0, 0, 76, 76);
+        c.clearRect(0, 0, 96, 96);
         if (!img.complete || img.naturalWidth <= 0) return;
         const fw = Math.max(1, a.frameWidth || 192);
         const fh = Math.max(1, a.frameHeight || 192);
         const cols = Math.max(1, a.cols || Math.floor(img.naturalWidth / fw));
         const col = fIdx % cols;
         const row = Math.floor(fIdx / cols);
-        c.drawImage(img, col * fw, row * fh, fw, fh, 4, 4, 68, 68);
+        c.drawImage(img, col * fw, row * fh, fw, fh, 6, 6, 84, 84);
       };
       img.onload = () => drawFrame(Math.floor((a.startFrame + a.endFrame) / 2));
       img.src = a.url;
@@ -2011,7 +2034,7 @@ export function createAnimationsModule(ctx) {
         hoverTimer = setInterval(() => {
           drawFrame(f);
           f = f >= a.endFrame ? a.startFrame : f + 1;
-        }, Math.round(1000 / Math.max(8, a.fps || 20)));
+        }, Math.round(1000 / Math.max(8, a.fps || 15)));
       });
       card.addEventListener("mouseleave", () => {
         clearInterval(hoverTimer);
@@ -2791,7 +2814,63 @@ export function createAnimationsModule(ctx) {
   document.getElementById("btn-vfx-zoom-out")?.addEventListener("click", () => setArenaZoom(arenaZoom - 0.5));
   document.getElementById("btn-vfx-zoom-reset")?.addEventListener("click", () => setArenaZoom(1.0));
 
+  function renderFreeTestHotbar() {
+    const bar = document.getElementById("vfx-freetest-hotbar");
+    if (!bar) return;
+    if (!arenaTestMode || editMode !== "skill") {
+      bar.classList.add("hidden");
+      return;
+    }
+    const hero = heroesList.find((h) => h.id === selectedHeroId);
+    const skills = allHeroSkills.filter((s) => s.hero_id === selectedHeroId).sort((a, b) => Number(a.slot) - Number(b.slot));
+    bar.innerHTML = "";
+    for (let slot = 1; slot <= 8; slot++) {
+      const sk = skills.find((s) => Number(s.slot) === slot);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `vfx-freetest-slot ${activeSkill && Number(activeSkill.slot) === slot ? "active" : ""}`;
+      b.title = sk ? `[${slot}] ${sk.name}` : `Slot ${slot}`;
+      b.innerHTML = `<strong style="color:#c5a059;">[${slot}]</strong><span>${escapeHtml(sk?.name || "—")}</span>`;
+      b.addEventListener("click", () => {
+        if (sk) {
+          selectHeroSkill({ ...sk, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
+        }
+        playOnce();
+        renderFreeTestHotbar();
+      });
+      bar.appendChild(b);
+    }
+    bar.classList.remove("hidden");
+  }
+
+  function setArenaTestMode(free) {
+    arenaTestMode = Boolean(free);
+    const editBtn = document.getElementById("btn-vfx-arena-edit");
+    const freeBtn = document.getElementById("btn-vfx-arena-freetest");
+    if (editBtn) {
+      editBtn.classList.toggle("active", !arenaTestMode);
+      editBtn.style.background = !arenaTestMode ? "#2b2116" : "transparent";
+      editBtn.style.borderColor = !arenaTestMode ? "#c5a059" : "transparent";
+      editBtn.style.color = !arenaTestMode ? "#f6e05e" : "#b8ad99";
+    }
+    if (freeBtn) {
+      freeBtn.classList.toggle("active", arenaTestMode);
+      freeBtn.style.background = arenaTestMode ? "#2b2116" : "transparent";
+      freeBtn.style.borderColor = arenaTestMode ? "#c5a059" : "transparent";
+      freeBtn.style.color = arenaTestMode ? "#f6e05e" : "#b8ad99";
+    }
+    renderFreeTestHotbar();
+  }
+
+  document.getElementById("btn-vfx-arena-edit")?.addEventListener("click", () => setArenaTestMode(false));
+  document.getElementById("btn-vfx-arena-freetest")?.addEventListener("click", () => setArenaTestMode(true));
+
   window.addEventListener("keydown", (ev) => {
+    const galModal = document.getElementById("modal-vfx-gallery");
+    if (ev.key === "Escape" && galModal && !galModal.classList.contains("hidden")) {
+      galModal.classList.add("hidden");
+      return;
+    }
     if (!walkTestMode) return;
     const tabEl = document.getElementById("tab-animations");
     if (!tabEl || !tabEl.classList.contains("active")) return;
@@ -2811,6 +2890,14 @@ export function createAnimationsModule(ctx) {
     }
     if (ev.code === "Space" || k === " ") {
       ev.preventDefault();
+      if (arenaTestMode) {
+        const hero = heroesList.find((h) => h.id === selectedHeroId);
+        const sk1 = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === 1);
+        if (sk1) {
+          selectHeroSkill({ ...sk1, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
+        }
+        renderFreeTestHotbar();
+      }
       playOnce();
       return;
     }
@@ -2825,6 +2912,7 @@ export function createAnimationsModule(ctx) {
       } else {
         playOnce();
       }
+      renderFreeTestHotbar();
     }
   });
   window.addEventListener("keyup", (ev) => {

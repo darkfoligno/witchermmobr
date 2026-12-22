@@ -93,6 +93,11 @@ copyFiltered("public/assets/weapons", (rel, isDir) => {
   const name = path.posix.basename(rel);
   return name === "weapons_manifest.json" || name.endsWith(".webp");
 });
+copyFiltered("public/assets/weather", (rel, isDir) => {
+  if (isDir) return false;
+  const name = path.posix.basename(rel);
+  return name === "weather_manifest.json" || name.endsWith(".webp");
+});
 copyFiltered("public/assets/tilesets/browserquest/tilesheet_32.webp");
 copyFiltered("package.json");
 copyFiltered("scripts/backup_json.mjs");

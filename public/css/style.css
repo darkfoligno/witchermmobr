@@ -6338,22 +6338,24 @@ body {
 .fantasy-hud-header-row {
   position: absolute;
   left: 28.5%;
-  top: 5px;
+  top: 4px;
   min-width: 245px;
   width: max-content;
-  max-width: 310px;
+  max-width: 315px;
   height: 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 5px 0 8px;
-  background: rgba(14, 12, 10, 0.92);
+  padding: 0 4px 0 8px;
+  margin: 0;
+  background: rgba(14, 12, 10, 0.94);
   border: 1px solid #7d6338;
   border-radius: 2px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(200, 162, 88, 0.2);
   z-index: 25;
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 .fantasy-player-name {
@@ -6374,19 +6376,26 @@ body {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  height: 18px;
 }
 
 .tw3-hud-gm-slot .tw3-gm-seal-btn {
   position: static;
-  height: 16px;
+  box-sizing: border-box;
+  height: 18px;
   padding: 0 6px;
+  margin: 0;
   font-size: 0.56rem;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   box-shadow: none;
 }
 
 .fantasy-switch-btn {
   flex-shrink: 0;
+  box-sizing: border-box;
   background: linear-gradient(180deg, #272017 0%, #14110d 100%);
   border: 1px solid #7d6338;
   border-radius: 2px;
@@ -6395,8 +6404,10 @@ body {
   font-size: 0.56rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  padding: 0 7px;
-  height: 16px;
+  padding: 0 8px;
+  margin: 0;
+  height: 18px;
+  line-height: 1;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -6418,10 +6429,11 @@ body {
   top: 5px;
   left: 6px;
   z-index: 26;
+  box-sizing: border-box;
   width: 20px;
   height: 20px;
   border-radius: 2px;
-  background: rgba(14, 12, 10, 0.92);
+  background: rgba(14, 12, 10, 0.94);
   color: #c8a258;
   border: 1px solid #7d6338;
   font-size: 0.78rem;
@@ -6432,11 +6444,33 @@ body {
   align-items: center;
   justify-content: center;
   padding: 0;
+  margin: 0;
 }
 
 .tw3-hud-collapse-btn:hover {
   border-color: #d4af37;
   color: #fff3d6;
+}
+
+@media (max-width: 1200px) {
+  .player-hud-frame.fantasy-pixel-hud {
+    transform-origin: top left;
+    transform: scale(0.92);
+  }
+}
+
+@media (max-width: 900px) {
+  .player-hud-frame.fantasy-pixel-hud {
+    transform-origin: top left;
+    transform: scale(0.82);
+  }
+}
+
+@media (max-width: 680px) {
+  .player-hud-frame.fantasy-pixel-hud {
+    transform-origin: top left;
+    transform: scale(0.70);
+  }
 }
 
 .tw3-gm-seal-btn {
@@ -7585,14 +7619,19 @@ body {
 .fantasy-exp-text-overlay {
   position: absolute;
   left: 34.5%;
-  top: 61.5%;
+  top: 58.5%;
   width: 44%;
+  height: 14px;
+  line-height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   z-index: 8;
   font-size: 8px;
   font-weight: 800;
   color: #fff6d6;
-  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  text-shadow: 0 1px 2px #000;
   pointer-events: none;
   letter-spacing: 0.5px;
 }
@@ -9575,12 +9614,12 @@ body {
 
   .fantasy-hud-header-row {
     position: absolute !important;
-    left: 29.04% !important;
-    top: 18px !important;
-    width: 68.97% !important;
-    height: 20px !important;
-    padding: 0 4px !important;
-    gap: 4px !important;
+    left: 28.5% !important;
+    top: 4px !important;
+    min-width: 245px !important;
+    height: 22px !important;
+    padding: 0 4px 0 8px !important;
+    gap: 6px !important;
     justify-content: space-between !important;
   }
 
@@ -9591,7 +9630,8 @@ body {
 
   .fantasy-switch-btn {
     font-size: 0.54rem !important;
-    padding: 1px 4px !important;
+    height: 18px !important;
+    padding: 0 6px !important;
     white-space: nowrap !important;
   }
 

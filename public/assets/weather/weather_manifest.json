@@ -1,0 +1,108 @@
+{
+  "generatedAt": "2026-12-22T02:03:47.653Z",
+  "overlays": {
+    "cloud_shadow": {
+      "url": "/assets/weather/cloud_shadow.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 47088
+    },
+    "fog": {
+      "url": "/assets/weather/fog.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 71782
+    },
+    "rain_near": {
+      "url": "/assets/weather/rain_near.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 128812
+    },
+    "rain_far": {
+      "url": "/assets/weather/rain_far.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 200208
+    },
+    "snow_near": {
+      "url": "/assets/weather/snow_near.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 98716
+    },
+    "snow_far": {
+      "url": "/assets/weather/snow_far.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 119634
+    }
+  },
+  "strips": {
+    "wind_gust": {
+      "url": "/assets/weather/wind_gust.webp",
+      "frames": 6,
+      "fps": 12,
+      "frameWidth": 256,
+      "frameHeight": 128,
+      "loop": false,
+      "bytes": 19936
+    },
+    "rain_splash": {
+      "url": "/assets/weather/rain_splash.webp",
+      "frames": 6,
+      "fps": 14,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "loop": false,
+      "bytes": 12380
+    },
+    "lightning_strike": {
+      "url": "/assets/weather/lightning_strike.webp",
+      "frames": 6,
+      "fps": 14,
+      "frameWidth": 256,
+      "frameHeight": 538,
+      "loop": false,
+      "bytes": 121926
+    },
+    "lightning_strike_forked": {
+      "url": "/assets/weather/lightning_strike_forked.webp",
+      "frames": 6,
+      "fps": 14,
+      "frameWidth": 256,
+      "frameHeight": 538,
+      "loop": false,
+      "bytes": 146294
+    },
+    "lightning_ground_hit": {
+      "url": "/assets/weather/lightning_ground_hit.webp",
+      "frames": 6,
+      "fps": 12,
+      "frameWidth": 256,
+      "frameHeight": 256,
+      "loop": false,
+      "bytes": 29048
+    }
+  },
+  "lights": {
+    "godray_45": {
+      "url": "/assets/weather/godray_45.webp",
+      "width": 512,
+      "height": 256,
+      "bytes": 21724
+    },
+    "godray_0": {
+      "url": "/assets/weather/godray_0.webp",
+      "width": 512,
+      "height": 1024,
+      "bytes": 67476
+    },
+    "fairy_lights": {
+      "url": "/assets/weather/fairy_lights.webp",
+      "width": 512,
+      "height": 256,
+      "bytes": 30376
+    }
+  }
+}

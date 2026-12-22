@@ -2743,6 +2743,7 @@ export class GameScene extends Phaser.Scene {
       this._safeZoneVisuals = [];
     }
     this.weatherParallax?.destroy?.();
+    try { this.weatherAtmosphere?.destroy?.(); } catch {}
     this.stopSlimeRootUi?.();
     this.slimeRootUntil = 0;
     window.__slimeRootUntil = 0;
@@ -2762,6 +2763,14 @@ export class GameScene extends Phaser.Scene {
       this.weatherParallax = new WeatherParallaxManager(this);
     }
     this.weatherParallax.initForMap(map);
+    try {
+      if (!this.weatherAtmosphere && window.WeatherAtmosphere) {
+        this.weatherAtmosphere = window.WeatherAtmosphere.create(this);
+      }
+      this.weatherAtmosphere?.initForMap?.(map);
+    } catch (wxErr) {
+      console.warn("[WeatherAtmosphere] Falha não-crítica ao iniciar atmosfera:", wxErr);
+    }
 
     // Poças de gosma pegajosa em Callejan (dlc_callejan)
     const slimeTiles = Array.isArray(map.data?.slimeTiles)

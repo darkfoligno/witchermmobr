@@ -874,6 +874,22 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         player.inventory = preloadedInventory || [];
+        // Sincroniza Pacto de O'Dimm da conta (user_id) caso tenha sido aceito em outro herói
+        if (player.userId && !player.flags?.gaunter_quest) {
+          try {
+            const accRows = (await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [player.userId] })).rows || [];
+            for (const ar of accRows) {
+              if (!ar?.flags) continue;
+              const fl = JSON.parse(ar.flags || "{}");
+              if (fl?.gaunter_quest) {
+                player.flags = player.flags || {};
+                player.flags.gaunter_quest = fl.gaunter_quest;
+                player.markDirty?.("flags");
+                break;
+              }
+            }
+          } catch {}
+        }
         // Auto-inicia a Missão 1 do Tutorial (Primeiro Passo) se ainda não concluído
         if (player.flags?.tutorial_completed !== true) {
           try {
@@ -1710,6 +1726,21 @@ export function registerSocketHandlers(io, gameEngine) {
           currentPlayer.name = charRow.name || hero.name;
           currentPlayer.switchHero(heroId, charRow);
           currentPlayer.inventory = newInventory;
+          if (currentPlayer.userId && !currentPlayer.flags?.gaunter_quest) {
+            try {
+              const accRows = (await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] })).rows || [];
+              for (const ar of accRows) {
+                if (!ar?.flags) continue;
+                const fl = JSON.parse(ar.flags || "{}");
+                if (fl?.gaunter_quest) {
+                  currentPlayer.flags = currentPlayer.flags || {};
+                  currentPlayer.flags.gaunter_quest = fl.gaunter_quest;
+                  currentPlayer.markDirty?.("flags");
+                  break;
+                }
+              }
+            } catch {}
+          }
           currentPlayer.invalidatePassivesCache?.();
           await syncPlayerVipAndSkins(currentPlayer);
           currentPlayer.recalculateStats();
@@ -7030,22 +7061,32 @@ export function registerSocketHandlers(io, gameEngine) {
           cap15MapPool.push({ mapId: "encruzilhadadopomar", mapName: "Encruzilhada do Pomar", minLvl: 2 });
         }
 
-        // Heróis realmente desbloqueados na conta do jogador
+        // Heróis realmente desbloqueados na conta do jogador + nível real de cada herói
         let unlockedHeroIds = new Set(["geralt", "ciri", "yennefer", "triss", "vesemir", "jaskier", "zoltan", "lambert", "eskel"]);
+        const heroLevels = new Map();
+        heroLevels.set(String(currentPlayer.heroId || "geralt").toLowerCase(), pLvl);
         try {
           if (currentPlayer.userId) {
             const gwentSet = await getUnlockedGwentHeroesForUser(currentPlayer.userId);
             for (const hid of gwentSet) unlockedHeroIds.add(String(hid).toLowerCase());
-            const chRows = (await db.execute({ sql: "SELECT hero_id FROM characters WHERE user_id = ?", args: [currentPlayer.userId] })).rows || [];
+            const chRows = (await db.execute({ sql: "SELECT hero_id, level FROM characters WHERE user_id = ?", args: [currentPlayer.userId] })).rows || [];
             for (const r of chRows) {
-              if (r?.hero_id) unlockedHeroIds.add(String(r.hero_id).toLowerCase());
+              if (r?.hero_id) {
+                const hidLow = String(r.hero_id).toLowerCase();
+                unlockedHeroIds.add(hidLow);
+                heroLevels.set(hidLow, Math.max(Number(heroLevels.get(hidLow) || 1), Number(r.level || 1)));
+              }
             }
           }
         } catch {}
         const availableHeroes = Array.from(unlockedHeroIds)
-          .map((hid) => ({ id: hid, name: gameData.heroClasses?.get?.(hid)?.name || hid.charAt(0).toUpperCase() + hid.slice(1) }))
+          .map((hid) => ({
+            id: hid,
+            name: gameData.heroClasses?.get?.(hid)?.name || hid.charAt(0).toUpperCase() + hid.slice(1),
+            level: Number(heroLevels.get(hid) || 1)
+          }))
           .filter((h) => h.id);
-        if (availableHeroes.length === 0) availableHeroes.push({ id: currentPlayer.heroId || "geralt", name: currentPlayer.heroId || "Geralt" });
+        if (availableHeroes.length === 0) availableHeroes.push({ id: currentPlayer.heroId || "geralt", name: currentPlayer.heroId || "Geralt", level: pLvl });
 
         // Sorteia 1 dos 3 modelos (A, B, C)
         const models = cap15BossPool.length > 0 ? ["A", "B", "C"] : ["A", "B"];
@@ -7075,11 +7116,21 @@ export function registerSocketHandlers(io, gameEngine) {
             createdAt: Date.now()
           };
         } else if (chosenModel === "B") {
-          const mPicked = cap15MapPool[Math.floor(Math.random() * cap15MapPool.length)];
-          const hPicked = availableHeroes[Math.floor(Math.random() * availableHeroes.length)];
+          // Garante par (mapa, herói) onde o herói sorteado possui nível suficiente para o mapa
+          const validPairs = [];
+          for (const mp of cap15MapPool) {
+            for (const hr of availableHeroes) {
+              if (hr.level >= Number(mp.minLvl || 1)) validPairs.push({ mp, hr });
+            }
+          }
+          const pickedPair = validPairs.length > 0
+            ? validPairs[Math.floor(Math.random() * validPairs.length)]
+            : { mp: cap15MapPool[0], hr: { id: String(currentPlayer.heroId || "geralt").toLowerCase(), name: currentPlayer.heroId || "Geralt", level: pLvl } };
+          const mPicked = pickedPair.mp;
+          const hPicked = pickedPair.hr;
           const qty = [10, 20, 30][Math.floor(Math.random() * 3)];
           const mult = qty === 30 ? 1.65 : (qty === 20 ? 1.35 : 1.1);
-          const { rewardGold, rewardExp } = computeScaledQuestReward(pLvl, mPicked.minLvl, "normal", mult);
+          const { rewardGold, rewardExp } = computeScaledQuestReward(hPicked.level, mPicked.minLvl, "normal", mult);
           offer = {
             id: `gdq_${Date.now()}`,
             model: "B",

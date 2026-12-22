@@ -4698,6 +4698,15 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "059_audit_pre_qa_cleanup",
+    description: "Oculta missões legadas conflitantes (q_roche_00..10 e q_ves_daily_<mapa>) para evitar duplicatas com q_roche_daily_cap* e q_ves_daily_100.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_059_audit_pre_qa_cleanup");
+      await client.execute("UPDATE game_quests SET status = 'hidden' WHERE id IN ('q_roche_00','q_roche_01','q_roche_02','q_roche_03','q_roche_04','q_roche_05','q_roche_06','q_roche_07','q_roche_08','q_roche_09','q_roche_10')");
+      await client.execute("UPDATE game_quests SET status = 'hidden' WHERE id LIKE 'q_ves_daily_%' AND id != 'q_ves_daily_100'");
+    }
   }
 ];
 

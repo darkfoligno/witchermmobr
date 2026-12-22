@@ -996,6 +996,16 @@ export function registerUsersRoutes(router, { gameEngine, checkAdminAuth }) {
       if (gameEngine?.partyManager?.parties?.clear) gameEngine.partyManager.parties.clear();
       if (gameEngine?.partyManager?.invites?.clear) gameEngine.partyManager.invites.clear();
       if (gameEngine?.combatSystem?.cooldowns?.clear) gameEngine.combatSystem.cooldowns.clear();
+      if (gameEngine?.bestiaryKillsCache?.clear) gameEngine.bestiaryKillsCache.clear();
+      if (gameEngine?.escortSheep?.clear) gameEngine.escortSheep.clear();
+      if (gameEngine?.drakkarLobby?.rooms?.clear) {
+        gameEngine.drakkarLobby.rooms.clear();
+        if (gameEngine.drakkarLobby.playerRoom?.clear) gameEngine.drakkarLobby.playerRoom.clear();
+      }
+      if (gameEngine?.arenaManager) {
+        if (gameEngine.arenaManager.activeMatch) gameEngine.arenaManager.activeMatch = null;
+        if (gameEngine.arenaManager.queue?.clear) gameEngine.arenaManager.queue.clear();
+      }
 
       // 2. Transação atômica SQLite em TODAS as tabelas de progresso de jogadores
       const tablesToClear = [

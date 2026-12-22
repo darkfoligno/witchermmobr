@@ -736,6 +736,24 @@ export class PersistenceManager {
         console.warn(`[InitialEquip] Aviso ao equipar ${itemId} em ${characterId}:`, err.message);
       }
     }
+
+    // Garante que todo personagem novo possua ao menos 1 arma +0 (evita soft-lock no Tutorial Missão 2)
+    try {
+      const hasWeaponRes = await db.execute({
+        sql: `SELECT 1 FROM inventory inv JOIN items it ON it.id = inv.item_id
+              WHERE inv.character_id = ? AND (it.type = 'weapon' OR LOWER(COALESCE(it.equip_slot, '')) LIKE '%weapon%' OR LOWER(COALESCE(it.equip_slot, '')) LIKE '%arma%') LIMIT 1`,
+        args: [characterId]
+      });
+      if (!hasWeaponRes.rows?.length) {
+        const wRes = await db.execute("SELECT id FROM items WHERE type = 'weapon' AND COALESCE(status, 'active') != 'unimplemented' ORDER BY value ASC LIMIT 1");
+        const fallbackWepId = wRes.rows?.[0]?.id;
+        if (fallbackWepId) {
+          await this.addItemToInventory(characterId, fallbackWepId, 1, 60, { skipLock: true });
+          granted.push(fallbackWepId);
+        }
+      }
+    } catch {}
+
     return granted;
   }
 

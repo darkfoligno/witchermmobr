@@ -675,10 +675,31 @@ export class GameEngine {
   persistGaunterQuest(player) {
     if (!player) return;
     player.markDirty?.("flags");
+    const flagsJson = JSON.stringify(player.flags || {});
     db.execute({
       sql: "UPDATE characters SET flags = ? WHERE id = ?",
-      args: [JSON.stringify(player.flags || {}), player.id]
+      args: [flagsJson, player.id]
     }).catch(() => {});
+
+    // Sincroniza Pacto de O'Dimm por user_id (conta) para funcionar ao trocar de herói no Modelo B
+    if (player.userId) {
+      const gq = player.flags?.gaunter_quest || null;
+      if (gq) {
+        db.execute({
+          sql: `UPDATE characters
+                SET flags = json_set(CASE WHEN json_valid(flags) THEN flags ELSE '{}' END, '$.gaunter_quest', json(?))
+                WHERE user_id = ? AND id != ?`,
+          args: [JSON.stringify(gq), player.userId, player.id]
+        }).catch(() => {});
+      } else {
+        db.execute({
+          sql: `UPDATE characters
+                SET flags = json_remove(CASE WHEN json_valid(flags) THEN flags ELSE '{}' END, '$.gaunter_quest')
+                WHERE user_id = ? AND id != ?`,
+          args: [player.userId, player.id]
+        }).catch(() => {});
+      }
+    }
   }
 
   async advanceTutorialQuest(player, socket, questId, progressVal = 1) {

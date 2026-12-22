@@ -36,7 +36,7 @@
   function getAutoConfig(heroClass, skill) {
     if (!skill) return null;
     const h = String(heroClass || skill.hero_id || "").toLowerCase();
-    if (!h || h === "morkvarg") return null;
+    if (!h || h === "morkvarg" || h === "saskia") return null;
 
     const tm = String(skill.target_mode || skill.targetMode || "single").toLowerCase();
     if (tm === "self" || tm === "ally" || tm === "ranged" || tm === "projectile") return null;
@@ -56,14 +56,17 @@
     let offhandId = "";
     let lengthPx = 38;
     let defaultMotion = "slash";
+    let handOffsetX = 0;
+    let handOffsetY = 0;
 
     if (h === "geralt") { weaponId = "weapon_aerondight"; lengthPx = 38; }
     else if (h === "ciri") { weaponId = "weapon_zireael"; lengthPx = 38; }
     else if (h.includes("olgierd") || h.includes("vlodimir")) { weaponId = "weapon_sabre_olgierd"; lengthPx = 38; }
     else if (h === "eskel" || h === "lambert" || h === "vesemir") { weaponId = "weapon_silver_sword"; lengthPx = 38; }
     else if (h === "cerys") { weaponId = "weapon_steel_sword"; offhandId = "weapon_shield"; lengthPx = 38; }
-    else if (h === "zoltan" || h === "hjalmar") { weaponId = "weapon_axe"; lengthPx = 33; }
-    else if (h === "syanna" || h === "letho") { weaponId = "weapon_dagger"; lengthPx = 27; defaultMotion = "thrust"; }
+    else if (h === "zoltan") { weaponId = "weapon_axe"; lengthPx = 28; handOffsetX = 0; handOffsetY = 4; }
+    else if (h === "hjalmar") { weaponId = "weapon_axe"; lengthPx = 30; handOffsetX = 0; handOffsetY = 0; }
+    else if (h === "syanna" || h === "letho") { weaponId = "weapon_dagger"; lengthPx = 22; defaultMotion = "thrust"; }
     else if (h === "iorveth" || h === "roche" || h === "vernon" || h === "dandelion") { weaponId = "weapon_curved_saber"; lengthPx = 38; }
 
     let motion = defaultMotion;
@@ -81,9 +84,9 @@
       arcEnabled: false,
       arcTint: "#ffffff",
       arcScale: 1.0,
-      lungePx: motion === "thrust" ? 10 : 6,
-      handOffsetX: 0,
-      handOffsetY: 0,
+      lungePx: motion === "thrust" ? 9 : 6,
+      handOffsetX,
+      handOffsetY,
       hitFlash: true
     };
   }
@@ -162,13 +165,13 @@
     let arcBehind = behindHero;
 
     if (m === "slash") {
-      // Chicotada frontal (~125°): nunca passa de 155° para trás das pernas
-      const prepSpan = 8;
-      let startAng = 20;
-      let endAng = 145;
-      if (f === "left") { startAng = -20; endAng = -145; }
-      else if (f === "down") { startAng = 115; endAng = 245; }
-      else if (f === "up") { startAng = -65; endAng = 65; }
+      // Varredura na altura da cintura/peito à frente do herói (nunca desce até as botas)
+      const prepSpan = 6;
+      let startAng = -15;
+      let endAng = 110;
+      if (f === "left") { startAng = 15; endAng = -110; }
+      else if (f === "down") { startAng = 130; endAng = 230; handY = -12 + cfg.handOffsetY; }
+      else if (f === "up") { startAng = -50; endAng = 50; handY = -20 + cfg.handOffsetY; behindHero = true; }
       const dirSign = endAng >= startAng ? 1 : -1;
       const windupAng = startAng - dirSign * prepSpan;
 
@@ -211,15 +214,20 @@
         }
       }
     } else if (m === "thrust") {
-      // Estocada colada na luva: arma desloca só -2px..+5px da mão; corpo inteiro avança junto
+      // Cabo sempre colado dentro da luva (±2px base, avanço 0..+3px; lungePx do corpo faz o avanço)
+      if (f === "right") handX = 2 + cfg.handOffsetX;
+      else if (f === "left") handX = -2 - cfg.handOffsetX;
+      else if (f === "down") handX = -2 + cfg.handOffsetX;
+      else handX = 2 + cfg.handOffsetX;
+
       weaponAngleDeg = fv.baseDeg;
       let reach = 0;
       if (t < 0.18) {
-        reach = lerp(0, -2, easeOutCubic(t / 0.18));
+        reach = 0;
       } else if (t < 0.52) {
-        reach = lerp(-2, 5, easeOutQuart((t - 0.18) / 0.34));
+        reach = lerp(0, 3, easeOutQuart((t - 0.18) / 0.34));
       } else {
-        reach = lerp(5, 0, easeInOutCubic((t - 0.52) / 0.48));
+        reach = lerp(3, 0, easeInOutCubic((t - 0.52) / 0.48));
       }
       handX += fv.dx * reach;
       handY += fv.dy * reach;
@@ -303,8 +311,8 @@
       }
     }
 
-    // Micro-lunge físico do herói (thrust usa >= 10px para levar arma + corpo juntos até o alvo)
-    const effectiveLunge = m === "thrust" ? Math.max(10, cfg.lungePx) : cfg.lungePx;
+    // Micro-lunge físico do herói (thrust usa 9px levando corpo + adaga juntos)
+    const effectiveLunge = m === "thrust" ? Math.max(9, cfg.lungePx) : cfg.lungePx;
     let lungeAmount = 0;
     if (effectiveLunge > 0) {
       if (t >= 0.14 && t <= 0.42) {
@@ -343,36 +351,16 @@
     offX += fv.dx * shieldAdvance;
     offY += fv.dy * shieldAdvance;
 
-    // 2 Afterimages da própria lâmina durante a chicotada (0.15..0.70) + rastro fino na ponta
+    // 2 Afterimages sutis da própria textura da arma (sem rastro/ponto branco procedural)
     let afterimages = [];
-    let bladeTrail = null;
     if (!skipAfterimages && t >= 0.15 && t <= 0.70) {
       const g1 = samplePose({ motion: m, facing: f, progress: Math.max(0, t - 0.06), config: cfg, skipAfterimages: true });
       const g2 = samplePose({ motion: m, facing: f, progress: Math.max(0, t - 0.12), config: cfg, skipAfterimages: true });
       const ghostTint = (cfg.arcTint && cfg.arcTint.toLowerCase() !== "#ffffff") ? cfg.arcTint : "";
       afterimages = [
-        { handX: g2.handX, handY: g2.handY, heroOffsetX: g2.heroOffsetX, heroOffsetY: g2.heroOffsetY, weaponAngleDeg: g2.weaponAngleDeg, flipX: g2.flipX, behindHero: g2.behindHero, alpha: 0.18, tint: ghostTint },
-        { handX: g1.handX, handY: g1.handY, heroOffsetX: g1.heroOffsetX, heroOffsetY: g1.heroOffsetY, weaponAngleDeg: g1.weaponAngleDeg, flipX: g1.flipX, behindHero: g1.behindHero, alpha: 0.35, tint: ghostTint }
+        { handX: g2.handX, handY: g2.handY, heroOffsetX: g2.heroOffsetX, heroOffsetY: g2.heroOffsetY, weaponAngleDeg: g2.weaponAngleDeg, flipX: g2.flipX, behindHero: g2.behindHero, alpha: 0.12, tint: ghostTint },
+        { handX: g1.handX, handY: g1.handY, heroOffsetX: g1.heroOffsetX, heroOffsetY: g1.heroOffsetY, weaponAngleDeg: g1.weaponAngleDeg, flipX: g1.flipX, behindHero: g1.behindHero, alpha: 0.28, tint: ghostTint }
       ];
-      if (m === "slash" || m === "slam" || m === "spin") {
-        // Ângulo da ponta da arma no sistema padrão (0 = direita, +90 = baixo, -90 = cima)
-        const toCanvasRad = (wDeg) => ((wDeg - 90) * Math.PI) / 180;
-        const aNow = toCanvasRad(weaponAngleDeg);
-        const aPrev = toCanvasRad(g2.weaponAngleDeg);
-        const trailRadius = cfg.lengthPx * 0.78;
-        const fadeOut = t > 0.50 ? Math.max(0, 1 - (t - 0.50) / 0.20) : Math.min(1, (t - 0.15) / 0.10);
-        bladeTrail = {
-          cx: handX,
-          cy: handY,
-          radius: trailRadius,
-          startRad: aPrev,
-          endRad: aNow,
-          anticlockwise: weaponAngleDeg < g2.weaponAngleDeg,
-          alpha: 0.72 * fadeOut,
-          color: (cfg.arcTint && cfg.arcTint.toLowerCase() !== "#ffffff") ? cfg.arcTint : "#eef6ff",
-          behindHero
-        };
-      }
     }
 
     return {
@@ -387,7 +375,6 @@
       bodyTiltDeg,
       isHitWindow: t >= 0.36 && t <= 0.52,
       afterimages,
-      bladeTrail,
       arc: {
         visible: arcVisible,
         x: arcX,
@@ -468,19 +455,6 @@
       drawSpriteCanvas2D(c, weaponImg, ox + pose.handX, oy + pose.handY, pose.weaponAngleDeg, cfg.lengthPx, wPy, pose.flipX, pose.weaponAlpha);
     }
 
-    if (pose.bladeTrail && pose.bladeTrail.behindHero === wantBehind && pose.bladeTrail.alpha > 0.02) {
-      const bt = pose.bladeTrail;
-      c.save();
-      c.globalAlpha = bt.alpha;
-      c.strokeStyle = bt.color || "#eef6ff";
-      c.lineWidth = 4.5;
-      c.lineCap = "round";
-      c.beginPath();
-      c.arc(ox + bt.cx, oy + bt.cy, bt.radius, bt.startRad, bt.endRad, bt.anticlockwise);
-      c.stroke();
-      c.restore();
-    }
-
     if (pose.arc.visible && arcImg && pose.arc.behindHero === wantBehind) {
       const aLen = cfg.lengthPx * 0.78;
       drawSpriteCanvas2D(
@@ -508,9 +482,7 @@
     const wTex = scene.textures.get(wKey).getSourceImage();
     const wNatH = Math.max(1, wTex?.naturalHeight || wTex?.height || 128);
     const wScale = cfg.lengthPx / wNatH;
-    const wPivotY = Number(wMeta.pivotY ?? 0.84);
-
-    const trailGfx = scene.add.graphics().setDepth(casterSprite.depth + 2);
+    const wPivotY = wKey === "weapon_dagger" ? 0.88 : (wKey === "weapon_axe" ? 0.82 : Number(wMeta.pivotY ?? 0.84));
 
     const ghostSprites = [0, 1].map(() => {
       const gs = scene.add.sprite(casterSprite.x, casterSprite.y - 15, wKey)
@@ -572,7 +544,6 @@
     const cleanup = () => {
       applyDelta(0, 0);
       if (casterSprite && casterSprite.active) casterSprite.setAngle(0);
-      if (trailGfx && trailGfx.scene) trailGfx.destroy();
       for (const gs of ghostSprites) {
         if (gs && gs.scene) gs.destroy();
       }
@@ -624,18 +595,6 @@
           weaponSprite.setFlipX(pose.flipX);
           weaponSprite.setAlpha(pose.weaponAlpha);
           weaponSprite.setDepth(pose.behindHero ? baseDepth - 1 : baseDepth + 2);
-        }
-
-        if (trailGfx && trailGfx.scene) {
-          trailGfx.clear();
-          const bt = pose.bladeTrail;
-          if (bt && bt.alpha > 0.02) {
-            trailGfx.lineStyle(4.5, hexToInt(bt.color || "#eef6ff"), bt.alpha);
-            trailGfx.beginPath();
-            trailGfx.arc(baseX + bt.cx, baseY + bt.cy, bt.radius, bt.startRad, bt.endRad, bt.anticlockwise);
-            trailGfx.strokePath();
-            trailGfx.setDepth(bt.behindHero ? baseDepth - 1 : baseDepth + 2);
-          }
         }
 
         if (offhandSprite && offhandSprite.scene) {

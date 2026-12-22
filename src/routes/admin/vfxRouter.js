@@ -1157,6 +1157,8 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
     try {
       const {
         imageBase64,
+        mode,
+        meleeConfig,
         heroClass,
         skillCode,
         skillName,
@@ -1174,6 +1176,50 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       const cleanB64 = b64Match ? b64Match[1] : rawB64;
       if (!cleanB64 || cleanB64.length < 100) {
         return res.status(400).json({ ok: false, error: "imageBase64 diagnóstica obrigatória." });
+      }
+
+      if (mode === "meleeEngine") {
+        const curM = (meleeConfig && typeof meleeConfig === "object") ? meleeConfig : {};
+        const meleePrompt = [
+          "Você é o Diretor Técnico de Animação 2D de um MMORPG (The Witcher, estilo chibi 3/4).",
+          "Analise a imagem diagnóstica 512x512 (4 quadrantes 256x256: DOWN, LEFT, RIGHT, UP) com ZOOM 3x e GRADE MILIMETRADA onde cada quadrado fino = 10px reais (linha forte = 20px).",
+          "Os 4 quadrantes mostram o herói no ÁPICE do golpe melee (progress = 0.45) segurando a arma estática.",
+          `Herói: ${heroClass || "?"} | Skill: ${skillName || "?"} (${skillCode || "?"})`,
+          `Configuração atual meleeEngine: ${JSON.stringify(curM)}`,
+          userNote ? `OBSERVAÇÃO DO DONO DO JOGO: "${String(userNote).trim()}"` : "",
+          "REGRAS DE INSPEÇÃO:",
+          "1) Meça na grade de 10px a distância entre a luva/mão real do sprite do herói e o cabo/punho da arma nas 4 direções.",
+          "2) Verifique se a arma está proporcional ao corpo chibi (nem gigante nem minúscula) e se o cabo está firme na mão (sem flutuar longe).",
+          "3) Ajuste cirurgicamente handOffsetX (-25..25), handOffsetY (-25..25), lengthPx (18..42), lungePx (3..12) e durationMs (160..280).",
+          "Retorne JSON ESTRITO: {\"diagnosis\":\"resumo curto em PT-BR explicando o desvio medido em pixels e o ajuste feito\",\"patch\":{\"meleeEngine\":{\"handOffsetX\":0,\"handOffsetY\":0,\"lengthPx\":34,\"lungePx\":6,\"durationMs\":220}}}"
+        ].filter(Boolean).join("\n");
+
+        const gemM = await callGeminiJson(
+          meleePrompt,
+          [{ inlineData: { mimeType: "image/png", data: cleanB64 } }],
+          0.15
+        );
+        if (!gemM.ok) {
+          return res.status(gemM.status || 500).json({ ok: false, missingKey: gemM.missingKey, error: gemM.error });
+        }
+        const rawM = gemM.data || {};
+        const pm = (rawM.patch?.meleeEngine && typeof rawM.patch.meleeEngine === "object")
+          ? rawM.patch.meleeEngine
+          : (rawM.patch && typeof rawM.patch === "object" ? rawM.patch : {});
+        const clampM = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v))));
+        const nextMelee = {
+          handOffsetX: Number.isFinite(Number(pm.handOffsetX)) ? clampM(pm.handOffsetX, -25, 25) : Number(curM.handOffsetX || 0),
+          handOffsetY: Number.isFinite(Number(pm.handOffsetY)) ? clampM(pm.handOffsetY, -25, 25) : Number(curM.handOffsetY || 0),
+          lengthPx: Number.isFinite(Number(pm.lengthPx)) ? clampM(pm.lengthPx, 18, 42) : Number(curM.lengthPx || 34),
+          lungePx: Number.isFinite(Number(pm.lungePx)) ? clampM(pm.lungePx, 3, 12) : Number(curM.lungePx ?? 6),
+          durationMs: Number.isFinite(Number(pm.durationMs)) ? clampM(pm.durationMs, 160, 280) : Number(curM.durationMs || 220)
+        };
+        return res.json({
+          ok: true,
+          model: gemM.model,
+          diagnosis: String(rawM.diagnosis || "Alinhamento 60 FPS calculado pelo Gemini Vision."),
+          patch: { meleeEngine: nextMelee }
+        });
       }
 
       const isSheet4x4 = Number(animMeta?.cols) === 4 && Number(animMeta?.rows) === 4 && /gemini/i.test(String(animId || ""));
@@ -1696,6 +1742,17 @@ export function registerVfxRoutes(router, { gameEngine, checkAdminAuth, rootDir 
       let updatedCount = 0;
 
       for (const sk of skRes.rows) {
+        const heroLower = String(sk.hero_id || "").toLowerCase();
+        if (heroLower === "saskia" || heroLower === "morkvarg") {
+          let sOv = {};
+          try { sOv = sk.vfx_override ? JSON.parse(sk.vfx_override) : {}; } catch { sOv = {}; }
+          if (sOv && typeof sOv === "object" && sOv.meleeEngine) {
+            delete sOv.meleeEngine;
+            const nextStr = Object.keys(sOv).length > 0 ? JSON.stringify(sOv) : null;
+            await db.execute({ sql: "UPDATE skills SET vfx_override = ? WHERE id = ?", args: [nextStr, sk.id] });
+          }
+          continue;
+        }
         const slotNum = Number(sk.slot || 0);
         const rng = Number(sk.range ?? 85);
         const tm = String(sk.target_mode || "single").toLowerCase();

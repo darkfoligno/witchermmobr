@@ -4288,8 +4288,110 @@ export function createAnimationsModule(ctx) {
     return diffs;
   }
 
+  let lastMeleeBeforeVision = null;
+
+  function captureMeleeVisionDiagnosticBase64() {
+    const cvs = document.createElement("canvas");
+    cvs.width = 512;
+    cvs.height = 512;
+    const c = cvs.getContext("2d");
+    c.fillStyle = "#161920";
+    c.fillRect(0, 0, 512, 512);
+
+    const zoom = 3.0;
+    const step10 = 10 * zoom;
+    const quads = [
+      { dir: "down",  label: "DOWN",  qx: 0,   qy: 0,   row: 0 },
+      { dir: "left",  label: "LEFT",  qx: 256, qy: 0,   row: 1 },
+      { dir: "right", label: "RIGHT", qx: 0,   qy: 256, row: 2 },
+      { dir: "up",    label: "UP",    qx: 256, qy: 256, row: 3 }
+    ];
+    const weaponImg = getMeleeWeaponImg(meleeCfg.weaponId);
+    const weaponMeta = weaponsManifest?.[meleeCfg.weaponId] || { pivotY: 0.84 };
+    const offhandImg = meleeCfg.offhandId ? getMeleeWeaponImg(meleeCfg.offhandId) : null;
+    const offhandMeta = meleeCfg.offhandId ? (weaponsManifest?.[meleeCfg.offhandId] || { targetLength: 18, pivotY: 0.5 }) : null;
+    const arcImg = meleeCfg.arcEnabled ? getMeleeWeaponImg("vfx_slash_arc") : null;
+
+    for (const q of quads) {
+      c.save();
+      c.beginPath();
+      c.rect(q.qx, q.qy, 256, 256);
+      c.clip();
+
+      const feetX = q.qx + 128;
+      const feetY = q.qy + 196;
+
+      // Grade milimetrada de 10px reais (linha forte a cada 20px)
+      for (let gx = feetX % step10; gx < q.qx + 256; gx += step10) {
+        if (gx < q.qx) continue;
+        const idx = Math.round((gx - feetX) / step10);
+        c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.08)";
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(gx, q.qy); c.lineTo(gx, q.qy + 256); c.stroke();
+      }
+      for (let gy = feetY % step10; gy < q.qy + 256; gy += step10) {
+        if (gy < q.qy) continue;
+        const idx = Math.round((gy - feetY) / step10);
+        c.strokeStyle = (idx % 2 === 0) ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.08)";
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(q.qx, gy); c.lineTo(q.qx + 256, gy); c.stroke();
+      }
+
+      const pose = window.MeleeWeaponAnimator?.samplePose?.({
+        motion: meleeCfg.motion,
+        facing: q.dir,
+        progress: 0.45,
+        config: meleeCfg
+      });
+
+      c.save();
+      c.translate(feetX, feetY);
+      c.scale(zoom, zoom);
+
+      // Camada atrás do herói
+      window.MeleeWeaponAnimator?.drawCanvas2DLayer?.(c, {
+        heroX: 0, heroY: 0, facing: q.dir, progress: 0.45,
+        config: meleeCfg, weaponImg, weaponMeta, offhandImg, offhandMeta, arcImg, wantBehind: true
+      });
+
+      // Herói no ápice (col=1 frame ataque/passo)
+      if (simHeroImg.complete && simHeroImg.naturalWidth > 0) {
+        const hfw = Math.floor(simHeroImg.naturalWidth / 4);
+        const hfh = Math.floor(simHeroImg.naturalHeight / 4);
+        const dh = TARGET_GERALT_PX;
+        const dw = hfw * (dh / Math.max(1, hfh));
+        const ox = pose?.heroOffsetX || 0;
+        const oy = pose?.heroOffsetY || 0;
+        c.save();
+        c.translate(ox, oy);
+        if (pose?.bodyTiltDeg) c.rotate((pose.bodyTiltDeg * Math.PI) / 180);
+        c.drawImage(simHeroImg, hfw, q.row * hfh, hfw, hfh, -dw / 2, -dh, dw, dh);
+        c.restore();
+      }
+
+      // Camada à frente do herói
+      window.MeleeWeaponAnimator?.drawCanvas2DLayer?.(c, {
+        heroX: 0, heroY: 0, facing: q.dir, progress: 0.45,
+        config: meleeCfg, weaponImg, weaponMeta, offhandImg, offhandMeta, arcImg, wantBehind: false
+      });
+
+      c.restore();
+
+      c.fillStyle = "rgba(0,0,0,0.65)";
+      c.fillRect(q.qx + 6, q.qy + 6, 56, 18);
+      c.fillStyle = "#ecc94b";
+      c.font = "bold 11px monospace";
+      c.fillText(q.label, q.qx + 10, q.qy + 19);
+      c.strokeStyle = "rgba(255,255,255,0.22)";
+      c.strokeRect(q.qx, q.qy, 256, 256);
+      c.restore();
+    }
+    return cvs.toDataURL("image/png");
+  }
+
   async function runGeminiVisionAlign() {
-    if (!currentAnim) return;
+    const isMelee = Boolean(meleeCfg?.enabled);
+    if (!isMelee && !currentAnim) return;
     const errBanner = document.getElementById("vfx-vision-error-banner");
     if (errBanner) { errBanner.classList.add("hidden"); errBanner.textContent = ""; }
     const b1 = document.getElementById("btn-vfx-vision-align");
@@ -4298,11 +4400,11 @@ export function createAnimationsModule(ctx) {
     const setBusy = (busy) => {
       if (b1) {
         b1.disabled = busy;
-        b1.textContent = busy ? "Analisando 4 direções..." : "Refinar com Gemini Vision";
+        b1.textContent = busy ? "Analisando 4 direções..." : "Ajustar com Gemini Vision";
       }
       if (b2) {
         b2.disabled = busy;
-        b2.textContent = busy ? "Analisando 4 direções..." : "Auto-Alinhar (4 Direções + Frames)";
+        b2.textContent = busy ? "Analisando 4 direções..." : "Auto-Alinhar (Gemini Vision)";
       }
       if (bRef) bRef.disabled = busy;
     };
@@ -4310,7 +4412,7 @@ export function createAnimationsModule(ctx) {
     try {
       let imageBase64;
       try {
-        imageBase64 = captureVfxVisionDiagnosticBase64();
+        imageBase64 = isMelee ? captureMeleeVisionDiagnosticBase64() : captureVfxVisionDiagnosticBase64();
       } catch (canvasErr) {
         throw new Error(`Falha ao gerar imagem diagnóstica (canvas): ${canvasErr.message || canvasErr}`);
       }
@@ -4320,26 +4422,47 @@ export function createAnimationsModule(ctx) {
         headers: getHeaders(true),
         body: JSON.stringify({
           imageBase64,
+          mode: isMelee ? "meleeEngine" : "vfx",
+          meleeConfig: isMelee ? meleeCfg : undefined,
           heroClass: activeSkill?.hero_id || selectedHeroId || "geralt",
           skillCode: activeSkill?.code || activeMonsterRef?.skillKey || "",
-          skillName: activeSkill?.name || activeMonsterRef?.skillName || currentAnim.name,
+          skillName: activeSkill?.name || activeMonsterRef?.skillName || currentAnim?.name || "Ataque Melee",
           skillDescription: activeSkill?.description || "",
           targetMode: activeSkill?.target_mode || "nearest",
           range: vals.range,
-          animId: currentAnim.id,
-          animMeta: {
+          animId: currentAnim?.id || "melee_engine",
+          animMeta: currentAnim ? {
             frameWidth: currentAnim.frameWidth,
             frameHeight: currentAnim.frameHeight,
             cols: currentAnim.cols,
             rows: currentAnim.rows
-          },
+          } : { frameWidth: 192, frameHeight: 192, cols: 1, rows: 1 },
           currentOverride: buildFullOverrideObject(vals),
           userNote: document.getElementById("vfx-vision-note")?.value || ""
         })
       });
       if (!res?.ok || !res.patch) throw new Error(res?.error || "Gemini Vision não retornou patch válido.");
 
-      const diffs = applyVisionPatch(res.patch);
+      let diffs = [];
+      if (isMelee && res.patch.meleeEngine) {
+        lastMeleeBeforeVision = { ...meleeCfg };
+        const pm = res.patch.meleeEngine;
+        const before = { ...meleeCfg };
+        meleeCfg = window.MeleeWeaponAnimator?.normalizeConfig
+          ? window.MeleeWeaponAnimator.normalizeConfig({ ...meleeCfg, ...pm })
+          : { ...meleeCfg, ...pm };
+        syncMeleeUi();
+        playOnce();
+        if (before.handOffsetX !== meleeCfg.handOffsetX) diffs.push(`Mão X: ${before.handOffsetX}px -> ${meleeCfg.handOffsetX}px`);
+        if (before.handOffsetY !== meleeCfg.handOffsetY) diffs.push(`Mão Y: ${before.handOffsetY}px -> ${meleeCfg.handOffsetY}px`);
+        if (before.lengthPx !== meleeCfg.lengthPx) diffs.push(`Tamanho: ${before.lengthPx}px -> ${meleeCfg.lengthPx}px`);
+        if (before.lungePx !== meleeCfg.lungePx) diffs.push(`Lunge: ${before.lungePx}px -> ${meleeCfg.lungePx}px`);
+        if (before.durationMs !== meleeCfg.durationMs) diffs.push(`Duração: ${before.durationMs}ms -> ${meleeCfg.durationMs}ms`);
+      } else {
+        lastMeleeBeforeVision = null;
+        diffs = applyVisionPatch(res.patch);
+      }
+
       const thumbEl = document.getElementById("vfx-vision-thumb");
       if (thumbEl) thumbEl.src = imageBase64;
       const diagEl = document.getElementById("vfx-vision-diagnosis");
@@ -4351,7 +4474,7 @@ export function createAnimationsModule(ctx) {
       }
       const bar = document.getElementById("vfx-vision-confirm-bar");
       if (bar) { bar.classList.remove("hidden"); bar.style.display = "flex"; }
-      showToast("Gemini Vision analisou 4 direções + tira de frames!", "info");
+      showToast(isMelee ? "Gemini Vision ajustou a arma nas 4 direções!" : "Gemini Vision analisou 4 direções + tira de frames!", "info");
     } catch (err) {
       const msg = err?.message || String(err);
       if (errBanner) {
@@ -4377,7 +4500,14 @@ export function createAnimationsModule(ctx) {
     if (bar) { bar.classList.add("hidden"); bar.style.display = "none"; }
   });
   document.getElementById("btn-vfx-vision-undo")?.addEventListener("click", () => {
-    undoLastChange();
+    if (lastMeleeBeforeVision && meleeCfg?.enabled) {
+      meleeCfg = { ...lastMeleeBeforeVision };
+      lastMeleeBeforeVision = null;
+      syncMeleeUi();
+      playOnce();
+    } else {
+      undoLastChange();
+    }
     const bar = document.getElementById("vfx-vision-confirm-bar");
     if (bar) { bar.classList.add("hidden"); bar.style.display = "none"; }
   });

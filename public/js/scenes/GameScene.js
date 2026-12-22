@@ -2735,9 +2735,12 @@ export class GameScene extends Phaser.Scene {
       this._pomarVisuals = [];
     }
     this._pomarPortalPos = null;
-    if (this._playerSafeBubbleImg) {
-      try { this._playerSafeBubbleImg.destroy(); } catch {}
-      this._playerSafeBubbleImg = null;
+    if (this._safeZoneVisuals) {
+      for (const obj of this._safeZoneVisuals) {
+        try { this.tweens?.killTweensOf?.(obj); } catch {}
+        try { obj.destroy?.(); } catch {}
+      }
+      this._safeZoneVisuals = [];
     }
     this.weatherParallax?.destroy?.();
     this.stopSlimeRootUi?.();
@@ -3068,6 +3071,53 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  _ensureSafeZoneDomeTexture() {
+    if (this.textures?.exists("vfx_safe_zone_dome")) return true;
+    if (!this.textures?.addCanvas) return false;
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext("2d");
+    const cx = 128;
+    const cy = 128;
+    const r = 120;
+
+    // Interior quase invisível indo até borda sutil
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, "rgba(215, 200, 145, 0.02)");
+    grad.addColorStop(0.72, "rgba(215, 200, 145, 0.05)");
+    grad.addColorStop(1, "rgba(215, 200, 145, 0.09)");
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Contorno externo fino em ouro-celeste translúcido
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(235, 212, 140, 0.42)";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Segundo anel interno muito sutil
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 6, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(170, 225, 235, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Reflexo curvo sutil de domo na parte superior
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 10, -Math.PI * 0.80, -Math.PI * 0.20, false);
+    ctx.strokeStyle = "rgba(255, 250, 230, 0.16)";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    this.textures.addCanvas("vfx_safe_zone_dome", c);
+    return true;
+  }
+
   renderSafeZonesOverlay() {
     if (this._safeZoneVisuals) {
       for (const obj of this._safeZoneVisuals) {
@@ -3076,54 +3126,55 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this._safeZoneVisuals = [];
-    // Chão 100% limpo: nenhuma grade nem quadrado amarelo no mapa (apenas a bolha leve sobre o jogador).
-    return;
-  }
+    if (!this.add || !Array.isArray(this.safeZones) || this.safeZones.length === 0) return;
+    if (!this._ensureSafeZoneDomeTexture()) return;
 
-  _ensureSafeBubbleTexture() {
-    if (this.textures?.exists("vfx_safe_bubble")) return true;
-    if (!this.textures?.addCanvas) return false;
-    const c = document.createElement("canvas");
-    c.width = 96;
-    c.height = 96;
-    const ctx = c.getContext("2d");
-    const cx = 48;
-    const cy = 48;
-    const r = 42;
+    // Agrupa tiles/retângulos contíguos de Safe Zone por BFS (1 cluster = 1 única Image)
+    const zones = this.safeZones.filter((z) => z && Number(z.width) > 0 && Number(z.height) > 0);
+    const visited = new Uint8Array(zones.length);
+    const touches = (a, b) => !(
+      (a.x + a.width + 4) < b.x ||
+      (b.x + b.width + 4) < a.x ||
+      (a.y + a.height + 4) < b.y ||
+      (b.y + b.height + 4) < a.y
+    );
 
-    // Interior praticamente transparente
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(220, 200, 140, 0.04)";
-    ctx.fill();
+    for (let i = 0; i < zones.length; i++) {
+      if (visited[i]) continue;
+      visited[i] = 1;
+      const queue = [i];
+      let minX = zones[i].x;
+      let minY = zones[i].y;
+      let maxX = zones[i].x + zones[i].width;
+      let maxY = zones[i].y + zones[i].height;
 
-    // Brilho fino translúcido na borda
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(232, 208, 138, 0.24)";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+      while (queue.length > 0) {
+        const curIdx = queue.shift();
+        const cur = zones[curIdx];
+        for (let j = 0; j < zones.length; j++) {
+          if (visited[j]) continue;
+          if (touches(cur, zones[j])) {
+            visited[j] = 1;
+            queue.push(j);
+            minX = Math.min(minX, zones[j].x);
+            minY = Math.min(minY, zones[j].y);
+            maxX = Math.max(maxX, zones[j].x + zones[j].width);
+            maxY = Math.max(maxY, zones[j].y + zones[j].height);
+          }
+        }
+      }
 
-    // Leve reflexo curvo no topo
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 3, -Math.PI * 0.78, -Math.PI * 0.22, false);
-    ctx.strokeStyle = "rgba(255, 250, 230, 0.14)";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.stroke();
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const rx = (maxX - minX) * 0.5 + 12;
+      const ry = (maxY - minY) * 0.5 + 12;
 
-    this.textures.addCanvas("vfx_safe_bubble", c);
-    return true;
-  }
-
-  _ensurePlayerSafeBubble() {
-    if (this._playerSafeBubbleImg && this._playerSafeBubbleImg.scene) return this._playerSafeBubbleImg;
-    if (!this.add || !this._ensureSafeBubbleTexture()) return null;
-    const img = this.add.image(0, 0, "vfx_safe_bubble");
-    img.setDepth((this.localPlayerSprite?.depth || 20) + 2);
-    img.setVisible(false);
-    this._playerSafeBubbleImg = img;
-    return img;
+      const domeImg = this.add.image(cx, cy, "vfx_safe_zone_dome");
+      domeImg.setDisplaySize(rx * 2, ry * 2);
+      domeImg.setDepth(3);
+      domeImg.setAlpha(0.75);
+      this._safeZoneVisuals.push(domeImg);
+    }
   }
 
   isPointInSafeZone(worldX, worldY) {
@@ -3138,21 +3189,6 @@ export class GameScene extends Phaser.Scene {
 
   updateSafeZoneHud(worldX, worldY) {
     const inSafe = this.isPointInSafeZone(worldX, worldY);
-    if (inSafe) {
-      const bubble = this._ensurePlayerSafeBubble();
-      if (bubble) {
-        const px = Number.isFinite(worldX) ? worldX : (this.localPlayerSprite?.x || 0);
-        const py = Number.isFinite(worldY) ? worldY : (this.localPlayerSprite?.y || 0);
-        bubble.setPosition(px, py - 26);
-        bubble.setDepth((this.localPlayerSprite?.depth || 20) + 2);
-        const t = this.time?.now || Date.now();
-        bubble.setAlpha(0.665 + 0.115 * Math.sin(t * 0.002));
-        if (!bubble.visible) bubble.setVisible(true);
-      }
-    } else if (this._playerSafeBubbleImg && this._playerSafeBubbleImg.visible) {
-      this._playerSafeBubbleImg.setVisible(false);
-    }
-
     if (this._lastInSafeZone === inSafe) return;
     this._lastInSafeZone = inSafe;
     this.isAttacking = false;

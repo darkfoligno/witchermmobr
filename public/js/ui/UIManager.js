@@ -4691,13 +4691,23 @@ export class UIManager {
                   <div style="font-size:0.74rem;color:#dcc288;margin-top:2px;font-variant-numeric:tabular-nums;">Mestre Ferreiro de Novigrad • ${coin} <b>${Number(data.gold || 0).toLocaleString()} Coroas</b></div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <div class="tw3-hattori-tabs">
-                  <button type="button" class="tw3-hattori-tab ${!isSynthTab ? "is-active" : ""}" data-tab="upgrade">${hattoriSvgs.sword}<span>Melhorar</span></button>
-                  <button type="button" class="tw3-hattori-tab ${isSynthTab ? "is-active" : ""}" data-tab="synth">${hattoriSvgs.rune}<span>Sintetizar</span></button>
-                </div>
-                <button type="button" id="btn-close-hattori" style="min-width:34px;min-height:34px;background:#1f1812;color:#efe2c8;border:1px solid #7d6338;border-radius:3px;cursor:pointer;font-weight:700;">✕</button>
-              </div>
+              <button type="button" id="btn-close-hattori" style="min-width:34px;min-height:34px;background:#1f1812;color:#efe2c8;border:1px solid #7d6338;border-radius:3px;cursor:pointer;font-weight:700;">✕</button>
+            </div>
+            <div class="tw3-hattori-tabs tw3-hattori-tabs-prominent">
+              <button type="button" class="tw3-hattori-tab ${!isSynthTab ? "is-active" : ""}" data-tab="upgrade">
+                ${hattoriSvgs.sword}
+                <span class="tw3-hattori-tab-texts">
+                  <strong>MELHORAR</strong>
+                  <small>Forja tradicional (+1 a +10) com materiais</small>
+                </span>
+              </button>
+              <button type="button" class="tw3-hattori-tab tw3-hattori-tab-synth ${isSynthTab ? "is-active" : ""}" data-tab="synth">
+                ${hattoriSvgs.rune}
+                <span class="tw3-hattori-tab-texts">
+                  <strong>SINTETIZAR <em class="tw3-hattori-new-badge">NOVO</em></strong>
+                  <small>Sacrifique 1 item da mochila p/ herdar até 20% dos status</small>
+                </span>
+              </button>
             </div>
             ${bodyHtml}
           </div>

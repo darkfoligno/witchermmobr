@@ -1,6 +1,5 @@
 import { VFXManager, SKILL_PROCEDURAL_VFX } from "../vfx/VFXManager.js";
 import { PVFX_ALIASES, normalizePvfxEffect, resolvePvfxKey } from "../vfx/VFXNormalizer.js";
-import { WeatherParallaxManager } from "../vfx/WeatherParallaxManager.js";
 
 export class GameScene extends Phaser.Scene {
   static CONTINUOUS_FLYING_SPRITES = new Set([
@@ -2726,7 +2725,6 @@ export class GameScene extends Phaser.Scene {
       }
       this._safeZoneVisuals = [];
     }
-    this.weatherParallax?.destroy?.();
     try { this.weatherAtmosphere?.destroy?.(); } catch {}
     this.stopSlimeRootUi?.();
     this.slimeRootUntil = 0;
@@ -2747,10 +2745,6 @@ export class GameScene extends Phaser.Scene {
     if (drakkarExitBtn) {
       drakkarExitBtn.classList.toggle("hidden", String(map?.id || "") !== "drakkar");
     }
-    if (!this.weatherParallax) {
-      this.weatherParallax = new WeatherParallaxManager(this);
-    }
-    this.weatherParallax.initForMap(map);
     try {
       if (!this.weatherAtmosphere && window.WeatherAtmosphere) {
         this.weatherAtmosphere = window.WeatherAtmosphere.create(this);

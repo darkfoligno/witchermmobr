@@ -2032,7 +2032,7 @@ const HERO_STANCE_SUMMARIES = {
     const unlockedCount = heroes.filter((h) => !h.isLocked).length;
     const lockedCount = heroes.length - unlockedCount;
     const rosterTitle = document.getElementById("roster-header-title");
-    if (rosterTitle) rosterTitle.textContent = `ROSTER (${unlockedCount} DESBLOQUEADOS • ${lockedCount} GAUNTER)`;
+    if (rosterTitle) rosterTitle.textContent = `HERÓIS (${heroes.length}) • ${unlockedCount} LIBERADOS • ${lockedCount} GAUNTER`;
 
     if (btnBack) {
       btnBack.onclick = () => {

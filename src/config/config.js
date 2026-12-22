@@ -1,6 +1,22 @@
+import crypto from "crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
+
+const DEV_FALLBACK_JWT_SECRET = "witcher_mmo_super_secret_key_2026_wolf_school";
+
+const resolveJwtSecret = () => {
+  const envSecret = typeof process.env.JWT_SECRET === "string" ? process.env.JWT_SECRET.trim() : "";
+  const isProd = (process.env.NODE_ENV || "development") === "production";
+  if (envSecret.length >= 32 && (!isProd || envSecret !== DEV_FALLBACK_JWT_SECRET)) {
+    return envSecret;
+  }
+  if (isProd) {
+    console.error("[SECURITY CRITICAL] JWT_SECRET ausente, curto ou padrão inseguro em produção! Gerando segredo efêmero criptográfico para esta instância.");
+    return crypto.randomBytes(48).toString("hex");
+  }
+  return envSecret || DEV_FALLBACK_JWT_SECRET;
+};
 
 export const CONFIG = {
   PORT: parseInt(process.env.PORT || "3000", 10),
@@ -20,7 +36,7 @@ export const CONFIG = {
   MAX_PLAYERS: parseInt(process.env.MAX_PLAYERS || "100", 10),
   
   // Segredo JWT para autenticação
-  JWT_SECRET: process.env.JWT_SECRET || "witcher_mmo_super_secret_key_2026_wolf_school",
+  JWT_SECRET: resolveJwtSecret(),
   
   // Fonte única de velocidade de movimento (Fase 3 - Item 3.3, compartilhada com cliente)
   MOVEMENT: {

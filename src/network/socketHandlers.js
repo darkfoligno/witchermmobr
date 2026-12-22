@@ -13,7 +13,7 @@ import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
 import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters, hasKaenHologram, getKaenHologramProgress, KAEN_POMAR_REQUIRED_QUESTS } from "../game/QuestPools.js";
-import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
+import { EXCLUDED_BESTIARY_CODES, getEligibleCap15BestiaryCodes } from "../data/bestiaryLore.js";
 import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 import { canSellItemForFlorins, MarketListingInputSchema } from "../game/auctionFlorinsPolicy.js";
 import { syncCharacterProgression } from "../game/progressionSync.js";
@@ -4776,7 +4776,10 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
           let initialProgress = 0;
-          if (q.target_item_id) {
+          if (q.target_type === "bestiary_count") {
+            const st = await computeVesemirBestiaryState(currentPlayer);
+            initialProgress = Math.min(targetCount, Number(st?.unlockedCount || 0));
+          } else if (q.target_item_id) {
             const owned = (currentPlayer.inventory || [])
               .filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0)
               .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
@@ -6402,13 +6405,9 @@ export function registerSocketHandlers(io, gameEngine) {
       return datePart;
     };
 
-    // === VESEMIR: Missão Progressiva do Bestiário (degraus de 10 em 10 até o total de criaturas) ===
+    // === VESEMIR: Missão Progressiva do Bestiário (Cap. 1 a Cap. 5, degraus de 5 em 5 até 155) ===
     const computeVesemirBestiaryState = async (player) => {
-      const validCodes = new Set();
-      for (const r of (gameData?.monsters?.values?.() || [])) {
-        const c = String(r.code || r.id || "").toLowerCase();
-        if (c && !EXCLUDED_BESTIARY_CODES.has(c)) validCodes.add(c);
-      }
+      const validCodes = getEligibleCap15BestiaryCodes(gameData);
       const totalCreatures = validCodes.size;
       const unlockedSet = new Set();
       const accId = player.userId || null;
@@ -6424,14 +6423,12 @@ export function registerSocketHandlers(io, gameEngine) {
           unlockedSet.add(c);
         }
       }
-      let milestone = Math.max(0, Number(player.flags?.vesemir_bestiary_milestone || 0));
       if (accId) {
         const accChars = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [accId] }).catch(() => ({ rows: [] }));
         for (const ch of accChars.rows || []) {
           if (!ch?.flags) continue;
           try {
             const fl = JSON.parse(ch.flags || "{}");
-            milestone = Math.max(milestone, Number(fl.vesemir_bestiary_milestone || 0));
             for (const [k, v] of Object.entries(fl)) {
               if (k.startsWith("kills_") && Number(v) >= 20) {
                 const c = k.slice(6).toLowerCase();
@@ -6449,13 +6446,74 @@ export function registerSocketHandlers(io, gameEngine) {
         }
       }
       const unlockedCount = unlockedSet.size;
-      const completedAll = milestone >= totalCreatures && totalCreatures > 0;
-      const nextTarget = completedAll ? totalCreatures : Math.min(totalCreatures, milestone + 10);
-      const canTurnIn = !completedAll && unlockedCount >= nextTarget;
-      const rewardGold = 600 + nextTarget * 95;
-      const rewardExp = Math.max(200, Math.round(rpgMakerNextLevelExp(Math.min(149, Number(player.level || 1))) * 0.25));
+
+      const [gqBestRes, cqBestRes] = await Promise.all([
+        db.execute("SELECT id, title, description, target_count, reward_gold, reward_exp, prerequisite_quest_id FROM game_quests WHERE id LIKE 'q_ves_best_%' ORDER BY id ASC"),
+        db.execute({ sql: "SELECT quest_id, status, progress, target_count FROM character_quests WHERE character_id = ? AND quest_id LIKE 'q_ves_best_%'", args: [player.id] })
+      ]);
+      const cqMap = new Map((cqBestRes.rows || []).map((r) => [r.quest_id, r]));
+      let activeQuest = null;
+      let nextOfferQuest = null;
+      for (const gq of (gqBestRes.rows || [])) {
+        const cq = cqMap.get(gq.id);
+        const target = Math.max(1, Number(gq.target_count || 5));
+        if (cq?.status === "active") {
+          const syncedProg = Math.min(target, unlockedCount);
+          if (syncedProg !== Number(cq.progress || 0)) {
+            await db.execute({
+              sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
+              args: [syncedProg, player.id, gq.id]
+            }).catch(() => {});
+          }
+          activeQuest = {
+            id: gq.id,
+            title: gq.title,
+            description: gq.description,
+            progress: syncedProg,
+            target_count: target,
+            reward_gold: Number(gq.reward_gold || 0),
+            reward_exp: Number(gq.reward_exp || 0),
+            canTurnIn: syncedProg >= target
+          };
+          break;
+        }
+        if (!cq) {
+          const pre = gq.prerequisite_quest_id;
+          if (!pre || cqMap.get(pre)?.status === "completed") {
+            nextOfferQuest = {
+              id: gq.id,
+              title: gq.title,
+              description: gq.description,
+              target_count: target,
+              reward_gold: Number(gq.reward_gold || 0),
+              reward_exp: Number(gq.reward_exp || 0),
+              retroactiveReady: unlockedCount >= target
+            };
+            break;
+          }
+        }
+      }
+
+      const completedAll = !activeQuest && !nextOfferQuest && (gqBestRes.rows || []).length > 0;
+      const refQ = activeQuest || nextOfferQuest;
+      const nextTarget = refQ ? Number(refQ.target_count) : totalCreatures;
+      const canTurnIn = Boolean(activeQuest?.canTurnIn);
+      const rewardGold = refQ ? Number(refQ.reward_gold || 0) : 0;
+      const rewardExp = refQ ? Number(refQ.reward_exp || 0) : 0;
       const rewardFlorins = 2 + Math.floor(nextTarget / 30);
-      return { totalCreatures, unlockedCount, milestone, nextTarget, canTurnIn, completedAll, rewardGold, rewardExp, rewardFlorins };
+
+      return {
+        totalCreatures,
+        unlockedCount,
+        nextTarget,
+        canTurnIn,
+        completedAll,
+        activeQuest,
+        nextOfferQuest,
+        rewardGold,
+        rewardExp,
+        rewardFlorins
+      };
     };
 
     socket.on("vesemir_bestiary_status", async () => {

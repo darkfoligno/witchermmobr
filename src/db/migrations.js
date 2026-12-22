@@ -4366,6 +4366,133 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "056_vesemir_main_boss_and_bestiary",
+    description: "Padroniza as 50 missões principais de Boss do Vesemir (Cap. 1 a 5, categoria main_boss) com lore TW3 e registra a cadeia progressiva do Bestiário (5, 10, 15... até 155).",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_056_vesemir_main_boss_and_bestiary");
+
+      // 1. Atualiza q_vesemir_01..50 -> category = 'main_boss', lore imersiva TW3 e recompensas temáticas no fim de cada capítulo
+      const LORE_UPDATES = {
+        q_vesemir_01: { desc: "Na Encruzilhada do Pomar, um Grifo Real faminto abateu batedores. Atraia-o com iscas, corte suas asas com Aard e use Óleo de Híbrido na prata.", item: "pot_andorinha" },
+        q_vesemir_02: { desc: "A Ilha Tarrafa guarda uma torre amaldiçoada onde a Dama da Peste espalha miasma e ratos famintos. Arme Yrden para fixar sua forma espectral antes de golpear.", item: "pot_trovoada" },
+        q_vesemir_03: { desc: "Nos arredores de Midcopse, a aparição noturna conhecida como Jenny dos Bosques caça sob o luar. Use Poeira Lunar e o sinal Yrden para torná-la vulnerável.", item: "pot_coruja_mato" },
+        q_vesemir_04: { desc: "Entre as Ruínas Carbonizadas, uma Cocatriz feroz transforma qualquer descuidado em presa. Derrube-a em pleno voo com Aard e proteja-se do veneno.", item: "pot_bosque_maribor" },
+        q_vesemir_05: { desc: "No cemitério de Lindenvale, a Bruxa Sepulcral devora restos mortais com língua peçonhenta. Corte sua língua com ataques precisos e use Óleo de Necrófago.", item: "pot_andorinha" },
+        q_vesemir_06: { desc: "Em Byways, desaparecimentos apontam para um Ekkimu sedento de sangue escondido nas ruínas élficas. Igni e Óleo de Vampiro são vitais contra sua regeneração.", item: "elixir_ekimmu" },
+        q_vesemir_07: { desc: "Nos túneis da Mina do Irmão, a gigantesca aranha Harrisi tece teias mortais na escuridão. Queime seus ovos com Igni e aplique Óleo de Insectóide.", item: "elixir_aparicao_noturna" },
+        q_vesemir_08: { desc: "Sob as raízes do Carvalho Ancestral, um Liche antigo comanda raízes e corvos contra intrusos. Destrua seus totens e use Igni para conter a floresta.", item: "elixir_aparicao_noturna" },
+        q_vesemir_09: { desc: "Nas águas turvas do Pântano Retorcido, um Fiend colossal cega suas vítimas com o terceiro olho. Mantenha Quen ativo e interrompa sua investida.", item: "elixir_ekhidna" },
+        q_vesemir_10: { desc: "No Poleiro do Corvo, a maldição do Fetulho ainda assombra as muralhas do Barão. Use Axii para acalmar sua fúria ou encare-o com aço e prata preparados.", item: "item_fragmento_elfico" },
+        q_vesemir_11: { title: "O Fantasma do Apiário", desc: "No Apiário de Honeyfill, um espectro ligado à Caçada congela colmeias e trabalhadores. Use Yrden e golpes de prata rápidos antes que se teleporte." },
+        q_vesemir_12: { title: "A Rainha de Flotsam", desc: "Nas Florestas de Flotsam, a Rainha Endriúga protege seus ninhos com carapaça espessa e veneno. Queime seus casulos com Igni e ataque pelos flancos." },
+        q_vesemir_13: { title: "O Terror do Rio Pontar", desc: "Às margens do Rio Pontar, o colossal Kayran bloqueia o comércio com tentáculos venenosos. Prenda suas garras com Yrden e corte cada tentáculo na raiz." },
+        q_vesemir_14: { title: "Sombra sob a Ilha do Templo", desc: "Nas Catacumbas da Ilha do Templo, um Katakan invisível espreita os becos subterrâneos. Use Poeira Lunar para revelar sua silhueta vampírica." },
+        q_vesemir_15: { title: "A Maldição da Cripta Real", desc: "Na Cripta Real de Vizima, uma Estrige feroz guarda o sarcófago antigo até o amanhecer. Mantenha distância das garras e use prata com Óleo de Amaldiçoado." },
+        q_vesemir_16: { title: "A Fera dos Esgotos de Vizima", desc: "Nos Esgotos de Vizima, um Zeugl pútrido emerge do lodo com tentáculos ácidos. Golpeie seu corpo central com Igni quando ele emergir para respirar." },
+        q_vesemir_17: { title: "A Névoa de Kaedwen", desc: "Na Planície da Névoa de Kaedwen, o temível Draugir lidera guerreiros amaldiçoados. Quebre sua armadura espectral com Yrden e golpes pesados." },
+        q_vesemir_18: { title: "O Príncipe dos Esgotos", desc: "Sob as Ruas e Esgotos de Oxenfurt, o Sapo Príncipe cospe veneno cáustico a longa distância. Esquive dos saltos e use Igni para incendiar seus gases." },
+        q_vesemir_19: { title: "Pesadelos da Mansão von Everec", desc: "Na Mansão von Everec, o Etéreo materializa lembranças sombrias em sequência implacável. Enfrente um espectro por vez e bloqueie no tempo certo." },
+        q_vesemir_20: { title: "O Guardião de Kaer Morhen", desc: "Nas Ruínas de Kaer Morhen, um Frightener gigante ameaça a velha fortaleza dos bruxos. Atraia-o para armadilhas e explore as brechas após seus golpes.", item: "elixir_ekimmu" },
+        q_vesemir_21: { title: "O Colosso da Arena de Beauclair", desc: "Na Arena do Torneio de Beauclair, um Shaelmaar cego escava a pedra e investe pelo som. Engane-o para que colida contra as paredes e exponha o ventre." },
+        q_vesemir_22: { title: "O Gigante do Moinho", desc: "No Moinho de Dulcinea, o gigante Golyat empunha uma clava capaz de rachar o chão. Mire em seu elmo frágil e desvie antes de cada esmagamento." },
+        q_vesemir_23: { title: "Praga nos Vinhedos de Toussaint", desc: "Nos Vinhedos de Coronata e Vermentino, um Gruteiro corrompe as raízes e cospe espinhos. Use Óleo de Relicto e neutralize suas erupções do solo." },
+        q_vesemir_24: { title: "Asas sobre o Monte Gorgon", desc: "Nos penhascos do Monte Gorgon, o raríssimo Basilisco de Prata mergulha dos céus. Derrube-o com Aard e proteja-se do veneno ácido." },
+        q_vesemir_25: { title: "Senhor dos Picos de Sansretour", desc: "Nos Picos de Sansretour, um Arquegrifo ancestral domina os desfiladeiros. Use Quen para suportar as rajadas de vento e Óleo de Híbrido na prata." },
+        q_vesemir_26: { title: "O Sussurro de Trastamara", desc: "Nas Ruínas de Trastamara, um Liche Ancião invoca matilhas e névoas sangrentas. Pressione o combate de perto com Igni para interromper seus rituais." },
+        q_vesemir_27: { title: "A Sombra de Zurbarrán", desc: "Nas Ruínas do Castelo de Zurbarrán, Korrigan espreita entre pedras antigas e ilusões. Mantenha os sentidos aguçados e corte seus avanços com Yrden." },
+        q_vesemir_28: { title: "A Vampira de Toussaint", desc: "Na Caverna do Sonegado Ancião, Orianna revela sua verdadeira natureza de vampiro superior. Use Sangue Negro e prata afiada contra sua velocidade." },
+        q_vesemir_29: { title: "A Bruxa da Terra das Fábulas", desc: "Na Terra das Mil Fábulas, a Bruxa Má voa em sua vassoura lançando feitiços ilusórios. Quebre seu escudo mágico com Aard e evite seus raios." },
+        q_vesemir_30: { title: "O Sangue de Tesham Mutna", desc: "Nas catacumbas de Tesham Mutna, o Protofleder sedento de sangue caça nas trevas. Use Poeira Lunar e mantenha Quen sempre erguido.", item: "elixir_aparicao_noturna" },
+        q_vesemir_31: { title: "O Culto do Altar Submerso", desc: "No Altar Submerso de Skellige, o deus-peixe Dagon emerge das profundezas entre trovões. Elimine seus acólitos para quebrar sua invulnerabilidade." },
+        q_vesemir_32: { title: "Fúria na Costa de Ard Skellig", desc: "Na Costa de Ard Skellig, a Ekhnidea lidera sereias sobre rochedos traiçoeiros. Derrube-a dos céus com Aard e evite ser cercado." },
+        q_vesemir_33: { title: "O Espírito de Fayrlund", desc: "Na Floresta de Fayrlund, o ancestral Kernun exige respeito e cobra sangue dos caçadores. Queime os corvos ao redor com Igni e use Óleo de Relicto." },
+        q_vesemir_34: { title: "O Flagelo de Eldberg", desc: "Na Ilha de Eldberg, Chernobog espalha terror e penitência perto do farol apagado. Use Yrden contra seus avanços espectrais e mantenha distância dos gritos." },
+        q_vesemir_35: { title: "A Maldição de Morkvarg", desc: "No Jardim de Freya, o lobisomem Morkvarg ruge preso a uma fome eterna. Use Óleo de Amaldiçoado e neutralize sua regeneração frenética." },
+        q_vesemir_36: { title: "A Sibilante da Montanha Careca", desc: "Na Montanha Careca, a Sibilante conspira entre rituais antigos da ilha sagrada. Esquive das poças venenosas e golpeie quando ela se materializar." },
+        q_vesemir_37: { title: "O Terror de An Skellig", desc: "Nas Montanhas de An Skellig, o Fiend Morvudd hipnotiza presas na neve. Use Quen para resistir ao atordoamento e aço rápido nos flancos." },
+        q_vesemir_38: { title: "A Melusina de Spikeroog", desc: "Nos Penhascos de Spikeroog, a gigantesca Melusina ataca barcos com gritos sônicos. Derrube-a com Aard e proteja-se das ondas de choque." },
+        q_vesemir_39: { title: "O Parasita de Svorlag", desc: "Em Svorlag, o espectro Hym se alimenta da culpa para enlouquecer guerreiros. Prenda-o em Yrden e não dê trégua às sombras ao redor." },
+        q_vesemir_40: { title: "O Gigante de Gelo de Undvik", desc: "Nas terras geladas de Undvik, o Gigante de Gelo ergue sua âncora colossal entre nevascas. Use Igni contra sua pele congelada e esquive do impacto.", item: "elixir_ekhidna" },
+        q_vesemir_41: { title: "O Predador das Dunas de Ofieri", desc: "Nas Dunas da Costa de Ofieri, Aeschna desliza sob a areia escaldante para emboscar viajantes. Antecipe os tremores do solo e golpeie com prata." },
+        q_vesemir_42: { title: "Fogo no Oásis de Zangvebar", desc: "No Oásis de Zangvebar, a Armadilha Solar drena a vitalidade sob o sol implacável. Quebre seus núcleos luminosos e evite as erupções térmicas." },
+        q_vesemir_43: { title: "O Leviatã de Korath", desc: "No Deserto de Korath, um Verme de Areia titânico rasga as dunas por baixo. Use Aard para expor seu ponto fraco quando ele emergir." },
+        q_vesemir_44: { title: "Chamas do Templo Solar", desc: "Nas Ruínas do Templo Solar, um Ifrit ardente incendeia cada coluna antiga. Resista ao calor com Quen e resfrie suas chamas com golpes contínuos." },
+        q_vesemir_45: { title: "A Fera do Cânion Escaldante", desc: "No Cânion das Sombras Escaldantes, Chorabash ruge entre desfiladeiros estreitos. Use esquivas curtas para escapar das investidas e ataque pela retaguarda." },
+        q_vesemir_46: { title: "O Guardião dos Sultões", desc: "Nas Catacumbas dos Sultões Antigos, Therazane ergue barreiras de pedra e magma. Quebre sua guarda pesada com bombas e ataques fortes." },
+        q_vesemir_47: { title: "Asas sobre a Fortaleza de Obsidiana", desc: "Na Fortaleza de Obsidiana, um Dragão Vermelho cospe fogo capaz de derreter armaduras. Mantenha Quen ativo contra as labaredas e mire sob suas escamas." },
+        q_vesemir_48: { title: "O Reflexo do Senhor Espelho", desc: "No Palácio Astral de Ofieri, a manifestação de Gaunter O'Dimm dobra tempo e espaço. Mantenha foco absoluto e não caia em suas armadilhas temporais." },
+        q_vesemir_49: { title: "Veneno no Mar de Areias", desc: "No Mar de Areias, uma Mantícora real caça com ferrão letal e vôos rasantes. Use antídotos, derrube-a com Aard e aplique Óleo de Híbrido." },
+        q_vesemir_50: { title: "A Tempestade da Torre dos Ventos", desc: "No topo da Torre dos Ventos de Ofieri, um Djinn ancestral comanda raios e furacões arcanos. Use Óleo de Elemental na prata e encerre a jornada de Ofieri!", item: "elixir_elfico" }
+      };
+
+      for (const [qid, info] of Object.entries(LORE_UPDATES)) {
+        if (info.title && info.item) {
+          await client.execute({
+            sql: "UPDATE game_quests SET category = 'main_boss', title = ?, description = ?, reward_item_id = ? WHERE id = ?",
+            args: [info.title, info.desc, info.item, qid]
+          });
+        } else if (info.title) {
+          await client.execute({
+            sql: "UPDATE game_quests SET category = 'main_boss', title = ?, description = ? WHERE id = ?",
+            args: [info.title, info.desc, qid]
+          });
+        } else if (info.item) {
+          await client.execute({
+            sql: "UPDATE game_quests SET category = 'main_boss', description = ?, reward_item_id = ? WHERE id = ?",
+            args: [info.desc, info.item, qid]
+          });
+        } else {
+          await client.execute({
+            sql: "UPDATE game_quests SET category = 'main_boss', description = ? WHERE id = ?",
+            args: [info.desc, qid]
+          });
+        }
+      }
+
+      // 2. Registra os 31 marcos progressivos do Bestiário Cap. 1-5 (5, 10, 15... até 155)
+      const toRoman = (num) => {
+        const map = [[10,"X"],[9,"IX"],[5,"V"],[4,"IV"],[1,"I"]];
+        let n = num, out = "";
+        for (const [v, s] of map) { while (n >= v) { out += s; n -= v; } }
+        return out;
+      };
+
+      const TOTAL_CAP15 = 155;
+      const targets = [];
+      for (let t = 5; t < TOTAL_CAP15; t += 5) targets.push(t);
+      targets.push(TOTAL_CAP15);
+
+      let prevId = null;
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        const idxStr = String(i + 1).padStart(2, "0");
+        const qid = `q_ves_best_${idxStr}`;
+        const title = `Bestiário do Continente ${toRoman(i + 1)} (${target} registros)`;
+        const desc = `Desbloqueie ${target} espécies elegíveis dos Capítulos 1 a 5 no Bestiário (20 abates cada). Animais pacíficos, World Bosses e Caçada Selvagem não contam.`;
+        const lore = "Cada anotação recuperada no Bestiário devolve aos bruxos o conhecimento perdido na queda de Kaer Morhen.";
+        const rewardGold = 350 + target * 60;
+        const rewardExp = Math.round(150 * Math.pow(target, 1.45));
+
+        await client.execute({
+          sql: `INSERT INTO game_quests (
+                  id, category, title, level_req, min_level, max_level, description, lore,
+                  target_type, target_id, target_monster_code, target_count, required_count,
+                  reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id,
+                  status, prerequisite_quest_id, is_fixed, created_at
+                ) VALUES (?, 'bestiary', ?, 'Nv. 1+', 1, 99, ?, ?, 'bestiary_count', 'cap1_5', '', ?, ?, ?, ?, '', 1, 'pomarbranco', 'vesemir', 'active', ?, 0, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                  category='bestiary', title=excluded.title, description=excluded.description, lore=excluded.lore,
+                  target_type='bestiary_count', target_id='cap1_5', target_count=excluded.target_count,
+                  required_count=excluded.required_count, reward_gold=excluded.reward_gold,
+                  reward_exp=excluded.reward_exp, npc_id='vesemir', status='active',
+                  prerequisite_quest_id=excluded.prerequisite_quest_id`,
+          args: [qid, title, desc, lore, target, target, rewardGold, rewardExp, prevId]
+        });
+        prevId = qid;
+      }
+    }
   }
 ];
 

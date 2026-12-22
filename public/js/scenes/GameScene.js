@@ -4912,14 +4912,60 @@ export class GameScene extends Phaser.Scene {
               this.socket?.emit("avallach_wild_hunt_tier", { bossKey: opt.bossKey });
             } else if (act === "vesemir_bestiary_quest") {
               const showVesemirBestiaryPage = (st) => {
-                const msg = st.completedAll
-                  ? `Incrível, bruxo! Você já desbloqueou e resgatou todas as ${st.totalCreatures} criaturas do Bestiário do Continente.`
-                  : (st.canTurnIn
-                    ? `Excelente caçada! Você já domina ${st.unlockedCount}/${st.nextTarget} criaturas no Bestiário (20 abates cada). Recompensa pronta: ${st.rewardGold} Coroas + ${st.rewardExp} EXP + ${st.rewardFlorins} Florins!`
-                    : `Meta atual do Bestiário: Complete ${st.nextTarget} criaturas (20 abates cada). Progresso: ${st.unlockedCount}/${st.nextTarget} (Recompensa: ${st.rewardGold} Coroas, ${st.rewardExp} EXP e ${st.rewardFlorins} Florins).`);
+                if (st.completedAll) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: "Estudo do Bestiário",
+                      text: `Incrível, bruxo! Você já desbloqueou e entregou todas as ${st.totalCreatures} espécies elegíveis dos Capítulos 1 a 5 no Bestiário.`,
+                      avatar: defaultAvatar,
+                      options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                      onSelectOption: () => showPage("page_intro")
+                    }
+                  }));
+                }
+
+                if (st.nextOfferQuest && !st.activeQuest) {
+                  const nq = st.nextOfferQuest;
+                  const readyNote = nq.retroactiveReady
+                    ? `\n\nVocê já possui ${st.unlockedCount}/${nq.target_count} registros elegíveis desbloqueados!`
+                    : `\n\nSeu progresso atual: ${st.unlockedCount}/${nq.target_count} registros (Cap. 1 a 5).`;
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: `Oferta de Missão: ${nq.title}`,
+                      text: `${nq.description}${readyNote}\n\nRecompensas: ${nq.reward_gold} Coroas + ${nq.reward_exp} EXP`,
+                      avatar: defaultAvatar,
+                      options: [
+                        { text: "Aceitar Missão", confirm: true },
+                        { text: "Recusar", confirm: false }
+                      ],
+                      onSelectOption: (choice) => {
+                        if (!choice.confirm) return showPage("page_intro");
+                        if (this._acceptLockUntil && Date.now() < this._acceptLockUntil) return;
+                        this._acceptLockUntil = Date.now() + 1500;
+                        this.socket?.once("quest_accepted", () => {
+                          this._acceptLockUntil = 0;
+                          this.socket?.emit("quest_sync");
+                          this.socket?.once("vesemir_bestiary_status_result", (nst) => {
+                            if (nst?.ok) showVesemirBestiaryPage(nst);
+                            else showPage("page_intro");
+                          });
+                          this.socket?.emit("vesemir_bestiary_status");
+                        });
+                        this.socket?.emit("quest_accept", { questId: nq.id });
+                      }
+                    }
+                  }));
+                }
+
+                const aq = st.activeQuest;
+                const msg = aq?.canTurnIn
+                  ? `Excelente caçada! Você já domina ${aq.progress}/${aq.target_count} espécies elegíveis dos Capítulos 1 a 5.\n\nRecompensa pronta: ${aq.reward_gold} Coroas + ${aq.reward_exp} EXP!`
+                  : `Meta ativa (${aq?.title || "Bestiário"}): ${aq?.progress ?? st.unlockedCount}/${aq?.target_count ?? st.nextTarget} espécies elegíveis dos Capítulos 1 a 5 (20 abates cada).`;
                 const opts = [];
-                if (st.canTurnIn) {
-                  opts.push({ text: `🎁 Resgatar Meta (${st.unlockedCount}/${st.nextTarget})`, action: "vesemir_bestiary_claim" });
+                if (aq?.canTurnIn) {
+                  opts.push({ text: `Concluir ${aq.title} (${aq.progress}/${aq.target_count})`, action: "vesemir_bestiary_turn_in", questId: aq.id });
                 }
                 opts.push({ text: "Voltar", action: "goto_page", target: "page_intro" });
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
@@ -4930,11 +4976,19 @@ export class GameScene extends Phaser.Scene {
                     avatar: defaultAvatar,
                     options: opts,
                     onSelectOption: (subOpt) => {
-                      if (subOpt.action === "vesemir_bestiary_claim") {
-                        this.socket?.once("vesemir_bestiary_turn_in_result", (res) => {
-                          if (res) showVesemirBestiaryPage(res);
+                      if (subOpt.action === "vesemir_bestiary_turn_in" && subOpt.questId) {
+                        if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
+                        this._turnInLockUntil = Date.now() + 1800;
+                        this.socket?.once("quest_completed", () => {
+                          this._turnInLockUntil = 0;
+                          this.socket?.emit("quest_sync");
+                          this.socket?.once("vesemir_bestiary_status_result", (nst) => {
+                            if (nst?.ok) showVesemirBestiaryPage(nst);
+                            else showPage("page_intro");
+                          });
+                          this.socket?.emit("vesemir_bestiary_status");
                         });
-                        this.socket?.emit("vesemir_bestiary_turn_in");
+                        this.socket?.emit("quest_turn_in", { questId: subOpt.questId, npcId: "vesemir" });
                       } else {
                         showPage("page_intro");
                       }

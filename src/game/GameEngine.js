@@ -14,7 +14,7 @@ import { SpatialHash } from "./SpatialHash.js";
 import { gameData } from "./GameData.js";
 import { pickRandomConjunctionBossMetadata, formatConjunctionScrollDisplayName } from "./conjunctionScrollUtils.js";
 import { PersistenceManager } from "../db/persistence.js";
-import { EXCLUDED_BESTIARY_CODES } from "../data/bestiaryLore.js";
+import { EXCLUDED_BESTIARY_CODES, getEligibleCap15BestiaryCodes } from "../data/bestiaryLore.js";
 import { withPlayerLock } from "./playerLock.js";
 import { CONFIG } from "../config/config.js";
 import { db } from "../db/client.js";
@@ -2928,8 +2928,26 @@ export class GameEngine {
                   });
                   this.io.to(p.socketId).emit("system_event", {
                     category: "quest",
-                    text: `📖 Nova criatura desbloqueada no Bestiário: ${mName}!`
+                    text: `Nova criatura desbloqueada no Bestiário: ${mName}!`
                   });
+                  // Atualiza progresso de missão ativa do Bestiário do Vesemir (exclusivamente Cap. 1-5)
+                  const cap15Set = getEligibleCap15BestiaryCodes(gameData);
+                  if (cap15Set.has(monCodeLow)) {
+                    const activeBest = await db.execute({
+                      sql: "SELECT quest_id, progress, target_count FROM character_quests WHERE character_id = ? AND quest_id LIKE 'q_ves_best_%' AND status = 'active' LIMIT 1",
+                      args: [p.id]
+                    }).catch(() => ({ rows: [] }));
+                    if (activeBest.rows?.length) {
+                      const bq = activeBest.rows[0];
+                      const tgt = Math.max(1, Number(bq.target_count || 5));
+                      const nxt = Math.min(tgt, Number(bq.progress || 0) + 1);
+                      await db.execute({
+                        sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
+                        args: [nxt, p.id, bq.quest_id]
+                      }).catch(() => {});
+                      this.io.to(p.socketId).emit("quest_progress_update", { questId: bq.quest_id, progress: nxt, targetCount: tgt });
+                    }
+                  }
                 }
               })().catch(() => {});
             }

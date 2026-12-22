@@ -22,6 +22,61 @@ export const EXCLUDED_BESTIARY_CODES = new Set([
   "geels_reflexo"
 ]);
 
+export const CAP15_MAP_IDS = [
+  // Capítulo 1 (10)
+  "encruzilhadadopomar", "ilhatarrafa", "midcopse", "ruinascarbonizadas", "lindenvale",
+  "byways", "minadoirmao", "carvalhoancestral", "pantanoretorcido", "poleirodocorvo",
+  // Capítulo 2 (10)
+  "apiario_de_honeyfill", "florestas_de_flotsam", "margens_do_rio_pontar", "catacumbas_da_ilha_do_templo",
+  "cripta_real_de_vizima", "esgotos_de_vizima", "planicie_da_nevoa_kaedwen", "ruas_e_esgotos_de_oxenfurt",
+  "mansao_von_everec", "ruinas_de_kaer_morhen",
+  // Capítulo 3 (10)
+  "arena_do_torneio_de_beauclair", "moinho_de_dulcinea", "vinhedos_de_coronata_e_vermentino",
+  "monte_gorgon", "picos_de_sansretour", "ruinas_de_trastamara", "ruinas_do_castelo_de_zurbarran",
+  "caverna_do_sonegado_anciao", "terra_das_mil_fabulas", "tesham_mutna",
+  // Capítulo 4 (10)
+  "altar_submerso_de_skellige", "costa_de_ard_skellig", "floresta_de_fayrlund", "ilha_de_eldberg",
+  "jardim_de_freya", "montanha_careca_ilha_sagrada", "montanhas_de_an_skellig", "penhascos_de_spikeroog",
+  "slorvag", "undvik_skellige",
+  // Capítulo 5 (10)
+  "dunas_da_costa_de_ofieri", "oasis_de_zangvebar", "deserto_de_korath", "ruinas_do_templo_solar",
+  "canion_das_sombras_escaldantes", "catacumbas_dos_sultoes_antigos", "fortaleza_de_obsidiana",
+  "palacio_astral_de_ofieri", "sea_of_sands", "torre_dos_ventos_de_ofieri"
+];
+
+const CAP15_MAP_SET = new Set(CAP15_MAP_IDS);
+const FAUNA_RE = /^(vaca|ovelha|coelho|cervo|veado|galinha|gato|cachorro|cao|porco|cavalo|cabra|pato|corvo_pacifico)/i;
+const WILD_HUNT_RE = /^(nithral|imlerith|caranthir|eredin|geels|cao_cacada|guerreiro_cacada|caes_cacada|boss_imlerith|boss_caranthir|boss_eredin|boss_geels|cacada_)/i;
+const WORLD_BOSS_RE = /^(volet_meir|caseiro|caretaker|ruehin|wb_)/i;
+
+export function getEligibleCap15BestiaryCodes(gameData) {
+  const cap15Spawned = new Set();
+  const mapsIter = gameData?.maps?.values ? gameData.maps.values() : [];
+  for (const m of mapsIter) {
+    if (!m || !CAP15_MAP_SET.has(String(m.id || ""))) continue;
+    const spawns = [...(m.spawns || []), ...(m.monsters || [])];
+    for (const sp of spawns) {
+      const k = String(sp?.monsterId || sp?.code || sp?.id || "").toLowerCase();
+      if (k) cap15Spawned.add(k);
+    }
+  }
+
+  const valid = new Set();
+  const monIter = gameData?.monsters?.values ? gameData.monsters.values() : [];
+  for (const mon of monIter) {
+    const code = String(mon?.code || mon?.id || "").toLowerCase();
+    const idLow = String(mon?.id || "").toLowerCase();
+    if (!code) continue;
+    if (cap15Spawned.size > 0 && !cap15Spawned.has(code) && !cap15Spawned.has(idLow)) continue;
+    if (EXCLUDED_BESTIARY_CODES.has(code)) continue;
+    if (FAUNA_RE.test(code) || String(mon?.behavior || "").toLowerCase() === "passive_fauna" || String(mon?.type || "").toLowerCase() === "fauna") continue;
+    if (WORLD_BOSS_RE.test(code) || /world boss/i.test(String(mon?.name || ""))) continue;
+    if (WILD_HUNT_RE.test(code) || /caçada selvagem|cacada selvagem/i.test(String(mon?.name || ""))) continue;
+    valid.add(code);
+  }
+  return valid;
+}
+
 const CATEGORY_BY_CODE = {
   // Necrófago
   afogador: "Necrófago",

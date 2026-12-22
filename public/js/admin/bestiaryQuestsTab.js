@@ -287,8 +287,8 @@ export function createBestiaryQuestsModule(ctx) {
     const npc = String(q?.npc_id || "").toLowerCase();
     const cat = String(q?.category || "").toLowerCase();
     if (id.includes("tutorial") || id === "q_primeiro_passo") return { key: "tutorial", label: "Tutorial" };
-    if (npc === "vesemir" || id.startsWith("q_vesemir_")) {
-      if (cat === "bestiario" || id.includes("bestiario")) return { key: "bestiario_vesemir", label: "Bestiário - Vesemir" };
+    if (npc === "vesemir" || id.startsWith("q_vesemir_") || id.startsWith("q_ves_best_")) {
+      if (cat === "bestiary" || cat === "bestiario" || id.includes("best")) return { key: "bestiario_vesemir", label: "Bestiário - Vesemir" };
       return { key: "principal_vesemir", label: "Principal - Vesemir" };
     }
     if (npc === "arminho" || id.startsWith("q_arminho_")) return { key: "recursos_arminho", label: "Recursos - Arminho" };
@@ -320,7 +320,9 @@ export function createBestiaryQuestsModule(ctx) {
     if (q.target_item_id && itemSet.size > 0 && !itemSet.has(String(q.target_item_id))) {
       issues.push(`item_alvo:${q.target_item_id}`);
     }
-    const targetMon = q.target_monster_code || ((q.target_type === "kill_monster" || q.target_type === "kill") ? q.target_id : "");
+    const targetMon = q.target_type === "bestiary_count"
+      ? ""
+      : (q.target_monster_code || ((q.target_type === "kill_monster" || q.target_type === "kill") ? q.target_id : ""));
     if (targetMon && monSet.size > 0 && !monSet.has(String(targetMon))) {
       issues.push(`alvo:${targetMon}`);
     }

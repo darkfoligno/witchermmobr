@@ -882,12 +882,44 @@ export class UIManager {
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+const EYE_OPEN_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_CLOSED_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+const HERO_PASSIVE_SUMMARIES = {
+  cerys: "Bloqueia golpes pesados com o escudo e devolve contra-ataques precisos.",
+  ciri: "Teleporta-se pelo campo com alta mobilidade e golpes críticos letais.",
+  dandelion: "Inspira aliados com baladas que ampliam atributos e desorientam inimigos.",
+  dettlaff: "Dilacera alvos acumulando sangramento intenso e recupera vida em combate.",
+  dijkstra: "Marca alvos vulneráveis e arma emboscadas que ampliam o dano da equipe.",
+  eskel: "Sustenta a linha de frente com Égide do Lobo e contra-ataques defensivos.",
+  filippa: "Domina o campo com prismas arcanos, silêncio e neutralização mágica.",
+  fringilla: "Alterna ilusões sombrias, esquivas mágicas e rajadas de fogo nilfgaardianas.",
+  geralt: "Mestre versátil de espadas e Sinais, alternando sangramento, impacto e escudo Quen.",
+  hjalmar: "Entra em fúria crescente de Skellige, amplificando o poder conforme a luta avança.",
+  iorveth: "Ataca à distância com altíssima precisão, esquiva ágil e evolução acelerada.",
+  keira: "Combina relâmpagos de controle em grupo com barreiras protetoras e névoa.",
+  lambert: "Especialista tático em besta, bombas explosivas e armadilhas de alcance.",
+  letho: "Brutalidade da Escola da Víbora com golpes pesados, derrubada e veneno contínuo.",
+  morkvarg: "Predador amaldiçoado com regeneração contínua e garras de sangramento profundo.",
+  olgierd: "Duelista preciso que recompensa aparos perfeitos e cortes flamejantes com críticos.",
+  priscilla: "Sustenta aliados em lutas longas com melodias curativas e controle suave.",
+  regis: "Combina alquimia corrosiva com drenagem vital em média distância.",
+  saskia: "Vanguarda dracônica de resistência extrema e habilidades de alto impacto.",
+  shani: "Médica de campo focada em cura direta, purificação de efeitos e proteção.",
+  syanna: "Ataca das sombras aplicando venenos letais e sangramento antes de recuar.",
+  triss: "Incendeia grupos inteiros com meteoros, bolas de fogo e queimaduras contínuas.",
+  vivienne: "Encantadora elemental dos ventos com altíssimo poder mágico, energia e esquiva.",
+  vlodimir: "Duelista espectral de estocadas ágeis e esquiva elevada contra golpes físicos.",
+  yennefer: "Conjura relâmpagos, corvos e magia arcana explosiva à distância.",
+  zoltan: "Muralha anã de machado pesado, provocação em área e proteção aos aliados."
+};
+
         if (input.type === "password") {
           input.type = "text";
-          btn.textContent = "🙈";
+          btn.innerHTML = EYE_CLOSED_SVG;
         } else {
           input.type = "password";
-          btn.textContent = "👁️";
+          btn.innerHTML = EYE_OPEN_SVG;
         }
       });
     };
@@ -1507,13 +1539,15 @@ export class UIManager {
       }
 
       this.audioPlaying = !this.audioPlaying;
+      const svgMuted = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+      const svgActive = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f5d06f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
       if (this.audioPlaying) {
         this.masterGain.gain.setTargetAtTime(0.35, this.audioCtx.currentTime, 0.4);
-        if (iconSpan) iconSpan.textContent = "🔊";
+        if (iconSpan) iconSpan.innerHTML = svgActive;
         if (labelSpan) labelSpan.textContent = "Áudio Ativo";
       } else {
         this.masterGain.gain.setTargetAtTime(0.0001, this.audioCtx.currentTime, 0.3);
-        if (iconSpan) iconSpan.textContent = "🔇";
+        if (iconSpan) iconSpan.innerHTML = svgMuted;
         if (labelSpan) labelSpan.textContent = "Som Ambiente";
       }
     });
@@ -1629,21 +1663,35 @@ export class UIManager {
     if (lvPillEl) {
       const lv = Number(h.charLevel || 1);
       if (h.isLocked) lvPillEl.textContent = "Bloqueado • Gaunter O'Dimm";
-      else if (h.hasCharacter && Number(h.charOrder) === 0) lvPillEl.textContent = `Nv. ${lv} • Último Jogado`;
-      else lvPillEl.textContent = `Nv. ${lv} • Disponível`;
+      else if (h.hasCharacter && Number(h.charOrder) === 0) lvPillEl.textContent = `Último usado • Nv. ${lv}`;
+      else lvPillEl.textContent = `Nv. ${lv}`;
     }
 
     const pillsEl = document.getElementById("showcase-role-pills");
     if (pillsEl) {
       const role1 = String(h.archetype || "Herói").trim();
       const role2 = String(h.subclass || "").trim();
-      const pills = [role1];
-      if (role2 && role2.toLowerCase() !== role1.toLowerCase()) pills.push(role2);
-      pillsEl.innerHTML = pills.slice(0, 2).map((p) => `<span class="tw3-role-pill">${escapeHtml(p)}</span>`).join("");
+      const combined = (role2 && role2.toLowerCase() !== role1.toLowerCase()) ? `${role1} • ${role2}` : role1;
+      pillsEl.innerHTML = `<span class="tw3-role-pill">${escapeHtml(combined)}</span>`;
     }
 
-    const descEl = document.getElementById("showcase-hero-desc");
-    if (descEl) descEl.textContent = h.description || "Personagem explorando os reinos do Continente.";
+    const passiveModesEl = document.getElementById("showcase-passive-modes");
+    if (passiveModesEl) {
+      const heroIdKey = String(h.id || "").toLowerCase();
+      const passiveText = (typeof HERO_PASSIVE_SUMMARIES !== "undefined" && HERO_PASSIVE_SUMMARIES[heroIdKey])
+        ? HERO_PASSIVE_SUMMARIES[heroIdKey]
+        : (h.description || "Especialista versátil em combate pelo Continente.");
+      const stances = typeof getHeroBothStances === "function" ? getHeroBothStances(h.id) : null;
+      const modeA = stances?.mode_a?.name || "";
+      const modeB = stances?.mode_b?.name || "";
+      const modesLine = (modeA && modeB)
+        ? `<div class="tw3-pm-line"><span class="tw3-pm-label">Modos:</span> <span class="tw3-pm-text">${escapeHtml(modeA)} / ${escapeHtml(modeB)}</span></div>`
+        : "";
+      passiveModesEl.innerHTML = `
+        <div class="tw3-pm-line"><span class="tw3-pm-label">Passiva:</span> <span class="tw3-pm-text">${escapeHtml(passiveText)}</span></div>
+        ${modesLine}
+      `;
+    }
 
     const s = this._extractHeroCompareStats(h);
     const bounds = this._heroStatBounds || {
@@ -1683,14 +1731,25 @@ export class UIManager {
       }).join("");
     }
 
-    // Atualiza Gráfico Radar Pentágono (centro 130,110 | raio máximo 76)
+    // Atualiza Gráfico Radar Pentágono (centro 130,110 | raio máximo 80)
     const polyEl = document.getElementById("showcase-radar-polygon");
     const dotsEl = document.getElementById("showcase-radar-dots");
     if (polyEl) {
+      const maxPct = Math.max(...pcts);
+      const topRankInfo = this._computeHeroStatRank(maxPct);
+      const rankStrokeMap = {
+        "rank-sss": "#f5d06f",
+        "rank-ss": "#e8be63",
+        "rank-s": "#d98a3c",
+        "rank-a": "#cfd8e3"
+      };
+      const radarStroke = rankStrokeMap[topRankInfo.cls] || "#e8be63";
+      polyEl.setAttribute("stroke", radarStroke);
+
       const cx = 130;
       const cy = 110;
-      const maxR = 76;
-      const minR = 14;
+      const maxR = 80;
+      const minR = 16;
       const pts = pcts.map((pct, i) => {
         const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
         const r = minR + (maxR - minR) * (pct / 100);
@@ -1701,7 +1760,7 @@ export class UIManager {
       });
       polyEl.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
       if (dotsEl) {
-        dotsEl.innerHTML = pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.2" fill="#f5d06f" stroke="#17130f" stroke-width="1"/>`).join("");
+        dotsEl.innerHTML = pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.4" fill="${radarStroke}" stroke="#17130f" stroke-width="1"/>`).join("");
       }
     }
   }

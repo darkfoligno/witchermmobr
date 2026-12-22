@@ -70,52 +70,97 @@
       <!-- Camada 2: Canvas de Partículas (Névoa + Brasas Igni) -->
       <canvas id="fx-canvas" class="login-fx-canvas"></canvas>
 
+      <!-- Seletor de Idioma no Topo Direito com Bandeiras SVG Nítidas -->
+      <div class="lang-selector-bar tw3-auth-lang-bar" role="group" aria-label="Idioma">
+        <button type="button" class="lang-btn active" data-lang="pt" title="Português">
+          <svg class="tw3-flag-svg" width="16" height="11" viewBox="0 0 24 16" aria-hidden="true">
+            <rect width="24" height="16" rx="1.5" fill="#009c3b"/>
+            <polygon points="12,2 21,8 12,14 3,8" fill="#ffdf00"/>
+            <circle cx="12" cy="8" r="3.4" fill="#002776"/>
+            <path d="M9.1 7.5a4.5 4.5 0 0 1 5.8 1.2" fill="none" stroke="#ffffff" stroke-width="0.8"/>
+          </svg>
+          <span>PT</span>
+        </button>
+        <button type="button" class="lang-btn" data-lang="en" title="English">
+          <svg class="tw3-flag-svg" width="16" height="11" viewBox="0 0 24 16" aria-hidden="true">
+            <rect width="24" height="16" rx="1.5" fill="#ffffff"/>
+            <rect y="0" width="24" height="2.3" fill="#b22234"/>
+            <rect y="4.6" width="24" height="2.3" fill="#b22234"/>
+            <rect y="9.2" width="24" height="2.3" fill="#b22234"/>
+            <rect y="13.7" width="24" height="2.3" fill="#b22234"/>
+            <rect width="11" height="9" fill="#3c3b6e"/>
+          </svg>
+          <span>EN</span>
+        </button>
+        <button type="button" class="lang-btn" data-lang="es" title="Español">
+          <svg class="tw3-flag-svg" width="16" height="11" viewBox="0 0 24 16" aria-hidden="true">
+            <rect width="24" height="16" rx="1.5" fill="#aa151b"/>
+            <rect y="4" width="24" height="8" fill="#f1bf00"/>
+            <rect x="6" y="6" width="2.2" height="4" rx="0.5" fill="#aa151b"/>
+          </svg>
+          <span>ES</span>
+        </button>
+        <button type="button" class="lang-btn" data-lang="pl" title="Polski (Wiedźmin)">
+          <svg class="tw3-flag-svg" width="16" height="11" viewBox="0 0 24 16" aria-hidden="true">
+            <rect width="24" height="8" fill="#f4f4f4"/>
+            <rect y="8" width="24" height="8" fill="#dc143c"/>
+          </svg>
+          <span>PL</span>
+        </button>
+        <button type="button" class="lang-btn" data-lang="ja" title="日本語 (ウィッチャー)">
+          <svg class="tw3-flag-svg" width="16" height="11" viewBox="0 0 24 16" aria-hidden="true">
+            <rect width="24" height="16" rx="1.5" fill="#f5f5f5"/>
+            <circle cx="12" cy="8" r="4" fill="#bc002d"/>
+          </svg>
+          <span>JA</span>
+        </button>
+      </div>
+
       <!-- Passo 6: Áudio Ambiente Sintetizado (Web Audio API) -->
-      <button type="button" id="btn-ambient-audio" class="ambient-audio-toggle" title="Ativar/Desativar Som Ambiente Procedural (Vento & Bordão Medieval)">
-        <span id="audio-icon">🔇</span>
+      <button type="button" id="btn-ambient-audio" class="ambient-audio-toggle tw3-auth-audio-btn" title="Ativar/Desativar Som Ambiente Procedural (Vento &amp; Bordão Medieval)">
+        <span id="audio-icon" class="tw3-svg-inline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        </span>
         <span id="audio-label" data-i18n="ambient_audio">Som Ambiente</span>
       </button>
 
-      <!-- Passo 4 & 5: Card Central de Login com Moldura Gótica Metálica -->
-      <div class="witcher-login-card gothic-frame">
-        <!-- 4 Cantoneiras Ornamentais SVG nos cantos (rotacionadas em 0, 90, 180, 270) -->
-        <svg class="corner-bracket corner-tl" viewBox="0 0 40 40">
-          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
-          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
-          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
-        </svg>
-        <svg class="corner-bracket corner-tr" viewBox="0 0 40 40">
-          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
-          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
-          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
-        </svg>
-        <svg class="corner-bracket corner-br" viewBox="0 0 40 40">
-          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
-          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
-          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
-        </svg>
-        <svg class="corner-bracket corner-bl" viewBox="0 0 40 40">
-          <path d="M0,0 L36,0 L36,4 L4,4 L4,36 L0,36 Z" fill="#c89b3c" />
-          <path d="M4,4 L28,4 L28,7 L7,7 L7,28 L4,28 Z" fill="#755a1e" />
-          <circle cx="12" cy="12" r="3" fill="#e5c378" stroke="#1a1d24" stroke-width="1.5" />
-        </svg>
-
+      <!-- Menu Lateral Autêntico estilo The Witcher 3 (ancorado à esquerda, arte livre à direita) -->
+      <div class="witcher-login-card tw3-login-sidebar">
         <!-- Cabeçalho e Medalhão do Lobo Custom SVG -->
         <div class="card-header">
-          <!-- Seletor Multilíngue (i18n) -->
-          <div class="lang-selector-bar" style="display: flex; justify-content: center; gap: 6px; margin-bottom: 12px; z-index: 10;">
-            <button type="button" class="lang-btn active" data-lang="pt" title="Português">🇧🇷 PT</button>
-            <button type="button" class="lang-btn" data-lang="en" title="English">🇺🇸 EN</button>
-            <button type="button" class="lang-btn" data-lang="es" title="Español">🇪🇸 ES</button>
-            <button type="button" class="lang-btn" data-lang="pl" title="Polski (Wiedźmin)">🇵🇱 PL</button>
-            <button type="button" class="lang-btn" data-lang="ja" title="日本語 (ウィッチャー)">🇯🇵 JA</button>
-          </div>
-
-          <div class="wolf-medallion-wrap" style="width:82px;height:82px;margin:0 auto 10px;border-radius:50%;overflow:hidden;border:2px solid #c89b3c;box-shadow:0 0 16px rgba(200,155,60,0.45);background:#120e0a;">
-            <img src="/assets/sprites/gaunter.png" alt="Gaunter O'Dimm" style="width:100%;height:100%;object-fit:cover;object-position:50% 16%;transform:scale(1.35);" onerror="this.src='/sprites_padronizados/gaunter.png'" />
+          <div class="wolf-medallion-wrap">
+            <svg viewBox="0 0 120 120" class="wolf-medallion-svg" aria-label="Medalhão da Escola do Lobo">
+              <defs>
+                <linearGradient id="silverWolf" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#e2e8f0" />
+                  <stop offset="45%" stop-color="#94a3b8" />
+                  <stop offset="100%" stop-color="#475569" />
+                </linearGradient>
+                <linearGradient id="goldBorder" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#f6e05e" />
+                  <stop offset="100%" stop-color="#b7791f" />
+                </linearGradient>
+              </defs>
+              <circle cx="60" cy="60" r="52" fill="#0d0e12" stroke="url(#goldBorder)" stroke-width="2.5"/>
+              <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(200,155,60,0.35)" stroke-width="1" stroke-dasharray="4 3"/>
+              <polygon points="32,20 46,44 26,48" fill="url(#silverWolf)" stroke="#1e293b" stroke-width="1.5"/>
+              <polygon points="88,20 74,44 94,48" fill="url(#silverWolf)" stroke="#1e293b" stroke-width="1.5"/>
+              <polygon points="60,26 42,46 30,68 46,96 60,104 74,96 90,68 78,46" fill="url(#silverWolf)" stroke="#0f172a" stroke-width="2"/>
+              <polygon points="60,30 48,48 60,72 72,48" fill="#cbd5e1" opacity="0.45"/>
+              <polygon points="44,58 54,62 46,67" fill="#ff3b00" class="wolf-eye"/>
+              <polygon points="76,58 66,62 74,67" fill="#ff3b00" class="wolf-eye"/>
+              <polygon points="54,84 66,84 60,92" fill="#1e293b"/>
+              <polygon points="47,89 51,98 54,90" fill="#f8fafc"/>
+              <polygon points="73,89 69,98 66,90" fill="#f8fafc"/>
+            </svg>
           </div>
           <h1 class="card-title-main" data-i18n="game_title">THE WITCHER</h1>
           <p class="card-subtitle-game" data-i18n="game_subtitle">O CONTINENTE • MMORPG</p>
+          <div class="tw3-sidebar-divider" aria-hidden="true">
+            <span class="tw3-divider-line"></span>
+            <span class="tw3-divider-diamond"></span>
+            <span class="tw3-divider-line"></span>
+          </div>
         </div>
 
         <!-- Banner de Erro / Sucesso -->
@@ -127,7 +172,9 @@
           <div class="input-field-group" id="group-auth-username">
             <label for="auth-username" class="field-label" id="label-auth-username" data-i18n="user_label">USUÁRIO / E-MAIL</label>
             <div class="input-with-icon">
-              <span class="field-icon">⚔️</span>
+              <span class="field-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+              </span>
               <input type="text" id="auth-username" required placeholder="Digite seu usuário ou e-mail..." data-i18n-ph="user_placeholder" value="bruxo" autocomplete="username">
             </div>
           </div>
@@ -136,7 +183,9 @@
           <div class="input-field-group hidden" id="group-auth-email">
             <label for="auth-email" class="field-label" data-i18n="email_label">ENDEREÇO DE E-MAIL</label>
             <div class="input-with-icon">
-              <span class="field-icon">📜</span>
+              <span class="field-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
+              </span>
               <input type="email" id="auth-email" placeholder="seu-email@dominio.com" data-i18n-ph="email_placeholder" autocomplete="email">
             </div>
           </div>
@@ -145,9 +194,13 @@
           <div class="input-field-group" id="group-auth-password">
             <label for="auth-password" class="field-label" data-i18n="pwd_label">SENHA SECRETA</label>
             <div class="input-with-icon">
-              <span class="field-icon">🗝️</span>
+              <span class="field-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+              </span>
               <input type="password" id="auth-password" required placeholder="Digite sua senha..." data-i18n-ph="pwd_placeholder" value="witcher123" autocomplete="current-password">
-              <button type="button" id="btn-toggle-password" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+              <button type="button" id="btn-toggle-password" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
           </div>
 
@@ -155,9 +208,13 @@
           <div class="input-field-group hidden" id="group-auth-confirm-password">
             <label for="auth-password-confirm" class="field-label" data-i18n="confirm_pwd_label">CONFIRME A SENHA</label>
             <div class="input-with-icon">
-              <span class="field-icon">🔒</span>
+              <span class="field-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
               <input type="password" id="auth-password-confirm" placeholder="Repita sua senha..." data-i18n-ph="confirm_pwd_placeholder" autocomplete="new-password">
-              <button type="button" id="btn-toggle-password-confirm" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+              <button type="button" id="btn-toggle-password-confirm" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
           </div>
 
@@ -207,24 +264,34 @@
             <div class="input-field-group">
               <label for="forgot-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
-                <span class="field-icon">👤</span>
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </span>
                 <input type="text" id="forgot-identifier" required placeholder="Digite usuário ou e-mail...">
               </div>
             </div>
             <div class="input-field-group">
               <label for="forgot-new-pwd" class="field-label">NOVA SENHA</label>
               <div class="input-with-icon">
-                <span class="field-icon">🗝️</span>
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+                </span>
                 <input type="password" id="forgot-new-pwd" required placeholder="Digite a nova senha...">
-                <button type="button" id="btn-toggle-forgot-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+                <button type="button" id="btn-toggle-forgot-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
               </div>
             </div>
             <div class="input-field-group">
               <label for="forgot-confirm-pwd" class="field-label">CONFIRME A NOVA SENHA</label>
               <div class="input-with-icon">
-                <span class="field-icon">🔒</span>
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                </span>
                 <input type="password" id="forgot-confirm-pwd" required placeholder="Repita a nova senha...">
-                <button type="button" id="btn-toggle-forgot-confirm-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">👁️</button>
+                <button type="button" id="btn-toggle-forgot-confirm-pwd" class="btn-toggle-pwd" title="Mostrar/Ocultar Senha">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
               </div>
             </div>
             <button type="button" id="btn-submit-forgot" class="btn-enter-continent">
@@ -251,14 +318,18 @@
             <div class="input-field-group">
               <label for="confirm-email-identifier" class="field-label">USUÁRIO OU E-MAIL</label>
               <div class="input-with-icon">
-                <span class="field-icon">👤</span>
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </span>
                 <input type="text" id="confirm-email-identifier" required placeholder="Digite usuário ou e-mail...">
               </div>
             </div>
             <div class="input-field-group">
               <label for="confirm-email-code" class="field-label">CÓDIGO DE ATIVAÇÃO</label>
               <div class="input-with-icon">
-                <span class="field-icon">📜</span>
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
+                </span>
                 <input type="text" id="confirm-email-code" placeholder="Código (deixe vazio para confirmar direto)">
               </div>
             </div>
@@ -300,17 +371,16 @@
           <!-- Bloco 1 (Esquerda ~32%): Vitrine do Herói -->
           <section class="tw3-dispatch-block tw3-block-hero">
             <div class="tw3-hero-stage-portrait">
-              <div class="tw3-heraldic-glow"></div>
+              <div class="tw3-heraldic-ring" aria-hidden="true"></div>
+              <div class="tw3-heraldic-glow" aria-hidden="true"></div>
               <img id="showcase-portrait-img" src="/assets/portraits/geralt_bust.png" alt="Personagem" class="tw3-stage-bust-img">
             </div>
             <div class="tw3-hero-stage-meta">
-              <div id="showcase-level-pill" class="showcase-level-pill">Nv. 1 • Disponível</div>
+              <div id="showcase-level-pill" class="showcase-level-pill">Nv. 1</div>
               <h2 id="showcase-hero-name" class="showcase-name">Geralt de Rívia</h2>
-              <div id="showcase-hero-title" class="showcase-title">O Lobo Branco</div>
+              <div id="showcase-hero-title" class="showcase-title hidden"></div>
               <div id="showcase-role-pills" class="tw3-role-pills"></div>
-              <p id="showcase-hero-desc" class="showcase-desc-text">
-                Combate corpo a corpo com espadas e Sinais.
-              </p>
+              <div id="showcase-passive-modes" class="tw3-passive-modes-box"></div>
             </div>
           </section>
 
@@ -2055,9 +2125,9 @@
   <script src="/socket.io/socket.io.js?v=20261217_atlas_fix12"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script src="/js/vfxDirectionSync.js?v=20261221_hudDomeHattori"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261221_hudDomeHattori"></script>
-  <script type="module" src="/js/main.js?v=20261221_hudDomeHattori"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261221_loginSelectTW3"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261221_loginSelectTW3"></script>
+  <script type="module" src="/js/main.js?v=20261221_loginSelectTW3"></script>
 
 </body>
 </html>

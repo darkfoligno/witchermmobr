@@ -68,7 +68,7 @@ export function execFileAsync(cmd, args, options = {}) {
 }
 
 const adminAuthFailures = new Map(); // ip -> { count, windowStart, blockedUntil }
-const ADMIN_AUTH_MAX_FAILS = 10;
+const ADMIN_AUTH_MAX_FAILS = 5;
 const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
 
 function timingSafeKeyEqual(provided, expected) {
@@ -84,6 +84,10 @@ export function createAdminAuthMiddleware(ADMIN_KEY) {
     const ip = req.ip || req.socket?.remoteAddress || "127.0.0.1";
     const now = Date.now();
     const rec = adminAuthFailures.get(ip);
+
+    if (rec && rec.blockedUntil && now < rec.blockedUntil) {
+      return res.status(429).json({ ok: false, error: "Muitas tentativas inválidas. IP bloqueado por 15 minutos." });
+    }
 
     const authHeader = req.headers["authorization"];
     if (authHeader && authHeader.startsWith("Basic ")) {
@@ -118,10 +122,6 @@ export function createAdminAuthMiddleware(ADMIN_KEY) {
           return next();
         }
       } catch {}
-    }
-
-    if (rec && rec.blockedUntil && now < rec.blockedUntil) {
-      return res.status(429).json({ ok: false, error: "Muitas tentativas inválidas. Tente novamente mais tarde." });
     }
 
     const key = req.headers["x-admin-key"];

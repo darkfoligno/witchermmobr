@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin
-Disallow: /api/admin
+Disallow: /admin/
+Disallow: /api/
 
 Sitemap: https://playwitchermmo.squareweb.app/sitemap.xml

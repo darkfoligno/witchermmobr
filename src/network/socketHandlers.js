@@ -17,6 +17,7 @@ import { EXCLUDED_BESTIARY_CODES, getEligibleCap15BestiaryCodes, ROCHE_CHAPTER_M
 import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 import { canSellItemForFlorins, MarketListingInputSchema } from "../game/auctionFlorinsPolicy.js";
 import { syncCharacterProgression } from "../game/progressionSync.js";
+import { recordAndCheckAntiMacro, clearAntiMacroForPlayer } from "../security/antiMacro.js";
 
 // 14 Heróis bloqueados inicialmente para contas não-admin (desbloqueio via cartas de Gwent com Gaunter O'Dimm)
 // 9 Iniciais sempre liberados: ciri, dandelion, eskel, geralt, keira, lambert, triss, yennefer, zoltan
@@ -235,6 +236,30 @@ export function registerSocketHandlers(io, gameEngine) {
     let authenticatedUser = null;
     const clientIp = getSocketClientIp(socket);
     const socketRateBuckets = new Map();
+
+    // Token Bucket / Flood Limiter global por socket (> 45 eventos/seg -> throttle / flood extremo -> desconexão)
+    let floodWindowStart = Date.now();
+    let floodCount = 0;
+    let floodViolations = 0;
+    socket.use((_packet, next) => {
+      const now = Date.now();
+      if (now - floodWindowStart >= 1000) {
+        floodWindowStart = now;
+        floodCount = 1;
+        return next();
+      }
+      floodCount += 1;
+      if (floodCount > 45) {
+        floodViolations += 1;
+        if (floodViolations >= 5) {
+          socket.emit("system_event", { category: "system", text: "Conexão encerrada por excesso de pacotes." });
+          socket.disconnect(true);
+          return;
+        }
+        return;
+      }
+      return next();
+    });
 
     const maintInit = getServerStatus();
     if (maintInit.offline) {
@@ -1830,6 +1855,13 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 6. Lançamento de Habilidades (1 a 8)
     safeOn("player_cast_skill", ({ slot, targetData } = {}) => {
+      if (currentPlayer) {
+        const am = recordAndCheckAntiMacro(currentPlayer, "player_cast_skill", Date.now(), clientIp);
+        if (am.suspicious) {
+          if (currentPlayer._antiMacroThrottleUntil && Date.now() < currentPlayer._antiMacroThrottleUntil) return;
+          currentPlayer._antiMacroThrottleUntil = Date.now() + am.throttleMs;
+        }
+      }
       if (currentPlayer?._gatheringActive) {
         gameEngine.gatheringSystem?.cancel(currentPlayer.id, "Coleta cancelada ao atacar.");
       }
@@ -3085,6 +3117,11 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("chest_open", async ({ chestId } = {}) => {
       if (!currentPlayer || !chestId) return;
       if (!enforceLimit("chest_open", 4, 8, 5000)) return;
+      const amChest = recordAndCheckAntiMacro(currentPlayer, "chest_open", Date.now(), clientIp);
+      if (amChest.suspicious) {
+        if (currentPlayer._antiMacroChestUntil && Date.now() < currentPlayer._antiMacroChestUntil) return;
+        currentPlayer._antiMacroChestUntil = Date.now() + amChest.throttleMs;
+      }
       if (!socket._interactKeyCooldowns) socket._interactKeyCooldowns = new Map();
       const chestKey = `chest:${currentPlayer.id}:${chestId}`;
       const nowChest = Date.now();

@@ -46,13 +46,11 @@ function validateProductionSecrets() {
   if (process.env.NODE_ENV !== "production") return;
   const jwtSecret = process.env.JWT_SECRET || "";
   const adminKey = process.env.ADMIN_KEY || "";
-  const defaultJwt = "witcher_mmo_super_secret_key_2026_wolf_school";
-  const defaultAdmin = "bruxo123";
-  if (!jwtSecret || jwtSecret === defaultJwt || jwtSecret.length < 32) {
-    console.warn("[Security] Aviso: JWT_SECRET ausente/padrão em produção — usando fallback interno de CONFIG.");
+  if (!jwtSecret || jwtSecret.length < 32) {
+    console.warn("[Security] Aviso: JWT_SECRET ausente ou curto em produção (< 32 chars).");
   }
-  if (!adminKey || adminKey === defaultAdmin || adminKey.length < 32) {
-    console.warn("[Security] Aviso: ADMIN_KEY ausente/padrão em produção.");
+  if (!adminKey || adminKey.length < 32) {
+    console.warn("[Security] Aviso: ADMIN_KEY ausente ou curto em produção (< 32 chars).");
   }
 }
 validateProductionSecrets();
@@ -62,6 +60,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
 
 const app = express();
+app.disable("x-powered-by");
 const trustProxyRaw = process.env.TRUST_PROXY;
 const trustProxyVal = trustProxyRaw === undefined
   ? 1
@@ -89,19 +88,22 @@ const io = new Server(server, {
   maxHttpBufferSize: 1e5 // 100 KB
 });
 
-const allowedCorsOrigins = new Set(
-  String(process.env.CORS_ORIGINS || "")
+const allowedCorsOrigins = new Set([
+  "https://playwitchermmo.squareweb.app",
+  ...String(process.env.CORS_ORIGINS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
-);
+]);
 app.use((req, res, next) => {
   const reqHost = String(req.get("x-forwarded-host") || req.get("host") || "").toLowerCase();
   return cors({
     origin: (origin, cb) => {
       if (!origin) return cb(null, true);
-      if (allowedCorsOrigins.size === 0 || allowedCorsOrigins.has(origin)) return cb(null, true);
-      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+      if (allowedCorsOrigins.has(origin)) return cb(null, true);
+      if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        return cb(null, true);
+      }
       try {
         if (new URL(origin).host.toLowerCase() === reqHost) return cb(null, true);
       } catch {}
@@ -111,6 +113,13 @@ app.use((req, res, next) => {
   })(req, res, next);
 });
 app.use(cookieParser());
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
 
 // Fase 1.6 (Item E.4): Helmet com CSP em modo report-only + compatibilidade com HTTPS/WSS externos
 const cspViolations = [];
@@ -147,16 +156,24 @@ app.post("/api/csp-report", express.json({ type: ["application/csp-report", "app
   }
   res.status(204).end();
 });
+function safeTimingEqual(aStr, bStr) {
+  if (typeof aStr !== "string" || typeof bStr !== "string" || !aStr || !bStr) return false;
+  const a = Buffer.from(aStr, "utf8");
+  const b = Buffer.from(bStr, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 app.get("/api/csp-report", (req, res) => {
   const providedKey = String(req.headers["x-admin-key"] || req.query?.key || "");
-  if (!CONFIG.ADMIN_KEY || providedKey !== CONFIG.ADMIN_KEY) {
+  if (!CONFIG.ADMIN_KEY || !safeTimingEqual(providedKey, String(CONFIG.ADMIN_KEY))) {
     return res.status(403).json({ ok: false, error: "Acesso restrito." });
   }
   res.json({ count: cspViolations.length, violations: cspViolations });
 });
 
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+app.use(express.json({ limit: "512kb" }));
+app.use(express.urlencoded({ extended: true, limit: "512kb" }));
 
 function computeClientBuildId(pubDir) {
   let maxMtime = 0;
@@ -193,8 +210,12 @@ const extractAdminCookieToken = (req) => {
 };
 
 // Proteção total de /admin, /adm e /admin.html via sessão ADM logada ou HTTP Basic Auth
-const ADMIN_PAGE_KEY = process.env.ADMIN_KEY || "witcher_mmo_dev_admin_key_123";
+const buildAdminCookie = (req, jwtToken) => {
+  const isHttps = Boolean(req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https"));
+  return `witcher_admin_session=${encodeURIComponent(jwtToken)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}; Max-Age=604800`;
+};
 const requireAdminPageAuth = async (req, res, next) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
   const auth = String(req.headers.authorization || "");
   const bearerJwt = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const queryJwt = typeof req.query?.token === "string" ? req.query.token.trim() : "";
@@ -206,7 +227,7 @@ const requireAdminPageAuth = async (req, res, next) => {
       const user = await AuthManager.verifySession(jwtToken);
       if (user && user.isAdmin) {
         if (!cookieToken) {
-          res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(jwtToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+          res.setHeader("Set-Cookie", buildAdminCookie(req, jwtToken));
         }
         req.adminUser = user;
         return next();
@@ -217,14 +238,12 @@ const requireAdminPageAuth = async (req, res, next) => {
     } catch {}
   }
 
-  if (auth.startsWith("Basic ")) {
+  if (auth.startsWith("Basic ") && CONFIG.ADMIN_KEY) {
     try {
       const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
       const colonIdx = decoded.indexOf(":");
       const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
-      const bufA = Buffer.from(pass);
-      const bufB = Buffer.from(String(ADMIN_PAGE_KEY));
-      if (bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB)) {
+      if (safeTimingEqual(pass, String(CONFIG.ADMIN_KEY))) {
         return next();
       }
     } catch {}
@@ -389,8 +408,21 @@ app.get("/js/smartCollisionDetector.js", (_req, res) => {
   res.sendFile(path.join(rootDir, "src", "utils", "smartCollisionDetector.js"));
 });
 
-// Zero cache global para TODAS as rotas /api/*
+// Bloqueio explícito (404) contra exposição de Git, .env, bancos SQLite, código-fonte e backups
+app.use((req, res, next) => {
+  const p = String(req.path || "").toLowerCase();
+  if (
+    /^\/(\.git|\.env|database|src|scripts|package\.json|package-lock\.json|ecosystem\.config)/i.test(p) ||
+    /\.(db|db-wal|db-shm|sqlite|sql|bak|pem|key|env)$/i.test(p)
+  ) {
+    return res.status(404).end();
+  }
+  next();
+});
+
+// Zero cache global e noindex para TODAS as rotas /api/*
 app.use("/api", (_req, res, next) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.setHeader("Pragma", "no-cache");
   res.setHeader("Expires", "0");
@@ -398,8 +430,8 @@ app.use("/api", (_req, res, next) => {
 });
 
 // Arquivos Estáticos do Frontend (Phaser 3, Sprites e Assets)
-// Imagens de mapas e uploads nunca ficam em cache antigo; .html/.js/.css (exceto /lib/) usam no-cache para revalidação segura
 app.use(express.static(path.join(rootDir, "public"), {
+  dotfiles: "deny",
   etag: true,
   maxAge: 0,
   setHeaders: (res, filePath) => {
@@ -463,7 +495,25 @@ app.get("/api/server-status", (_req, res) => {
   }
 });
 
-app.use(["/api/auth/login", "/api/auth/register"], (_req, res, next) => {
+const authHttpHits = new Map(); // ip -> { count, windowStart }
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_RATE_MAX_REQ = 10;
+const authRateLimiter = (req, res, next) => {
+  const ip = req.ip || req.socket?.remoteAddress || "127.0.0.1";
+  const now = Date.now();
+  const rec = authHttpHits.get(ip);
+  if (!rec || now - rec.windowStart > AUTH_RATE_WINDOW_MS) {
+    authHttpHits.set(ip, { count: 1, windowStart: now });
+    return next();
+  }
+  rec.count += 1;
+  if (rec.count > AUTH_RATE_MAX_REQ) {
+    return res.status(429).json({ ok: false, error: "Muitas tentativas de autenticação. Aguarde 15 minutos." });
+  }
+  return next();
+};
+
+app.use(["/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify"], authRateLimiter, (_req, res, next) => {
   const st = getServerStatus();
   if (st.offline) {
     return res.status(503).json({ ok: false, error: st.message, maintenance: true });
@@ -477,7 +527,7 @@ app.post("/api/auth/login", async (req, res) => {
     const out = await AuthManager.login(username, password);
     if (!out.success) return res.status(401).json({ ok: false, error: out.reason });
     if (out.user?.isAdmin && out.token) {
-      res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(out.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+      res.setHeader("Set-Cookie", buildAdminCookie(req, out.token));
     }
     return res.json({ ok: true, token: out.token, user: out.user, characters: out.characters });
   } catch (err) {
@@ -493,7 +543,7 @@ app.post("/api/auth/session-cookie", async (req, res) => {
     if (!token) return res.status(401).json({ ok: false });
     const user = await AuthManager.verifySession(token);
     if (!user || !user.isAdmin) return res.status(403).json({ ok: false });
-    res.setHeader("Set-Cookie", `witcher_admin_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+    res.setHeader("Set-Cookie", buildAdminCookie(req, token));
     return res.json({ ok: true });
   } catch {
     return res.status(401).json({ ok: false });

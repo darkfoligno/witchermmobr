@@ -1,10 +1,17 @@
 node_modules/
 .env
+.env.*
+!.env.example
 database/backups/
 database/*.db
 database/local.db*
 database/*.db-wal
 database/*.db-shm
+*.sqlite
+*.db
+*.bak
+*.pem
+*.key
 *.log
 .DS_Store
 Thumbs.db

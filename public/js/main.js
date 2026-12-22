@@ -1,3 +1,12 @@
+// Em produção, silencia logs verbosos no console do navegador para dificultar engenharia reversa
+try {
+  const h = String(window.location.hostname || "").toLowerCase();
+  if (h && h !== "localhost" && h !== "127.0.0.1") {
+    console.log = () => {};
+    console.debug = () => {};
+  }
+} catch {}
+
 // Limpa cache local antigo após reset zero do banco de dados
 try {
   const RESET_EPOCH = "20261206_zero_v1";

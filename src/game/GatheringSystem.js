@@ -252,6 +252,10 @@ export class GatheringSystem {
         itemId: loot.itemId,
         resultText: loot.text
       });
+
+      if (type === "fishing" && String(mapId || "").toLowerCase() === "pomarbranco") {
+        this.engine?.onTutorialFishingComplete?.(player, socket);
+      }
     });
   }
 }

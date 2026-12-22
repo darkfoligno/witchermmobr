@@ -7304,8 +7304,16 @@ const HERO_STANCE_SUMMARIES = {
       .replace(/\b\w/g, (c) => c.toUpperCase())
       .trim();
 
-    listEl.innerHTML = activeEntries.map(([qid, prog]) => {
+    const sortedEntries = [...activeEntries].sort(([idA, progA], [idB, progB]) => {
+      const isTutA = String(idA).startsWith("q_tut_") || String(progA?.category || "").toLowerCase() === "tutorial";
+      const isTutB = String(idB).startsWith("q_tut_") || String(progB?.category || "").toLowerCase() === "tutorial";
+      if (isTutA !== isTutB) return isTutA ? -1 : 1;
+      return 0;
+    });
+
+    listEl.innerHTML = sortedEntries.map(([qid, prog]) => {
       const meta = allQ.find((q) => q.id === qid);
+      const isTut = String(qid).startsWith("q_tut_") || String(prog?.category || meta?.category || "").toLowerCase() === "tutorial";
       const title = prog.title || meta?.title || qid;
       const count = Number(prog.progress || 0);
       const target = Math.max(1, Number(prog.target_count || meta?.target_count || 1));
@@ -7319,8 +7327,25 @@ const HERO_STANCE_SUMMARIES = {
       const npcLabel = prog.npc_name || meta?.npc_name || prettyId(prog.npc_id || meta?.npc_id);
 
       let shortObj;
+      let checklistHtml = "";
       if (done) {
-        shortObj = npcLabel ? `Entregue para ${npcLabel}` : "Pronta para entregar";
+        shortObj = isTut ? "Fale com Dev (GM) na Taverna" : (npcLabel ? `Entregue para ${npcLabel}` : "Pronta para entregar");
+      } else if (qid === "q_tut_6") {
+        shortObj = `Converse e explore os 4 conteúdos (${count}/4)`;
+        const st = this.localPlayerState?.flags?.tut_6_steps || {};
+        const subItems = [
+          { key: "crach_drakkar", label: "Crach: Battle Royale Drakkar" },
+          { key: "lugos_pvp", label: "Lugos: Como desafiar PVP" },
+          { key: "barao_wb", label: "Barão: Horários World Boss" },
+          { key: "vivaldi_auction", label: "Vivaldi: Visitar o Leilão" }
+        ];
+        checklistHtml = `<div style="margin-top:3px; display:flex; flex-direction:column; gap:1px;">` +
+          subItems.map((si) => {
+            const ok = Boolean(st[si.key]);
+            return `<div style="font-size:0.6rem; color:${ok ? "#9ae6b4" : "#cbd5e0"};">${ok ? "1/1" : "0/1"} - ${si.label}</div>`;
+          }).join("") + `</div>`;
+      } else if (isTut && (prog.description || meta?.description)) {
+        shortObj = prog.description || meta?.description;
       } else if (tType === "collect_item" || tType === "collect" || tType === "item") {
         const cleanItem = itemLabel || title.replace(/^Coleta:\s*/i, "");
         shortObj = `Colete ${target} ${cleanItem}: ${count}/${target}`;
@@ -7339,12 +7364,13 @@ const HERO_STANCE_SUMMARIES = {
         shortObj = `${title}: ${count}/${target}`;
       }
       return `
-        <div style="width:100%; box-sizing:border-box; padding:5px 7px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : "#ffca28"}; display:flex; flex-direction:column; gap:2px;">
+        <div style="width:100%; box-sizing:border-box; padding:5px 7px; border-radius:4px; background:rgba(16,12,8,0.92); border-left:2.5px solid ${done ? "#48bb78" : (isTut ? "#f6ad55" : "#ffca28")}; display:flex; flex-direction:column; gap:2px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; width:100%;">
-            <span style="font-size:0.7rem; font-weight:700; color:#ffd54f; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(title)}</span>
+            <span style="font-size:0.7rem; font-weight:700; color:${isTut ? "#fbd38d" : "#ffd54f"}; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${isTut ? "[TUTORIAL] " : ""}${escapeHtml(title)}</span>
             <span style="font-size:0.68rem; color:${done ? "#68d391" : "#f0e6d2"}; font-weight:700; flex-shrink:0;">${count}/${target}</span>
           </div>
-          <div style="font-size:0.63rem; line-height:1.25; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(shortObj)}</div>
+          <div style="font-size:0.63rem; line-height:1.25; color:${done ? "#9ae6b4" : "#d6cfc2"}; white-space:normal;">${escapeHtml(shortObj)}</div>
+          ${checklistHtml}
         </div>
       `;
     }).join("");

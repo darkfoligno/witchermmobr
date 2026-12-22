@@ -4447,6 +4447,67 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
+      // Injeta atalho do Tutorial Oficial (Dev GM na Taverna)
+      if (String(npcId || "").toLowerCase() === "npc_dev_gm" && (page.id === "page_intro" || !page.id)) {
+        const TUT_CHAIN = [
+          { id: "q_tut_1", title: "Primeiro Passo", next: "q_tut_2" },
+          { id: "q_tut_2", title: "Melhorando Armas e Equipamentos", next: "q_tut_3" },
+          { id: "q_tut_3", title: "Usando o Laboratório", next: "q_tut_4" },
+          { id: "q_tut_4", title: "Pescando e Minerando", next: "q_tut_5" },
+          { id: "q_tut_5", title: "Treinando Personagens", next: "q_tut_6" },
+          { id: "q_tut_6", title: "Explorando os Conteúdos do Jogo", next: null }
+        ];
+        // Remove botão genérico de entregar duplicado caso seja q_tut_*
+        const tutIds = new Set(TUT_CHAIN.map((t) => t.id));
+        const filtered = resolvedOptions.filter((o) => !tutIds.has(o.questId));
+        resolvedOptions.length = 0;
+        resolvedOptions.push(...filtered);
+
+        let injected = false;
+        for (const step of TUT_CHAIN) {
+          const cq = progMap[step.id];
+          if (cq?.status === "active") {
+            const prog = Number(cq.progress || 0);
+            const tgt = Math.max(1, Number(cq.target_count || 1));
+            if (prog >= tgt) {
+              resolvedOptions.unshift({
+                text: step.id === "q_tut_6"
+                  ? "COMPLETAR TUTORIAL (+1 LEVEL UP + 350 Coroas)"
+                  : `Completar ${step.title}`,
+                action: "tutorial_complete_step",
+                questId: step.id,
+                nextQuestId: step.next
+              });
+            } else {
+              resolvedOptions.unshift({
+                text: `[Tutorial em Progresso ${prog}/${tgt}] ${step.title}`,
+                action: "tutorial_status_info",
+                questId: step.id
+              });
+            }
+            injected = true;
+            break;
+          }
+        }
+        if (!injected) {
+          for (let i = 0; i < TUT_CHAIN.length; i++) {
+            const cur = TUT_CHAIN[i];
+            const cq = progMap[cur.id];
+            if (!cq) {
+              const prevDone = i === 0 || progMap[TUT_CHAIN[i - 1].id]?.status === "completed";
+              if (prevDone) {
+                resolvedOptions.unshift({
+                  text: `Iniciar ${cur.title}`,
+                  action: "tutorial_offer_step",
+                  questId: cur.id
+                });
+              }
+              break;
+            }
+          }
+        }
+      }
+
       // Injeta opção "Me dê uma missão nova" no diálogo introdutório do Gaunter O'Dimm
       if (String(npcId || "").toLowerCase() === "gaunter" && (page.id === "page_intro" || !page.id)) {
         if (!resolvedOptions.some((o) => o.action === "gaunter_dynamic_quest")) {
@@ -4514,6 +4575,13 @@ export class GameScene extends Phaser.Scene {
             const act = opt.action || (opt.nextPage ? "goto_page" : "close");
             const destPage = opt.target || opt.targetPage || opt.nextPage;
             if ((act === "goto_page" || act === "page") && destPage) {
+              if (destPage === "page_drakkar_info") {
+                this.socket?.emit("tutorial_substep", { step: "crach_drakkar" });
+              } else if (destPage === "page_how_pvp") {
+                this.socket?.emit("tutorial_substep", { step: "lugos_pvp" });
+              } else if (destPage === "page_wb_schedule") {
+                this.socket?.emit("tutorial_substep", { step: "barao_wb" });
+              }
               showPage(destPage);
             } else if (act === "open_shop" || act === "shop" || act === "open_npc_shop") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
@@ -4535,8 +4603,100 @@ export class GameScene extends Phaser.Scene {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.uiManager?.openArminhoLabModal?.();
             } else if (act === "open_market") {
+              this.socket?.emit("tutorial_substep", { step: "vivaldi_auction" });
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.dispatchEvent(new CustomEvent("open_market_dialog"));
+            } else if (act === "tutorial_offer_step" && opt.questId) {
+              const TUT_OFFER_COPY = {
+                q_tut_2: {
+                  title: "Melhorando Armas e Equipamentos",
+                  text: "Vou lhe entregar 2x Lingote de Meteorito e 1x Lingote de Aço Negro. Vá até a Forja do Hattori em Pomar Branco e melhore uma arma para +1!\n\nRecompensas: 120 Coroas + 90 EXP",
+                  btn: "Aceitar Missão"
+                },
+                q_tut_3: {
+                  title: "Usando o Laboratório",
+                  text: "Tome 8x Mutagênico Azul. Vá até o druida Arminho em Pomar Branco e crie 1 Elixir Élfico no Laboratório!\n\nRecompensas: 150 Coroas + 120 EXP",
+                  btn: "Aceitar Missão"
+                },
+                q_tut_4: {
+                  title: "Pescando e Minerando",
+                  text: "Tome sua Vara de Pesca e sua Picareta! Use a Vara nos pontos brilhantes da água para pescar e a Picareta nas rochas para minerar minérios. Conclua 1 pesca em Pomar Branco!\n\nRecompensas: 180 Coroas + 150 EXP",
+                  btn: "Aceitar Missão"
+                },
+                q_tut_5: {
+                  title: "Treinando Personagens",
+                  text: "Você pode deixar outro herói treinando offline com Crach an Craite para evoluir enquanto joga (ele não pode ser usado durante o treino). Coloque um herói para treinar!\n\nRecompensas: 220 Coroas + 180 EXP",
+                  btn: "Aceitar Missão"
+                },
+                q_tut_6: {
+                  title: "Explorando os Conteúdos do Jogo",
+                  text: "Fale com Crach (Drakkar), Lugos (como desafiar no PVP), Barão (Horários dos World Bosses) e visite o Leilão pelo Vivaldi.\n\nRecompensa: +1 LEVEL UP garantido + 350 Coroas",
+                  btn: "Aceitar Missão"
+                }
+              };
+              const info = TUT_OFFER_COPY[opt.questId] || { title: opt.text, text: "Deseja iniciar esta etapa do Tutorial?", btn: "Aceitar Missão" };
+              window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                detail: {
+                  speaker: npcData.name,
+                  title: `Tutorial: ${info.title}`,
+                  text: info.text,
+                  avatar: defaultAvatar,
+                  options: [
+                    { text: info.btn, confirm: true },
+                    { text: "Recusar", confirm: false }
+                  ],
+                  onSelectOption: (choice) => {
+                    if (!choice.confirm) return showPage("page_intro");
+                    if (this._acceptLockUntil && Date.now() < this._acceptLockUntil) return;
+                    this._acceptLockUntil = Date.now() + 1500;
+                    this.socket?.once("quest_accepted", () => {
+                      this._acceptLockUntil = 0;
+                      this.socket?.emit("quest_sync");
+                      showPage("page_intro");
+                    });
+                    this.socket?.emit("quest_accept", { questId: opt.questId });
+                  }
+                }
+              }));
+            } else if (act === "tutorial_complete_step" && opt.questId) {
+              if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
+              this._turnInLockUntil = Date.now() + 1800;
+              this.socket?.once("quest_completed", () => {
+                this._turnInLockUntil = 0;
+                this.socket?.emit("quest_sync");
+                if (opt.nextQuestId) {
+                  // Oferece imediatamente a próxima etapa do tutorial com Aceitar / Recusar
+                  setTimeout(() => {
+                    const nextTitles = {
+                      q_tut_2: "Melhorando Armas e Equipamentos",
+                      q_tut_3: "Usando o Laboratório",
+                      q_tut_4: "Pescando e Minerando",
+                      q_tut_5: "Treinando Personagens",
+                      q_tut_6: "Explorando os Conteúdos do Jogo"
+                    };
+                    showPage("page_intro");
+                    const TUT_OFFER_BTN = document.querySelector("#npc-dialog-actions .npc-choice-btn");
+                    if (TUT_OFFER_BTN && TUT_OFFER_BTN.textContent.includes(nextTitles[opt.nextQuestId] || "")) {
+                      TUT_OFFER_BTN.click();
+                    }
+                  }, 180);
+                } else {
+                  document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+                }
+              });
+              this.socket?.emit("quest_turn_in", { questId: opt.questId, npcId });
+            } else if (act === "tutorial_status_info" && opt.questId) {
+              const prog = progMap[opt.questId];
+              window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                detail: {
+                  speaker: npcData.name,
+                  title: "Tutorial em Andamento",
+                  text: prog?.description || "Conclua o objetivo atual e retorne até mim na Taverna do Pomar Branco.",
+                  avatar: defaultAvatar,
+                  options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
+                  onSelectOption: () => showPage("page_intro")
+                }
+              }));
             } else if (act === "open_rei_pescador_trade") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.dispatchEvent(new CustomEvent("open_rei_pescador_trade_modal"));

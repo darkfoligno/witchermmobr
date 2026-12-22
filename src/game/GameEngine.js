@@ -681,6 +681,92 @@ export class GameEngine {
     }).catch(() => {});
   }
 
+  async advanceTutorialQuest(player, socket, questId, progressVal = 1) {
+    if (!player?.id || !questId) return false;
+    try {
+      const cqRes = await db.execute({
+        sql: "SELECT status, progress, target_count FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'active' LIMIT 1",
+        args: [player.id, questId]
+      });
+      if (!cqRes.rows?.length) return false;
+      const row = cqRes.rows[0];
+      const target = Math.max(1, Number(row.target_count || 1));
+      const nextProg = Math.min(target, Math.max(Number(row.progress || 0), Number(progressVal || 1)));
+      if (nextProg === Number(row.progress || 0)) return false;
+
+      await db.execute({
+        sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'active'",
+        args: [nextProg, player.id, questId]
+      });
+
+      const sock = socket || (player.socketId ? this.io?.to(player.socketId) : null);
+      sock?.emit("quest_progress_update", { questId, progress: nextProg, targetCount: target });
+      if (nextProg >= target) {
+        sock?.emit("system_event", {
+          category: "quest",
+          text: "Etapa do Tutorial concluída! Volte ao GM na Taverna do Pomar Branco para entregar a missão."
+        });
+      }
+      return true;
+    } catch (err) {
+      console.warn("[Tutorial] Erro ao avançar quest:", err?.message || err);
+      return false;
+    }
+  }
+
+  async markTutorial6Substep(player, socket, stepKey) {
+    const VALID_STEPS = ["crach_drakkar", "lugos_pvp", "barao_wb", "vivaldi_auction"];
+    if (!player?.id || !VALID_STEPS.includes(stepKey)) return false;
+    try {
+      const cqRes = await db.execute({
+        sql: "SELECT status, progress FROM character_quests WHERE character_id = ? AND quest_id = 'q_tut_6' AND status = 'active' LIMIT 1",
+        args: [player.id]
+      });
+      if (!cqRes.rows?.length) return false;
+
+      player.flags = player.flags || {};
+      const curSteps = {
+        crach_drakkar: false,
+        lugos_pvp: false,
+        barao_wb: false,
+        vivaldi_auction: false,
+        ...(player.flags.tut_6_steps || {})
+      };
+      if (curSteps[stepKey]) return true;
+      curSteps[stepKey] = true;
+      player.flags.tut_6_steps = curSteps;
+      player.markDirty?.("flags");
+      await db.execute({
+        sql: "UPDATE characters SET flags = ? WHERE id = ?",
+        args: [JSON.stringify(player.flags), player.id]
+      });
+
+      const doneCount = VALID_STEPS.filter((k) => Boolean(curSteps[k])).length;
+      await db.execute({
+        sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_tut_6' AND status = 'active'",
+        args: [doneCount, player.id]
+      });
+
+      const sock = socket || (player.socketId ? this.io?.to(player.socketId) : null);
+      sock?.emit("self_stats", player.toSelfStats());
+      sock?.emit("quest_progress_update", { questId: "q_tut_6", progress: doneCount, targetCount: 4 });
+      sock?.emit("system_event", {
+        category: "quest",
+        text: doneCount >= 4
+          ? "Tutorial (4/4): Todos os conteúdos explorados! Volte ao GM na Taverna para COMPLETAR O TUTORIAL."
+          : `Tutorial: Sub-objetivo concluído (${doneCount}/4).`
+      });
+      return true;
+    } catch (err) {
+      console.warn("[Tutorial] Erro em markTutorial6Substep:", err?.message || err);
+      return false;
+    }
+  }
+
+  onTutorialFishingComplete(player, socket) {
+    return this.advanceTutorialQuest(player, socket, "q_tut_4", 1);
+  }
+
   onGaunterMonsterKill(player, monster) {
     const gq = player?.flags?.gaunter_quest;
     if (!gq || gq.completed) return;

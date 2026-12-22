@@ -4191,6 +4191,181 @@ const MIGRATIONS = [
         }
       }
     }
+  },
+  {
+    version: "055_official_tutorial_chain",
+    description: "Registra a cadeia oficial de 6 missões fixas do Tutorial (NPC Dev GM na Taverna do Pomar Branco).",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_055_official_tutorial_chain");
+
+      const qCols = new Set((await client.execute("PRAGMA table_info(game_quests)")).rows.map((r) => String(r.name)));
+      if (!qCols.has("is_fixed")) {
+        await client.execute("ALTER TABLE game_quests ADD COLUMN is_fixed INTEGER DEFAULT 0");
+      }
+
+      const tutorialQuests = [
+        {
+          id: "q_tut_1",
+          category: "tutorial",
+          title: "Primeiro Passo",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Vá até a Taverna do Pomar Branco e converse com o GM.",
+          lore: "Todo grande bruxo começa conhecendo quem mantém o Continente de pé. Entre na Taverna do Pomar Branco e fale com o GM.",
+          target_type: "interact_npc",
+          target_id: "npc_dev_gm",
+          target_monster_code: "",
+          target_count: 1,
+          reward_gold: 180,
+          reward_exp: 60,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "taverna",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: null,
+          is_fixed: 1
+        },
+        {
+          id: "q_tut_2",
+          category: "tutorial",
+          title: "Melhorando Armas e Equipamentos",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Melhore uma arma para +1 na Forja do Hattori em Pomar Branco.",
+          lore: "O GM lhe entregou lingotes raros para temperar seu aço. Procure Éibhear Hattori em Pomar Branco e aprimore uma arma para +1.",
+          target_type: "tutorial_forge",
+          target_id: "hattori_upgrade_1",
+          target_monster_code: "",
+          target_count: 1,
+          reward_gold: 120,
+          reward_exp: 90,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "pomarbranco",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: "q_tut_1",
+          is_fixed: 1
+        },
+        {
+          id: "q_tut_3",
+          category: "tutorial",
+          title: "Usando o Laboratório",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Vá até o Arminho em Pomar Branco e crie 1 Elixir Élfico.",
+          lore: "Com os 8 Mutagênicos Azuis entregues pelo GM, visite o druida Arminho e sintetize um Elixir Élfico no Laboratório.",
+          target_type: "tutorial_alchemy",
+          target_id: "elixir_elfico",
+          target_monster_code: "",
+          target_count: 1,
+          reward_gold: 150,
+          reward_exp: 120,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "pomarbranco",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: "q_tut_2",
+          is_fixed: 1
+        },
+        {
+          id: "q_tut_4",
+          category: "tutorial",
+          title: "Pescando e Minerando",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Conclua 1 pesca em um ponto de água de Pomar Branco.",
+          lore: "Aproxime-se dos pontos brilhantes na água para pescar com sua Vara de Pesca, ou das rochas cintilantes para minerar com sua Picareta.",
+          target_type: "tutorial_fish",
+          target_id: "pomarbranco",
+          target_monster_code: "",
+          target_count: 1,
+          reward_gold: 180,
+          reward_exp: 150,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "pomarbranco",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: "q_tut_3",
+          is_fixed: 1
+        },
+        {
+          id: "q_tut_5",
+          category: "tutorial",
+          title: "Treinando Personagens",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Coloque um personagem para treinar com o Crach an Craite.",
+          lore: "Você pode deixar outro herói treinando offline com Crach an Craite para ganhar EXP e evolução enquanto joga (ele fica indisponível durante o treino).",
+          target_type: "tutorial_train",
+          target_id: "crach_train",
+          target_monster_code: "",
+          target_count: 1,
+          reward_gold: 220,
+          reward_exp: 180,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "pomarbranco",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: "q_tut_4",
+          is_fixed: 1
+        },
+        {
+          id: "q_tut_6",
+          category: "tutorial",
+          title: "Explorando os Conteúdos do Jogo",
+          level_req: "Nv. 1+",
+          min_level: 1,
+          max_level: 99,
+          description: "Fale com Crach (Drakkar), Lugos (PVP), Barão (World Bosses) e visite o Leilão no Vivaldi.",
+          lore: "Conheça os pilares do Continente antes de partir para as grandes caçadas e garanta seu primeiro Level Up de recompensa no GM.",
+          target_type: "tutorial_explore",
+          target_id: "explore_4",
+          target_monster_code: "",
+          target_count: 4,
+          reward_gold: 350,
+          reward_exp: 0,
+          reward_item_id: "",
+          reward_item_count: 1,
+          map_id: "pomarbranco",
+          npc_id: "npc_dev_gm",
+          prerequisite_quest_id: "q_tut_5",
+          is_fixed: 1
+        }
+      ];
+
+      for (const q of tutorialQuests) {
+        await client.execute({
+          sql: `INSERT INTO game_quests (
+                  id, category, title, level_req, min_level, max_level, description, lore,
+                  target_type, target_id, target_monster_code, target_count, required_count,
+                  reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id,
+                  status, prerequisite_quest_id, is_fixed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                  category=excluded.category, title=excluded.title, level_req=excluded.level_req,
+                  min_level=excluded.min_level, max_level=excluded.max_level,
+                  description=excluded.description, lore=excluded.lore,
+                  target_type=excluded.target_type, target_id=excluded.target_id,
+                  target_monster_code=excluded.target_monster_code, target_count=excluded.target_count,
+                  required_count=excluded.required_count, reward_gold=excluded.reward_gold,
+                  reward_exp=excluded.reward_exp, reward_item_id=excluded.reward_item_id,
+                  reward_item_count=excluded.reward_item_count, map_id=excluded.map_id,
+                  npc_id=excluded.npc_id, status='active',
+                  prerequisite_quest_id=excluded.prerequisite_quest_id, is_fixed=excluded.is_fixed`,
+          args: [
+            q.id, q.category, q.title, q.level_req, q.min_level, q.max_level, q.description, q.lore,
+            q.target_type, q.target_id, q.target_monster_code, q.target_count, q.target_count,
+            q.reward_gold, q.reward_exp, q.reward_item_id, q.reward_item_count, q.map_id, q.npc_id,
+            q.prerequisite_quest_id, q.is_fixed
+          ]
+        });
+      }
+    }
   }
 ];
 

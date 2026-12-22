@@ -874,6 +874,24 @@ export function registerSocketHandlers(io, gameEngine) {
         }
 
         player.inventory = preloadedInventory || [];
+        // Auto-inicia a Missão 1 do Tutorial (Primeiro Passo) se ainda não concluído
+        if (player.flags?.tutorial_completed !== true) {
+          try {
+            const tutRes = await db.execute({
+              sql: "SELECT quest_id FROM character_quests WHERE character_id = ? AND quest_id LIKE 'q_tut_%' LIMIT 1",
+              args: [player.id]
+            });
+            if (!tutRes.rows?.length) {
+              await db.execute({
+                sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
+                      VALUES (?, ?, 'q_tut_1', 'active', 1, 1)`,
+                args: [`cq_${player.id}_q_tut_1`, player.id]
+              });
+            }
+          } catch (tutErr) {
+            console.warn("[Tutorial] Aviso ao auto-iniciar q_tut_1:", tutErr?.message);
+          }
+        }
         player.recalculateStats();
         if (Number(player.flags?.max_unlocked_level || 1) !== Number(player.level || 1)) {
           await syncCharacterProgression(player.id, player.level, {
@@ -3372,6 +3390,9 @@ export function registerSocketHandlers(io, gameEngine) {
 
     socket.on("market_browse", async () => {
       if (!enforceLimit("market_browse", 10, 30, 15000)) return;
+      if (currentPlayer) {
+        gameEngine.markTutorial6Substep?.(currentPlayer, socket, "vivaldi_auction").catch(() => {});
+      }
       try {
         await emitMarketData();
       } catch (err) {
@@ -4792,6 +4813,65 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           await db.execute("COMMIT");
           txStarted = false;
+
+          // Entregas iniciais do Tutorial com trava anti-farm (1x por personagem)
+          const TUT_GRANTS = {
+            q_tut_2: {
+              flag: "tutorial_grant_2",
+              items: [
+                { itemId: "mat_lingote_meteorito", qty: 2, label: "Lingote de Meteorito" },
+                { itemId: "mat_lingote_aco_negro", qty: 1, label: "Lingote de Aço Negro" }
+              ]
+            },
+            q_tut_3: {
+              flag: "tutorial_grant_3",
+              items: [
+                { itemId: "alch_mutagenico_azul", qty: 8, label: "Mutagênico Azul" }
+              ]
+            },
+            q_tut_4: {
+              flag: "tutorial_grant_4",
+              items: [
+                { itemId: "vara_pesca", qty: 1, label: "Vara de Pesca" },
+                { itemId: "picareta", qty: 1, label: "Picareta" }
+              ]
+            }
+          };
+          const grantSpec = TUT_GRANTS[questId];
+          if (grantSpec) {
+            currentPlayer.flags = currentPlayer.flags || {};
+            if (!currentPlayer.flags[grantSpec.flag]) {
+              currentPlayer.flags[grantSpec.flag] = true;
+              currentPlayer.markDirty?.("flags");
+              await db.execute({
+                sql: "UPDATE characters SET flags = ? WHERE id = ?",
+                args: [JSON.stringify(currentPlayer.flags), currentPlayer.id]
+              });
+              const mailFallback = [];
+              for (const gi of grantSpec.items) {
+                const addRes = await PersistenceManager.addItemToInventory(
+                  currentPlayer.id,
+                  gi.itemId,
+                  gi.qty,
+                  currentPlayer.maxInventorySlots || 60,
+                  { skipLock: true }
+                );
+                if (!addRes?.success) {
+                  mailFallback.push({ itemId: gi.itemId, qty: gi.qty });
+                }
+              }
+              if (mailFallback.length > 0) {
+                await db.execute({
+                  sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
+                        VALUES (?, ?, 'Dev (GM)', 'Suprimentos do Tutorial', 'Seu alforje estava cheio! Resgate os itens do Tutorial aqui.', 0, ?, datetime('now', '+30 days'))`,
+                  args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify(mailFallback)]
+                }).catch(() => {});
+                socket.emit("system_event", { category: "system", text: "Alforje cheio! Os suprimentos do Tutorial foram enviados ao seu Correio." });
+              }
+              currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+              socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+            }
+          }
         if (questId === "q_diana_espada") {
           const addSword = await PersistenceManager.addItemToInventory(
             currentPlayer.id,
@@ -4989,6 +5069,8 @@ export function registerSocketHandlers(io, gameEngine) {
             nextFlags.sylvanna_dlc_active = false;
           } else if (questId === "q_dlc_10") {
             nextFlags.kaen_glahel_completed = true;
+          } else if (questId === "q_tut_6") {
+            nextFlags.tutorial_completed = true;
           }
           const VESEMIR_NEXT_MAP = {
             q_vesemir_01: "ilhatarrafa",
@@ -5099,7 +5181,17 @@ export function registerSocketHandlers(io, gameEngine) {
           // Somente após o commit: aplica flags e EXP em memória
           currentPlayer.flags = nextFlags;
           currentPlayer.markDirty?.("flags");
-          if (rewardExp > 0) currentPlayer.addExp(rewardExp, { skipImmediateSave: true });
+          if (questId === "q_tut_6") {
+            const needToUp = Math.max(1, currentPlayer.getExpRequired(currentPlayer.level) - Number(currentPlayer.exp || 0));
+            const lvlRes = currentPlayer.addExp(needToUp, { skipImmediateSave: true });
+            if (lvlRes?.leveledUp) {
+              socket.emit("player_leveled_up", { playerId: currentPlayer.id, newLevel: currentPlayer.level });
+              gameEngine.io?.to(currentPlayer.mapId).emit("player_level_up", { playerId: currentPlayer.id, newLevel: currentPlayer.level });
+              socket.emit("system_event", { category: "quest", text: `Tutorial completo! Você subiu para o Nível ${currentPlayer.level} e recebeu +350 Coroas!` });
+            }
+          } else if (rewardExp > 0) {
+            currentPlayer.addExp(rewardExp, { skipImmediateSave: true });
+          }
           if (rewardGold > 0) {
             await PersistenceManager.earnGold(currentPlayer, rewardGold, "quest_turn_in", { skipLock: true });
           }
@@ -7213,9 +7305,15 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
+    socket.on("tutorial_substep", async ({ step } = {}) => {
+      if (!currentPlayer || !step) return;
+      await gameEngine.markTutorial6Substep?.(currentPlayer, socket, String(step));
+    });
+
     // 4. BARÃO SANGUINÁRIO: World Boss Kaer Morhen
     safeOn("barao_world_boss_check", async () => {
       if (!currentPlayer) return;
+      gameEngine.markTutorial6Substep?.(currentPlayer, socket, "barao_wb").catch(() => {});
       try {
         const activeWb = gameEngine.activeWorldBoss && Date.now() < gameEngine.activeWorldBoss.expiresAt
           ? gameEngine.activeWorldBoss
@@ -7441,6 +7539,7 @@ export function registerSocketHandlers(io, gameEngine) {
         }
         socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
         socket.emit("self_stats", currentPlayer.toSelfStats());
+        await gameEngine.advanceTutorialQuest?.(currentPlayer, socket, "q_tut_5", 1);
         socket.emit("crach_train_result", { ok: true, text: `Feito! ${heroId} já está treinando duro por ${hKey} horas. Volte para resgatá-lo quando terminar!` });
       });
     });
@@ -7972,6 +8071,9 @@ export function registerSocketHandlers(io, gameEngine) {
           const nextLvl = curLvl + 1;
           await db.execute({ sql: "UPDATE inventory SET upgrade_level = ? WHERE id = ? AND character_id = ?", args: [nextLvl, w.id, currentPlayer.id] });
           w.upgrade_level = nextLvl;
+          if (nextLvl >= 1 && isHattoriWeapon(w)) {
+            await gameEngine.advanceTutorialQuest?.(currentPlayer, socket, "q_tut_2", 1);
+          }
         }
         currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
         currentPlayer.recalculateStats();
@@ -8117,7 +8219,7 @@ export function registerSocketHandlers(io, gameEngine) {
       { id: "aura_imunidade", name: "Aura de Imunidade", color: "#3b82f6", colorName: "Azul", costPct: 100, goldCost: 150, durationSec: 240, effect: "Imune a todos os debuffs por 240s" },
       { id: "aura_mana", name: "Aura de Mana", color: "#a855f7", colorName: "Lilás", costPct: 150, goldCost: 200, durationSec: 360, effect: "+50% Energia Máxima por 360s" },
       { id: "aura_necromancia", name: "Aura de Necromancia", color: "#111111", colorName: "Preta", costPct: 200, goldCost: 350, durationSec: 360, effect: "Invoca mascote monstro aliado (< seu nível) por 360s" },
-      { id: "elixir_elfico", name: "Elixir Élfico", color: "#f59e0b", colorName: "Lendário", costPct: 200, goldCost: 450, durationSec: 0, effect: "Entrega 1x Elixir Élfico (45% chance de +1 LV UP)" }
+      { id: "elixir_elfico", name: "Elixir Élfico", color: "#f59e0b", colorName: "Lendário", costPct: 112, goldCost: 120, durationSec: 0, effect: "Entrega 1x Elixir Élfico (45% chance de +1 LV UP)" }
     ];
     const buildArminhoPayload = (player) => {
       const inv = player.inventory || [];
@@ -8212,15 +8314,16 @@ export function registerSocketHandlers(io, gameEngine) {
           if (recipe.id === "elixir_elfico") {
             const addElixirRes = await PersistenceManager.addItemToInventory(currentPlayer.id, "elixir_elfico", 1, currentPlayer.maxInventorySlots || 60, { skipLock: true });
             if (addElixirRes?.success) {
-              resultMsg = `🧪 Síntese perfeita (${finalChance}%)! Você recebeu 1x Elixir Élfico!`;
+              resultMsg = `Síntese perfeita (${finalChance}%)! Você recebeu 1x Elixir Élfico!`;
             } else {
               await db.execute({
                 sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
                       VALUES (?, ?, 'Laboratório do Arminho', 'Elixir Élfico (Alforje Cheio)', 'Seu alforje estava cheio. Seu Elixir Élfico foi enviado ao correio.', 0, ?, datetime('now', '+30 days'))`,
                 args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "elixir_elfico", qty: 1 }])]
               });
-              resultMsg = `🧪 Síntese perfeita (${finalChance}%)! Alforje cheio: 1x Elixir Élfico enviado ao Correio.`;
+              resultMsg = `Síntese perfeita (${finalChance}%)! Alforje cheio: 1x Elixir Élfico enviado ao Correio.`;
             }
+            await gameEngine.advanceTutorialQuest?.(currentPlayer, socket, "q_tut_3", 1);
           } else {
             currentPlayer.buffs.set(recipe.id, { expiresAt: now + recipe.durationSec * 1000, color: recipe.color });
             if (recipe.id === "aura_necromancia") {

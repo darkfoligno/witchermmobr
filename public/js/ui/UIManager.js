@@ -1588,6 +1588,28 @@ export class UIManager {
     }
   }
 
+  _computeHeroStatRank(pct) {
+    if (pct >= 92) return { rank: "SSS", cls: "rank-sss", pips: 5 };
+    if (pct >= 80) return { rank: "SS", cls: "rank-ss", pips: 5 };
+    if (pct >= 66) return { rank: "S", cls: "rank-s", pips: 4 };
+    if (pct >= 50) return { rank: "A", cls: "rank-a", pips: 3 };
+    if (pct >= 34) return { rank: "B", cls: "rank-b", pips: 2 };
+    if (pct >= 18) return { rank: "C", cls: "rank-c", pips: 2 };
+    return { rank: "D", cls: "rank-d", pips: 1 };
+  }
+
+  _extractHeroCompareStats(h) {
+    const st = h?.lv1Stats || {};
+    const attack = Number(st.attack ?? h?.attack ?? h?.base_attack ?? 32);
+    return {
+      hp: Number(st.hp ?? h?.hp ?? h?.base_hp ?? 220),
+      attack,
+      magicAttack: Number(st.magicAttack ?? st.magic_attack ?? h?.magic_attack ?? Math.round(attack * 0.5)),
+      defense: Number(st.defense ?? h?.defense ?? h?.base_defense ?? 14),
+      speed: Math.round(Number(st.speed ?? h?.move_speed ?? h?.speed ?? h?.base_speed ?? 125))
+    };
+  }
+
   updateHeroShowcase(h) {
     if (!h) return;
     const spriteKey = h.sprite_key || h.sprite || h.id;
@@ -1603,48 +1625,85 @@ export class UIManager {
     const titleEl = document.getElementById("showcase-hero-title");
     if (titleEl) titleEl.textContent = h.title || "";
 
-    const archLabel = h.subclass ? `${h.archetype || "Herói"} • ${h.subclass}` : (h.archetype || "Herói de Teméria");
-    const swordsSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/></svg>`;
-    const archEl = document.getElementById("showcase-hero-archetype");
-    if (archEl) archEl.innerHTML = `${swordsSvg}<span>${escapeHtml(archLabel)}</span>`;
+    const lvPillEl = document.getElementById("showcase-level-pill");
+    if (lvPillEl) {
+      const lv = Number(h.charLevel || 1);
+      if (h.isLocked) lvPillEl.textContent = "Bloqueado • Gaunter O'Dimm";
+      else if (h.hasCharacter && Number(h.charOrder) === 0) lvPillEl.textContent = `Nv. ${lv} • Último Jogado`;
+      else lvPillEl.textContent = `Nv. ${lv} • Disponível`;
+    }
 
-    const classBadgeEl = document.getElementById("showcase-class-badge");
-    if (classBadgeEl) classBadgeEl.innerHTML = `${swordsSvg}<span>${escapeHtml(archLabel)}</span>`;
-
-    const st = h.lv1Stats || {};
-    const hp = Number(st.hp ?? h.hp ?? h.base_hp ?? 220);
-    const attack = Number(st.attack ?? h.attack ?? h.base_attack ?? 32);
-    const magicAttack = Number(st.magicAttack ?? st.magic_attack ?? h.magic_attack ?? Math.round(attack * 0.5));
-    const defense = Number(st.defense ?? h.defense ?? h.base_defense ?? 14);
-    const speed = Math.round(Number(st.speed ?? h.move_speed ?? h.speed ?? h.base_speed ?? 125));
-
-    const valHp = document.getElementById("val-hero-hp");
-    const barHp = document.getElementById("bar-hero-hp");
-    if (valHp) valHp.textContent = `${hp}`;
-    if (barHp) barHp.style.width = `${Math.min(100, Math.max(8, Math.round((hp / 360) * 100)))}%`;
-
-    const valAtk = document.getElementById("val-hero-attack");
-    const barAtk = document.getElementById("bar-hero-attack");
-    if (valAtk) valAtk.textContent = `${attack}`;
-    if (barAtk) barAtk.style.width = `${Math.min(100, Math.max(8, Math.round((attack / 55) * 100)))}%`;
-
-    const valMatk = document.getElementById("val-hero-matk");
-    const barMatk = document.getElementById("bar-hero-matk");
-    if (valMatk) valMatk.textContent = `${magicAttack}`;
-    if (barMatk) barMatk.style.width = `${Math.min(100, Math.max(8, Math.round((magicAttack / 55) * 100)))}%`;
-
-    const valDef = document.getElementById("val-hero-defense");
-    const barDef = document.getElementById("bar-hero-defense");
-    if (valDef) valDef.textContent = `${defense}`;
-    if (barDef) barDef.style.width = `${Math.min(100, Math.max(8, Math.round((defense / 35) * 100)))}%`;
-
-    const valSpd = document.getElementById("val-hero-speed");
-    const barSpd = document.getElementById("bar-hero-speed");
-    if (valSpd) valSpd.textContent = `${speed}`;
-    if (barSpd) barSpd.style.width = `${Math.min(100, Math.max(8, Math.round((speed / 160) * 100)))}%`;
+    const pillsEl = document.getElementById("showcase-role-pills");
+    if (pillsEl) {
+      const role1 = String(h.archetype || "Herói").trim();
+      const role2 = String(h.subclass || "").trim();
+      const pills = [role1];
+      if (role2 && role2.toLowerCase() !== role1.toLowerCase()) pills.push(role2);
+      pillsEl.innerHTML = pills.slice(0, 2).map((p) => `<span class="tw3-role-pill">${escapeHtml(p)}</span>`).join("");
+    }
 
     const descEl = document.getElementById("showcase-hero-desc");
     if (descEl) descEl.textContent = h.description || "Personagem explorando os reinos do Continente.";
+
+    const s = this._extractHeroCompareStats(h);
+    const bounds = this._heroStatBounds || {
+      hp: { min: 180, max: 360 },
+      attack: { min: 20, max: 60 },
+      magicAttack: { min: 10, max: 60 },
+      defense: { min: 10, max: 35 },
+      speed: { min: 100, max: 155 }
+    };
+    const normPct = (key, val) => {
+      const b = bounds[key] || { min: 0, max: 100 };
+      const span = Math.max(1, b.max - b.min);
+      return Math.max(0, Math.min(100, Math.round(((val - b.min) / span) * 100)));
+    };
+
+    const attrDefs = [
+      { key: "hp", label: "Vida", val: s.hp, svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>` },
+      { key: "attack", label: "Ataque Físico", val: s.attack, svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>` },
+      { key: "magicAttack", label: "Poder Mágico", val: s.magicAttack, svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>` },
+      { key: "defense", label: "Defesa", val: s.defense, svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>` },
+      { key: "speed", label: "Velocidade", val: s.speed, svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>` }
+    ];
+
+    const pcts = attrDefs.map((a) => normPct(a.key, a.val));
+    const rankRowsEl = document.getElementById("showcase-rank-rows");
+    if (rankRowsEl) {
+      rankRowsEl.innerHTML = attrDefs.map((a, idx) => {
+        const info = this._computeHeroStatRank(pcts[idx]);
+        const pipsHtml = [0, 1, 2, 3, 4].map((pIdx) => `<span class="tw3-pip ${pIdx < info.pips ? "is-on" : ""}"></span>`).join("");
+        return `
+          <div class="tw3-rank-row">
+            <span class="tw3-rank-attr">${a.svg}<span>${a.label}</span></span>
+            <span class="tw3-rank-pips">${pipsHtml}</span>
+            <span class="tw3-rank-badge ${info.cls}">${info.rank}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // Atualiza Gráfico Radar Pentágono (centro 130,110 | raio máximo 76)
+    const polyEl = document.getElementById("showcase-radar-polygon");
+    const dotsEl = document.getElementById("showcase-radar-dots");
+    if (polyEl) {
+      const cx = 130;
+      const cy = 110;
+      const maxR = 76;
+      const minR = 14;
+      const pts = pcts.map((pct, i) => {
+        const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+        const r = minR + (maxR - minR) * (pct / 100);
+        return [
+          Math.round((cx + Math.cos(ang) * r) * 10) / 10,
+          Math.round((cy + Math.sin(ang) * r) * 10) / 10
+        ];
+      });
+      polyEl.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
+      if (dotsEl) {
+        dotsEl.innerHTML = pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.2" fill="#f5d06f" stroke="#17130f" stroke-width="1"/>`).join("");
+      }
+    }
   }
 
   renderHeroesSelection(heroes) {
@@ -1656,11 +1715,23 @@ export class UIManager {
     container.innerHTML = "";
     selectScreen.classList.remove("hidden");
 
-    // Layout em grade compacta de retratos + filtro Desbloqueados vs Bloqueados (Gaunter O'Dimm)
+    // Calcula limites reais min/max entre todos os 26 heróis para escalar Ranks SSS..D e Radar Pentágono
+    const allStats = heroes.map((h) => this._extractHeroCompareStats(h));
+    const statKeys = ["hp", "attack", "magicAttack", "defense", "speed"];
+    this._heroStatBounds = {};
+    for (const k of statKeys) {
+      const vals = allStats.map((s) => s[k]).filter((v) => Number.isFinite(v));
+      this._heroStatBounds[k] = {
+        min: vals.length ? Math.min(...vals) : 0,
+        max: vals.length ? Math.max(...vals) : 100
+      };
+    }
+
+    // Layout horizontal estilo Dispatch + filtros no topo
     const unlockedCount = heroes.filter((h) => !h.isLocked).length;
     const lockedCount = heroes.length - unlockedCount;
     const rosterTitle = document.getElementById("roster-header-title");
-    if (rosterTitle) rosterTitle.textContent = `HERÓIS (${unlockedCount} DESBLOQUEADOS • ${lockedCount} GAUNTER)`;
+    if (rosterTitle) rosterTitle.textContent = `ROSTER (${unlockedCount} DESBLOQUEADOS • ${lockedCount} GAUNTER)`;
 
     if (btnBack) {
       btnBack.onclick = () => {
@@ -1688,6 +1759,7 @@ export class UIManager {
     });
     this._heroSelectFilter = this._heroSelectFilter || "all";
 
+    const filterMount = document.getElementById("hero-filter-bar-mount");
     const filterBar = document.createElement("div");
     filterBar.className = "hero-select-filters";
     const lockOpenSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
@@ -1698,8 +1770,7 @@ export class UIManager {
       { key: "locked", html: `${lockClosedSvg}<span>Gaunter (${lockedCount})</span>` }
     ];
 
-    const gridWrap = document.createElement("div");
-    gridWrap.className = "hero-select-grid-wrap";
+    const gridWrap = container;
 
     const selectHeroCard = (h, cardEl) => {
       gridWrap.querySelectorAll(".hero-card").forEach((c) => c.classList.remove("selected"));
@@ -1713,11 +1784,11 @@ export class UIManager {
         if (h.isLocked) {
           btnConfirm.disabled = true;
           btnConfirm.style.opacity = "0.55";
-          if (textSpan) textSpan.textContent = "Desbloqueie com Gaunter O'Dimm";
+          if (textSpan) textSpan.textContent = "DESBLOQUEIE COM GAUNTER O'DIMM";
         } else {
           btnConfirm.disabled = false;
           btnConfirm.style.opacity = "1";
-          if (textSpan) textSpan.textContent = `Entrar no Continente — ${h.name} (Nv. ${lvNum})`;
+          if (textSpan) textSpan.textContent = `ENTRAR NO CONTINENTE — ${String(h.name || "").toUpperCase()} (NV. ${lvNum})`;
         }
       }
     };
@@ -1734,7 +1805,7 @@ export class UIManager {
 
       visible.forEach((h) => {
         const card = document.createElement("div");
-        card.className = `hero-card tw3-hero-card${h.isLocked ? " hero-card-locked" : ""}`;
+        card.className = `hero-card tw3-dispatch-card${h.isLocked ? " hero-card-locked" : ""}`;
         card.dataset.heroId = h.id;
 
         const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
@@ -1744,14 +1815,13 @@ export class UIManager {
         const lvNum = Number(h.charLevel || 1);
 
         card.innerHTML = `
-          ${h.isLocked ? `<span class="hero-card-tag hero-card-tag-locked">${lockClosedSvg}<span>Gaunter</span></span>` : (isLastUsed ? `<span class="hero-card-tag hero-card-tag-last">Último</span>` : "")}
-          <div class="hero-avatar tw3-hero-avatar">
+          <span class="tw3-card-lv-badge ${h.isLocked ? "is-locked" : ""}">${h.isLocked ? lockClosedSvg : `Nv. ${lvNum}`}</span>
+          ${isLastUsed ? `<span class="tw3-card-last-dot" title="Último Jogado"></span>` : ""}
+          <div class="tw3-card-portrait">
             <img src="${portraitSrc}" data-fallback="${fallbackSrc}" alt="${escapeHtml(h.name)}">
           </div>
-          <div class="hero-info tw3-hero-info">
-            <h3 class="tw3-hero-card-name">${escapeHtml(h.name)}</h3>
-            <span class="tw3-hero-card-class">${escapeHtml(h.archetype || h.title || "")}</span>
-            <span class="tw3-hero-card-lv ${h.isLocked ? "is-locked" : ""}">${h.isLocked ? "Gaunter O'Dimm" : `Nv. ${lvNum}`}</span>
+          <div class="tw3-card-plate">
+            <span class="tw3-card-name">${escapeHtml(h.name)}</span>
           </div>
         `;
 
@@ -1782,21 +1852,34 @@ export class UIManager {
       updateStyle();
       fBtn.onclick = () => {
         this._heroSelectFilter = f.key;
-        Array.from(filterBar.children).forEach((b, idx) => {
-          const active = this._heroSelectFilter === filters[idx].key;
-          b.style.borderColor = active ? "#ecc94b" : "#4a3828";
-          b.style.background = active ? "#3a2816" : "rgba(20,16,12,0.85)";
-          b.style.color = active ? "#fff5d6" : "#cbd5e0";
-          b.style.fontWeight = active ? "bold" : "normal";
+        filterBar.querySelectorAll("button").forEach((b, idx) => {
+          b.className = `hero-filter-btn${filters[idx].key === f.key ? " is-active" : ""}`;
         });
         renderGrid();
       };
       filterBar.appendChild(fBtn);
     });
 
-    container.style.display = "block";
-    container.appendChild(filterBar);
-    container.appendChild(gridWrap);
+    if (filterMount) {
+      filterMount.innerHTML = "";
+      filterMount.appendChild(filterBar);
+    } else {
+      container.parentElement?.insertBefore(filterBar, container);
+    }
+
+    const btnLeft = document.getElementById("roster-scroll-left");
+    const btnRight = document.getElementById("roster-scroll-right");
+    if (btnLeft) btnLeft.onclick = () => container.scrollBy({ left: -340, behavior: "smooth" });
+    if (btnRight) btnRight.onclick = () => container.scrollBy({ left: 340, behavior: "smooth" });
+    if (!container._wheelScrollBound) {
+      container._wheelScrollBound = true;
+      container.addEventListener("wheel", (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          container.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+    }
     renderGrid();
 
     if (btnConfirm) {
@@ -3151,19 +3234,21 @@ export class UIManager {
     const hudOverlay = document.getElementById("hud-overlay");
     if (!hudOverlay) return;
 
-    const crownSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z"/><path d="M4 21h16"/></svg>`;
+    const crownSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z"/><path d="M4 21h16"/></svg>`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "btn-gm-hud";
     btn.className = "tw3-gm-seal-btn";
     btn.innerHTML = `${crownSvg}<span>GM</span>`;
     btn.title = "Painel Rápido GM (Level / Coroas)";
-    hudOverlay.appendChild(btn);
+    const gmSlot = document.getElementById("hud-gm-slot");
+    if (gmSlot) gmSlot.appendChild(btn);
+    else hudOverlay.appendChild(btn);
 
     const panel = document.createElement("div");
     panel.id = "gm-quick-panel";
     panel.className = "hidden";
-    panel.style.cssText = "position:fixed;top:calc(198px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));z-index:86;width:220px;padding:10px;background:rgba(14,12,10,0.94);border:1px solid #7d6338;border-radius:4px;color:#f0e6d2;font-size:0.75rem;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.9);";
+    panel.style.cssText = "position:fixed;top:calc(46px + env(safe-area-inset-top));left:calc(96px + env(safe-area-inset-left));z-index:86;width:220px;padding:10px;background:rgba(14,12,10,0.95);border:1px solid #7d6338;border-radius:3px;color:#f0e6d2;font-size:0.75rem;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.9);";
     panel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(125,99,56,0.4);padding-bottom:4px;">
         <b style="display:inline-flex;align-items:center;gap:5px;color:#d9b86c;font-family:'Cinzel',serif;">${crownSvg}<span>Controle GM</span></b>

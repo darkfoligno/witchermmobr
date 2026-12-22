@@ -2735,18 +2735,9 @@ export class GameScene extends Phaser.Scene {
       this._pomarVisuals = [];
     }
     this._pomarPortalPos = null;
-    if (this._playerSafeDomeTween) {
-      try { this._playerSafeDomeTween.stop(); } catch {}
-      this._playerSafeDomeTween = null;
-    }
-    if (this._playerSafeDomePulseTween) {
-      try { this._playerSafeDomePulseTween.stop(); } catch {}
-      this._playerSafeDomePulseTween = null;
-    }
-    if (this._playerSafeDomeGfx) {
-      try { this.tweens?.killTweensOf?.(this._playerSafeDomeGfx); } catch {}
-      try { this._playerSafeDomeGfx.destroy(); } catch {}
-      this._playerSafeDomeGfx = null;
+    if (this._playerSafeBubbleImg) {
+      try { this._playerSafeBubbleImg.destroy(); } catch {}
+      this._playerSafeBubbleImg = null;
     }
     this.weatherParallax?.destroy?.();
     this.stopSlimeRootUi?.();
@@ -3085,106 +3076,54 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this._safeZoneVisuals = [];
-    if (!this.add || !Array.isArray(this.safeZones) || this.safeZones.length === 0) return;
-
-    for (const z of this.safeZones) {
-      if (!z || !(z.width > 0) || !(z.height > 0)) continue;
-      const g = this.add.graphics().setDepth(2);
-      const x = z.x;
-      const y = z.y;
-      const w = z.width;
-      const h = z.height;
-      const cx = x + w * 0.5;
-      const cy = y + h * 0.5;
-
-      // 1. Interior sutil da cúpula (alpha <= 0.08 para nunca esconder chão, NPCs ou sprites)
-      g.fillStyle(0x66d9e8, 0.055);
-      g.fillRoundedRect(x + 2, y + 2, Math.max(4, w - 4), Math.max(4, h - 4), 10);
-
-      // 2. Perímetro no chão: anel duplo dourado-celeste
-      g.lineStyle(1.6, 0xd4af37, 0.30);
-      g.strokeRoundedRect(x, y, w, h, 10);
-      if (w > 12 && h > 12) {
-        g.lineStyle(1.1, 0x66d9e8, 0.22);
-        g.strokeRoundedRect(x + 4, y + 4, w - 8, h - 8, 8);
-      }
-
-      // 3. Traços rúnicos nos cantos do perímetro
-      const tick = Math.min(12, Math.max(5, Math.min(w, h) * 0.14));
-      g.lineStyle(1.8, 0xf0d78c, 0.36);
-      const corners = [
-        [x, y, 1, 1],
-        [x + w, y, -1, 1],
-        [x, y + h, 1, -1],
-        [x + w, y + h, -1, -1]
-      ];
-      for (const [kx, ky, sx, sy] of corners) {
-        g.beginPath();
-        g.moveTo(kx + sx * tick, ky);
-        g.lineTo(kx, ky);
-        g.lineTo(kx, ky + sy * tick);
-        g.strokePath();
-      }
-
-      // 4. Cúpula translúcida em arco cobrindo a área protegida
-      const domeRx = w * 0.48;
-      const domeRy = Math.min(h * 0.44, Math.max(22, w * 0.24));
-      g.fillStyle(0xd4af37, 0.035);
-      g.fillEllipse(cx, cy - h * 0.04, domeRx * 2, domeRy * 2);
-      g.lineStyle(1.4, 0x66d9e8, 0.24);
-      g.beginPath();
-      g.arc(cx, cy + domeRy * 0.15, Math.max(12, domeRx), Math.PI * 1.08, Math.PI * 1.92, false);
-      g.strokePath();
-      g.lineStyle(1.0, 0xd4af37, 0.22);
-      g.beginPath();
-      g.arc(cx, cy + domeRy * 0.12, Math.max(10, domeRx * 0.88), Math.PI * 1.12, Math.PI * 1.88, false);
-      g.strokePath();
-
-      this._safeZoneVisuals.push(g);
-      if (this.tweens) {
-        this.tweens.add({
-          targets: g,
-          alpha: { from: 0.72, to: 1.0 },
-          duration: 2800,
-          yoyo: true,
-          repeat: -1,
-          ease: "Sine.easeInOut"
-        });
-      }
-    }
+    // Chão 100% limpo: nenhuma grade nem quadrado amarelo no mapa (apenas a bolha leve sobre o jogador).
+    return;
   }
 
-  _ensurePlayerSafeDome() {
-    if (this._playerSafeDomeGfx && this._playerSafeDomeGfx.scene) return this._playerSafeDomeGfx;
-    if (!this.add) return null;
-    const g = this.add.graphics();
-    const baseDepth = (this.localPlayerSprite?.depth || 20) + 2;
-    g.setDepth(baseDepth);
-    // Cúpula/domo translúcido de santuário (~34px) envolvendo o sprite
-    g.fillStyle(0xd4af37, 0.065);
-    g.fillCircle(0, 0, 34);
-    g.lineStyle(1.5, 0xead49b, 0.30);
-    g.strokeCircle(0, 0, 34);
-    g.lineStyle(1.0, 0x66d9e8, 0.22);
-    g.strokeCircle(0, 0, 30);
-    g.lineStyle(1.6, 0xf7e7b4, 0.34);
-    g.beginPath();
-    g.arc(0, 0, 33, -Math.PI * 0.82, -Math.PI * 0.18, false);
-    g.strokePath();
-    g.setAlpha(0);
-    g.setVisible(false);
-    this._playerSafeDomeGfx = g;
-    return g;
+  _ensureSafeBubbleTexture() {
+    if (this.textures?.exists("vfx_safe_bubble")) return true;
+    if (!this.textures?.addCanvas) return false;
+    const c = document.createElement("canvas");
+    c.width = 96;
+    c.height = 96;
+    const ctx = c.getContext("2d");
+    const cx = 48;
+    const cy = 48;
+    const r = 42;
+
+    // Interior praticamente transparente
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(220, 200, 140, 0.04)";
+    ctx.fill();
+
+    // Brilho fino translúcido na borda
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(232, 208, 138, 0.24)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Leve reflexo curvo no topo
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 3, -Math.PI * 0.78, -Math.PI * 0.22, false);
+    ctx.strokeStyle = "rgba(255, 250, 230, 0.14)";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    this.textures.addCanvas("vfx_safe_bubble", c);
+    return true;
   }
 
-  _updatePlayerSafeDomePosition(worldX, worldY) {
-    if (!this._playerSafeDomeGfx || !this._playerSafeDomeGfx.visible) return;
-    const px = Number.isFinite(worldX) ? worldX : (this.localPlayerSprite?.x || 0);
-    const py = Number.isFinite(worldY) ? worldY : (this.localPlayerSprite?.y || 0);
-    this._playerSafeDomeGfx.setPosition(px, py - 26);
-    if (this.localPlayerSprite) {
-      this._playerSafeDomeGfx.setDepth((this.localPlayerSprite.depth || 20) + 2);
-    }
+  _ensurePlayerSafeBubble() {
+    if (this._playerSafeBubbleImg && this._playerSafeBubbleImg.scene) return this._playerSafeBubbleImg;
+    if (!this.add || !this._ensureSafeBubbleTexture()) return null;
+    const img = this.add.image(0, 0, "vfx_safe_bubble");
+    img.setDepth((this.localPlayerSprite?.depth || 20) + 2);
+    img.setVisible(false);
+    this._playerSafeBubbleImg = img;
+    return img;
   }
 
   isPointInSafeZone(worldX, worldY) {
@@ -3198,77 +3137,28 @@ export class GameScene extends Phaser.Scene {
   }
 
   updateSafeZoneHud(worldX, worldY) {
-    this._updatePlayerSafeDomePosition(worldX, worldY);
     const inSafe = this.isPointInSafeZone(worldX, worldY);
+    if (inSafe) {
+      const bubble = this._ensurePlayerSafeBubble();
+      if (bubble) {
+        const px = Number.isFinite(worldX) ? worldX : (this.localPlayerSprite?.x || 0);
+        const py = Number.isFinite(worldY) ? worldY : (this.localPlayerSprite?.y || 0);
+        bubble.setPosition(px, py - 26);
+        bubble.setDepth((this.localPlayerSprite?.depth || 20) + 2);
+        const t = this.time?.now || Date.now();
+        bubble.setAlpha(0.665 + 0.115 * Math.sin(t * 0.002));
+        if (!bubble.visible) bubble.setVisible(true);
+      }
+    } else if (this._playerSafeBubbleImg && this._playerSafeBubbleImg.visible) {
+      this._playerSafeBubbleImg.setVisible(false);
+    }
+
     if (this._lastInSafeZone === inSafe) return;
     this._lastInSafeZone = inSafe;
     this.isAttacking = false;
     const badge = document.getElementById("hud-safezone-badge");
     if (badge) {
       badge.classList.toggle("hidden", !inSafe);
-    }
-
-    if (inSafe) {
-      const dome = this._ensurePlayerSafeDome();
-      if (dome) {
-        this._updatePlayerSafeDomePosition(worldX, worldY);
-        dome.setVisible(true);
-        if (this._playerSafeDomeTween) {
-          try { this._playerSafeDomeTween.stop(); } catch {}
-        }
-        if (this._playerSafeDomePulseTween) {
-          try { this._playerSafeDomePulseTween.stop(); } catch {}
-        }
-        if (this.tweens) {
-          this._playerSafeDomeTween = this.tweens.add({
-            targets: dome,
-            alpha: 1,
-            duration: 280,
-            ease: "Quad.easeOut",
-            onComplete: () => {
-              if (!this._lastInSafeZone || !dome.active) return;
-              this._playerSafeDomePulseTween = this.tweens.add({
-                targets: dome,
-                alpha: { from: 1.0, to: 0.72 },
-                scaleX: { from: 1.0, to: 1.035 },
-                scaleY: { from: 1.0, to: 1.035 },
-                duration: 2200,
-                yoyo: true,
-                repeat: -1,
-                ease: "Sine.easeInOut"
-              });
-            }
-          });
-        } else {
-          dome.setAlpha(1);
-        }
-      }
-    } else if (this._playerSafeDomeGfx) {
-      const dome = this._playerSafeDomeGfx;
-      if (this._playerSafeDomePulseTween) {
-        try { this._playerSafeDomePulseTween.stop(); } catch {}
-        this._playerSafeDomePulseTween = null;
-      }
-      if (this._playerSafeDomeTween) {
-        try { this._playerSafeDomeTween.stop(); } catch {}
-      }
-      if (this.tweens) {
-        this._playerSafeDomeTween = this.tweens.add({
-          targets: dome,
-          alpha: 0,
-          duration: 280,
-          ease: "Quad.easeIn",
-          onComplete: () => {
-            if (!this._lastInSafeZone && dome.active) {
-              dome.setVisible(false);
-              dome.setScale(1, 1);
-            }
-          }
-        });
-      } else {
-        dome.setAlpha(0);
-        dome.setVisible(false);
-      }
     }
   }
 

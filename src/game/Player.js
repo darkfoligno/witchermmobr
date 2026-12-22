@@ -634,6 +634,38 @@ export class Player {
       if (stats.elem_resistance) bonusElemRes += Number(stats.elem_resistance);
       if (stats.exp_boost) bonusExpPct += Number(stats.exp_boost);
       if (stats.inventory_slots) bonusInvSlots += Number(stats.inventory_slots);
+
+      // Bônus herdados via Sintetização de Equipamentos (Hattori)
+      let synth = item.synth_bonuses;
+      if (typeof synth === "string") {
+        try { synth = JSON.parse(synth); } catch { synth = null; }
+      }
+      if (synth && typeof synth === "object" && !Array.isArray(synth)) {
+        if (!brokenWeapon) {
+          const sAtk = Number(synth.attack || synth.atk || 0);
+          const sMag = Number(synth.magic_atk || synth.magicAtk || synth.matk || 0);
+          if (sAtk) bonusAtk += sAtk;
+          if (sMag) bonusMagicAtk += sMag;
+        }
+        const sDef = Number(synth.defense || synth.def || 0);
+        if (sDef) bonusDef += sDef;
+        const sMdef = Number(synth.magic_def || synth.magicDef || synth.mdef || 0);
+        if (sMdef) bonusMagicDef += sMdef;
+        const sHp = Number(synth.hp || synth.max_hp || synth.maxHp || 0);
+        if (sHp) bonusHp += sHp;
+        const sEn = Number(synth.energy || synth.max_energy || 0);
+        if (sEn) bonusEnergy += sEn;
+        if (synth.speed || synth.spd) bonusSpeed += Number(synth.speed || synth.spd);
+        if (synth.res_debuff) bonusResDebuff += Number(synth.res_debuff);
+        if (synth.res_crit) bonusResCrit += Number(synth.res_crit);
+        if (synth.crit_chance || synth.crit) bonusCritChance += Number(synth.crit_chance || synth.crit);
+        if (synth.crit_damage) bonusCritDamage += Number(synth.crit_damage);
+        if (synth.evasion) bonusEvasion += Number(synth.evasion);
+        if (synth.hp_regen) bonusHpRegen += Number(synth.hp_regen);
+        if (synth.energy_regen) bonusEnergyRegen += Number(synth.energy_regen);
+        if (synth.phys_resistance) bonusPhysRes += Number(synth.phys_resistance);
+        if (synth.elem_resistance) bonusElemRes += Number(synth.elem_resistance);
+      }
     }
     const passives = this.getEquippedPassives();
     if (passives.critPlus10) bonusCritChance += 10;

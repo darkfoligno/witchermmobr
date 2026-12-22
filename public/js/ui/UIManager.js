@@ -4219,9 +4219,56 @@ export class UIManager {
       }
     });
 
-    // Modal Dedicado do Mestre Ferreiro Hattori — Layout MMO 2 Colunas (Lista à Esquerda + Detalhes/Ações à Direita)
-    this.openHattoriModal = () => {
+    // Modal Dedicado do Mestre Ferreiro Hattori — Estilo The Witcher 3 (2 Abas: Melhorar & Sintetizar)
+    const hattoriSvgs = {
+      anvil: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3z"/><path d="M2 10h4"/><path d="M20 10c1.5 0 2-1 2-2H18"/><path d="M8 17v3h8v-3"/><path d="M6 20h12"/></svg>`,
+      sword: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>`,
+      rune: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 19 8.5 12 22 5 8.5 12 2"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="5" y1="8.5" x2="19" y2="8.5"/></svg>`,
+      repair: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#d4d8dd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+      dismantle: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l5 5-11 11H4v-5L15 4z"/><path d="M12 7l5 5"/></svg>`
+    };
+    const hattoriStatLabels = {
+      attack: "Ataque Físico",
+      magic_atk: "Poder Mágico",
+      defense: "Defesa",
+      magic_def: "Defesa Mágica",
+      hp: "Vida",
+      energy: "Vigor",
+      speed: "Velocidade",
+      crit_chance: "Crítico (%)",
+      crit_damage: "Dano Crítico (%)",
+      evasion: "Esquiva (%)",
+      hp_regen: "Regen. Vida",
+      energy_regen: "Regen. Vigor",
+      phys_resistance: "Resist. Física (%)",
+      elem_resistance: "Resist. Elemental (%)",
+      res_debuff: "Resist. Debuff (%)",
+      res_crit: "Resist. Crítico (%)"
+    };
+    const hattoriRarityBorder = {
+      common: "#5a4933",
+      uncommon: "#4f7a49",
+      rare: "#476f95",
+      epic: "#7b5394",
+      legendary: "#c8a258"
+    };
+    const formatHattoriStatsList = (statsObj = {}, synthObj = {}) => {
+      const entries = Object.entries(statsObj || {}).filter(([, v]) => Number(v) > 0);
+      if (entries.length === 0) return `<div style="font-size:0.70rem;color:#8e8474;font-style:italic;">Sem atributos base</div>`;
+      return entries.map(([k, v]) => {
+        const sVal = Number(synthObj?.[k] || 0);
+        const lbl = hattoriStatLabels[k] || k;
+        return `<div style="display:flex;justify-content:space-between;align-items:center;font-size:0.72rem;padding:2px 0;font-variant-numeric:tabular-nums;">
+          <span style="color:#bfb4a2;">${escapeHtml(lbl)}</span>
+          <span style="color:#efe2c8;font-weight:700;">+${Number(v)}${sVal > 0 ? ` <span style="color:#68d391;font-size:0.66rem;">(+${sVal} Sint.)</span>` : ""}</span>
+        </div>`;
+      }).join("");
+    };
+
+    this.openHattoriModal = (initialTab = "upgrade") => {
       this.closeNpcDialog?.();
+      this._hattoriTab = initialTab === "synth" ? "synth" : "upgrade";
+      this._hattoriLastSynthFeedback = null;
       this.socket.emit("hattori_open");
     };
     this.socket.off("hattori_result");
@@ -4230,11 +4277,19 @@ export class UIManager {
       window.WitcherAudio?.playSfx(res.ok ? "forge" : "ui_denied", 80);
       const panel = document.querySelector("#modal-hattori-forge > div");
       if (panel) {
-        const glow = res.ok ? "0 0 28px rgba(72,187,120,0.75)" : "0 0 28px rgba(245,101,101,0.75)";
+        const glow = res.ok ? "0 0 28px rgba(72,187,120,0.65)" : "0 0 28px rgba(190,56,56,0.65)";
         panel.style.transition = "box-shadow 0.2s ease";
         panel.style.boxShadow = glow;
         setTimeout(() => { if (panel) panel.style.boxShadow = ""; }, 450);
       }
+    });
+    this.socket.off("hattori_synth_result");
+    this.socket.on("hattori_synth_result", (res = {}) => {
+      this._hattoriLastSynthFeedback = res;
+      if (res.removedSacrificeId && this._selectedSynthSacrificeId === res.removedSacrificeId) {
+        this._selectedSynthSacrificeId = null;
+      }
+      if (this._renderHattoriCurrent) this._renderHattoriCurrent();
     });
     this.socket.off("hattori_data");
     this.socket.on("hattori_data", (data = {}) => {
@@ -4245,7 +4300,7 @@ export class UIManager {
         overlay = document.createElement("div");
         overlay.id = "modal-hattori-forge";
         overlay.className = "modal-overlay";
-        overlay.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.78); z-index:9200; display:flex; align-items:center; justify-content:center; padding:10px;";
+        overlay.style.cssText = "position:fixed; inset:0; background:rgba(4,3,2,0.82); z-index:9200; display:flex; align-items:center; justify-content:center; padding:10px;";
         document.body.appendChild(overlay);
       }
       overlay.classList.remove("hidden");
@@ -4256,7 +4311,11 @@ export class UIManager {
         this._selectedHattoriId = weapons[0]?.inventoryId || null;
         this._hattoriSelectedMats = {};
       }
+      if (!this._selectedSynthTargetId || !weapons.some((w) => w.inventoryId === this._selectedSynthTargetId)) {
+        this._selectedSynthTargetId = this._selectedHattoriId || weapons[0]?.inventoryId || null;
+      }
       this._hattoriSelectedMats = this._hattoriSelectedMats || {};
+      this._hattoriTab = this._hattoriTab === "synth" ? "synth" : "upgrade";
 
       const isMatCompatible = (matId, cat) => {
         if (matId === "mat_eter" || matId === "mat_vermillion") return true;
@@ -4267,6 +4326,7 @@ export class UIManager {
       };
 
       const renderHattori = () => {
+        const isSynthTab = this._hattoriTab === "synth";
         const sel = weapons.find((w) => w.inventoryId === this._selectedHattoriId) || weapons[0] || null;
         const coin = `<span class="tw-coin-dot"></span>`;
         const selCat = sel?.category || "weapon";
@@ -4286,119 +4346,315 @@ export class UIManager {
         }
         totalChance = Math.min(100, totalChance);
 
-        const equipsHtml = weapons.length === 0
-          ? `<div style="padding:14px;text-align:center;color:#a0aec0;font-size:0.78rem;">Nenhum equipamento na mochila.</div>`
-          : weapons.map((w) => {
-              const active = sel && w.inventoryId === sel.inventoryId;
-              return `
-                <button type="button" class="hattori-select-row" data-id="${escapeHtml(w.inventoryId)}" style="width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:5px;border-radius:6px;text-align:left;cursor:pointer;background:${active ? "rgba(74,52,22,0.96)" : "rgba(18,14,10,0.9)"};border:1.5px solid ${active ? "#f6e05e" : "#4a3828"};">
-                  ${this.renderItemIconHtml(w.iconUrl || "⚔️", w.name, 32)}
-                  <div style="min-width:0;flex:1;">
-                    <div style="color:#f5ebd6;font-size:0.76rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.name)} ${w.upgradeLevel > 0 ? `<span style="color:#f6e05e;">+${w.upgradeLevel}</span>` : ""}</div>
-                    <div style="font-size:0.64rem;color:#a0aec0;">Dur: <b style="color:${w.durability <= 0 ? "#fc8181" : "#e2e8f0"};">${w.durability}/${w.maxDurability}</b> ${w.equipped ? `• <span style="color:#68d391;">Equipado</span>` : ""}</div>
-                  </div>
-                </button>
-              `;
-            }).join("");
+        let bodyHtml = "";
+        if (!isSynthTab) {
+          const equipsHtml = weapons.length === 0
+            ? `<div style="padding:14px;text-align:center;color:#a0998b;font-size:0.78rem;">Nenhum equipamento na mochila.</div>`
+            : weapons.map((w) => {
+                const active = sel && w.inventoryId === sel.inventoryId;
+                const rarCol = hattoriRarityBorder[String(w.rarity || "common").toLowerCase()] || "#5a4933";
+                return `
+                  <button type="button" class="hattori-select-row" data-id="${escapeHtml(w.inventoryId)}" style="width:100%;display:flex;align-items:center;gap:10px;padding:7px 9px;margin-bottom:5px;border-radius:3px;text-align:left;cursor:pointer;background:${active ? "linear-gradient(180deg, rgba(58,43,24,0.96), rgba(26,20,14,0.98))" : "rgba(18,15,12,0.92)"};border:1px solid ${active ? "#c8a258" : rarCol};">
+                    <div style="width:36px;height:36px;border-radius:3px;border:1px solid ${rarCol};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">
+                      ${this.renderItemIconHtml(w.iconUrl || "", w.name, 32)}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="color:#efe2c8;font-size:0.76rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.name)} ${w.upgradeLevel > 0 ? `<span style="color:#d4b26a;">+${w.upgradeLevel}</span>` : ""} ${w.synthCount > 0 ? `<span style="color:#68d391;font-size:0.65rem;">[Sint.${w.synthCount}x]</span>` : ""}</div>
+                      <div style="font-size:0.65rem;color:#a99b84;font-variant-numeric:tabular-nums;">Dur: <b style="color:${w.durability <= 0 ? "#fc8181" : "#e2e8f0"};">${w.durability}/${w.maxDurability}</b> ${w.equipped ? `• <span style="color:#68d391;">Equipado</span>` : ""}</div>
+                    </div>
+                  </button>
+                `;
+              }).join("");
 
-        const matsHtml = allMats.map((m) => {
-          const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
-          const owned = Number(m.qty || 0);
-          const curQ = Number(this._hattoriSelectedMats[m.itemId] || 0);
-          const disabled = !compat || owned <= 0;
-          return `
-            <div class="hattori-mat-row ${disabled ? "disabled" : ""}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;background:rgba(16,12,8,0.92);border:1px solid ${curQ > 0 ? "#f6e05e" : "#3d2e1e"};border-radius:5px;opacity:${compat ? 1 : 0.42};">
-              <div style="display:flex;align-items:center;gap:7px;min-width:0;">
-                ${this.renderItemIconHtml(m.iconUrl || "⚗️", m.name, 26)}
-                <div style="min-width:0;">
-                  <div style="font-size:0.72rem;font-weight:700;color:#f5ebd6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
-                  <div style="font-size:0.64rem;color:${compat ? "#68d391" : "#a0aec0"};">+${m.chancePerUnit}%/un · Mochila: <b>${owned}</b></div>
+          const matsHtml = allMats.map((m) => {
+            const compat = sel ? isMatCompatible(m.itemId, selCat) : false;
+            const owned = Number(m.qty || 0);
+            const curQ = Number(this._hattoriSelectedMats[m.itemId] || 0);
+            const disabled = !compat || owned <= 0;
+            return `
+              <div class="hattori-mat-row ${disabled ? "disabled" : ""}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:rgba(16,13,10,0.92);border:1px solid ${curQ > 0 ? "#c8a258" : "#3d2e1e"};border-radius:3px;opacity:${compat ? 1 : 0.42};">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                  <div style="width:28px;height:28px;border-radius:3px;border:1px solid #4a3a26;background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">
+                    ${this.renderItemIconHtml(m.iconUrl || "", m.name, 24)}
+                  </div>
+                  <div style="min-width:0;">
+                    <div style="font-size:0.72rem;font-weight:700;color:#efe2c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
+                    <div style="font-size:0.64rem;color:${compat ? "#68d391" : "#a0998b"};font-variant-numeric:tabular-nums;">+${m.chancePerUnit}%/un • Mochila: <b>${owned}</b></div>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                  <button type="button" class="hattori-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#261d14;color:#dcc288;border:1px solid #6b5332;border-radius:2px;cursor:pointer;font-weight:800;">-</button>
+                  <input type="number" min="0" max="${owned}" value="${curQ}" class="hattori-mat-input" data-mat="${escapeHtml(m.itemId)}" ${!compat || owned <= 0 ? "disabled" : ""} style="width:42px;height:24px;text-align:center;font-size:0.74rem;font-weight:700;font-variant-numeric:tabular-nums;color:#efe2c8;background:#0f0c09;border:1px solid #6b5332;border-radius:2px;" />
+                  <button type="button" class="hattori-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#261d14;color:#dcc288;border:1px solid #6b5332;border-radius:2px;cursor:pointer;font-weight:800;">+</button>
+                  <button type="button" class="hattori-mat-plus10" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="height:24px;padding:0 5px;background:#261d14;color:#dcc288;border:1px solid #6b5332;border-radius:2px;cursor:pointer;font-size:0.68rem;font-weight:700;">+10</button>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                <button type="button" class="hattori-mat-minus" data-mat="${escapeHtml(m.itemId)}" ${curQ <= 0 ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">-</button>
-                <input type="number" min="0" max="${owned}" value="${curQ}" class="hattori-mat-input" data-mat="${escapeHtml(m.itemId)}" ${!compat || owned <= 0 ? "disabled" : ""} style="width:42px;height:24px;text-align:center;font-size:0.74rem;font-weight:800;color:#f6e05e;background:#120d08;border:1px solid #5a4228;border-radius:4px;" />
-                <button type="button" class="hattori-mat-plus" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="width:24px;height:24px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-weight:800;">+</button>
-                <button type="button" class="hattori-mat-plus10" data-mat="${escapeHtml(m.itemId)}" ${!compat || curQ >= owned ? "disabled" : ""} style="height:24px;padding:0 5px;background:#2d2015;color:#f6e05e;border:1px solid #5a4228;border-radius:4px;cursor:pointer;font-size:0.68rem;font-weight:800;">+10</button>
+            `;
+          }).join("");
+
+          let rightHtml = `<div style="padding:20px;text-align:center;color:#a0998b;font-size:0.82rem;">Selecione um equipamento à esquerda para colocar na Bigorna.</div>`;
+          if (sel) {
+            const statLbl = sel.isArmorOrBoots ? "DEF / HP" : "ATK / MAT";
+            const curPct = sel.upgradeLevel * 12;
+            const nu = sel.nextUpgrade;
+            const hasGold = nu ? Number(data.gold || 0) >= Number(nu.gold || 0) : false;
+            const barColor = totalChance >= 80 ? "#5aa469" : (totalChance >= 40 ? "#c8a258" : "#a93232");
+            const rarCol = hattoriRarityBorder[String(sel.rarity || "common").toLowerCase()] || "#7d6338";
+            rightHtml = `
+              <div style="display:flex;align-items:center;gap:12px;border-bottom:1px solid rgba(125,99,56,0.4);padding-bottom:10px;margin-bottom:10px;">
+                <div style="width:52px;height:52px;border-radius:3px;border:1.5px solid ${rarCol};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">
+                  ${this.renderItemIconHtml(sel.iconUrl || "", sel.name, 46)}
+                </div>
+                <div style="min-width:0;flex:1;">
+                  <div style="color:#efe2c8;font-family:'Cinzel',serif;font-size:0.96rem;font-weight:700;">${escapeHtml(sel.name)} ${sel.upgradeLevel > 0 ? `<span style="color:#c8a258;">+${sel.upgradeLevel}</span>` : ""}</div>
+                  <div style="font-size:0.72rem;color:#b8ad9b;font-variant-numeric:tabular-nums;">Raridade: <b>${escapeHtml(String(sel.rarity || "common").toUpperCase())}</b> • Durabilidade: <b>${sel.durability}/${sel.maxDurability}</b>${sel.synthCount > 0 ? ` • <span style="color:#68d391;">Sintetizado ${sel.synthCount}x</span>` : ""}</div>
+                </div>
               </div>
+              <div style="background:rgba(16,13,10,0.92);border:1px solid #4a3a26;border-radius:3px;padding:10px;margin-bottom:10px;font-size:0.78rem;line-height:1.45;font-variant-numeric:tabular-nums;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span style="color:#bfb4a2;">Bônus de Forja Atual:</span>
+                  <b style="color:#68d391;">+${curPct}% ${statLbl}</b>
+                </div>
+                ${nu ? `
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+                    <span style="color:#bfb4a2;">Próximo Nível (+${sel.upgradeLevel} → +${nu.targetLevel}):</span>
+                    <b style="color:#dcc288;">+${nu.bonusPreviewPct}% ${statLbl}</b>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+                    <span style="color:#bfb4a2;">Custo da Forja:</span>
+                    <span>${coin} <b style="color:${hasGold ? "#dcc288" : "#fc8181"};">${nu.gold.toLocaleString()} Coroas</b></span>
+                  </div>
+                  <div style="margin-top:8px;">
+                    <div style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:3px;">
+                      <span style="color:#bfb4a2;">Chance de Sucesso:</span>
+                      <b style="color:${barColor};">${totalChance}%</b>
+                    </div>
+                    <div style="width:100%;height:7px;background:#0c0a08;border:1px solid #4a3a26;border-radius:2px;overflow:hidden;">
+                      <div style="width:${totalChance}%;height:100%;background:${barColor};transition:width 0.15s ease;"></div>
+                    </div>
+                  </div>
+                  <div style="margin-top:8px;font-size:0.70rem;color:#b8ad9b;">
+                    ${activeMatsList.length > 0
+                      ? `Materiais na Bigorna: ${activeMatsList.map((m) => `<b>${m.selectedQty}x ${escapeHtml(m.name)}</b> (+${m.addPct}%)`).join(", ")}`
+                      : `<span style="color:#d69e2e;">Adicione materiais compatíveis à esquerda para aumentar a chance até 100%.</span>`}
+                  </div>
+                ` : `<div style="color:#68d391;font-weight:700;margin-top:6px;">Equipamento no nível máximo (+10).</div>`}
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 || !hasGold ? "disabled" : ""} style="display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;font-family:'Cinzel',serif;font-size:0.74rem;font-weight:700;background:linear-gradient(180deg,#6e4e1e,#422e12);color:#f3e6cc;border:1px solid #c8a258;border-radius:3px;cursor:pointer;opacity:${activeMatsList.length > 0 && hasGold ? 1 : 0.45};">${hattoriSvgs.anvil}<span>Aprimorar (${totalChance}%)</span></button>` : `<button type="button" disabled style="padding:9px 10px;font-family:'Cinzel',serif;font-size:0.74rem;background:#1e1b18;color:#7a7266;border:1px solid #3a3126;border-radius:3px;">Nível Máximo</button>`}
+                <button type="button" class="hattori-act" data-act="repair" data-id="${escapeHtml(sel.inventoryId)}" ${sel.repairCost <= 0 ? "disabled" : ""} style="display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;font-family:'Cinzel',serif;font-size:0.74rem;font-weight:700;background:linear-gradient(180deg,#26394d,#16222e);color:#dce8f5;border:1px solid #4e7094;border-radius:3px;cursor:pointer;opacity:${sel.repairCost > 0 ? 1 : 0.45};">${hattoriSvgs.repair}<span>Reparar (${sel.repairCost}g)</span></button>
+                <button type="button" class="hattori-act" data-act="dismantle" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;font-family:'Cinzel',serif;font-size:0.74rem;font-weight:700;background:linear-gradient(180deg,#3d2b16,#21170b);color:#e6d7b8;border:1px solid #7d6338;border-radius:3px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">${hattoriSvgs.dismantle}<span>Desmontar</span></button>
+                <button type="button" class="hattori-act" data-act="sell" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;font-family:'Cinzel',serif;font-size:0.74rem;font-weight:700;background:linear-gradient(180deg,#521b1b,#2d0e0e);color:#f3d6d6;border:1px solid #8c3838;border-radius:3px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};"><span>Vender (${coin} ${sel.sellPrice}g)</span></button>
+              </div>
+            `;
+          }
+          bodyHtml = `
+            <div class="hattori-forge-split">
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="tw3-shop-panel-title">Equipamentos da Mochila</div>
+                <div style="max-height:180px;overflow-y:auto;padding-right:4px;">${equipsHtml}</div>
+                <div class="tw3-shop-panel-title">Materiais de Forja</div>
+                <div style="max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px;">${matsHtml}</div>
+              </div>
+              <div style="background:rgba(14,11,9,0.94);border:1px solid #6b5332;border-radius:3px;padding:12px;">${rightHtml}</div>
             </div>
           `;
-        }).join("");
+        } else {
+          // ABA 2 — SINTETIZAR EQUIPAMENTOS (3 Áreas Limpas)
+          const target = weapons.find((w) => w.inventoryId === this._selectedSynthTargetId) || weapons[0] || null;
+          const compatibleSacrifices = target
+            ? weapons.filter((w) => !w.equipped && w.inventoryId !== target.inventoryId && w.category === target.category)
+            : [];
+          if (!compatibleSacrifices.some((w) => w.inventoryId === this._selectedSynthSacrificeId)) {
+            this._selectedSynthSacrificeId = compatibleSacrifices[0]?.inventoryId || null;
+          }
+          const sacrifice = compatibleSacrifices.find((w) => w.inventoryId === this._selectedSynthSacrificeId) || null;
+          const totalMelhorias = target ? (Number(target.upgradeLevel || 0) + Number(target.synthCount || 0)) : 0;
+          const synthChance = Math.max(25, 60 - (totalMelhorias * 5));
+          const chanceColor = synthChance >= 50 ? "#5aa469" : (synthChance >= 35 ? "#c8a258" : "#c55a44");
 
-        let rightHtml = `<div style="padding:20px;text-align:center;color:#a0aec0;font-size:0.82rem;">Selecione um equipamento à esquerda para colocar na Bigorna.</div>`;
-        if (sel) {
-          const statLbl = sel.isArmorOrBoots ? "DEF / HP" : "ATK / MAT";
-          const curPct = sel.upgradeLevel * 12;
-          const nu = sel.nextUpgrade;
-          const hasGold = nu ? Number(data.gold || 0) >= Number(nu.gold || 0) : false;
-          const barColor = totalChance >= 80 ? "#48bb78" : (totalChance >= 40 ? "#ecc94b" : "#f56565");
-          rightHtml = `
-            <div style="display:flex;align-items:center;gap:12px;border-bottom:1px solid #3d2c1c;padding-bottom:10px;margin-bottom:10px;">
-              ${this.renderItemIconHtml(sel.iconUrl || "⚔️", sel.name, 48)}
-              <div>
-                <div style="color:#f6e05e;font-size:0.95rem;font-weight:800;">${escapeHtml(sel.name)} ${sel.upgradeLevel > 0 ? `+${sel.upgradeLevel}` : ""}</div>
-                <div style="font-size:0.72rem;color:#cbd5e0;">Raridade: <b>${escapeHtml(String(sel.rarity || "common").toUpperCase())}</b> • Durabilidade: <b>${sel.durability}/${sel.maxDurability}</b></div>
+          const targetListHtml = weapons.length === 0
+            ? `<div style="padding:12px;color:#a0998b;font-size:0.74rem;text-align:center;">Nenhum equipamento disponível.</div>`
+            : weapons.map((w) => {
+                const act = target && w.inventoryId === target.inventoryId;
+                const rarCol = hattoriRarityBorder[String(w.rarity || "common").toLowerCase()] || "#5a4933";
+                return `
+                  <button type="button" class="hattori-synth-target-row" data-id="${escapeHtml(w.inventoryId)}" style="width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:5px;border-radius:3px;text-align:left;cursor:pointer;background:${act ? "linear-gradient(180deg, rgba(58,43,24,0.96), rgba(26,20,14,0.98))" : "rgba(18,15,12,0.92)"};border:1px solid ${act ? "#c8a258" : rarCol};">
+                    <div style="width:34px;height:34px;border-radius:3px;border:1px solid ${rarCol};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">
+                      ${this.renderItemIconHtml(w.iconUrl || "", w.name, 30)}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="color:#efe2c8;font-size:0.74rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.name)} ${w.upgradeLevel > 0 ? `<span style="color:#d4b26a;">+${w.upgradeLevel}</span>` : ""}</div>
+                      <div style="font-size:0.64rem;color:#a99b84;">${w.equipped ? `<span style="color:#68d391;">Equipado</span>` : "Mochila"}${w.synthCount > 0 ? ` • <span style="color:#dcc288;">Sint. ${w.synthCount}x</span>` : ""}</div>
+                    </div>
+                  </button>
+                `;
+              }).join("");
+
+          const sacListHtml = compatibleSacrifices.length === 0
+            ? `<div style="padding:14px;color:#a0998b;font-size:0.74rem;text-align:center;">Nenhum equipamento compatível na mochila para sacrificar.<br><span style="font-size:0.66rem;color:#7a7266;">Precisa ser da mesma categoria e não estar equipado.</span></div>`
+            : compatibleSacrifices.map((w) => {
+                const act = sacrifice && w.inventoryId === sacrifice.inventoryId;
+                const rarCol = hattoriRarityBorder[String(w.rarity || "common").toLowerCase()] || "#5a4933";
+                return `
+                  <button type="button" class="hattori-synth-sac-row" data-id="${escapeHtml(w.inventoryId)}" style="width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:5px;border-radius:3px;text-align:left;cursor:pointer;background:${act ? "linear-gradient(180deg, rgba(64,26,22,0.96), rgba(26,14,12,0.98))" : "rgba(18,15,12,0.92)"};border:1px solid ${act ? "#c55a44" : rarCol};">
+                    <div style="width:34px;height:34px;border-radius:3px;border:1px solid ${rarCol};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">
+                      ${this.renderItemIconHtml(w.iconUrl || "", w.name, 30)}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="color:#efe2c8;font-size:0.74rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.name)} ${w.upgradeLevel > 0 ? `<span style="color:#d4b26a;">+${w.upgradeLevel}</span>` : ""}</div>
+                      <div style="font-size:0.64rem;color:#a99b84;">Sacrifício${w.synthCount > 0 ? ` • Sint. ${w.synthCount}x` : ""}</div>
+                    </div>
+                  </button>
+                `;
+              }).join("");
+
+          const sacEntries = sacrifice ? Object.entries(sacrifice.effectiveStats || {}).filter(([, v]) => Number(v) > 0) : [];
+          const previewHtml = !sacrifice
+            ? `<div style="font-size:0.72rem;color:#8e8474;font-style:italic;text-align:center;">Selecione um item compatível na direita para ver os ganhos possíveis.</div>`
+            : (sacEntries.length === 0
+              ? `<div style="font-size:0.72rem;color:#fc8181;text-align:center;">Este item não possui atributos transferíveis.</div>`
+              : sacEntries.map(([k, val]) => {
+                  const minG = Math.max(1, Math.round(Number(val) * 0.05));
+                  const maxG = Math.max(1, Math.round(Number(val) * 0.20));
+                  return `<div style="display:flex;justify-content:space-between;font-size:0.73rem;padding:2px 0;font-variant-numeric:tabular-nums;">
+                    <span style="color:#bfb4a2;">${escapeHtml(hattoriStatLabels[k] || k)}</span>
+                    <b style="color:#68d391;">+${minG} até +${maxG}</b>
+                  </div>`;
+                }).join(""));
+
+          const fb = this._hattoriLastSynthFeedback;
+          const fbHtml = fb ? `
+            <div class="tw3-synth-feedback ${fb.success ? "is-success" : "is-fail"}">
+              <div style="font-family:'Cinzel',serif;font-weight:700;font-size:0.76rem;color:${fb.success ? "#68d391" : "#fc8181"};">
+                ${fb.success ? `Sintetização Bem-Sucedida (${fb.rolledPct}% herdado)` : "Sintetização Falhou — Faísca Apagada"}
               </div>
+              ${fb.success && fb.gainedStats ? `<div style="font-size:0.70rem;color:#efe2c8;margin-top:3px;">${Object.entries(fb.gainedStats).map(([k, v]) => `+${v} ${escapeHtml(hattoriStatLabels[k] || k)}`).join(" • ")}</div>` : ""}
             </div>
-            <div style="background:rgba(22,16,11,0.94);border:1px solid #4a3828;border-radius:6px;padding:10px;margin-bottom:10px;font-size:0.78rem;line-height:1.45;">
-              <div>Bônus atual: <b style="color:#68d391;">+${curPct}% ${statLbl}</b></div>
-              ${nu ? `
-                <div>Próximo nível (<b>+${sel.upgradeLevel} → +${nu.targetLevel}</b>): <b style="color:#f6e05e;">+${nu.bonusPreviewPct}% ${statLbl}</b></div>
-                <div style="margin-top:6px;">Custo da Forja: ${coin} <b style="color:${hasGold ? "#f6e05e" : "#fc8181"};">${nu.gold.toLocaleString()} Coroas</b></div>
-                <div style="margin-top:8px;">
-                  <div style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:3px;">
-                    <span>Chance de Sucesso:</span>
-                    <b style="color:${barColor};">${totalChance}%</b>
+          ` : "";
+
+          bodyHtml = `
+            <div class="tw3-hattori-synth-grid">
+              <!-- Esquerda: Item Principal -->
+              <div class="tw3-synth-col">
+                <div class="tw3-shop-panel-title">Item Principal (Recebe Status)</div>
+                ${target ? `
+                  <div style="display:flex;align-items:center;gap:10px;padding:8px;background:rgba(16,13,10,0.92);border:1px solid #7d6338;border-radius:3px;margin-bottom:8px;">
+                    <div style="width:44px;height:44px;border-radius:3px;border:1px solid ${hattoriRarityBorder[String(target.rarity || "common").toLowerCase()] || "#7d6338"};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                      ${this.renderItemIconHtml(target.iconUrl || "", target.name, 38)}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-family:'Cinzel',serif;font-size:0.80rem;font-weight:700;color:#efe2c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(target.name)}</div>
+                      <div style="font-size:0.68rem;color:#c8a258;font-variant-numeric:tabular-nums;">+${target.upgradeLevel} • Sint. ${target.synthCount}x</div>
+                    </div>
                   </div>
-                  <div style="width:100%;height:10px;background:#1a140e;border:1px solid #4a3828;border-radius:999px;overflow:hidden;">
-                    <div style="width:${totalChance}%;height:100%;background:${barColor};transition:width 0.15s ease;"></div>
+                  <div style="background:rgba(14,11,9,0.9);border:1px solid #3a2e20;border-radius:3px;padding:7px 9px;margin-bottom:8px;">
+                    ${formatHattoriStatsList(target.effectiveStats, target.synthBonuses)}
                   </div>
+                ` : ""}
+                <div style="max-height:175px;overflow-y:auto;padding-right:3px;">${targetListHtml}</div>
+              </div>
+
+              <!-- Centro: Câmara de Sintetização -->
+              <div class="tw3-synth-chamber">
+                <div style="text-align:center;font-family:'Cinzel',serif;font-size:0.74rem;letter-spacing:0.1em;color:#c8a258;font-weight:700;">CÂMARA DE SINTETIZAÇÃO</div>
+                <div style="text-align:center;padding:10px;background:rgba(12,10,8,0.94);border:1px solid #6b5332;border-radius:3px;">
+                  <div style="font-size:0.68rem;color:#a99b84;text-transform:uppercase;letter-spacing:0.06em;">Chance de Sucesso</div>
+                  <div style="font-family:'Cinzel',serif;font-size:2rem;font-weight:900;color:${chanceColor};font-variant-numeric:tabular-nums;line-height:1.15;">${synthChance}%</div>
+                  <div style="font-size:0.66rem;color:#8e8474;margin-top:3px;">Base 60% • -5% por melhoria (${totalMelhorias}) • Mínimo 25%</div>
                 </div>
-                <div style="margin-top:8px;font-size:0.7rem;color:#cbd5e0;">
-                  ${activeMatsList.length > 0
-                    ? `Materiais na Bigorna: ${activeMatsList.map((m) => `<b>${m.selectedQty}x ${escapeHtml(m.name)}</b> (+${m.addPct}%)`).join(", ")}`
-                    : `<span style="color:#fc8181;">Adicione materiais compatíveis à esquerda para aumentar a chance até 100%.</span>`}
+                <div style="background:rgba(12,10,8,0.92);border:1px solid #4a3a26;border-radius:3px;padding:8px 10px;">
+                  <div style="font-family:'Cinzel',serif;font-size:0.68rem;color:#dcc288;font-weight:700;margin-bottom:5px;border-bottom:1px solid rgba(125,99,56,0.3);padding-bottom:3px;">PREVIEW DE GANHO (RNG 5% A 20%)</div>
+                  ${previewHtml}
                 </div>
-              ` : `<div style="color:#68d391;font-weight:700;margin-top:4px;">✨ Equipamento no nível máximo (+10)!</div>`}
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              ${nu ? `<button type="button" class="hattori-act" data-act="upgrade" data-id="${escapeHtml(sel.inventoryId)}" ${activeMatsList.length === 0 || !hasGold ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#b7791f;color:#fff;border:1px solid #f6e05e;border-radius:5px;cursor:pointer;opacity:${activeMatsList.length > 0 && hasGold ? 1 : 0.45};">🔥 Aprimorar (${totalChance}% · ${nu.gold.toLocaleString()} Coroas)</button>` : `<button type="button" disabled style="padding:8px 10px;font-size:0.78rem;background:#2d3748;color:#a0aec0;border:none;border-radius:5px;">✨ Máximo</button>`}
-              <button type="button" class="hattori-act" data-act="repair" data-id="${escapeHtml(sel.inventoryId)}" ${sel.repairCost <= 0 ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#2b6cb0;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.repairCost > 0 ? 1 : 0.45};">🛠️ Reparar (${sel.repairCost}g)</button>
-              <button type="button" class="hattori-act" data-act="dismantle" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#744210;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">⚒️ Desmontar</button>
-              <button type="button" class="hattori-act" data-act="sell" data-id="${escapeHtml(sel.inventoryId)}" ${sel.equipped ? "disabled" : ""} style="padding:8px 10px;font-size:0.78rem;font-weight:700;background:#9b2c2c;color:#fff;border:none;border-radius:5px;cursor:pointer;opacity:${sel.equipped ? 0.45 : 1};">Vender (10%: <span class="tw-coin-dot"></span> ${sel.sellPrice}g)</button>
+                <div style="font-size:0.68rem;color:#d6a97a;background:rgba(68,26,18,0.38);border:1px solid rgba(158,58,42,0.5);border-radius:3px;padding:7px 9px;line-height:1.35;">
+                  O item sacrificado será consumido (mesmo em falha). O item principal permanece intacto.
+                </div>
+                ${fbHtml}
+                <button type="button" id="btn-hattori-synthesize" ${!target || !sacrifice || sacEntries.length === 0 ? "disabled" : ""} style="display:inline-flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:11px 12px;font-family:'Cinzel',serif;font-size:0.78rem;font-weight:800;letter-spacing:0.06em;background:linear-gradient(180deg,#6e4e1e,#3c290f);color:#f3e6cc;border:1.5px solid #c8a258;border-radius:3px;cursor:pointer;opacity:${target && sacrifice && sacEntries.length > 0 ? 1 : 0.45};">
+                  ${hattoriSvgs.rune}<span>SINTETIZAR EQUIPAMENTO</span>
+                </button>
+              </div>
+
+              <!-- Direita: Item a Sacrificar (Mochila) -->
+              <div class="tw3-synth-col">
+                <div class="tw3-shop-panel-title">Item a Sacrificar (Mochila)</div>
+                ${sacrifice ? `
+                  <div style="display:flex;align-items:center;gap:10px;padding:8px;background:rgba(28,14,12,0.92);border:1px solid #8c3838;border-radius:3px;margin-bottom:8px;">
+                    <div style="width:44px;height:44px;border-radius:3px;border:1px solid ${hattoriRarityBorder[String(sacrifice.rarity || "common").toLowerCase()] || "#8c3838"};background:#0d0b09;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                      ${this.renderItemIconHtml(sacrifice.iconUrl || "", sacrifice.name, 38)}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-family:'Cinzel',serif;font-size:0.80rem;font-weight:700;color:#efe2c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(sacrifice.name)}</div>
+                      <div style="font-size:0.68rem;color:#e08a7b;">Será consumido</div>
+                    </div>
+                  </div>
+                ` : ""}
+                <div style="max-height:245px;overflow-y:auto;padding-right:3px;">${sacListHtml}</div>
+              </div>
             </div>
           `;
         }
 
         overlay.innerHTML = `
-          <div class="modal-window" style="width:96vw;max-width:900px;max-height:92dvh;overflow-y:auto;background:#14100c;border:2px solid #c89b3c;border-radius:8px;padding:14px;color:#f0e6d2;">
-            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3d2c1c;padding-bottom:8px;margin-bottom:10px;">
-              <div>
-                <h3 style="margin:0;color:#ecc94b;font-size:1rem;">⚒️ Forja de Hattori — Mestre Ferreiro</h3>
-                <div style="font-size:0.78rem;color:#f6e05e;margin-top:2px;">${coin} <b>${Number(data.gold || 0).toLocaleString()} Coroas</b></div>
+          <div class="modal-window tw3-hattori-modal">
+            <div class="tw3-hattori-header">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="tw3-hattori-emblem">${hattoriSvgs.anvil}</div>
+                <div>
+                  <h3 style="margin:0;color:#efe2c8;font-family:'Cinzel',serif;font-size:1.02rem;letter-spacing:0.06em;">FORJA DE ÉIBHEAR HATTORI</h3>
+                  <div style="font-size:0.74rem;color:#dcc288;margin-top:2px;font-variant-numeric:tabular-nums;">Mestre Ferreiro de Novigrad • ${coin} <b>${Number(data.gold || 0).toLocaleString()} Coroas</b></div>
+                </div>
               </div>
-              <button type="button" id="btn-close-hattori" style="min-width:36px;min-height:36px;background:#2d2015;color:#f0e6d2;border:1px solid #c89b3c;border-radius:5px;cursor:pointer;">✕</button>
-            </div>
-            <div class="hattori-forge-split">
-              <div style="display:flex;flex-direction:column;gap:8px;">
-                <div class="tw3-shop-panel-title">🛡️ Equipamentos da Mochila</div>
-                <div style="max-height:175px;overflow-y:auto;padding-right:4px;">${equipsHtml}</div>
-                <div class="tw3-shop-panel-title">⚗️ Materiais de Forja</div>
-                <div style="max-height:185px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px;">${matsHtml}</div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="tw3-hattori-tabs">
+                  <button type="button" class="tw3-hattori-tab ${!isSynthTab ? "is-active" : ""}" data-tab="upgrade">${hattoriSvgs.sword}<span>Melhorar</span></button>
+                  <button type="button" class="tw3-hattori-tab ${isSynthTab ? "is-active" : ""}" data-tab="synth">${hattoriSvgs.rune}<span>Sintetizar</span></button>
+                </div>
+                <button type="button" id="btn-close-hattori" style="min-width:34px;min-height:34px;background:#1f1812;color:#efe2c8;border:1px solid #7d6338;border-radius:3px;cursor:pointer;font-weight:700;">✕</button>
               </div>
-              <div style="background:rgba(12,9,6,0.92);border:1px solid #5a4228;border-radius:6px;padding:12px;">${rightHtml}</div>
             </div>
+            ${bodyHtml}
           </div>
         `;
         overlay.querySelector("#btn-close-hattori")?.addEventListener("click", () => {
           overlay.classList.add("hidden");
           overlay.style.display = "none";
         });
+        overlay.querySelectorAll(".tw3-hattori-tab").forEach((tBtn) => {
+          tBtn.addEventListener("click", () => {
+            this._hattoriTab = tBtn.dataset.tab === "synth" ? "synth" : "upgrade";
+            this._hattoriLastSynthFeedback = null;
+            renderHattori();
+          });
+        });
         overlay.querySelectorAll(".hattori-select-row").forEach((rBtn) => {
           rBtn.addEventListener("click", () => {
             this._selectedHattoriId = rBtn.dataset.id;
             this._hattoriSelectedMats = {};
             renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-synth-target-row").forEach((rBtn) => {
+          rBtn.addEventListener("click", () => {
+            this._selectedSynthTargetId = rBtn.dataset.id;
+            this._hattoriLastSynthFeedback = null;
+            renderHattori();
+          });
+        });
+        overlay.querySelectorAll(".hattori-synth-sac-row").forEach((rBtn) => {
+          rBtn.addEventListener("click", () => {
+            this._selectedSynthSacrificeId = rBtn.dataset.id;
+            this._hattoriLastSynthFeedback = null;
+            renderHattori();
+          });
+        });
+        overlay.querySelector("#btn-hattori-synthesize")?.addEventListener("click", () => {
+          if (!this._selectedSynthTargetId || !this._selectedSynthSacrificeId) return;
+          window.WitcherAudio?.playSfx("forge", 140);
+          this.socket.emit("hattori_synthesize", {
+            targetInventoryId: this._selectedSynthTargetId,
+            sacrificeInventoryId: this._selectedSynthSacrificeId
           });
         });
         overlay.querySelectorAll(".hattori-mat-minus").forEach((btn) => {
@@ -4455,6 +4711,7 @@ export class UIManager {
           });
         });
       };
+      this._renderHattoriCurrent = renderHattori;
       renderHattori();
     });
 
@@ -6741,9 +6998,14 @@ export class UIManager {
     const chat = document.getElementById("chat-widget");
     if (chat) chat.classList.add("dialog-hidden-ui");
 
-    spkEl.innerText = speaker || "Avisos de Pomar Branco";
+    const isHattoriSpeaker = /hattori/i.test(String(speaker || ""));
+    modal.classList.toggle("tw3-hattori-dialog", isHattoriSpeaker);
+    spkEl.innerText = isHattoriSpeaker ? "ÉIBHEAR HATTORI — MESTRE FERREIRO DE NOVIGRAD" : (speaker || "Avisos de Pomar Branco");
     if (titleEl) {
-      if (title) {
+      if (isHattoriSpeaker) {
+        titleEl.innerText = "MESTRE FERREIRO • NOVIGRAD";
+        titleEl.style.display = "inline-block";
+      } else if (title) {
         titleEl.innerText = title;
         titleEl.style.display = "inline-block";
       } else {
@@ -6858,7 +7120,17 @@ export class UIManager {
           if (isMissionOpt) {
             btn.style.cssText = "color:#ffca28;border-color:rgba(255,202,40,0.75);font-weight:700;";
           }
-          btn.innerHTML = `<span class="choice-text">${escapeHtml(rawOptText)}</span>`;
+          if (isHattoriSpeaker) {
+            const dlgIcons = {
+              open_hattori_forge: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3z"/><path d="M8 17v3h8v-3"/><path d="M6 20h12"/></svg>`,
+              open_hattori_synth: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 19 8.5 12 22 5 8.5 12 2"/><line x1="12" y1="2" x2="12" y2="22"/></svg>`,
+              close: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a99b84" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`
+            };
+            const ic = dlgIcons[actStr] || `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/></svg>`;
+            btn.innerHTML = `<span style="display:inline-flex;align-items:center;gap:8px;">${ic}<span class="choice-text">${escapeHtml(rawOptText)}</span></span>`;
+          } else {
+            btn.innerHTML = `<span class="choice-text">${escapeHtml(rawOptText)}</span>`;
+          }
 
           btn.addEventListener("click", () => {
             if (btn._clickedOnce) return;
@@ -8007,6 +8279,32 @@ export class UIManager {
       statsHtml += `</div>`;
     }
 
+    let synthTooltipHtml = "";
+    const synthCnt = Number(selectedItem.synth_count || 0);
+    let synthObj = selectedItem.synth_bonuses;
+    if (typeof synthObj === "string") {
+      try { synthObj = JSON.parse(synthObj); } catch { synthObj = null; }
+    }
+    const synthEntries = (synthObj && typeof synthObj === "object")
+      ? Object.entries(synthObj).filter(([, v]) => Number(v) > 0)
+      : [];
+    if (synthCnt > 0 || synthEntries.length > 0) {
+      const sLabels = {
+        attack: "ATK", magic_atk: "MATK", defense: "DEF", magic_def: "MDEF",
+        hp: "HP", energy: "Vigor", speed: "VEL", crit_chance: "CRIT%",
+        crit_damage: "CDMG%", evasion: "ESQ%", hp_regen: "Regen HP",
+        energy_regen: "Regen Vigor", phys_resistance: "Res. Fís%", elem_resistance: "Res. Elem%"
+      };
+      synthTooltipHtml = `
+        <div style="margin-top:6px;padding:6px 8px;background:rgba(24,42,30,0.45);border:1px solid rgba(104,211,145,0.4);border-radius:3px;">
+          <div style="font-size:0.70rem;font-weight:700;color:#68d391;margin-bottom:3px;font-family:'Cinzel',serif;">Sintetizado ${Math.max(1, synthCnt)}x</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:0.70rem;color:#dcc288;font-variant-numeric:tabular-nums;">
+            ${synthEntries.map(([k, v]) => `<span>+${Number(v)} ${escapeHtml(sLabels[k] || k)} (Sint.)</span>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+
     let dirgonHtml = "";
     if (selectedItem.item_id === "arm_dirgon_en_gowdie") {
       const upgLvl = Math.max(0, Math.min(10, Number(selectedItem.upgrade_level || 0)));
@@ -8044,6 +8342,7 @@ export class UIManager {
         <span>${selectedItem.equipped ? "<b style='color: #48bb78;'>[EM USO]</b>" : "<span style='color: #a0aec0;'>[Na Mochila]</span>"}</span>
       </div>
       ${statsHtml}
+      ${synthTooltipHtml}
       ${dirgonHtml}
     `;
 

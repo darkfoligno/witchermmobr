@@ -7772,12 +7772,60 @@ export function registerSocketHandlers(io, gameEngine) {
         bonusPreviewPct: targetLevel * 12
       };
     };
+    const parseEquipStatsObj = (rawVal) => {
+      if (!rawVal) return {};
+      let v = rawVal;
+      try {
+        for (let i = 0; i < 2 && typeof v === "string"; i++) {
+          const tr = v.trim();
+          if (!tr || tr === "{}") return {};
+          v = JSON.parse(tr);
+        }
+      } catch {
+        return {};
+      }
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    };
+    const extractCanonicalEquipStats = (rawItem, tpl) => {
+      const base = parseEquipStatsObj(tpl?.stat_bonus ?? tpl?.stats_bonus ?? rawItem?.stat_bonus);
+      const upg = Math.max(0, Math.min(10, Number(rawItem?.upgrade_level || 0)));
+      const isDirgon = (rawItem?.item_id || rawItem?.id) === "arm_dirgon_en_gowdie";
+      const upgMult = 1 + upg * (isDirgon ? 0.05 : 0.12);
+      const synth = parseEquipStatsObj(rawItem?.synth_bonuses);
+      const out = {};
+      const addVal = (key, val) => {
+        const n = Number(val || 0);
+        if (Number.isFinite(n) && n > 0) out[key] = (out[key] || 0) + n;
+      };
+      addVal("attack", Math.round(Number(base.attack || base.atk || base.physAtk || base.phys_atk || 0) * upgMult));
+      addVal("magic_atk", Math.round(Number(base.magic_atk || base.magicAtk || base.matk || 0) * upgMult));
+      addVal("defense", Math.round(Number(base.defense || base.def || base.armor || base.phys_def || 0) * upgMult));
+      addVal("magic_def", Math.round(Number(base.magic_def || base.magicDef || base.mdef || 0) * upgMult));
+      addVal("hp", Math.round(Number(base.hp || base.max_hp || base.maxHp || 0) * upgMult));
+      addVal("energy", Math.round(Number(base.energy || base.max_energy || base.maxEnergy || 0) * upgMult));
+      addVal("speed", Number(base.speed || 0));
+      addVal("crit_chance", Number(base.crit_chance || 0));
+      addVal("crit_damage", Number(base.crit_damage || 0));
+      addVal("evasion", Number(base.evasion || 0));
+      addVal("hp_regen", Number(base.hp_regen || 0));
+      addVal("energy_regen", Number(base.energy_regen || 0));
+      addVal("phys_resistance", Number(base.phys_resistance || 0));
+      addVal("elem_resistance", Number(base.elem_resistance || 0));
+      addVal("res_debuff", Number(base.res_debuff || base.debuff_resistance || 0));
+      addVal("res_crit", Number(base.res_crit || base.crit_resistance || 0));
+      for (const [k, v] of Object.entries(synth)) {
+        addVal(k, v);
+      }
+      return out;
+    };
     const buildHattoriPayload = (player) => {
       const inv = player.inventory || [];
       const weapons = inv.filter(isHattoriWeapon).map((w) => {
         const dur = Number(w.durability ?? 100);
         const maxDur = Number(w.max_durability ?? 100);
         const upg = Math.max(0, Math.min(10, Number(w.upgrade_level || 0)));
+        const synthCount = Math.max(0, Number(w.synth_count || 0));
+        const synthBonuses = parseEquipStatsObj(w.synth_bonuses);
         const nextSpec = upg < 10 ? getHattoriUpgradeSpec(w, upg + 1) : null;
         const baseValue = Number(w.value ?? gameData.items?.get(w.item_id)?.value ?? 0);
         const isFullSell = Number(w.full_sell_value ?? gameData.items?.get(w.item_id)?.full_sell_value ?? 0) === 1;
@@ -7798,6 +7846,9 @@ export function registerSocketHandlers(io, gameEngine) {
           durability: dur,
           maxDurability: maxDur,
           upgradeLevel: upg,
+          synthCount,
+          synthBonuses,
+          effectiveStats: extractCanonicalEquipStats(w, tpl),
           sellPrice,
           repairCost,
           nextUpgrade: nextSpec
@@ -8022,9 +8073,121 @@ export function registerSocketHandlers(io, gameEngine) {
         socket.emit("hattori_result", {
           ok: success,
           text: success
-            ? `🔥 Forja concluída (${totalChance}% de chance)! "${w.name}" agora é +${curLvl + 1} (+${(curLvl + 1) * 12}% bônus)!`
-            : `💨 A forja falhou (${totalChance}% de chance). Os materiais foram consumidos, mas "${w.name}" permanece em +${curLvl}.`
+            ? `Forja concluída (${totalChance}% de chance)! "${w.name}" agora é +${curLvl + 1} (+${(curLvl + 1) * 12}% bônus).`
+            : `A forja falhou (${totalChance}% de chance). Os materiais foram consumidos, mas "${w.name}" permanece em +${curLvl}.`
         });
+      });
+    });
+
+    socket.on("hattori_synthesize", async ({ targetInventoryId, sacrificeInventoryId } = {}) => {
+      if (!currentPlayer) return;
+      if (!targetInventoryId || !sacrificeInventoryId || typeof targetInventoryId !== "string" || typeof sacrificeInventoryId !== "string") {
+        return socket.emit("hattori_result", { ok: false, text: "Selecione o item principal e o item a sacrificar." });
+      }
+      if (targetInventoryId === sacrificeInventoryId) {
+        return socket.emit("hattori_result", { ok: false, text: "O item sacrificado não pode ser o mesmo que o item principal." });
+      }
+      return withPlayerLock(currentPlayer.id, async () => {
+        await PersistenceManager.ensureInventoryEquipSlotSchema();
+        const pairRes = await db.execute({
+          sql: `SELECT inv.id, inv.character_id, inv.item_id, COALESCE(inv.equipped, 0) as equipped,
+                       COALESCE(inv.upgrade_level, 0) as upgrade_level,
+                       inv.synth_bonuses, COALESCE(inv.synth_count, 0) as synth_count,
+                       it.name, it.type, COALESCE(inv.equipped_slot, it.equip_slot) as equip_slot,
+                       it.stat_bonus, it.rarity
+                FROM inventory inv
+                JOIN items it ON inv.item_id = it.id
+                WHERE inv.id IN (?, ?) AND inv.character_id = ?`,
+          args: [targetInventoryId, sacrificeInventoryId, currentPlayer.id]
+        });
+        const target = (pairRes.rows || []).find((r) => r.id === targetInventoryId);
+        const sacrifice = (pairRes.rows || []).find((r) => r.id === sacrificeInventoryId);
+        if (!target || !sacrifice) {
+          return socket.emit("hattori_result", { ok: false, text: "Um dos equipamentos não foi encontrado na sua mochila." });
+        }
+        if (!isHattoriWeapon(target) || !isHattoriWeapon(sacrifice)) {
+          return socket.emit("hattori_result", { ok: false, text: "Apenas equipamentos válidos podem ser sintetizados." });
+        }
+        if (Number(sacrifice.equipped || 0) === 1) {
+          return socket.emit("hattori_result", { ok: false, text: "Desequipe o item antes de sacrificá-lo na sintetização." });
+        }
+        const targetCat = getEquipForgeCategory(target);
+        const sacCat = getEquipForgeCategory(sacrifice);
+        if (targetCat !== sacCat) {
+          return socket.emit("hattori_result", { ok: false, text: "Os dois equipamentos precisam pertencer à mesma categoria/slot." });
+        }
+
+        const totalMelhorias = Math.max(0, Number(target.upgrade_level || 0)) + Math.max(0, Number(target.synth_count || 0));
+        const successChance = Math.max(25, 60 - (totalMelhorias * 5));
+        const sacTpl = gameData.items.get(sacrifice.item_id);
+        const sacStats = extractCanonicalEquipStats(sacrifice, sacTpl);
+        const eligibleKeys = Object.entries(sacStats).filter(([, val]) => Number(val) > 0);
+        if (eligibleKeys.length === 0) {
+          return socket.emit("hattori_result", { ok: false, text: "O item sacrificado não possui atributos transferíveis." });
+        }
+
+        const roll = Math.random() * 100;
+        const success = roll < successChance;
+        let rolledPct = 0;
+        const gainedStats = {};
+
+        const tx = await db.transaction("write");
+        try {
+          const delRes = await tx.execute({
+            sql: "DELETE FROM inventory WHERE id = ? AND character_id = ? AND COALESCE(equipped, 0) = 0",
+            args: [sacrifice.id, currentPlayer.id]
+          });
+          if (Number(delRes.rowsAffected || 0) !== 1) {
+            await tx.rollback();
+            return socket.emit("hattori_result", { ok: false, text: "Item sacrificado indisponível ou equipado." });
+          }
+
+          if (success) {
+            const pct = 0.05 + Math.random() * 0.15;
+            rolledPct = Math.round(pct * 1000) / 10;
+            const prevSynth = parseEquipStatsObj(target.synth_bonuses);
+            const nextSynth = { ...prevSynth };
+            for (const [statKey, rawVal] of eligibleKeys) {
+              const gain = Math.max(1, Math.round(Number(rawVal) * pct));
+              gainedStats[statKey] = gain;
+              nextSynth[statKey] = Number(nextSynth[statKey] || 0) + gain;
+            }
+            const upRes = await tx.execute({
+              sql: "UPDATE inventory SET synth_bonuses = ?, synth_count = COALESCE(synth_count, 0) + 1 WHERE id = ? AND character_id = ?",
+              args: [JSON.stringify(nextSynth), target.id, currentPlayer.id]
+            });
+            if (Number(upRes.rowsAffected || 0) !== 1) {
+              await tx.rollback();
+              return socket.emit("hattori_result", { ok: false, text: "Falha ao gravar bônus no equipamento principal." });
+            }
+          }
+          await tx.commit();
+        } catch (txErr) {
+          try { await tx.rollback(); } catch {}
+          console.error("[Hattori Synthesize]", txErr);
+          return socket.emit("hattori_result", { ok: false, text: "Erro na transação de sintetização." });
+        }
+
+        currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
+        currentPlayer.recalculateStats();
+        const updatedTarget = buildHattoriPayload(currentPlayer).weapons.find((w) => w.inventoryId === target.id) || null;
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
+        socket.emit("hattori_data", buildHattoriPayload(currentPlayer));
+
+        const resultText = success
+          ? `Sintetização concluída (${successChance}% chance · ${rolledPct}% herdado)! "${target.name}" absorveu novos atributos.`
+          : `A sintetização falhou (${successChance}% chance). "${sacrifice.name}" foi consumido, mas "${target.name}" permanece intacto.`;
+        socket.emit("hattori_synth_result", {
+          success,
+          chance: successChance,
+          rolledPct,
+          gainedStats,
+          targetItem: updatedTarget,
+          removedSacrificeId: sacrifice.id,
+          text: resultText
+        });
+        socket.emit("hattori_result", { ok: success, text: resultText });
       });
     });
 

@@ -55,6 +55,12 @@ export class PersistenceManager {
         if (!cols.has("metadata")) {
           await db.execute("ALTER TABLE inventory ADD COLUMN metadata TEXT DEFAULT NULL");
         }
+        if (!cols.has("synth_bonuses")) {
+          await db.execute("ALTER TABLE inventory ADD COLUMN synth_bonuses TEXT DEFAULT NULL");
+        }
+        if (!cols.has("synth_count")) {
+          await db.execute("ALTER TABLE inventory ADD COLUMN synth_count INTEGER DEFAULT 0");
+        }
 
         // Preenche equipped_slot em itens já equipados e desduplica conflitos antes de criar o índice único
         const eqRows = await db.execute(
@@ -620,6 +626,8 @@ export class PersistenceManager {
                      COALESCE(inv.durability, 100) as durability,
                      COALESCE(inv.max_durability, 100) as max_durability,
                      COALESCE(inv.upgrade_level, 0) as upgrade_level,
+                     inv.synth_bonuses,
+                     COALESCE(inv.synth_count, 0) as synth_count,
                      inv.metadata,
                      it.id as item_id, it.code, it.name, it.type, it.description, it.icon, it.value,
                      it.stat_bonus, COALESCE(inv.equipped_slot, it.equip_slot) as equip_slot, it.icon_url, it.rarity, it.use_effect, it.status,
@@ -632,15 +640,27 @@ export class PersistenceManager {
       });
       return (res.rows || []).map((row) => {
         const parsedMeta = parseItemMetadata(row.metadata);
+        let parsedSynth = null;
+        if (row.synth_bonuses) {
+          try {
+            const s = typeof row.synth_bonuses === "string" ? JSON.parse(row.synth_bonuses) : row.synth_bonuses;
+            if (s && typeof s === "object" && !Array.isArray(s)) parsedSynth = s;
+          } catch {}
+        }
+        const enriched = {
+          ...row,
+          synth_bonuses: parsedSynth,
+          synth_count: Number(row.synth_count || 0)
+        };
         if (row.item_id === "pergaminho_conjuncao_esferas" && parsedMeta?.target_boss_name) {
           return {
-            ...row,
+            ...enriched,
             metadata: parsedMeta,
             base_name: row.name,
             name: formatConjunctionScrollDisplayName(parsedMeta)
           };
         }
-        return parsedMeta ? { ...row, metadata: parsedMeta } : row;
+        return parsedMeta ? { ...enriched, metadata: parsedMeta } : enriched;
       });
     } catch (err) {
       console.error(`[Inventário] Erro ao carregar inventário de ${characterId}:`, err.message);

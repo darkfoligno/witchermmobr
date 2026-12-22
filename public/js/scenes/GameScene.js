@@ -4433,7 +4433,18 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      // Injeta opção "🧪 Laboratório Alquímico" no diálogo introdutório do Arminho
+      // Injeta opções da Forja & Sintetização no diálogo introdutório do Hattori (sem emojis)
+      if (String(npcId || "").toLowerCase().includes("hattori") && (page.id === "page_intro" || !page.id)) {
+        const cleaned = resolvedOptions.filter((o) => o && o.action !== "open_hattori_forge" && o.action !== "open_hattori_synth" && o.action !== "close");
+        resolvedOptions = [
+          { text: "Forjar & Melhorar", action: "open_hattori_forge" },
+          { text: "Sintetizar Equipamentos", action: "open_hattori_synth" },
+          ...cleaned,
+          { text: "Despedir-se", action: "close" }
+        ];
+      }
+
+      // Injeta opção "Laboratório Alquímico" no diálogo introdutório do Arminho
       if (String(npcId || "").toLowerCase() === "arminho" && (page.id === "page_intro" || !page.id)) {
         if (!resolvedOptions.some((o) => o.action === "open_arminho_lab")) {
           resolvedOptions.unshift({
@@ -4467,7 +4478,10 @@ export class GameScene extends Phaser.Scene {
               }));
             } else if (act === "open_hattori_forge") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
-              window.uiManager?.openHattoriModal?.();
+              window.uiManager?.openHattoriModal?.("upgrade");
+            } else if (act === "open_hattori_synth") {
+              document.getElementById("modal-npc-dialog")?.classList.add("hidden");
+              window.uiManager?.openHattoriModal?.("synth");
             } else if (act === "open_arminho_lab") {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
               window.uiManager?.openArminhoLabModal?.();

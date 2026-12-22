@@ -78,6 +78,7 @@ copyFiltered("public/assets/animations", (rel, isDir) => {
     return (
       rel === "public/assets/animations/vfx" ||
       rel.startsWith("public/assets/animations/vfx/") ||
+      rel === "public/assets/animations/aw_vfx" ||
       rel === "public/assets/animations/larchrow-16x16-effects-projectiles" ||
       rel === "public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet" ||
       rel === "public/assets/animations/larchrow-16x16-effects-projectiles/Spritesheet/per_effect"

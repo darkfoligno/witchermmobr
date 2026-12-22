@@ -216,7 +216,12 @@ function scanAllAnimations(rootDir) {
     const walkExtra = (dirAbs, relPrefix) => {
       for (const ent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
         if (ent.isDirectory()) {
-          if (relPrefix === "" && (ent.name === "vfx" || ent.name === "larchrow-16x16-effects-projectiles")) continue;
+          if (relPrefix === "" && (
+            ent.name === "vfx" ||
+            ent.name === "larchrow-16x16-effects-projectiles" ||
+            ent.name === "aw_vfx" ||
+            /^\d{2}_/.test(ent.name)
+          )) continue;
           walkExtra(path.join(dirAbs, ent.name), relPrefix ? `${relPrefix}/${ent.name}` : ent.name);
         } else if (/\.(webp|png)$/i.test(ent.name)) {
           if (!relPrefix) continue;

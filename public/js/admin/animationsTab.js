@@ -72,6 +72,7 @@ export function createAnimationsModule(ctx) {
   let pendingHeroProposals = [];
   let pendingRedraw = null;
   let galFilter = "all_anim";
+  let galCategory = "all";
   let galTag = "all";
   let galSearch = "";
 
@@ -1884,6 +1885,37 @@ export function createAnimationsModule(ctx) {
     }
   }
 
+  const GALLERY_CATEGORIES = [
+    "Todas", "Clássicas", "Explosões", "Impactos", "Cortes", "Magias",
+    "Cargas", "Cura e Buffs", "Fumaça", "Status", "Pickups", "Símbolos UI"
+  ];
+
+  function renderGalleryCategories() {
+    const bar = document.getElementById("vfx-gallery-categories");
+    if (!bar) return;
+    bar.innerHTML = "";
+    GALLERY_CATEGORIES.forEach((cat) => {
+      const key = cat === "Todas" ? "all" : cat;
+      const count = key === "all"
+        ? animationsCache.length
+        : (key === "Clássicas"
+          ? animationsCache.filter((a) => a.pack !== "aw_vfx").length
+          : animationsCache.filter((a) => a.category === key).length);
+      if (key !== "all" && count === 0) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `btn-micro ${galCategory === key ? "active" : ""}`;
+      b.style.cssText = `padding:3px 9px; font-size:0.72rem; ${galCategory === key ? "border-color:#d4af37; color:#f6e05e; background:#2b2116; font-weight:700;" : "color:#cbd5e0;"}`;
+      b.textContent = `${cat} (${count})`;
+      b.addEventListener("click", () => {
+        galCategory = key;
+        renderGalleryCategories();
+        renderGalleryModal();
+      });
+      bar.appendChild(b);
+    });
+  }
+
   function renderGalleryTags() {
     const bar = document.getElementById("vfx-gallery-tags");
     if (!bar) return;
@@ -1927,6 +1959,8 @@ export function createAnimationsModule(ctx) {
       if (galFilter === "pvfx" && !a.isPvfx) return false;
       if (galFilter === "larchrow" && !a.isLarchrow) return false;
       if (galFilter === "custom" && a.packType !== "custom") return false;
+      if (galCategory === "Clássicas" && a.pack === "aw_vfx") return false;
+      if (galCategory !== "all" && galCategory !== "Clássicas" && a.category !== galCategory) return false;
       if (galTag !== "all" && !(a.tags || []).includes(galTag)) return false;
       if (q) {
         const hay = `${a.id} ${a.name} ${a.pack || ""} ${a.category || ""} ${a.url || ""} ${(a.tags || []).join(" ")}`.toLowerCase();
@@ -2820,6 +2854,7 @@ export function createAnimationsModule(ctx) {
 
   // Galeria Completa
   document.getElementById("btn-open-vfx-gallery")?.addEventListener("click", () => {
+    renderGalleryCategories();
     renderGalleryTags();
     renderGalleryModal();
     document.getElementById("modal-vfx-gallery")?.classList.remove("hidden");

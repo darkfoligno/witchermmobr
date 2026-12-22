@@ -8872,7 +8872,8 @@ const HERO_STANCE_SUMMARIES = {
     let readyMapsList = [];
 
     const CHAPTER_TABS = [
-      { key: "cap1", label: "Cap. 1 — Prólogo" },
+      { key: "prologo", label: "Prólogo" },
+      { key: "cap1", label: "Cap. 1 — Reinos do Norte" },
       { key: "cap2", label: "Cap. 2 — Continente" },
       { key: "cap3", label: "Cap. 3 — Toussaint" },
       { key: "cap4", label: "Cap. 4 — Skellige" },
@@ -8882,19 +8883,20 @@ const HERO_STANCE_SUMMARIES = {
     ];
 
     const ATLAS_META = {
-      // Cap. 1 — Prólogo
-      pomarbranco: { group: "cap1", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true, req: "Sempre aberto" },
-      // Cap. 2 — Continente
-      encruzilhadadopomar: { group: "cap2", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true, req: "Sempre aberto" },
-      ilhatarrafa: { group: "cap2", order: 11, lvl: "Nv. 6–10", boss: "Dama da Peste", req: "Derrote Grifo + Vesemir" },
-      midcopse: { group: "cap2", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques", req: "Derrote Dama da Peste + Vesemir" },
-      ruinascarbonizadas: { group: "cap2", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz", req: "Derrote Jenny + Vesemir" },
-      lindenvale: { group: "cap2", order: 14, lvl: "Nv. 26–33", boss: "Bruxa Sepulcral", req: "Derrote Cocatriz + Vesemir" },
-      byways: { group: "cap2", order: 15, lvl: "Nv. 34–40", boss: "Ekkimu", req: "Derrote Bruxa Sepulcral + Vesemir" },
-      minadoirmao: { group: "cap2", order: 16, lvl: "Nv. 41–45", boss: "Harrisi", req: "Derrote Ekkimu + Vesemir" },
-      carvalhoancestral: { group: "cap2", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral", req: "Derrote Harrisi + Vesemir" },
-      pantanoretorcido: { group: "cap2", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)", req: "Derrote Liche + Vesemir" },
-      poleirodocorvo: { group: "cap2", order: 19, lvl: "Nv. 56–60", boss: "Fetulho", req: "Derrote Fiend + Vesemir" },
+      // Prólogo (NÃO é Capítulo 1)
+      pomarbranco: { group: "prologo", order: 1, lvl: "Cidade Hub (Livre)", boss: "Nenhum (Zona Segura)", unlockedByDefault: true, req: "Sempre aberto" },
+      // Cap. 1 — Reinos do Norte (Encruzilhada do Pomar até Poleiro do Corvo)
+      encruzilhadadopomar: { group: "cap1", order: 10, lvl: "Nv. 1–5", boss: "Grifo Real", unlockedByDefault: true, req: "Sempre aberto" },
+      ilhatarrafa: { group: "cap1", order: 11, lvl: "Nv. 6–10", boss: "Dama da Peste", req: "Derrote Grifo + Vesemir" },
+      midcopse: { group: "cap1", order: 12, lvl: "Nv. 11–17", boss: "Jenny dos Bosques", req: "Derrote Dama da Peste + Vesemir" },
+      ruinascarbonizadas: { group: "cap1", order: 13, lvl: "Nv. 18–25", boss: "Cocatriz", req: "Derrote Jenny + Vesemir" },
+      lindenvale: { group: "cap1", order: 14, lvl: "Nv. 26–33", boss: "Bruxa Sepulcral", req: "Derrote Cocatriz + Vesemir" },
+      byways: { group: "cap1", order: 15, lvl: "Nv. 34–40", boss: "Ekkimu", req: "Derrote Bruxa Sepulcral + Vesemir" },
+      minadoirmao: { group: "cap1", order: 16, lvl: "Nv. 41–45", boss: "Harrisi", req: "Derrote Ekkimu + Vesemir" },
+      carvalhoancestral: { group: "cap1", order: 17, lvl: "Nv. 46–50", boss: "Liche Ancestral", req: "Derrote Harrisi + Vesemir" },
+      pantanoretorcido: { group: "cap1", order: 18, lvl: "Nv. 51–55", boss: "Demônio (Fiend)", req: "Derrote Liche + Vesemir" },
+      poleirodocorvo: { group: "cap1", order: 19, lvl: "Nv. 56–60", boss: "Fetulho", req: "Derrote Fiend + Vesemir" },
+      // Cap. 2 — Continente (Apiário de Honeyfill até Mundo Pintado da Mansão)
       apiario_de_honeyfill: { group: "cap2", order: 20, lvl: "Nv. 60–68", boss: "Fantasma Apiário", req: "Progressão Cap. 2" },
       florestas_de_flotsam: { group: "cap2", order: 21, lvl: "Nv. 60–68", boss: "Rainha Endriúga", req: "Progressão Cap. 2" },
       margens_do_rio_pontar: { group: "cap2", order: 22, lvl: "Nv. 62–68", boss: "Kayran", req: "Progressão Cap. 2" },
@@ -8905,9 +8907,9 @@ const HERO_STANCE_SUMMARIES = {
       planicie_da_nevoa_kaedwen: { group: "cap2", order: 27, lvl: "Nv. 70–78", boss: "Draugir", req: "Progressão Cap. 2" },
       ruinas_de_kaer_morhen: { group: "cap2", order: 28, lvl: "Nv. 72–83", boss: "Espanto", req: "Progressão Cap. 2" },
       mansao_von_everec: { group: "cap2", order: 29, lvl: "Nv. 75–85", boss: "Etéreo", req: "Progressão Cap. 2" },
-      undvik: { group: "cap2", order: 30, lvl: "Nv. 50–72 (End-Game)", boss: "Nithral", req: "200 Frag. Élficos + Avallac'h" },
-      kaermorhen: { group: "cap2", order: 31, lvl: "World Boss", boss: "World Boss Ativo", req: "Portal em Pomar Branco" },
-      drakkar: { group: "cap2", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige", req: "Arena PvP" },
+      undvik: { group: "cap1", order: 30, lvl: "Nv. 50–72 (End-Game)", boss: "Nithral", req: "200 Frag. Élficos + Avallac'h" },
+      kaermorhen: { group: "prologo", order: 31, lvl: "World Boss", boss: "World Boss Ativo", req: "Portal em Pomar Branco" },
+      drakkar: { group: "prologo", order: 32, lvl: "Arena 3vs3", boss: "Duelo de Skellige", req: "Arena PvP" },
       // Cap. 3 — Toussaint
       moinho_de_dulcinea: { group: "cap3", order: 40, lvl: "Nv. 80–85", boss: "Golyat", req: "Desbloqueie Cap. 3" },
       arena_do_torneio_de_beauclair: { group: "cap3", order: 41, lvl: "Nv. 80–85", boss: "Shaelmaar", req: "Desbloqueie Cap. 3" },
@@ -9152,7 +9154,7 @@ const HERO_STANCE_SUMMARIES = {
 
       const currentMapId = this.localPlayerState?.mapId || "pomarbranco";
       if (!selectedChapterTab) {
-        selectedChapterTab = ATLAS_META[currentMapId]?.group || "cap1";
+        selectedChapterTab = ATLAS_META[currentMapId]?.group || "prologo";
         selectedMapId = currentMapId;
       }
 

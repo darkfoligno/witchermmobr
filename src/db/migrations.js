@@ -3722,6 +3722,46 @@ const MIGRATIONS = [
         console.log("[Migration 050_skill_vfx_overrides] Coluna vfx_override já existente.");
       }
     }
+  },
+  {
+    version: "051_hattori_dialogue_clean",
+    description: "Atualiza diálogo do Éibhear Hattori (hathori) removendo emojis/Reparar e expondo Forja e Sintetizar Equipamentos.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_051_hattori_dialogue_clean");
+      const cleanDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Éibhear Hattori",
+            title: "Mestre Armeiro Élfico",
+            avatar: "/sprites_padronizados/hathori.png",
+            text: "Antes eu forjava lâminas dignas de reis élficos e bruxos em Novigrad... até os Cleavers me forçarem a fazer bolinhos de massa. Mas minha bigorna voltou a cantar! Precisa de aço ou prata que não quebre no primeiro golpe?",
+            options: [
+              { text: "Forja: Melhorar (+1 a +10) e Desmontar Equipamentos", action: "open_hattori_forge" },
+              { text: "Sintetizar Equipamentos (Sacrificar item da mochila p/ herdar até 20% dos status)", action: "open_hattori_synth" },
+              { text: "Ver Arsenal (Loja de Armas)", action: "open_shop" },
+              { text: "Por que deixou de forjar em Novigrad?", action: "goto_page", target: "page_lore" },
+              { text: "Até logo, Hattori.", action: "close" }
+            ]
+          },
+          {
+            id: "page_lore",
+            speaker: "Éibhear Hattori",
+            title: "Mestre Armeiro Élfico",
+            avatar: "/sprites_padronizados/hathori.png",
+            text: "Os sindicatos do submundo controlam o ferro e os contatos em Novigrad. Um elfo que ousa trabalhar fora das guildas perde os fornecedores — ou coisa pior. Aqui em Pomar Branco posso voltar à minha verdadeira arte sem olhar por cima do ombro.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id IN ('hathori', 'hattori')",
+        args: [JSON.stringify(cleanDialogue)]
+      });
+    }
   }
 ];
 

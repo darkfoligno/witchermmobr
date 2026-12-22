@@ -454,6 +454,56 @@ export function createWorldBossesUsersModule(ctx) {
     } catch (e) { showToast("Erro de rede: " + e.message, "error"); }
   });
 
+  // Modal: Resetar Todas as Contas (Wipe Total)
+  const resetModal = document.getElementById("modal-reset-all-users");
+  const resetConfirmInput = document.getElementById("reset-all-confirm-input");
+  const resetSubmitBtn = document.getElementById("btn-submit-reset-all-users");
+  const syncResetConfirmState = () => {
+    const ok = String(resetConfirmInput?.value || "").trim() === "RESETAR TUDO";
+    if (resetSubmitBtn) {
+      resetSubmitBtn.disabled = !ok;
+      resetSubmitBtn.style.opacity = ok ? "1" : "0.45";
+    }
+  };
+  document.getElementById("btn-open-reset-all-users")?.addEventListener("click", () => {
+    if (resetConfirmInput) resetConfirmInput.value = "";
+    const defRadio = document.querySelector('input[name="reset-all-mode"][value="reset_keep_logins"]');
+    if (defRadio) defRadio.checked = true;
+    syncResetConfirmState();
+    resetModal?.classList.remove("hidden");
+  });
+  const closeResetAllModal = () => resetModal?.classList.add("hidden");
+  document.getElementById("btn-close-reset-all-users")?.addEventListener("click", closeResetAllModal);
+  document.getElementById("btn-cancel-reset-all-users")?.addEventListener("click", closeResetAllModal);
+  resetConfirmInput?.addEventListener("input", syncResetConfirmState);
+  resetSubmitBtn?.addEventListener("click", async () => {
+    const mode = document.querySelector('input[name="reset-all-mode"]:checked')?.value || "reset_keep_logins";
+    const confirmText = String(resetConfirmInput?.value || "").trim();
+    if (confirmText !== "RESETAR TUDO") return;
+    resetSubmitBtn.disabled = true;
+    resetSubmitBtn.textContent = "Executando...";
+    try {
+      const res = await fetch("/api/admin/users/reset-all", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ mode, confirmText })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast(data.message || "Wipe concluído com sucesso!", "success");
+        closeResetAllModal();
+        loadUsers();
+      } else {
+        showToast(data.error || "Falha ao executar reset global", "error");
+      }
+    } catch (e) {
+      showToast("Erro de rede: " + e.message, "error");
+    } finally {
+      resetSubmitBtn.textContent = "Executar Wipe Total";
+      syncResetConfirmState();
+    }
+  });
+
   // Modal Completo (4 Abas): Gerenciar Conta
   function switchManageUserTab(tabName) {
     document.querySelectorAll(".mu-tab-btn").forEach((b) => {

@@ -965,4 +965,122 @@ export function registerUsersRoutes(router, { gameEngine, checkAdminAuth }) {
       res.status(500).json({ ok: false, error: err.message });
     }
   });
+
+  // RESET GLOBAL DE CONTAS (WIPE TOTAL)
+  router.post("/users/reset-all", checkAdminAuth, async (req, res) => {
+    try {
+      const { mode, confirmText } = req.body || {};
+      if (confirmText !== "RESETAR TUDO") {
+        return res.status(400).json({ ok: false, error: "Confirmação inválida. Digite exatamente RESETAR TUDO." });
+      }
+      if (mode !== "reset_keep_logins" && mode !== "wipe_non_admins") {
+        return res.status(400).json({ ok: false, error: "Modo de reset inválido." });
+      }
+
+      // 1. Notifica e desconecta todos os jogadores em memória antes da transação para evitar save-back obsoleto
+      let disconnectedPlayers = 0;
+      const connectedEntries = gameEngine?.players ? Array.from(gameEngine.players.entries()) : [];
+      for (const [sid] of connectedEntries) {
+        disconnectedPlayers += 1;
+        try {
+          const sock = gameEngine.io?.sockets?.sockets?.get(sid);
+          if (sock) {
+            sock.emit("force_relogin", {
+              reason: "O servidor executou um reset de contas. Faça login novamente."
+            });
+            sock.disconnect(true);
+          }
+        } catch {}
+      }
+      if (gameEngine?.players?.clear) gameEngine.players.clear();
+      if (gameEngine?.partyManager?.parties?.clear) gameEngine.partyManager.parties.clear();
+      if (gameEngine?.partyManager?.invites?.clear) gameEngine.partyManager.invites.clear();
+      if (gameEngine?.combatSystem?.cooldowns?.clear) gameEngine.combatSystem.cooldowns.clear();
+
+      // 2. Transação atômica SQLite em TODAS as tabelas de progresso de jogadores
+      const tablesToClear = [
+        "inventory",
+        "character_switches",
+        "character_variables",
+        "character_quests",
+        "friends",
+        "mail",
+        "market_bids",
+        "market_watchlist",
+        "market_listings",
+        "player_bestiary_kills",
+        "player_skins",
+        "player_unlocked_vip_heroes",
+        "pvp_pass_purchases",
+        "pvp_coliseum_stats",
+        "vip_payment_requests",
+        "characters"
+      ];
+
+      const clearedTables = [];
+      let deletedNonAdminUsers = 0;
+      const tx = await db.transaction("write");
+      try {
+        for (const tbl of tablesToClear) {
+          const exists = await tx.execute({
+            sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            args: [tbl]
+          });
+          if (exists.rows?.length > 0) {
+            await tx.execute(`DELETE FROM ${tbl}`);
+            clearedTables.push(tbl);
+          }
+        }
+
+        const voucherExists = await tx.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vip_vouchers'");
+        if (voucherExists.rows?.length > 0) {
+          await tx.execute("UPDATE vip_vouchers SET used_by = NULL, used_at = NULL");
+          clearedTables.push("vip_vouchers (reset)");
+        }
+
+        if (mode === "wipe_non_admins") {
+          const delUsers = await tx.execute(
+            "DELETE FROM users WHERE COALESCE(is_admin, 0) = 0 AND LOWER(COALESCE(role, 'player')) NOT IN ('admin', 'gm')"
+          );
+          deletedNonAdminUsers = Number(delUsers.rowsAffected || 0);
+        }
+
+        await tx.execute(
+          `UPDATE users
+           SET florins = 0,
+               vip_days_remaining = 0,
+               vip_active = 0,
+               vip_last_deducted_date = NULL,
+               exp_booster_expires_at = NULL,
+               gold_booster_expires_at = NULL`
+        );
+        clearedTables.push("users (progress reset)");
+
+        await tx.commit();
+      } catch (txErr) {
+        try { await tx.rollback(); } catch {}
+        throw txErr;
+      }
+
+      await recordAdminAuditLog({
+        req,
+        action: "WIPE_ALL_ACCOUNTS",
+        details: { mode, clearedTables, deletedNonAdminUsers, disconnectedPlayers }
+      });
+
+      res.json({
+        ok: true,
+        mode,
+        clearedTables,
+        deletedNonAdminUsers,
+        disconnectedPlayers,
+        message: mode === "wipe_non_admins"
+          ? `Wipe concluído: ${deletedNonAdminUsers} contas não-ADM removidas e todo o progresso zerado.`
+          : "Reset concluído: todo o progresso de todas as contas foi zerado (logins/senhas preservados)."
+      });
+    } catch (err) {
+      console.error("[Admin/Users ResetAll]", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
 }

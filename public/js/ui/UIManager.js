@@ -379,6 +379,14 @@ export class UIManager {
     this.socket.on("player_characters_error", (msg) => {
       this.showErrorBox("Troca de Herói", String(msg || "Falha ao carregar personagens."));
     });
+    this.socket.off("force_relogin");
+    this.socket.on("force_relogin", (data) => {
+      const reason = data?.reason || "O servidor executou um reset de contas. Faça login novamente.";
+      this.showGameToast(reason, "warning");
+      setTimeout(() => {
+        try { window.location.reload(); } catch {}
+      }, 1200);
+    });
 
     const applyStatsSync = (stats) => {
       if (!stats || typeof stats !== "object") return;

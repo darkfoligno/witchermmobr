@@ -250,8 +250,13 @@ export function createAdminValidationAndAuditMiddleware() {
   const InvUpdateSchema = z.object({
     quantity: z.coerce.number().int().min(1).max(9999)
   });
+  const ResetAllUsersSchema = z.object({
+    mode: z.enum(["reset_keep_logins", "wipe_non_admins"]),
+    confirmText: z.literal("RESETAR TUDO")
+  });
 
   const ADMIN_MUTATION_SCHEMAS = [
+    { method: "POST", re: /^\/users\/reset-all$/, schema: ResetAllUsersSchema },
     { method: "POST", re: /^\/users$/, schema: UserCreateSchema },
     { method: "PUT",  re: /^\/users\/[^/]+$/, schema: UserUpdateSchema },
     { method: "POST", re: /^\/users\/[^/]+\/adjust-florins$/, schema: UserFlorinsSchema },

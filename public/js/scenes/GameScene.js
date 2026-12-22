@@ -4490,11 +4490,16 @@ export class GameScene extends Phaser.Scene {
       }
 
       // Injeta opções da Forja & Sintetização no diálogo introdutório do Hattori (sem emojis)
-      if (String(npcId || "").toLowerCase().includes("hattori") && (page.id === "page_intro" || !page.id)) {
-        const cleaned = resolvedOptions.filter((o) => o && o.action !== "open_hattori_forge" && o.action !== "open_hattori_synth" && o.action !== "close");
+      if (/hattori|hathori/i.test(String(npcId || "")) && (page.id === "page_intro" || !page.id)) {
+        const cleaned = resolvedOptions
+          .filter((o) => o && o.action !== "open_hattori_forge" && o.action !== "open_hattori_synth" && o.action !== "close")
+          .map((o) => ({
+            ...o,
+            text: String(o.text || "").replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF]+\s*/gu, "").trim()
+          }));
         resolvedOptions = [
-          { text: "Forjar & Melhorar", action: "open_hattori_forge" },
-          { text: "Sintetizar Equipamentos", action: "open_hattori_synth" },
+          { text: "Forja: Melhorar (+1 a +10) e Desmontar Equipamentos", action: "open_hattori_forge" },
+          { text: "Sintetizar Equipamentos (Sacrificar item da mochila p/ herdar até 20% dos status)", action: "open_hattori_synth" },
           ...cleaned,
           { text: "Despedir-se", action: "close" }
         ];

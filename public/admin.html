@@ -2673,6 +2673,10 @@
             <button type="button" id="btn-view-users-list" class="btn-micro active" style="padding: 8px 12px; background: #2d2115; border-color: #ecc94b; color: #ecc94b; font-weight: bold;">👥 Contas &amp; Jogadores</button>
             <button type="button" id="btn-view-users-audit" class="btn-micro" style="padding: 8px 12px; background: #18130d; border-color: #5a452e; color: #cbd5e0; font-weight: bold;">📋 Log Geral de Auditoria</button>
             <button type="button" id="btn-open-create-user" class="btn-micro" style="padding: 8px 14px; background: #22543d; border: 1px solid #48bb78; color: #fff; font-weight: bold;">➕ Criar Nova Conta</button>
+            <button type="button" id="btn-open-reset-all-users" class="btn-micro" style="padding: 8px 12px; background: #5a1818; border: 1px solid #c53030; color: #fed7d7; font-weight: bold; display: inline-flex; align-items: center; gap: 6px;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span>Resetar Todas as Contas</span>
+            </button>
           </div>
         </div>
 
@@ -2825,6 +2829,42 @@
           <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
             <button type="button" id="btn-cancel-create-user" class="btn-micro">Cancelar</button>
             <button type="button" id="btn-submit-create-user" class="btn-micro" style="background:#22543d; border-color:#48bb78; color:#fff; font-weight:bold; padding:7px 14px;">✅ Criar Conta</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: RESETAR TODAS AS CONTAS (WIPE TOTAL) -->
+    <div id="modal-reset-all-users" class="rpg-modal-overlay hidden" style="position:fixed; inset:0; background:rgba(6,5,4,0.88); z-index:9620; display:flex; align-items:center; justify-content:center; padding:16px;">
+      <div style="background:#14100c; border:1.5px solid #c53030; border-radius:8px; width:100%; max-width:520px; padding:18px; color:#edf2f7; box-shadow:0 20px 50px rgba(0,0,0,0.92);">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #4a2323; padding-bottom:10px; margin-bottom:14px;">
+          <h3 style="margin:0; color:#fc8181; font-family:'Cinzel',serif; display:inline-flex; align-items:center; gap:8px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fc8181" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Resetar Todas as Contas (Wipe Total)</span>
+          </h3>
+          <button type="button" id="btn-close-reset-all-users" class="btn-micro" style="padding:3px 8px;">Fechar</button>
+        </div>
+        <div style="display:grid; gap:12px;">
+          <p style="margin:0; font-size:0.80rem; color:#fed7d7; background:rgba(120,24,24,0.28); border:1px solid rgba(245,101,101,0.35); border-radius:5px; padding:8px 10px; line-height:1.4;">
+            Esta ação apaga permanentemente personagens, inventário, missões, ouro, florins, VIP, bestiário, leilão, correio e rankings, desconectando jogadores ativos.
+          </p>
+          <div style="display:grid; gap:8px;">
+            <label style="display:flex; align-items:flex-start; gap:8px; padding:9px 10px; background:#1a1510; border:1px solid #5a452e; border-radius:5px; cursor:pointer; font-size:0.80rem;">
+              <input type="radio" name="reset-all-mode" value="reset_keep_logins" checked style="width:auto; margin-top:2px;">
+              <span><strong style="color:#f6e05e; display:block;">Resetar Progresso de TODAS as Contas (Manter Logins/Senhas)</strong><span style="font-size:0.73rem; color:#a0aec0;">Zera todo o progresso de gameplay de todos os jogadores preservando usuários e senhas.</span></span>
+            </label>
+            <label style="display:flex; align-items:flex-start; gap:8px; padding:9px 10px; background:#1a1210; border:1px solid #6b2b2b; border-radius:5px; cursor:pointer; font-size:0.80rem;">
+              <input type="radio" name="reset-all-mode" value="wipe_non_admins" style="width:auto; margin-top:2px;">
+              <span><strong style="color:#fc8181; display:block;">Resetar Progresso + Apagar Contas Não-ADM</strong><span style="font-size:0.73rem; color:#a0aec0;">Além de zerar o progresso dos ADMs/GMs, remove todas as contas comuns de teste.</span></span>
+            </label>
+          </div>
+          <label style="font-size:0.78rem; color:#e2e8f0;">
+            Digite exatamente <strong style="color:#fc8181;">RESETAR TUDO</strong> para confirmar:
+            <input type="text" id="reset-all-confirm-input" autocomplete="off" placeholder="RESETAR TUDO" style="width:100%; margin-top:5px; padding:8px; background:#0a0805; border:1px solid #822727; color:#fff; border-radius:4px; font-weight:bold; box-sizing:border-box;">
+          </label>
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+            <button type="button" id="btn-cancel-reset-all-users" class="btn-micro">Cancelar</button>
+            <button type="button" id="btn-submit-reset-all-users" disabled class="btn-micro" style="background:#9b2c2c; border-color:#fc8181; color:#fff; font-weight:bold; padding:7px 14px; opacity:0.45;">Executar Wipe Total</button>
           </div>
         </div>
       </div>
@@ -5026,8 +5066,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261222_vfxEditorClean"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261222_vfxEditorClean"></script>
-  <script type="module" src="/js/admin.js?v=20261222_vfxEditorClean"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261222_hattoriWipe"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261222_hattoriWipe"></script>
+  <script type="module" src="/js/admin.js?v=20261222_hattoriWipe"></script>
 </body>
 </html>

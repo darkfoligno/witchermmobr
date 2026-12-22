@@ -3118,19 +3118,32 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  renderSafeZonesOverlay() {
+  _cleanupSafeZoneOverlays() {
     if (this._safeZoneVisuals) {
       for (const obj of this._safeZoneVisuals) {
         try { this.tweens?.killTweensOf?.(obj); } catch {}
-        try { obj.destroy(); } catch (e) {}
+        try { obj.destroy(); } catch {}
       }
     }
     this._safeZoneVisuals = [];
-    if (!this.add || !Array.isArray(this.safeZones) || this.safeZones.length === 0) return;
-    if (!this._ensureSafeZoneDomeTexture()) return;
+    if (this._safeZoneTextureKeys && this.textures) {
+      for (const key of this._safeZoneTextureKeys) {
+        try {
+          if (this.textures.exists(key)) this.textures.remove(key);
+        } catch {}
+      }
+    }
+    this._safeZoneTextureKeys = [];
+  }
 
-    // Agrupa tiles/retângulos contíguos de Safe Zone por BFS (1 cluster = 1 única Image)
+  renderSafeZonesOverlay() {
+    this._cleanupSafeZoneOverlays();
+    if (!this.add || !this.textures?.addCanvas || !Array.isArray(this.safeZones) || this.safeZones.length === 0) return;
+
+    // Agrupa tiles/retângulos contíguos de Safe Zone por BFS (1 cluster = 1 textura estática em canvas)
     const zones = this.safeZones.filter((z) => z && Number(z.width) > 0 && Number(z.height) > 0);
+    if (zones.length === 0) return;
+
     const visited = new Uint8Array(zones.length);
     const touches = (a, b) => !(
       (a.x + a.width + 4) < b.x ||
@@ -3139,10 +3152,14 @@ export class GameScene extends Phaser.Scene {
       (b.y + b.height + 4) < a.y
     );
 
+    const pad = 10;
+    let clusterIdx = 0;
+
     for (let i = 0; i < zones.length; i++) {
       if (visited[i]) continue;
       visited[i] = 1;
       const queue = [i];
+      const clusterZones = [zones[i]];
       let minX = zones[i].x;
       let minY = zones[i].y;
       let maxX = zones[i].x + zones[i].width;
@@ -3156,6 +3173,7 @@ export class GameScene extends Phaser.Scene {
           if (touches(cur, zones[j])) {
             visited[j] = 1;
             queue.push(j);
+            clusterZones.push(zones[j]);
             minX = Math.min(minX, zones[j].x);
             minY = Math.min(minY, zones[j].y);
             maxX = Math.max(maxX, zones[j].x + zones[j].width);
@@ -3164,15 +3182,95 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      const cx = (minX + maxX) * 0.5;
-      const cy = (minY + maxY) * 0.5;
-      const rx = (maxX - minX) * 0.5 + 12;
-      const ry = (maxY - minY) * 0.5 + 12;
+      const tileW = Math.max(8, Math.min(...clusterZones.map((z) => Number(z.width) || 32)));
+      const tileH = Math.max(8, Math.min(...clusterZones.map((z) => Number(z.height) || 32)));
+      const cellSet = new Set();
+      const cells = [];
 
-      const domeImg = this.add.image(cx, cy, "vfx_safe_zone_dome");
-      domeImg.setDisplaySize(rx * 2, ry * 2);
-      domeImg.setDepth(3);
-      domeImg.setAlpha(0.75);
+      for (const z of clusterZones) {
+        const gx0 = Math.round((z.x - minX) / tileW);
+        const gy0 = Math.round((z.y - minY) / tileH);
+        const spanX = Math.max(1, Math.round(z.width / tileW));
+        const spanY = Math.max(1, Math.round(z.height / tileH));
+        for (let dx = 0; dx < spanX; dx++) {
+          for (let dy = 0; dy < spanY; dy++) {
+            const gx = gx0 + dx;
+            const gy = gy0 + dy;
+            const key = `${gx},${gy}`;
+            if (!cellSet.has(key)) {
+              cellSet.add(key);
+              cells.push([gx, gy]);
+            }
+          }
+        }
+      }
+
+      const boxW = Math.max(1, Math.ceil(maxX - minX));
+      const boxH = Math.max(1, Math.ceil(maxY - minY));
+      const cw = boxW + pad * 2;
+      const ch = boxH + pad * 2;
+
+      const c = document.createElement("canvas");
+      c.width = cw;
+      c.height = ch;
+      const ctx = c.getContext("2d");
+
+      // 1. Preenchimento interno verde esmeralda translúcido somente nos tiles da Safe Zone (unidos sem grade)
+      const grad = ctx.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.08, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.55);
+      grad.addColorStop(0, "rgba(34, 197, 94, 0.14)");
+      grad.addColorStop(0.75, "rgba(42, 204, 124, 0.19)");
+      grad.addColorStop(1, "rgba(52, 211, 153, 0.24)");
+      ctx.fillStyle = grad;
+
+      const drawW = Math.ceil(tileW);
+      const drawH = Math.ceil(tileH);
+      for (const [gx, gy] of cells) {
+        ctx.fillRect(pad + Math.floor(gx * tileW), pad + Math.floor(gy * tileH), drawW, drawH);
+      }
+
+      // 2. Leve arco superior de cúpula translúcida recortado dentro dos tiles da Safe Zone
+      ctx.save();
+      ctx.beginPath();
+      for (const [gx, gy] of cells) {
+        ctx.rect(pad + Math.floor(gx * tileW), pad + Math.floor(gy * tileH), drawW, drawH);
+      }
+      ctx.clip();
+      ctx.beginPath();
+      ctx.ellipse(cw * 0.5, pad + boxH * 0.12, boxW * 0.48, Math.max(12, boxH * 0.24), 0, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.strokeStyle = "rgba(167, 243, 208, 0.20)";
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Contorno externo contínuo (apenas arestas sem vizinho na Safe Zone)
+      ctx.save();
+      ctx.strokeStyle = "rgba(74, 222, 128, 0.72)";
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
+      ctx.shadowColor = "rgba(74, 222, 128, 0.65)";
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      for (const [gx, gy] of cells) {
+        const x0 = pad + gx * tileW;
+        const y0 = pad + gy * tileH;
+        const x1 = x0 + tileW;
+        const y1 = y0 + tileH;
+        if (!cellSet.has(`${gx},${gy - 1}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); }
+        if (!cellSet.has(`${gx},${gy + 1}`)) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1); }
+        if (!cellSet.has(`${gx - 1},${gy}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1); }
+        if (!cellSet.has(`${gx + 1},${gy}`)) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); }
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const texKey = `safe_zone_cluster_${this.currentMapId || "map"}_${clusterIdx++}_${Date.now()}`;
+      this.textures.addCanvas(texKey, c);
+      this._safeZoneTextureKeys.push(texKey);
+
+      const domeImg = this.add.image(minX - pad, minY - pad, texKey);
+      domeImg.setOrigin(0, 0);
+      domeImg.setDepth(5);
       this._safeZoneVisuals.push(domeImg);
     }
   }
@@ -4148,15 +4246,35 @@ export class GameScene extends Phaser.Scene {
     this.currentBgmUrl = null;
   }
 
+  canTriggerInteraction(key, cooldownMs = 550) {
+    if (typeof window.canTriggerInteraction === "function") {
+      return window.canTriggerInteraction(key, cooldownMs);
+    }
+    if (!this._localInteractLocks) this._localInteractLocks = new Map();
+    const k = String(key || "default");
+    const now = Date.now();
+    const prev = Number(this._localInteractLocks.get(k) || 0);
+    if (now - prev < cooldownMs) return false;
+    this._localInteractLocks.set(k, now);
+    return true;
+  }
+
   async openNpcConversation(npcData) {
     let dialogueData = null;
     let fullNpc = null;
     const npcId = npcData.npcId || npcData.id;
+    if (!this.canTriggerInteraction(`npc:${npcId}`, 600)) return;
+    if (this._npcDialogInFlight) return;
+    const existingNpcModal = document.getElementById("modal-npc-dialog");
+    if (existingNpcModal && !existingNpcModal.classList.contains("hidden") && existingNpcModal.dataset.activeNpcId === String(npcId)) {
+      return;
+    }
     if (String(npcId || "").toLowerCase() === "vivaldi") {
       document.getElementById("modal-npc-dialog")?.classList.add("hidden");
       window.dispatchEvent(new CustomEvent("open_market_dialog"));
       return;
     }
+    this._npcDialogInFlight = true;
     try {
       const res = await fetch(`/api/npcs/${encodeURIComponent(npcId)}`);
       if (res.ok) {
@@ -4168,7 +4286,10 @@ export class GameScene extends Phaser.Scene {
     } catch (err) {
       dialogueData = null;
       window.uiManager?.showGameToast?.(`⚠️ Falha de conexão ao falar com ${npcData.name || npcId}: ${err?.message || "sem resposta"}`, "error");
+    } finally {
+      this._npcDialogInFlight = false;
     }
+    if (existingNpcModal) existingNpcModal.dataset.activeNpcId = String(npcId || "");
 
     let shopItems = [];
     try {
@@ -7148,6 +7269,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
       if (nearestId) {
+        if (!this.canTriggerInteraction(`chest:${nearestId}`, 650)) return;
         this.socket.emit("chest_open", { chestId: nearestId });
         return;
       }
@@ -7162,8 +7284,10 @@ export class GameScene extends Phaser.Scene {
              (Math.abs(e.x - px) <= 1.5 && Math.abs(e.y - py) <= 1.5);
     });
     if (ev) {
+      if (!this.canTriggerInteraction(`tile:${ev.id || `${ev.x}_${ev.y}`}`, 550)) return;
       this.socket.emit("tile_interact", { eventId: ev.id, tileX: ev.x, tileY: ev.y });
     } else {
+      if (!this.canTriggerInteraction(`tile:${px}_${py}`, 550)) return;
       this.socket.emit("tile_interact", { tileX: px, tileY: py });
     }
   }
@@ -7209,6 +7333,7 @@ export class GameScene extends Phaser.Scene {
     container.setInteractive({ useHandCursor: true });
     container.on("pointerdown", (pointer, localX, localY, event) => {
       if (event?.stopPropagation) event.stopPropagation();
+      if (!this.canTriggerInteraction(`chest:${chest.id}`, 650)) return;
       if (this.socket) this.socket.emit("chest_open", { chestId: chest.id });
     });
 

@@ -19,6 +19,20 @@ export class UIManager {
     this._lastBoostersHtml = "";
     this._cachedReadyMaps = null;
     this._cachedReadyMapsAt = 0;
+    this._interactionLocks = new Map();
+    this._openModals = new Set();
+
+    if (typeof window !== "undefined") {
+      if (!window.__uiLock) {
+        window.__uiLock = {
+          cooldowns: new Map(),
+          inFlight: new Set(),
+          openModals: new Set()
+        };
+      }
+      window.canTriggerInteraction = (key, cooldownMs = 550) => this.canTriggerInteraction(key, cooldownMs);
+      window.setInteractionInFlight = (key, active) => this.setInteractionInFlight(key, active);
+    }
 
     if (typeof window !== "undefined" && !window.__witcherGlobalErrorBound) {
       window.__witcherGlobalErrorBound = true;
@@ -914,6 +928,113 @@ const HERO_PASSIVE_SUMMARIES = {
   zoltan: "Muralha anã de machado pesado, provocação em área e proteção aos aliados."
 };
 
+const HERO_STANCE_SUMMARIES = {
+  cerys: {
+    a: "Ergue parede de escudos para proteger aliados e contra-ataca com atordoamento.",
+    b: "Marca alvo prioritário para acelerar o grupo e reduzir recargas."
+  },
+  ciri: {
+    a: "Salta para o flanco com corte extra e esquiva elevada.",
+    b: "Detona onda dimensional em área e acelera magias ao abater."
+  },
+  dandelion: {
+    a: "Cega inimigos enfraquecidos, recupera vigor e contra-ataca ao esquivar.",
+    b: "Emite ondas musicais que curam aliados, purificam e geram escudo."
+  },
+  dettlaff: {
+    a: "Fica inatingível ao esquivar, drenando sangue e vigor próximos.",
+    b: "Aplica hemorragia letal com ataques duplos e alto roubo vital."
+  },
+  dijkstra: {
+    a: "Marca pontos fracos para o grupo e gera escudo tático.",
+    b: "Cria aura anti-magia protetora que silencia conjuradores inimigos."
+  },
+  eskel: {
+    a: "Imbui a espada com Sinais elementais e acelera outras conjurações.",
+    b: "Acumula postura defensiva para provocar inimigos e erguer escudo."
+  },
+  filippa: {
+    a: "Aumenta mobilidade e assume forma de coruja para escapar ilesa.",
+    b: "Invoca coruja arcana que dispara projéteis cegantes em cada magia."
+  },
+  fringilla: {
+    a: "Cria clone ilusório que absorve golpes, cega e concede invisibilidade.",
+    b: "Dispara projéteis teleguiados que perfuram defesas mágicas."
+  },
+  geralt: {
+    a: "Ataques em arco aplicam óleo letal e restauram vida ao abater.",
+    b: "Marca o duelo com crítico crescente e apara golpes automáticos."
+  },
+  hjalmar: {
+    a: "Amplifica o poder contra chefões e gera escudo em golpes pesados.",
+    b: "Fica mais veloz e letal conforme a vida cai em frenesi."
+  },
+  iorveth: {
+    a: "Disparos rápidos à distância com precisão crítica crescente.",
+    b: "Aumenta velocidade de ataque, esquiva ágil e dano em marcados."
+  },
+  keira: {
+    a: "Curas e escudos ricocheteiam para o aliado mais ferido.",
+    b: "Conjura relâmpagos em cadeia que atordoam após sequência mágica."
+  },
+  lambert: {
+    a: "Golpes pelas costas causam sangramento profundo e invisibilidade tática.",
+    b: "Amplia o alcance e enraíza inimigos presos em armadilhas."
+  },
+  letho: {
+    a: "Alternar espada e Sinais detona venenos acumulados em área.",
+    b: "Foco em alvo único com veneno paralisante e execução brutal."
+  },
+  morkvarg: {
+    a: "Converte golpes e uivos em cura contínua para si e aliados.",
+    b: "Dilacera inimigos com sangramento que cura e reinicia avanços."
+  },
+  olgierd: {
+    a: "Dispara cortes dimensionais que ignoram armadura e sangram.",
+    b: "Resiste a golpes letais, apara ataques frontais e regenera rápido."
+  },
+  priscilla: {
+    a: "Cria aura musical que regenera aliados e reduz recargas defensivas.",
+    b: "Notas dissonantes causam dano em área, lentidão e silêncio."
+  },
+  regis: {
+    a: "Cura aliados, purifica maldições e enfraquece o ataque inimigo.",
+    b: "Garras drenam sangue para curar Régis e prolongam sangramentos."
+  },
+  saskia: {
+    a: "Reforça defesa física e resistência elemental na linha de frente.",
+    b: "Desperta forma dracônica com aura dourada e sopro ampliado."
+  },
+  shani: {
+    a: "Dobra a potência de cura em aliados feridos com escudo.",
+    b: "Aplica veneno necrótico e hemorragia que detonam dano extra."
+  },
+  syanna: {
+    a: "Combina golpes e habilidades aplicando veneno e sangramento juntos.",
+    b: "Entra em furtividade tática ao recuar com alta esquiva."
+  },
+  triss: {
+    a: "Inimigos incendiados explodem em área espalhando chamas.",
+    b: "Magias de fogo curam aliados, purificam e erguem escudo de brasas."
+  },
+  vivienne: {
+    a: "Conjuração fluida dos ventos com alta energia e marcas de Oriol.",
+    b: "Manifesta o Oriol com aura dourada, agilidade e marcas dobradas."
+  },
+  vlodimir: {
+    a: "Esquiva espectral elevada com imunidade a controles de movimento.",
+    b: "Libera energia poltergeist em área causando pânico nos inimigos."
+  },
+  yennefer: {
+    a: "Drena energia, remove bônus inimigos e prolonga silêncio arcano.",
+    b: "Entra em frenesi sem custo mágico disparando ecos arcanos."
+  },
+  zoltan: {
+    a: "Rasga a armadura inimiga e acelera golpes em alvos sangrando.",
+    b: "Imune a empurrões, ergue escudo de pedra e reflete golpes."
+  }
+};
+
         if (input.type === "password") {
           input.type = "text";
           btn.innerHTML = EYE_CLOSED_SVG;
@@ -1682,14 +1803,21 @@ const HERO_PASSIVE_SUMMARIES = {
         ? HERO_PASSIVE_SUMMARIES[heroIdKey]
         : (h.description || "Especialista versátil em combate pelo Continente.");
       const stances = typeof getHeroBothStances === "function" ? getHeroBothStances(h.id) : null;
-      const modeA = stances?.mode_a?.name || "";
-      const modeB = stances?.mode_b?.name || "";
-      const modesLine = (modeA && modeB)
-        ? `<div class="tw3-pm-line"><span class="tw3-pm-label">Modos:</span> <span class="tw3-pm-text">${escapeHtml(modeA)} / ${escapeHtml(modeB)}</span></div>`
+      const modeAName = stances?.mode_a?.name || "";
+      const modeBName = stances?.mode_b?.name || "";
+      const stanceDesc = (typeof HERO_STANCE_SUMMARIES !== "undefined" && HERO_STANCE_SUMMARIES[heroIdKey]) || null;
+      const modesHtml = (modeAName && modeBName && stanceDesc)
+        ? `
+          <div class="tw3-modes-block">
+            <div class="tw3-modes-heading">MODOS DE COMBATE</div>
+            <div class="tw3-pm-line"><span class="tw3-pm-label">${escapeHtml(modeAName)}:</span> <span class="tw3-pm-text">${escapeHtml(stanceDesc.a)}</span></div>
+            <div class="tw3-pm-line"><span class="tw3-pm-label">${escapeHtml(modeBName)}:</span> <span class="tw3-pm-text">${escapeHtml(stanceDesc.b)}</span></div>
+          </div>
+        `
         : "";
       passiveModesEl.innerHTML = `
         <div class="tw3-pm-line"><span class="tw3-pm-label">Passiva:</span> <span class="tw3-pm-text">${escapeHtml(passiveText)}</span></div>
-        ${modesLine}
+        ${modesHtml}
       `;
     }
 
@@ -3388,7 +3516,10 @@ const HERO_PASSIVE_SUMMARIES = {
 
     const displayName = player.heroName || player.hero?.name || player.name || "—";
     const nameEl = document.getElementById("hud-player-name");
-    if (nameEl) nameEl.innerText = displayName;
+    if (nameEl) {
+      nameEl.innerText = displayName;
+      nameEl.style.fontSize = displayName.length > 16 ? "0.58rem" : (displayName.length > 13 ? "0.63rem" : "0.68rem");
+    }
     document.getElementById("hud-player-level").innerText = `Lv. ${player.level || 1}`;
 
     const hpPercent = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
@@ -3810,31 +3941,66 @@ const HERO_PASSIVE_SUMMARIES = {
     // Escala do Radar: 1px de tela do minimapa = ~5px do mundo (alcance visível de ~350px)
     const worldScale = 0.18;
 
-    // 2. Áreas de Safe Zone do mapa atual (retângulo translúcido esmeralda + borda destacada + ícone 🛡️)
+    // 2. Áreas de Safe Zone do mapa atual (1 bloco verde liso contínuo + contorno externo único, zero grade)
     const activeScene = window.gameScene || window.phaserGame?.scene?.getScene("GameScene");
     const safeZones = activeScene?.safeZones;
     if (Array.isArray(safeZones) && safeZones.length > 0) {
-      ctx.save();
-      ctx.fillStyle = "rgba(56, 178, 172, 0.28)";
-      ctx.strokeStyle = "rgba(104, 211, 145, 0.90)";
-      ctx.lineWidth = 1.6;
-      ctx.font = "9px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      const firstZ = safeZones.find((z) => z && Number(z.w || z.width || 0) > 0);
+      const unitW = Math.max(8, Number(firstZ?.w || firstZ?.width || 32));
+      const unitH = Math.max(8, Number(firstZ?.h || firstZ?.height || 32));
+      const cellSet = new Set();
+      const cells = [];
+
       for (const z of safeZones) {
-        const zx = cx + (Number(z.x || 0) - player.x) * worldScale;
-        const zy = cy + (Number(z.y || 0) - player.y) * worldScale;
-        const zw = Number(z.w || z.width || 0) * worldScale;
-        const zh = Number(z.h || z.height || 0) * worldScale;
-        if (zw > 0 && zh > 0) {
-          ctx.fillRect(zx, zy, zw, zh);
-          ctx.strokeRect(zx, zy, zw, zh);
-          if (zw >= 12 && zh >= 12) {
-            ctx.fillText("🛡️", zx + zw / 2, zy + zh / 2);
+        const zw = Number(z?.w || z?.width || 0);
+        const zh = Number(z?.h || z?.height || 0);
+        if (zw <= 0 || zh <= 0) continue;
+        const gx0 = Math.round(Number(z.x || 0) / unitW);
+        const gy0 = Math.round(Number(z.y || 0) / unitH);
+        const spanX = Math.max(1, Math.round(zw / unitW));
+        const spanY = Math.max(1, Math.round(zh / unitH));
+        for (let dx = 0; dx < spanX; dx++) {
+          for (let dy = 0; dy < spanY; dy++) {
+            const gx = gx0 + dx;
+            const gy = gy0 + dy;
+            const key = `${gx},${gy}`;
+            if (!cellSet.has(key)) {
+              cellSet.add(key);
+              cells.push([gx, gy]);
+            }
           }
         }
       }
-      ctx.restore();
+
+      if (cells.length > 0) {
+        ctx.save();
+        ctx.fillStyle = "rgba(34, 197, 94, 0.32)";
+        const cellW = unitW * worldScale;
+        const cellH = unitH * worldScale;
+        const drawW = Math.ceil(cellW);
+        const drawH = Math.ceil(cellH);
+        for (const [gx, gy] of cells) {
+          const zx = cx + (gx * unitW - player.x) * worldScale;
+          const zy = cy + (gy * unitH - player.y) * worldScale;
+          ctx.fillRect(Math.floor(zx), Math.floor(zy), drawW, drawH);
+        }
+
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const [gx, gy] of cells) {
+          const x0 = cx + (gx * unitW - player.x) * worldScale;
+          const y0 = cy + (gy * unitH - player.y) * worldScale;
+          const x1 = x0 + cellW;
+          const y1 = y0 + cellH;
+          if (!cellSet.has(`${gx},${gy - 1}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); }
+          if (!cellSet.has(`${gx},${gy + 1}`)) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1); }
+          if (!cellSet.has(`${gx - 1},${gy}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1); }
+          if (!cellSet.has(`${gx + 1},${gy}`)) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // 2.5 NPCs completos no Minimapa (Missões !/?, Fast Travel, Leilão Vivaldi, Heróis Crach, Comerciantes)
@@ -7855,11 +8021,62 @@ const HERO_PASSIVE_SUMMARIES = {
     }
   }
 
+  canTriggerInteraction(key, cooldownMs = 550) {
+    if (!key) return true;
+    const k = String(key);
+    const lock = (typeof window !== "undefined" && window.__uiLock) ? window.__uiLock : null;
+    const map = lock ? lock.cooldowns : this._interactionLocks;
+    if (lock?.inFlight?.has(k)) return false;
+
+    const modalEl = document.getElementById(k) || document.querySelector(`[data-modal-type="${CSS.escape ? CSS.escape(k) : k}"]`);
+    if (modalEl && !modalEl.classList.contains("hidden") && modalEl.style.display !== "none") {
+      return false;
+    }
+
+    const now = Date.now();
+    const lastAt = Number(map.get(k) || 0);
+    if (now - lastAt < cooldownMs) return false;
+    map.set(k, now);
+    return true;
+  }
+
+  setInteractionInFlight(key, active) {
+    if (!key || typeof window === "undefined" || !window.__uiLock) return;
+    if (active) window.__uiLock.inFlight.add(String(key));
+    else window.__uiLock.inFlight.delete(String(key));
+  }
+
+  deduplicateModalElement(modalId, modalType = null) {
+    if (modalId) {
+      const allById = document.querySelectorAll(`[id="${modalId}"]`);
+      if (allById.length > 1) {
+        allById.forEach((node, idx) => {
+          if (idx > 0) node.remove();
+        });
+      }
+    }
+    if (modalType) {
+      const allByType = document.querySelectorAll(`[data-modal-type="${modalType}"]`);
+      if (allByType.length > 1) {
+        allByType.forEach((node, idx) => {
+          if (idx > 0) node.remove();
+        });
+      }
+    }
+  }
+
   openModal(modalId) {
+    this.deduplicateModalElement(modalId);
     const el = document.getElementById(modalId);
     if (!el) return;
-    document.querySelectorAll(".witcher-modal").forEach((m) => m.classList.add("hidden"));
+    if (!el.classList.contains("hidden")) {
+      return;
+    }
+    document.querySelectorAll(".witcher-modal").forEach((m) => {
+      if (m.id !== modalId) m.classList.add("hidden");
+    });
     el.classList.remove("hidden");
+    this._openModals.add(modalId);
   }
 
   toggleModal(modalId) {

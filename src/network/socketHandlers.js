@@ -3036,6 +3036,11 @@ export function registerSocketHandlers(io, gameEngine) {
     socket.on("chest_open", async ({ chestId } = {}) => {
       if (!currentPlayer || !chestId) return;
       if (!enforceLimit("chest_open", 4, 8, 5000)) return;
+      if (!socket._interactKeyCooldowns) socket._interactKeyCooldowns = new Map();
+      const chestKey = `chest:${currentPlayer.id}:${chestId}`;
+      const nowChest = Date.now();
+      if (nowChest - Number(socket._interactKeyCooldowns.get(chestKey) || 0) < 600) return;
+      socket._interactKeyCooldowns.set(chestKey, nowChest);
 
       return withPlayerLock(currentPlayer.id, async () => {
         const chest = gameEngine.chests.get(chestId);
@@ -3963,8 +3968,12 @@ export function registerSocketHandlers(io, gameEngine) {
       const hasCoords = Number.isFinite(Number(tileX)) && Number.isFinite(Number(tileY));
       if (!hasId && !hasCoords) return;
       const now = Date.now();
-      if (socket._lastEventInteractTime && (now - socket._lastEventInteractTime < 400)) return;
+      if (socket._lastEventInteractTime && (now - socket._lastEventInteractTime < 450)) return;
       socket._lastEventInteractTime = now;
+      if (!socket._interactKeyCooldowns) socket._interactKeyCooldowns = new Map();
+      const interactKey = `tile:${currentPlayer.id}:${hasId ? eventId : `${tileX}_${tileY}`}`;
+      if (now - Number(socket._interactKeyCooldowns.get(interactKey) || 0) < 600) return;
+      socket._interactKeyCooldowns.set(interactKey, now);
 
       const map = gameEngine.mapManager.getMapStrict(currentPlayer.mapId);
       if (!map || !map.data || !map.data.events) return;

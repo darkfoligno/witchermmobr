@@ -6337,16 +6337,18 @@ body {
 
 .fantasy-hud-header-row {
   position: absolute;
-  left: 29.04%;
-  top: 13px;
-  width: 68.97%;
+  left: 28.5%;
+  top: 5px;
+  min-width: 245px;
+  width: max-content;
+  max-width: 310px;
   height: 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   padding: 0 5px 0 8px;
-  background: rgba(14, 12, 10, 0.88);
+  background: rgba(14, 12, 10, 0.92);
   border: 1px solid #7d6338;
   border-radius: 2px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(200, 162, 88, 0.2);
@@ -6359,15 +6361,28 @@ body {
   font-size: 0.68rem;
   font-weight: 700;
   color: #efe2c8;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   line-height: 1;
+}
+
+.tw3-hud-gm-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tw3-hud-gm-slot .tw3-gm-seal-btn {
+  position: static;
+  height: 16px;
+  padding: 0 6px;
+  font-size: 0.56rem;
+  line-height: 1;
+  box-shadow: none;
 }
 
 .fantasy-switch-btn {
@@ -6377,10 +6392,10 @@ body {
   border-radius: 2px;
   color: #e6d7b8;
   font-family: 'Cinzel', serif;
-  font-size: 0.58rem;
+  font-size: 0.56rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  padding: 1px 7px;
+  padding: 0 7px;
   height: 16px;
   cursor: pointer;
   display: inline-flex;
@@ -6400,22 +6415,28 @@ body {
 
 .tw3-hud-collapse-btn {
   position: absolute;
-  top: 6px;
+  top: 5px;
   left: 6px;
   z-index: 26;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 2px;
-  background: rgba(14, 12, 10, 0.88);
+  background: rgba(14, 12, 10, 0.92);
   color: #c8a258;
   border: 1px solid #7d6338;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 800;
   cursor: pointer;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+}
+
+.tw3-hud-collapse-btn:hover {
+  border-color: #d4af37;
+  color: #fff3d6;
 }
 
 .tw3-gm-seal-btn {
@@ -7115,6 +7136,23 @@ body {
 
 .tw3-pm-text {
   color: #ddd2bc;
+}
+
+.tw3-modes-block {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(140, 109, 63, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tw3-modes-heading {
+  font-family: 'Cinzel', serif;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #c8a258;
 }
 
 .tw3-hero-stage-meta .showcase-level-pill {

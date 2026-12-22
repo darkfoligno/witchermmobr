@@ -282,47 +282,125 @@ export function createBestiaryQuestsModule(ctx) {
     }
   }
 
+  function classifyQuestGroup(q) {
+    const id = String(q?.id || "").toLowerCase();
+    const npc = String(q?.npc_id || "").toLowerCase();
+    const cat = String(q?.category || "").toLowerCase();
+    if (id.includes("tutorial") || id === "q_primeiro_passo") return { key: "tutorial", label: "Tutorial" };
+    if (npc === "vesemir" || id.startsWith("q_vesemir_")) {
+      if (cat === "bestiario" || id.includes("bestiario")) return { key: "bestiario_vesemir", label: "Bestiário - Vesemir" };
+      return { key: "principal_vesemir", label: "Principal - Vesemir" };
+    }
+    if (npc === "arminho" || id.startsWith("q_arminho_")) return { key: "recursos_arminho", label: "Recursos - Arminho" };
+    if (npc === "vernonroche" || id.startsWith("q_roche_")) return { key: "diaria_roche", label: "Diária - Vernon Roche" };
+    if (npc === "ves" || id.startsWith("q_ves_")) return { key: "diaria_ves", label: "Diária - Ves" };
+    if (npc === "gaunter" || id.startsWith("q_gaunter_")) return { key: "pactos_gaunter", label: "Pactos - Gaunter" };
+    if (npc.startsWith("npc_dlc_") || id.startsWith("q_dlc_")) return { key: "dlc", label: "Capítulo 6 (DLC)" };
+    return { key: "secundarias", label: "Secundárias" };
+  }
+
+  function validateQuestIntegrity(q, qIdSet) {
+    const issues = [];
+    const maps = Array.isArray(ctx.state.mapsCache) ? ctx.state.mapsCache : [];
+    const monsters = Array.isArray(ctx.state.monstersCache) ? ctx.state.monstersCache : [];
+    const items = Array.isArray(ctx.state.itemsCache) ? ctx.state.itemsCache : [];
+    const mapSet = new Set(maps.map((m) => String(m.id)));
+    const monSet = new Set(monsters.flatMap((m) => [String(m.id), String(m.code || "")].filter(Boolean)));
+    const itemSet = new Set(items.map((it) => String(it.id)));
+
+    if (q.prerequisite_quest_id && !qIdSet.has(String(q.prerequisite_quest_id))) {
+      issues.push(`prereq:${q.prerequisite_quest_id}`);
+    }
+    if (q.map_id && mapSet.size > 0 && !mapSet.has(String(q.map_id))) {
+      issues.push(`mapa:${q.map_id}`);
+    }
+    if (q.reward_item_id && itemSet.size > 0 && !itemSet.has(String(q.reward_item_id))) {
+      issues.push(`recompensa:${q.reward_item_id}`);
+    }
+    if (q.target_item_id && itemSet.size > 0 && !itemSet.has(String(q.target_item_id))) {
+      issues.push(`item_alvo:${q.target_item_id}`);
+    }
+    const targetMon = q.target_monster_code || ((q.target_type === "kill_monster" || q.target_type === "kill") ? q.target_id : "");
+    if (targetMon && monSet.size > 0 && !monSet.has(String(targetMon))) {
+      issues.push(`alvo:${targetMon}`);
+    }
+    return issues;
+  }
+
   function renderAdminQuestsList() {
     const list = document.getElementById("admin-quests-list");
     if (!list) return;
     list.innerHTML = "";
 
-    const filterCategory = document.getElementById("filter-quest-category")?.value || "all";
-    const filtered = questsCache.filter(q => filterCategory === "all" || q.category === filterCategory);
-
-    const categoryIcons = {
-      missoes: "📜",
-      contratos: "🐺",
-      cacadas: "⚔️",
-      eventos: "✨"
-    };
-
-    filtered.forEach((quest) => {
-      const item = document.createElement("div");
-      item.className = `entity-item ${quest.id === selectedQuestId ? "active" : ""}`;
-      item.style.display = "flex";
-      item.style.alignItems = "center";
-      item.style.gap = "8px";
-      item.style.padding = "6px 8px";
-      item.style.cursor = "pointer";
-
-      const icon = categoryIcons[quest.category] || "📜";
-      item.innerHTML = `
-        <span style="font-size: 1.1rem;">${icon}</span>
-        <div style="flex: 1; overflow: hidden;">
-          <div style="font-weight: bold; font-size: 0.8rem; color: #ffd700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${quest.title}</div>
-          <div style="font-size: 0.68rem; color: #a89f91;">${quest.level_req || "Nv. 1+"} • ${(quest.category || "").toUpperCase()} • 📍 ${quest.map_id || 'Mundo'}</div>
-        </div>
-      `;
-
-      item.addEventListener("click", () => {
-        document.querySelectorAll("#admin-quests-list .entity-item").forEach(i => i.classList.remove("active"));
-        item.classList.add("active");
-        selectedQuestId = quest.id;
-        populateQuestForm(quest);
-      });
-      list.appendChild(item);
+    const filterGroup = document.getElementById("filter-quest-category")?.value || "all";
+    const qIdSet = new Set(questsCache.map((q) => String(q.id)));
+    let totalBroken = 0;
+    const enriched = questsCache.map((q) => {
+      const grp = classifyQuestGroup(q);
+      const issues = validateQuestIntegrity(q, qIdSet);
+      if (issues.length > 0) totalBroken++;
+      return { q, grp, issues };
     });
+
+    const summaryEl = document.getElementById("admin-quests-summary");
+    if (summaryEl) {
+      summaryEl.innerHTML = `Total no banco: <b>${questsCache.length}</b> • Integridade: <span style="color:${totalBroken === 0 ? "#68d391" : "#fc8181"}">${totalBroken === 0 ? "OK (0 erros)" : `${totalBroken} alerta(s)`}</span>`;
+    }
+
+    const filtered = enriched.filter(({ grp }) => filterGroup === "all" || grp.key === filterGroup);
+    const groupOrder = [
+      "tutorial", "principal_vesemir", "bestiario_vesemir", "recursos_arminho",
+      "diaria_roche", "diaria_ves", "pactos_gaunter", "secundarias", "dlc"
+    ];
+    const buckets = new Map();
+    for (const item of filtered) {
+      if (!buckets.has(item.grp.key)) buckets.set(item.grp.key, { label: item.grp.label, items: [] });
+      buckets.get(item.grp.key).items.push(item);
+    }
+
+    const orderedKeys = groupOrder.filter((k) => buckets.has(k));
+    for (const key of orderedKeys) {
+      const bucket = buckets.get(key);
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "padding: 5px 8px; margin-top: 4px; background: #1e1812; border-bottom: 1px solid #4a3723; color: #c8a258; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;";
+      hdr.textContent = `${bucket.label} (${bucket.items.length})`;
+      list.appendChild(hdr);
+
+      bucket.items.forEach(({ q: quest, issues }) => {
+        const item = document.createElement("div");
+        item.className = `entity-item ${quest.id === selectedQuestId ? "active" : ""}`;
+        item.style.display = "flex";
+        item.style.flexDirection = "column";
+        item.style.gap = "2px";
+        item.style.padding = "6px 8px";
+        item.style.cursor = "pointer";
+
+        const tgt = quest.target_monster_code || quest.target_item_id || quest.target_id || quest.target_type || "-";
+        const cnt = quest.target_count || quest.required_count || 1;
+        const pre = quest.prerequisite_quest_id ? ` • Pré: ${quest.prerequisite_quest_id}` : "";
+        const rew = `${Number(quest.reward_gold || 0)}g / ${Number(quest.reward_exp || 0)}xp${quest.reward_item_id ? ` + ${quest.reward_item_id}` : ""}`;
+        const badge = issues.length === 0
+          ? `<span style="color:#68d391; font-weight:700;">OK</span>`
+          : `<span style="color:#fc8181; font-weight:700;">ERRO (${issues.join(", ")})</span>`;
+
+        item.innerHTML = `
+          <div style="display:flex; justify-content:space-between; gap:6px; align-items:center;">
+            <span style="font-weight:bold; font-size:0.78rem; color:#ffd700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${quest.title}</span>
+            <span style="font-size:0.65rem;">${badge}</span>
+          </div>
+          <div style="font-size:0.66rem; color:#a89f91;">${quest.map_id || "Mundo"} • Alvo: ${tgt} x${cnt}${pre}</div>
+          <div style="font-size:0.65rem; color:#8f8578;">Recompensa: ${rew}</div>
+        `;
+
+        item.addEventListener("click", () => {
+          document.querySelectorAll("#admin-quests-list .entity-item").forEach(i => i.classList.remove("active"));
+          item.classList.add("active");
+          selectedQuestId = quest.id;
+          populateQuestForm(quest);
+        });
+        list.appendChild(item);
+      });
+    }
   }
 
   function populateQuestForm(q) {
@@ -350,6 +428,8 @@ export function createBestiaryQuestsModule(ctx) {
     setVal("quest-reward-item-count", q.reward_item_count || 1);
     setVal("quest-reward-gold", q.reward_gold || 50);
     setVal("quest-reward-exp", q.reward_exp || 150);
+    setVal("quest-npc-id", q.npc_id || "");
+    setVal("quest-prereq-id", q.prerequisite_quest_id || "");
     setVal("quest-description", q.description || "");
     setVal("quest-lore", q.lore || "");
   }
@@ -382,6 +462,8 @@ export function createBestiaryQuestsModule(ctx) {
     const reward_item_id = document.getElementById("quest-reward-item-id")?.value || "";
     const reward_gold = Number(document.getElementById("quest-reward-gold").value) || 0;
     const reward_exp = Number(document.getElementById("quest-reward-exp").value) || 0;
+    const npc_id = document.getElementById("quest-npc-id")?.value.trim() || "";
+    const prerequisite_quest_id = document.getElementById("quest-prereq-id")?.value.trim() || null;
     const description = document.getElementById("quest-description").value.trim();
     const lore = document.getElementById("quest-lore").value.trim();
 
@@ -395,7 +477,7 @@ export function createBestiaryQuestsModule(ctx) {
           target_id: target_id || target_type,
           target_monster_code: target_id || target_type,
           target_count, map_id, reward_item_id,
-          reward_gold, reward_exp, description, lore
+          reward_gold, reward_exp, npc_id, prerequisite_quest_id, description, lore
         })
       });
       const data = await res.json();

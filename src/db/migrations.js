@@ -3977,6 +3977,220 @@ const MIGRATIONS = [
         args: [JSON.stringify(lugosDialogue)]
       });
     }
+  },
+  {
+    version: "054_fase1_quests_npcs_cleanup",
+    description: "Limpeza de diálogos (Barão sem duelo/!, Avallac'h 3 opções, Gaunter sem pacto/desejo, troca global perto da ponte -> dentro da taverna).",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_054_fase1_quests_npcs_cleanup");
+
+      // 1. Barão Sanguinário (sem Desafiar valendo coroas, mantendo Horários dos World Bosses)
+      const baraoDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Barão Sanguinário",
+            title: "Governador de Velen",
+            avatar: "/sprites_padronizados/baraosangrento.png",
+            text: "Phillip Strenger, Barão do Poleiro do Corvo — ou só um velho bêbado tentando não afogar a própria culpa no vinho barato. Veio conferir os World Bosses em Kaer Morhen?",
+            options: [
+              { text: "Me Leve ao World Boss!", action: "barao_world_boss" },
+              { text: "Horários dos World Bosses (Brasília)", action: "goto_page", target: "page_wb_schedule" },
+              { text: "Fale-me sobre sua família, Anna e Tamara.", action: "goto_page", target: "page_family" },
+              { text: "Até logo, Barão.", action: "close" }
+            ]
+          },
+          {
+            id: "page_wb_schedule",
+            speaker: "Barão Sanguinário",
+            title: "Governador de Velen",
+            avatar: "/sprites_padronizados/baraosangrento.png",
+            text: "Os portais de Kaer Morhen abrem por 5 minutos às 10:00, 14:00, 18:00 e 22:00 (Horário de Brasília):\n• Segundas e Quintas: Volet Meir (Mãe Imortal — 15x Fetulho)\n• Quartas e Sextas: Caseiro (Caretaker — 5x Fetulho)\n• Terças, Sábados e Domingos: Ruehin (30x Fetulho)",
+            options: [
+              { text: "Verificar World Boss Ativo Agora", action: "barao_world_boss" },
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          },
+          {
+            id: "page_family",
+            speaker: "Barão Sanguinário",
+            title: "Governador de Velen",
+            avatar: "/sprites_padronizados/baraosangrento.png",
+            text: "Anna... Tamara... eu gritei, quebrei móveis, bebi até perder a razão e empurrei as duas únicas pessoas que me amavam para longe de mim. As bruxas do Pântano Retorcido cobraram o preço da minha covardia. Eu daria meu título inteiro para tê-las de volta.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'baraosangrento'",
+        args: [JSON.stringify(baraoDialogue)]
+      });
+
+      // 2. Gaunter O'Dimm (remove Quero fazer um pacto / desejo, mantém Me dê uma missão nova)
+      const gaunterDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Gaunter O'Dimm",
+            title: "Mestre dos Espelhos",
+            avatar: "/sprites_padronizados/gaunter.png",
+            text: "Ah, um viajante com cheiro de prata, sangue e escolhas mal feitas... Eu sou apenas um humilde mercador de espelhos — ou talvez o tempo que lhe resta. O que traz você à minha encruzilhada hoje?",
+            options: [
+              { text: "O que você sabe sobre mim?", action: "gaunter_meta" },
+              { text: "Aceitar seu Desafio de Enigmas", action: "gaunter_riddle" },
+              { text: "Trocar Cartas de Gwent por Heróis", action: "gaunter_cards" },
+              { text: "Me dê uma missão nova", action: "gaunter_quest" },
+              { text: "Prefiro não tentar a sorte hoje.", action: "close" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'gaunter'",
+        args: [JSON.stringify(gaunterDialogue)]
+      });
+
+      // 3. Avallac'h (reorganizado em exatamente 3 opções principais + submenu Conversar com 5 opções)
+      const avRes = await client.execute({ sql: "SELECT dialogue_data FROM npcs WHERE id = 'avalach' LIMIT 1", args: [] });
+      let existingPages = [];
+      try {
+        existingPages = JSON.parse(avRes.rows?.[0]?.dialogue_data || "{}").pages || [];
+      } catch {}
+      const pomarPages = existingPages
+        .filter((p) => p && /^page_pomar_\d+$/.test(p.id))
+        .map((p) => ({
+          ...p,
+          title: String(p.title || "").replace(/^⚠️\s*/g, "")
+        }));
+
+      const avallachDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Avallac'h",
+            title: "Sábio Aen Elle",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Não desperdice meu tempo com trivialidades, bruxo. As fendas entre os mundos sangram e a Caçada Selvagem de Eredin observa cada passo que damos. Diga logo o que deseja.",
+            options: [
+              { text: "Conversar", action: "goto_page", target: "page_talk_menu" },
+              { text: "Abra um portal para mim", action: "portal_hub" },
+              { text: "Me leve até o próximo chefe da Caçada Selvagem!", action: "goto_page", target: "page_wild_hunt_generals" },
+              { text: "Até logo.", action: "close" }
+            ]
+          },
+          {
+            id: "page_talk_menu",
+            speaker: "Avallac'h",
+            title: "Sábio Aen Elle",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Poucos mortais compreendem a dimensão do que se aproxima. Pergunte com sabedoria.",
+            options: [
+              { text: "Quem é você?", action: "goto_page", target: "page_lore_who" },
+              { text: "O que é a Caçada Selvagem?", action: "goto_page", target: "page_lore_wild_hunt" },
+              { text: "Fale-me sobre os elfos da Caçada Selvagem", action: "goto_page", target: "page_lore_elves" },
+              { text: "O que sabe sobre as pessoas aqui do Pomar?", action: "goto_page", target: "page_pomar_1" },
+              { text: "Quem são aqueles bruxos e seres que estão na taverna?", action: "goto_page", target: "page_taverna_viajantes" },
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          },
+          {
+            id: "page_lore_who",
+            speaker: "Avallac'h",
+            title: "Sábio Aen Elle",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Chame-me de Avallac'h — ou Crevan Espane aep Caomhan Macha, se preferir a língua antiga dos Aen Elle. Como Sábio Élfo, estudei o Sangue Antigo de Lara Dorren muito antes de você segurar sua primeira lâmina de prata. Nossos objetivos coincidem apenas enquanto Eredin ameaçar este mundo.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_talk_menu" }
+            ]
+          },
+          {
+            id: "page_lore_wild_hunt",
+            speaker: "Avallac'h",
+            title: "A Caçada Selvagem",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Para os camponeses, são espectros que anunciam guerra e inverno. Na verdade, trata-se dos Cavaleiros Vermelhos de Tir ná Lia — guerreiros de carne e osso dos Aen Elle liderados por Eredin Bréacc Glas, atravessando a Espiral entre os mundos para capturar o Sangue Antigo.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_talk_menu" }
+            ]
+          },
+          {
+            id: "page_lore_elves",
+            speaker: "Avallac'h",
+            title: "Os Elfos da Caçada Selvagem",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Os Aen Seidhe deste mundo perderam seus palácios e hoje sangram nos guetos ou lutam nas florestas. Já os Aen Elle de Tir ná Lia jamais se curvaram — mas Eredin corrompeu esse orgulho com tirania e conquista. Imlerith traz a força bruta, Caranthir dobra o espaço e Ge'els governa na ausência do rei.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_talk_menu" }
+            ]
+          },
+          ...pomarPages,
+          {
+            id: "page_taverna_viajantes",
+            speaker: "Avallac'h",
+            title: "Viajantes da Taverna",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Aqueles que estão dentro da taverna são viajantes de outra dimensão lutando contra uma nova Conjunção das Esferas, tentando conter as fendas antes que rasguem este mundo. Todos vieram de uma antiga mesa de crônicas do criador desta terra.",
+            options: [
+              { text: "Voltar", action: "goto_page", target: "page_talk_menu" },
+              { text: "Até logo.", action: "close" }
+            ]
+          },
+          {
+            id: "page_wild_hunt_generals",
+            speaker: "Avallac'h",
+            title: "Caçada Selvagem",
+            avatar: "/sprites_padronizados/avalach.png",
+            text: "Posso abrir uma fenda para o chefe da Caçada Selvagem disponível ao seu progresso, ou para um dos líderes supremos além dos portais:",
+            options: [
+              { text: "Enfrentar Próximo Chefe da Caçada Selvagem", action: "wild_hunt_boss" },
+              { text: "Enfrentar Imlerith (Lv 90 — Requer Cap. 2)", action: "wild_hunt_tier", bossKey: "boss_imlerith" },
+              { text: "Enfrentar Caranthir (Lv 105 — Requer Cap. 3)", action: "wild_hunt_tier", bossKey: "boss_caranthir" },
+              { text: "Enfrentar Eredin (Lv 110 — Requer Cap. 4)", action: "wild_hunt_tier", bossKey: "boss_eredin" },
+              { text: "Enfrentar Ge'els (Lv 160 — Requer Cap. 5)", action: "wild_hunt_tier", bossKey: "boss_geels" },
+              { text: "Voltar", action: "goto_page", target: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'avalach'",
+        args: [JSON.stringify(avallachDialogue)]
+      });
+
+      // 4. Troca global: "perto da ponte" / "próximo à ponte" -> "dentro da taverna" em todos os NPCs e missões
+      const allNpcs = (await client.execute("SELECT id, dialogue_data FROM npcs")).rows || [];
+      for (const n of allNpcs) {
+        const s = String(n.dialogue_data || "");
+        if (/perto da ponte|pr[oó]ximo [àa] ponte/i.test(s)) {
+          const updated = s
+            .replace(/Quem são aqueles perto da ponte\?/gi, "Quem são aqueles dentro da taverna?")
+            .replace(/Aqueles perto da ponte/gi, "Aqueles dentro da taverna")
+            .replace(/perto da ponte/gi, "dentro da taverna")
+            .replace(/pr[oó]ximo [àa] ponte/gi, "dentro da taverna");
+          await client.execute({ sql: "UPDATE npcs SET dialogue_data = ? WHERE id = ?", args: [updated, n.id] });
+        }
+      }
+      const allQuests = (await client.execute("SELECT id, description, lore FROM game_quests")).rows || [];
+      for (const q of allQuests) {
+        const d = String(q.description || "");
+        const l = String(q.lore || "");
+        if (/perto da ponte|pr[oó]ximo [àa] ponte/i.test(d + l)) {
+          await client.execute({
+            sql: "UPDATE game_quests SET description = ?, lore = ? WHERE id = ?",
+            args: [
+              d.replace(/perto da ponte|pr[oó]ximo [àa] ponte/gi, "dentro da taverna"),
+              l.replace(/perto da ponte|pr[oó]ximo [àa] ponte/gi, "dentro da taverna"),
+              q.id
+            ]
+          });
+        }
+      }
+    }
   }
 ];
 

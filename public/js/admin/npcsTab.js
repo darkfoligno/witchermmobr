@@ -382,8 +382,8 @@ export function createNpcsModule(ctx) {
             <option value="gaunter_meta" ${optAction === 'gaunter_meta' ? 'selected' : ''}>👁️ Visão Metagame (Gaunter)</option>
             <option value="gaunter_riddle" ${optAction === 'gaunter_riddle' ? 'selected' : ''}>❓ Enigmas Canônicos (Gaunter)</option>
             <option value="gaunter_cards" ${optAction === 'gaunter_cards' ? 'selected' : ''}>🃏 Trocar Cartas Gwent (Gaunter)</option>
-            <option value="barao_duel" ${optAction === 'barao_duel' ? 'selected' : ''}>🥊 Duelo valendo Coroas (Barão)</option>
-            <option value="barao_world_boss" ${optAction === 'barao_world_boss' ? 'selected' : ''}>👹 World Boss Kaer Morhen (Barão)</option>
+            <option value="gaunter_quest" ${optAction === 'gaunter_quest' ? 'selected' : ''}>Pactos / Missão Dinâmica (Gaunter)</option>
+            <option value="barao_world_boss" ${optAction === 'barao_world_boss' ? 'selected' : ''}>World Boss Kaer Morhen (Barão)</option>
             <option value="arminho_heal" ${optAction === 'arminho_heal' ? 'selected' : ''}>💚 Curar 100% PV (Arminho)</option>
             <option value="arminho_collect" ${optAction === 'arminho_collect' ? 'selected' : ''}>🌿 Coleta por Mapa (Arminho)</option>
             <option value="crach_train" ${optAction === 'crach_train' ? 'selected' : ''}>⏳ Treinar Herói Offline (Crach)</option>

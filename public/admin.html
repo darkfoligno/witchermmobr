@@ -2192,12 +2192,18 @@
           </div>
           <div style="padding: 4px 6px;">
             <select id="filter-quest-category" class="select-micro" style="width: 100%; margin-bottom: 6px; font-size: 0.72rem;">
-              <option value="all">Todas as Categorias</option>
-              <option value="missoes">📜 Missões Principais</option>
-              <option value="contratos">🐺 Contratos de Bruxo</option>
-              <option value="cacadas">⚔️ Caçadas de Monstros</option>
-              <option value="eventos">✨ Eventos Mundiais</option>
+              <option value="all">Todos os Grupos (100%)</option>
+              <option value="tutorial">Tutorial</option>
+              <option value="principal_vesemir">Principal - Vesemir</option>
+              <option value="bestiario_vesemir">Bestiário - Vesemir</option>
+              <option value="recursos_arminho">Recursos - Arminho</option>
+              <option value="diaria_roche">Diária - Vernon Roche</option>
+              <option value="diaria_ves">Diária - Ves</option>
+              <option value="pactos_gaunter">Pactos - Gaunter</option>
+              <option value="secundarias">Secundárias</option>
+              <option value="dlc">Capítulo 6 (DLC)</option>
             </select>
+            <div id="admin-quests-summary" style="font-size: 0.68rem; color: #a89f91; padding: 2px 2px 4px;">Carregando missões...</div>
           </div>
           <div class="entity-list" id="admin-quests-list" style="max-height: 580px; overflow-y: auto;"></div>
         </aside>
@@ -2207,12 +2213,12 @@
           
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; background: #16120e; padding: 8px 12px; border-radius: 4px; border: 1px solid #3d2c1c;">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 1.1rem;">📜</span>
-              <span style="font-size: 0.78rem; color: #a89f91;">As missões criadas aqui aparecem diretamente no Quadro de Avisos [J] e rastreador do jogador.</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              <span style="font-size: 0.78rem; color: #a89f91;">Todas as missões do banco SQLite aparecem agrupadas por NPC/Tipo com validação automática de alvos, itens e mapas.</span>
             </div>
             <div style="display: flex; gap: 6px;">
-              <button type="submit" form="admin-quest-form" class="btn-micro btn-save">💾 Salvar Missão</button>
-              <button type="button" id="btn-delete-quest-entry" class="btn-micro btn-danger">🗑️ Excluir</button>
+              <button type="submit" form="admin-quest-form" class="btn-micro btn-save">Salvar Missão</button>
+              <button type="button" id="btn-delete-quest-entry" class="btn-micro btn-danger">Excluir</button>
             </div>
           </div>
 
@@ -2300,6 +2306,16 @@
               <div class="form-field">
                 <label>Recompensa em Ouro (Coroas):</label>
                 <input type="number" id="quest-reward-gold" min="0" value="50">
+              </div>
+
+              <div class="form-field">
+                <label>NPC Responsável (npc_id):</label>
+                <input type="text" id="quest-npc-id" placeholder="ex: vesemir, arminho, vernonroche">
+              </div>
+
+              <div class="form-field">
+                <label>Pré-requisito (ID):</label>
+                <input type="text" id="quest-prereq-id" placeholder="ex: q_vesemir_01 (opcional)">
               </div>
 
               <div class="form-field">
@@ -5066,8 +5082,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261222_hattoriWipe"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261222_hattoriWipe"></script>
-  <script type="module" src="/js/admin.js?v=20261222_hattoriWipe"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261222_questsBaseNpcs"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261222_questsBaseNpcs"></script>
+  <script type="module" src="/js/admin.js?v=20261222_questsBaseNpcs"></script>
 </body>
 </html>

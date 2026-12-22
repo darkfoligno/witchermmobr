@@ -641,7 +641,7 @@ export class GameScene extends Phaser.Scene {
       "skill_executed", "combat_event", "event_actions", "correct_position",
       "player_died", "player_respawned", "player_respawned_world", "player_protection_ended",
       "player_unstuck_success", "monster_scale_updated", "npc_scale_updated", "npc_moved",
-      "barao_duel_ended", "world_data_updated", "map_collisions_updated", "player_left",
+      "world_data_updated", "map_collisions_updated", "player_left",
       "fast_travel_success", "map_changed", "map_state",
       "map_collision_updated", "map_live_updated", "map_hot_reload", "player_hero_switched", "player_stance_changed"
     ].forEach((evName) => this.socket.off(evName));
@@ -1164,22 +1164,6 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Indicadores de missão em NPCs são encaminhados pelo UIManager (dono único dos listeners quest_*)
-    onSock("barao_duel_ended", (res) => {
-      this.setNpcLocalHidden("baraosangrento", false);
-      if (res?.text) {
-        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-          detail: {
-            speaker: "Barão Sanguinário",
-            title: "Resultado do Duelo",
-            text: res.text,
-            avatar: "/sprites_padronizados/baraosangrento.png",
-            options: [{ text: "Fechar", action: "close" }],
-            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
-          }
-        }));
-      }
-    });
-
     // Sincronização Hot-Reload do Mundo (Sem Refresh / F5)
     onSock("world_data_updated", async (data) => {
       console.log(`[MMO] Sincronização Hot-Reload recebida: type=${data.type}, mapId=${data.mapId}`);
@@ -4618,11 +4602,61 @@ export class GameScene extends Phaser.Scene {
                   }
                 }));
               } else {
-                this.socket?.once("quest_accepted", () => {
-                  if (destPage) showPage(destPage);
-                  else showPage("page_intro");
-                });
-                this.socket?.emit("quest_accept", { questId: opt.questId });
+                const openQuestOffer = (questId, onCancel) => {
+                  const renderOffer = (q) => {
+                    const rewards = [];
+                    if (Number(q?.reward_gold || 0) > 0) rewards.push(`${q.reward_gold} Coroas`);
+                    if (Number(q?.reward_exp || 0) > 0) rewards.push(`${q.reward_exp} EXP`);
+                    if (q?.reward_item_name || q?.reward_item_id) {
+                      const cnt = Math.max(1, Number(q.reward_item_count || 1));
+                      rewards.push(`${cnt}x ${q.reward_item_name || q.reward_item_id}`);
+                    }
+                    const rewardStr = rewards.length > 0 ? rewards.join(" + ") : "Progressão de Missão";
+                    const summary = q?.description || opt.text || "Deseja aceitar este contrato?";
+                    window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                      detail: {
+                        speaker: npcData.name,
+                        title: `Oferta de Missão: ${q?.title || questId}`,
+                        text: `${summary}\n\nRecompensas: ${rewardStr}`,
+                        avatar: defaultAvatar,
+                        options: [
+                          { text: "Aceitar Missão", confirm: true },
+                          { text: "Recusar", confirm: false }
+                        ],
+                        onSelectOption: (choice) => {
+                          if (!choice.confirm) {
+                            if (typeof onCancel === "function") onCancel();
+                            else showPage(page.id);
+                            return;
+                          }
+                          if (this._acceptLockUntil && Date.now() < this._acceptLockUntil) return;
+                          this._acceptLockUntil = Date.now() + 1500;
+                          this.socket?.once("quest_accepted", () => {
+                            this._acceptLockUntil = 0;
+                            if (destPage) showPage(destPage);
+                            else showPage("page_intro");
+                          });
+                          this.socket?.emit("quest_accept", { questId });
+                        }
+                      }
+                    }));
+                  };
+                  let handled = false;
+                  const t = setTimeout(() => {
+                    if (!handled) {
+                      handled = true;
+                      renderOffer({ id: questId, title: opt.text || questId, description: "" });
+                    }
+                  }, 900);
+                  this.socket?.once("quest_preview_data", (res) => {
+                    if (handled) return;
+                    handled = true;
+                    clearTimeout(t);
+                    renderOffer(res?.ok && res.quest ? res.quest : { id: questId, title: opt.text || questId, description: "" });
+                  });
+                  this.socket?.emit("quest_preview", { questId });
+                };
+                openQuestOffer(opt.questId);
               }
             } else if (act === "turn_in_quest" && opt.questId) {
               if (this._turnInLockUntil && Date.now() < this._turnInLockUntil) return;
@@ -4920,67 +4954,6 @@ export class GameScene extends Phaser.Scene {
                 }));
               });
               this.socket?.emit("gaunter_meta_inspect");
-            } else if (act === "gaunter_wish") {
-              let wishHandled = false;
-              const openWishMenu = ({ usedToday = false, activePact = null } = {}) => {
-                if (wishHandled) return;
-                wishHandled = true;
-                const pactLine = activePact ? `\n\n⏳ Pacto ativo: ${activePact}` : "";
-                if (usedToday) {
-                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                    detail: {
-                      speaker: npcData.name,
-                      title: npcData.title,
-                      text: `Ah, meu amigo apressado... Você já assinou seu pacto hoje! Volte após 00:01 BRT se quiser tentar a sorte novamente.${pactLine}`,
-                      avatar: defaultAvatar,
-                      options: [{ text: "Voltar", action: "goto_page", target: "page_intro" }],
-                      onSelectOption: () => showPage("page_intro")
-                    }
-                  }));
-                }
-                const wishOpts = [
-                  { text: "⚔️ Quero muito poder!", wish: "power" },
-                  { text: "💰 Preciso de muito dinheiro!", wish: "money" },
-                  { text: "👻 Quero ser imortal!", wish: "immortal" },
-                  { text: "⭐ Quero subir de nível!", wish: "level" },
-                  { text: "Pensar melhor...", wish: null }
-                ];
-                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                  detail: {
-                    speaker: npcData.name,
-                    title: "Senhor Espelho",
-                    text: `Hehehe! Adoro quando um mortal pede um desejo! Escolha com sabedoria — cada palavra tem o seu preço exato:${pactLine}`,
-                    avatar: defaultAvatar,
-                    options: wishOpts,
-                    onSelectOption: (wOpt) => {
-                      if (!wOpt.wish) return showPage("page_intro");
-                      this.socket?.once("gaunter_wish_result", (res) => {
-                        this.cameras.main.flash(350, 210, 40, 40);
-                        if (this.localPlayerSprite) {
-                          this.showFloatingText(this.localPlayerSprite.x, this.localPlayerSprite.y - 60, "DESEJO REALIZADO...", "#ffd700", true);
-                        }
-                        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                          detail: {
-                            speaker: npcData.name,
-                            title: "Pacto Selado",
-                            text: res?.text || "Desejo realizado...",
-                            avatar: defaultAvatar,
-                            options: [{ text: "O que você fez?!", action: "close" }],
-                            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
-                          }
-                        }));
-                      });
-                      this.socket?.emit("gaunter_wish_choose", { wish: wOpt.wish });
-                    }
-                  }
-                }));
-              };
-              const wishTimeout = setTimeout(() => openWishMenu({ usedToday: false }), 1500);
-              this.socket?.once("gaunter_wish_status_result", (res) => {
-                clearTimeout(wishTimeout);
-                openWishMenu(res || {});
-              });
-              this.socket?.emit("gaunter_wish_status");
             } else if (act === "gaunter_riddle") {
               const askNextRiddle = () => {
                 this.socket?.once("gaunter_riddle_data", (rd) => {
@@ -5073,51 +5046,6 @@ export class GameScene extends Phaser.Scene {
                 }));
               });
               this.socket?.emit("gaunter_cards_list");
-            } else if (act === "barao_duel") {
-              this.socket?.once("barao_duel_preview_result", (prev) => {
-                if (!prev?.ok) {
-                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                    detail: {
-                      speaker: npcData.name,
-                      title: npcData.title,
-                      text: prev?.text || "Duelo indisponível no momento.",
-                      avatar: defaultAvatar,
-                      options: [{ text: "Entendido.", action: "goto_page", target: "page_intro" }],
-                      onSelectOption: () => showPage("page_intro")
-                    }
-                  }));
-                }
-                window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                  detail: {
-                    speaker: npcData.name,
-                    title: `Aposta: 🪙 ${prev.bet} Coroas`,
-                    text: prev.text,
-                    avatar: defaultAvatar,
-                    options: [
-                      { text: `🥊 Confirmar Duelo (Vale ${prev.bet} Coroas!)`, confirm: true },
-                      { text: "Recusar por agora", confirm: false }
-                    ],
-                    onSelectOption: (choice) => {
-                      if (!choice.confirm) return showPage("page_intro");
-                      this.socket?.once("barao_duel_result", (res) => {
-                        if (res?.ok) this.setNpcLocalHidden("baraosangrento", true);
-                        window.dispatchEvent(new CustomEvent("show_npc_dialog", {
-                          detail: {
-                            speaker: npcData.name,
-                            title: npcData.title,
-                            text: res.text,
-                            avatar: defaultAvatar,
-                            options: [{ text: res.ok ? "À luta!" : "Entendido.", action: "close" }],
-                            onSelectOption: () => document.getElementById("modal-npc-dialog")?.classList.add("hidden")
-                          }
-                        }));
-                      });
-                      this.socket?.emit("barao_duel_start");
-                    }
-                  }
-                }));
-              });
-              this.socket?.emit("barao_duel_preview");
             } else if (act === "barao_world_boss") {
               this.socket?.once("barao_world_boss_result", (res) => {
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
@@ -5185,8 +5113,31 @@ export class GameScene extends Phaser.Scene {
                     onSelectOption: (aOpt) => {
                       if (aOpt.questId) {
                         const cq = (uiMgr?.characterQuestProgress || {})[aOpt.questId];
-                        if (cq?.status === "active") this.socket?.emit("quest_turn_in", { questId: aOpt.questId, npcId });
-                        else this.socket?.emit("quest_accept", { questId: aOpt.questId });
+                        if (cq?.status === "active") {
+                          this.socket?.emit("quest_turn_in", { questId: aOpt.questId, npcId });
+                        } else {
+                          const qObj = quests.find((item) => item.id === aOpt.questId) || {};
+                          const rewards = [];
+                          if (Number(qObj.reward_gold || 0) > 0) rewards.push(`${qObj.reward_gold} Coroas`);
+                          if (Number(qObj.reward_exp || 0) > 0) rewards.push(`${qObj.reward_exp} EXP`);
+                          window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                            detail: {
+                              speaker: npcData.name,
+                              title: `Oferta de Missão: ${qObj.title || aOpt.questId}`,
+                              text: `${qObj.description || `Coletar recursos em ${qObj.map_id || "região"}.`}\n\nRecompensas: ${rewards.join(" + ") || "EXP e Coroas"}`,
+                              avatar: defaultAvatar,
+                              options: [
+                                { text: "Aceitar Missão", confirm: true },
+                                { text: "Recusar", confirm: false }
+                              ],
+                              onSelectOption: (choice) => {
+                                if (!choice.confirm) return showPage("page_intro");
+                                this.socket?.emit("quest_accept", { questId: aOpt.questId });
+                                showPage("page_intro");
+                              }
+                            }
+                          }));
+                        }
                       } else {
                         showPage("page_intro");
                       }

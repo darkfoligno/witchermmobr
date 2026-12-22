@@ -4661,7 +4661,6 @@ export function registerSocketHandlers(io, gameEngine) {
         for (const gq of (gqRes.rows || [])) {
           let npcKey = gq.npc_id || null;
           if (!npcKey && String(gq.id || "").startsWith("q_ves_")) npcKey = "ves";
-          if (!npcKey && gq.id === "q_barao_world_boss") npcKey = "baraosangrento";
           if (!npcKey) continue;
           const cq = progMap.get(gq.id);
           if (cq && cq.status === "active") {
@@ -4685,9 +4684,6 @@ export function registerSocketHandlers(io, gameEngine) {
         if (f.ves_daily_date !== today && npcIndicators.ves !== "turn_in") {
           npcIndicators.ves = "available";
         }
-        if (!progMap.has("q_barao_world_boss") && npcIndicators.baraosangrento !== "turn_in") {
-          npcIndicators.baraosangrento = "available";
-        }
         socket.emit("quest_sync_data", { quests: enrichedQuests, npcIndicators });
       } catch (err) {
         console.error("[Quest] Erro em quest_sync:", err.message);
@@ -4695,60 +4691,107 @@ export function registerSocketHandlers(io, gameEngine) {
       }
     });
 
-    socket.on("quest_accept", async ({ questId } = {}) => {
+    socket.on("quest_preview", async ({ questId } = {}) => {
       if (!currentPlayer || !questId) return;
       try {
         const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
-        if (qRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não encontrada." });
+        if (qRes.rows.length === 0) {
+          return socket.emit("quest_preview_data", { ok: false, questId, error: "Missão não encontrada." });
+        }
         const q = qRes.rows[0];
-
-        // Aceitar missão sem bloqueio de distância em pixels ou max_level (apenas recomendado)
-        const minLvl = Number(q.min_level || 1);
-        if (currentPlayer.level < minLvl) {
-          return socket.emit("system_event", { category: "system", text: `Nível ${minLvl} necessário para aceitar "${q.title}".` });
+        let rewardItemName = null;
+        if (q.reward_item_id) {
+          const it = gameData.items.get(q.reward_item_id);
+          rewardItemName = it?.name || q.reward_item_id;
         }
-        // Validação de pré-requisito de cadeia de missões (prerequisite_quest_id)
-        if (q.prerequisite_quest_id) {
-          const preRes = await db.execute({
-            sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'completed' LIMIT 1",
-            args: [currentPlayer.id, String(q.prerequisite_quest_id)]
-          });
-          if (preRes.rows.length === 0) {
-            return socket.emit("system_event", { category: "system", text: `Você precisa concluir a missão anterior (${q.prerequisite_quest_id}) antes de aceitar "${q.title}".` });
+        socket.emit("quest_preview_data", {
+          ok: true,
+          quest: {
+            id: q.id,
+            title: q.title,
+            description: q.description || "",
+            category: q.category || "missoes",
+            min_level: Number(q.min_level || 1),
+            target_count: Math.max(1, Number(q.target_count || q.required_count || 1)),
+            reward_gold: Number(q.reward_gold || 0),
+            reward_exp: Number(q.reward_exp || 0),
+            reward_item_id: q.reward_item_id || null,
+            reward_item_name: rewardItemName,
+            reward_item_count: Math.max(1, Number(q.reward_item_count || 1)),
+            prerequisite_quest_id: q.prerequisite_quest_id || null
           }
-        }
-        const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
-        let initialProgress = 0;
-        if (q.target_item_id) {
-          const owned = (currentPlayer.inventory || [])
-            .filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0)
-            .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
-          initialProgress = Math.min(targetCount, owned);
-        }
-        const insRes = await db.execute({
-          sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
-                VALUES (?, ?, ?, 'active', ?, ?)`,
-          args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, initialProgress, targetCount]
         });
-        if (Number(insRes.rowsAffected || 0) === 0) {
-          const isDailyQuest = /^q_(roche_|ves_daily_)/.test(String(questId));
-          const todayKey = getBrtResetKey();
-          const f = currentPlayer.flags || {};
-          const alreadyDoneToday = String(questId).startsWith("q_roche_")
-            ? f.roche_daily_date === todayKey
-            : f.ves_daily_date === todayKey;
-          let reactivated = false;
-          if (isDailyQuest && !alreadyDoneToday) {
-            const reRes = await db.execute({
-              sql: "UPDATE character_quests SET status = 'active', progress = 0, target_count = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'completed'",
-              args: [targetCount, currentPlayer.id, questId]
+      } catch (err) {
+        socket.emit("quest_preview_data", { ok: false, questId, error: err.message });
+      }
+    });
+
+    socket.on("quest_accept", async ({ questId } = {}) => {
+      if (!currentPlayer || !questId) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        let txStarted = false;
+        try {
+          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [questId] });
+          if (qRes.rows.length === 0) return socket.emit("system_event", { category: "system", text: "Missão não encontrada." });
+          const q = qRes.rows[0];
+          if (String(q.status || "active") === "hidden") {
+            return socket.emit("system_event", { category: "system", text: "Esta missão não está disponível no momento." });
+          }
+
+          // Aceitar missão sem bloqueio de distância em pixels ou max_level (apenas recomendado)
+          const minLvl = Number(q.min_level || 1);
+          if (currentPlayer.level < minLvl) {
+            return socket.emit("system_event", { category: "system", text: `Nível ${minLvl} necessário para aceitar "${q.title}".` });
+          }
+          // Validação de pré-requisito de cadeia de missões (prerequisite_quest_id)
+          if (q.prerequisite_quest_id) {
+            const preRes = await db.execute({
+              sql: "SELECT status FROM character_quests WHERE character_id = ? AND quest_id = ? AND status = 'completed' LIMIT 1",
+              args: [currentPlayer.id, String(q.prerequisite_quest_id)]
             });
-            reactivated = Number(reRes.rowsAffected || 0) > 0;
+            if (preRes.rows.length === 0) {
+              return socket.emit("system_event", { category: "system", text: `Você precisa concluir a missão anterior (${q.prerequisite_quest_id}) antes de aceitar "${q.title}".` });
+            }
           }
-          if (!reactivated) {
-            return socket.emit("system_event", { category: "system", text: "Você já possui ou concluiu esta missão." });
+          const targetCount = Math.max(1, Number(q.target_count || q.required_count || 1));
+          let initialProgress = 0;
+          if (q.target_item_id) {
+            const owned = (currentPlayer.inventory || [])
+              .filter((i) => i.item_id === q.target_item_id && Number(i.quantity || 0) > 0)
+              .reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+            initialProgress = Math.min(targetCount, owned);
           }
-        }
+
+          await db.execute("BEGIN");
+          txStarted = true;
+          const insRes = await db.execute({
+            sql: `INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count)
+                  VALUES (?, ?, ?, 'active', ?, ?)`,
+            args: [`cq_${currentPlayer.id}_${questId}`, currentPlayer.id, questId, initialProgress, targetCount]
+          });
+          if (Number(insRes.rowsAffected || 0) === 0) {
+            const isDailyQuest = /^q_(roche_|ves_daily_)/.test(String(questId));
+            const todayKey = getBrtResetKey();
+            const f = currentPlayer.flags || {};
+            const alreadyDoneToday = String(questId).startsWith("q_roche_")
+              ? f.roche_daily_date === todayKey
+              : f.ves_daily_date === todayKey;
+            let reactivated = false;
+            if (isDailyQuest && !alreadyDoneToday) {
+              const reRes = await db.execute({
+                sql: "UPDATE character_quests SET status = 'active', progress = 0, target_count = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = ? AND status = 'completed'",
+                args: [targetCount, currentPlayer.id, questId]
+              });
+              reactivated = Number(reRes.rowsAffected || 0) > 0;
+            }
+            if (!reactivated) {
+              await db.execute("ROLLBACK");
+              txStarted = false;
+              return socket.emit("system_event", { category: "system", text: "Você já possui ou concluiu esta missão." });
+            }
+          }
+          await db.execute("COMMIT");
+          txStarted = false;
         if (questId === "q_diana_espada") {
           const addSword = await PersistenceManager.addItemToInventory(
             currentPlayer.id,
@@ -4821,9 +4864,13 @@ export function registerSocketHandlers(io, gameEngine) {
           rewardExp: Number(q.reward_exp || 0)
         });
       } catch (err) {
+        if (txStarted) {
+          try { await db.execute("ROLLBACK"); } catch {}
+        }
         console.error("[Quest] Erro em quest_accept:", err.message);
-        socket.emit("system_event", { category: "system", text: `❌ Erro ao aceitar missão: ${err.message}` });
+        socket.emit("system_event", { category: "system", text: `Erro ao aceitar missão: ${err.message}` });
       }
+      });
     });
 
     socket.on("quest_turn_in", async ({ questId, npcId } = {}) => {
@@ -7038,107 +7085,6 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    socket.on("gaunter_wish_status", async () => {
-      if (!currentPlayer) {
-        return socket.emit("gaunter_wish_status_result", { usedToday: false, activePact: null });
-      }
-      try {
-        const today = getBrtResetKey();
-        let usedToday = Boolean(currentPlayer.flags?.gaunter_wish_date === today);
-        if (!usedToday && currentPlayer.userId) {
-          const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
-          usedToday = (rs.rows || []).some((row) => {
-            try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
-          });
-        }
-        const nowW = Date.now();
-        let activePact = null;
-        if (currentPlayer._gaunterNoHealUntil && nowW < currentPlayer._gaunterNoHealUntil) {
-          activePact = `Sem cura (${Math.ceil((currentPlayer._gaunterNoHealUntil - nowW) / 1000)}s restantes)`;
-        } else if (currentPlayer._gaunterFakeRichUntil && nowW < currentPlayer._gaunterFakeRichUntil) {
-          activePact = `Ilusão de Riqueza (${Math.ceil((currentPlayer._gaunterFakeRichUntil - nowW) / 1000)}s restantes)`;
-        } else if (currentPlayer._gaunterImmortalUntil && nowW < currentPlayer._gaunterImmortalUntil) {
-          activePact = `Forma Espectral (${Math.ceil((currentPlayer._gaunterImmortalUntil - nowW) / 1000)}s restantes)`;
-        }
-        socket.emit("gaunter_wish_status_result", { usedToday, activePact });
-      } catch (err) {
-        console.error("[Gaunter] Erro em gaunter_wish_status:", err.message);
-        socket.emit("gaunter_wish_status_result", { usedToday: false, activePact: null });
-      }
-    });
-
-    socket.on("gaunter_wish_choose", async ({ wish } = {}) => {
-      if (!currentPlayer) return;
-      return withPlayerLock(currentPlayer.id, async () => {
-        const today = getBrtResetKey();
-        const rs = await db.execute({ sql: "SELECT flags FROM characters WHERE user_id = ?", args: [currentPlayer.userId] });
-        const usedToday = (rs.rows || []).some((row) => {
-          try { return JSON.parse(row.flags || "{}").gaunter_wish_date === today; } catch { return false; }
-        });
-        if (usedToday) {
-          return socket.emit("gaunter_wish_result", {
-            ok: false,
-            text: "Apenas um pacto por dia nesta conta, mortal. Volte após 00:01 BRT se quiser assinar outra página do meu livro."
-          });
-        }
-
-        currentPlayer.flags = currentPlayer.flags || {};
-        currentPlayer.flags.gaunter_wish_date = today;
-        currentPlayer.markDirty?.("flags");
-        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-
-        let text = "Desejo realizado...";
-        if (wish === "power") {
-          currentPlayer.hp = 1;
-          currentPlayer._gaunterNoHealUntil = Date.now() + 5 * 60 * 1000;
-          socket.emit("self_stats", currentPlayer.toSelfStats());
-          text = "Desejo realizado... Poder absoluto exige sacrifício! Sua vida caiu para 1 PV e nenhuma cura — poções ou druidas — tocará você pelos próximos 5 minutos!";
-        } else if (wish === "money") {
-          const expiresAt = Date.now() + 3 * 60 * 1000;
-          currentPlayer._gaunterFakeRichUntil = expiresAt;
-          socket.emit("self_stats", currentPlayer.toSelfStats());
-          setTimeout(() => {
-            if (currentPlayer && currentPlayer.socketId) {
-              currentPlayer._gaunterFakeRichUntil = 0;
-              gameEngine.io?.to(currentPlayer.socketId).emit("self_stats", currentPlayer.toSelfStats());
-              gameEngine.io?.to(currentPlayer.socketId).emit("system_event", { category: "system", text: "🪞 A ilusão de 99.999.999 Coroas de Gaunter O'Dimm se desfez..." });
-            }
-          }, 3 * 60 * 1000);
-          text = "Desejo realizado... Olhe sua bolsa transbordando 99.999.999 Coroas! Pena que pelos próximos 3 minutos, Tomira e Hattori reajustaram seus preços... para 999.999.999!";
-        } else if (wish === "immortal") {
-          currentPlayer.transformedSprite = "aparicao";
-          currentPlayer._gaunterImmortalUntil = Date.now() + 3 * 60 * 1000;
-          setTimeout(() => {
-            if (currentPlayer && currentPlayer.socketId) {
-              currentPlayer.transformedSprite = null;
-              currentPlayer._gaunterImmortalUntil = 0;
-              gameEngine.io?.to(currentPlayer.socketId).emit("system_event", { category: "system", text: "🪞 A forma espectral de Aparição se dissipou." });
-            }
-          }, 3 * 60 * 1000);
-          text = "Desejo realizado... A imortalidade dos espectros agora veste sua carne! Por 3 minutos você assume a forma de Aparição e só pode usar ataque básico.";
-        } else if (wish === "level") {
-          if (Number(currentPlayer.level || 1) >= 99) {
-            return socket.emit("gaunter_wish_result", { ok: false, text: "Você já atingiu o nível máximo (99)." });
-          }
-          currentPlayer.level = Math.min(99, Number(currentPlayer.level || 1) + 1);
-          currentPlayer.exp = 0;
-          currentPlayer.flags = currentPlayer.flags || {};
-          currentPlayer.flags.max_unlocked_level = Math.max(Number(currentPlayer.flags.max_unlocked_level || 1), currentPlayer.level);
-          currentPlayer.recalculateStats?.();
-          currentPlayer.hp = currentPlayer.maxHp;
-          currentPlayer.markDirty?.("level");
-          currentPlayer.markDirty?.("flags");
-          await db.execute({
-            sql: "UPDATE characters SET level = ?, experience = 0, flags = ? WHERE id = ?",
-            args: [currentPlayer.level, JSON.stringify(currentPlayer.flags), currentPlayer.id]
-          });
-          socket.emit("self_stats", currentPlayer.toSelfStats());
-          text = `Desejo realizado... Você subiu para o Nível ${currentPlayer.level}! Sua barra de EXP foi zerada e o pacto diário foi selado (nenhum outro herói da conta foi penalizado).`;
-        }
-        socket.emit("gaunter_wish_result", { ok: true, wish, text });
-      });
-    });
-
     socket.on("gaunter_cards_list", () => {
       if (!currentPlayer) return;
       const cards = (currentPlayer.inventory || []).filter((it) => {
@@ -7267,90 +7213,7 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // 4. BARÃO SANGUINÁRIO: Preview da aposta + Duelo valendo Coroas + World Boss Kaer Morhen
-    socket.on("barao_duel_preview", () => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      const FEMALE_HEROES = new Set(["ciri", "yennefer", "triss", "keira", "filippa", "fringilla", "cerys", "syanna", "shani", "priscilla"]);
-      if (FEMALE_HEROES.has(String(currentPlayer.heroId || "").toLowerCase())) {
-        return socket.emit("barao_duel_preview_result", {
-          ok: false,
-          text: "Escute aqui, moça: eu posso ser um bêbado e um bruto, mas tenho uma regra que nunca quebro — não bato em mulher!"
-        });
-      }
-      const today = getBrtResetKey();
-      if (currentPlayer.flags?.barao_duel_date === today) {
-        return socket.emit("barao_duel_preview_result", {
-          ok: false,
-          text: "Já nos enfrentamos hoje com este herói! Volte amanhã após 00:01 BRT para outra aposta."
-        });
-      }
-      const bet = 10 + Math.floor(Math.random() * 991);
-      currentPlayer._pendingBaraoBet = bet;
-      socket.emit("barao_duel_preview_result", {
-        ok: true,
-        bet,
-        text: `Ha! Quer testar os punhos contra o Barão? A aposta sorteada de hoje é de 🪙 ${bet} Coroas! Se me derrubar, leva +${bet}g; se cair, não perde suas moedas mas encerra sua chance do dia. Aceita o desafio?`
-      });
-    });
-
-    socket.on("barao_duel_start", async () => {
-      if (!currentPlayer || currentPlayer.isDead) return;
-      const FEMALE_HEROES = new Set(["ciri", "yennefer", "triss", "keira", "filippa", "fringilla", "cerys", "syanna", "shani", "priscilla"]);
-      if (FEMALE_HEROES.has(String(currentPlayer.heroId || "").toLowerCase())) {
-        return socket.emit("barao_duel_result", {
-          ok: false,
-          text: "Escute aqui, moça: eu posso ser um bêbado e um bruto, mas tenho uma regra que nunca quebro — não bato em mulher!"
-        });
-      }
-      const today = getBrtResetKey();
-      const f = currentPlayer.flags || {};
-      if (f.barao_duel_date === today) {
-        return socket.emit("barao_duel_result", {
-          ok: false,
-          text: "Já nos enfrentamos hoje com este herói! Volte amanhã após 00:01 BRT para outra aposta."
-        });
-      }
-      const bet = Number(currentPlayer._pendingBaraoBet || (10 + Math.floor(Math.random() * 991)));
-      currentPlayer._pendingBaraoBet = 0;
-      const lvl = Math.max(1, Number(currentPlayer.level || 1));
-      const { Monster } = await import("../game/Monster.js");
-      const duelMonId = `barao_duel_${currentPlayer.id}`;
-      const tpl = {
-        id: "barao_duel",
-        code: "barao_duel",
-        name: `Barão Sanguinário (Nv.${lvl})`,
-        level: lvl,
-        max_hp: Math.round(currentPlayer.maxHp * 1.15),
-        attack_power: Math.max(18, Math.round((currentPlayer.attack || 25) * 0.95)),
-        defense: Math.max(8, Math.round((currentPlayer.defense || 10) * 0.85)),
-        move_speed: 80,
-        aggro_radius: 260,
-        attack_range: 55,
-        attack_cooldown_ms: 1400,
-        exp_reward: 0,
-        sprite_key: "baraosangrento",
-        behavior: "aggressive",
-        scale: 0.3046
-      };
-      const mon = new Monster(duelMonId, "barao_duel", currentPlayer.x + 64, currentPlayer.y, currentPlayer.mapId, tpl, gameEngine.mapManager);
-      mon.ownerPlayerId = currentPlayer.id;
-      mon.targetPlayerId = currentPlayer.id;
-      mon.state = "CHASE";
-      gameEngine.monsters.set(duelMonId, mon);
-
-      currentPlayer._inBaraoDuel = true;
-      currentPlayer._baraoBet = bet;
-      currentPlayer._baraoCheated = false;
-      currentPlayer.flags.barao_duel_date = today;
-      currentPlayer.markDirty?.("flags");
-
-      socket.emit("barao_duel_result", {
-        ok: true,
-        bet,
-        text: `Ha! Aceito seu desafio valendo ${bet} Coroas! Só ataque básico e aço limpo — se usar magia ou skills de bruxo, não pago um centavo!`
-      });
-    });
-
+    // 4. BARÃO SANGUINÁRIO: World Boss Kaer Morhen
     safeOn("barao_world_boss_check", async () => {
       if (!currentPlayer) return;
       try {

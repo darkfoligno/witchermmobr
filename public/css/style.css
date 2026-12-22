@@ -2581,6 +2581,59 @@ body {
 .config-slider {
   accent-color: var(--witcher-gold);
   cursor: pointer;
+  flex: 1 1 auto;
+  min-width: 90px;
+}
+
+.config-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  max-width: 240px;
+  min-width: 0;
+}
+
+.config-val-badge {
+  min-width: 38px;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f6e05e;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  min-width: 58px;
+  border-radius: 4px;
+  border: 1px solid #6b5336;
+  background: rgba(28, 21, 14, 0.9);
+  color: #d6cfc7;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.config-mute-btn:hover {
+  border-color: #c8a258;
+  color: #f6e05e;
+}
+
+.config-mute-btn.is-muted {
+  border-color: #b84a39;
+  background: rgba(110, 32, 24, 0.85);
+  color: #ffd4cc;
+}
+
+.config-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .btn-cfg-action {
@@ -10192,11 +10245,12 @@ body {
    ======================================================== */
 .npc-dialog-container {
   position: fixed;
-  bottom: 16px !important;
+  bottom: max(14px, env(safe-area-inset-bottom, 14px)) !important;
   left: 50%;
   transform: translateX(-50%);
   width: min(680px, 94vw);
   max-width: 680px;
+  max-height: 85vh;
   z-index: 210;
   pointer-events: auto;
   animation: npcDialogFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
@@ -10224,11 +10278,14 @@ body {
   flex-direction: row !important;
   align-items: stretch !important;
   gap: 12px !important;
+  max-height: 85vh;
+  overflow: hidden;
   background: linear-gradient(135deg, rgba(24, 18, 13, 0.96) 0%, rgba(14, 10, 7, 0.98) 100%);
   border: 2px solid #8e6d3e;
   border-radius: 6px;
   box-shadow: inset 0 0 16px rgba(0, 0, 0, 0.8), 0 0 10px rgba(184, 142, 73, 0.25);
   padding: 10px 14px !important;
+  box-sizing: border-box;
 }
 
 .npc-dialog-col-portrait {
@@ -10283,6 +10340,8 @@ body {
   display: flex !important;
   flex-direction: column !important;
   min-width: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
 }
 
 .npc-dialog-header {
@@ -10340,26 +10399,84 @@ body {
 }
 
 .npc-dialog-speech-wrapper {
-  margin-bottom: 12px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 36vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-bottom: 10px;
 }
 
 .npc-dialog-text {
   font-family: 'MedievalSharp', Georgia, serif;
-  font-size: 1.02rem;
-  line-height: 1.48;
+  font-size: 1rem;
+  line-height: 1.45;
   color: #e9dec9;
   margin: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  overflow-wrap: break-word;
 }
 
 .npc-dialog-actions {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 5px;
   margin-top: auto;
-  max-height: 140px;
+  max-height: 36vh;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+@media (max-width: 1024px) {
+  .npc-dialog-container {
+    width: min(620px, 95vw);
+  }
+  .npc-dialog-speech-wrapper {
+    max-height: 32vh;
+  }
+  .npc-dialog-actions {
+    max-height: 34vh;
+  }
+}
+
+@media (max-width: 768px) {
+  .npc-dialog-container {
+    width: 96vw;
+    bottom: 8px !important;
+    max-height: 86dvh;
+  }
+  .npc-dialog-card {
+    padding: 8px 10px !important;
+    gap: 8px !important;
+    max-height: 86dvh;
+  }
+  .npc-dialog-col-portrait {
+    flex: 0 0 64px !important;
+    width: 64px !important;
+  }
+  .npc-portrait-frame {
+    width: 64px;
+    height: 64px;
+  }
+  .npc-dialog-speaker {
+    font-size: 1rem;
+  }
+  .npc-dialog-text {
+    font-size: 0.92rem;
+    line-height: 1.38;
+  }
+  .npc-dialog-speech-wrapper {
+    max-height: 28dvh;
+    margin-bottom: 8px;
+  }
+  .npc-dialog-actions {
+    max-height: 36dvh;
+  }
+  .npc-choice-btn {
+    padding: 6px 9px;
+    font-size: 0.84rem;
+  }
 }
 
 .npc-choice-btn {

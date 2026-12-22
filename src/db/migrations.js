@@ -3880,6 +3880,103 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "053_lugos_short_dialogues",
+    description: "Resume as falas do Lugos Louco no Pomar Branco mantendo personalidade de Skellige e todas as ações/missões.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_053_lugos_short_dialogues");
+      const lugosDialogue = {
+        startPage: "page_intro",
+        pages: [
+          {
+            id: "page_intro",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Aço, sangue e honra de Skellige! O que traz você diante de Lugos Louco, forasteiro?",
+            options: [
+              { text: "Quem é você?", nextPage: "page_who", action: "goto_page", targetPage: "page_who" },
+              { text: "Como faço para desafiar outro jogador para um PVP?", nextPage: "page_how_pvp", action: "goto_page", targetPage: "page_how_pvp" },
+              { text: "Ver Salas / Criar Sala de PVP", action: "open_lugos_pvp_rooms" },
+              { text: "Quero Comprar Passe de Batalha", nextPage: "page_pass", action: "goto_page", targetPage: "page_pass" },
+              { text: "Quero ver o Ranking de Personagens", nextPage: "page_rank_chars", action: "goto_page", targetPage: "page_rank_chars" },
+              { text: "Quero ver o Ranking de PVP", nextPage: "page_rank_pvp", action: "goto_page", targetPage: "page_rank_pvp" },
+              { text: "Quero ver o Ranking de PVE", nextPage: "page_rank_pve", action: "goto_page", targetPage: "page_rank_pve" },
+              { text: "Sair", action: "close" }
+            ]
+          },
+          {
+            id: "page_who",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Sou Lugos Louco, Jarl de Faroe e senhor destas lâminas. Aqui não há espaço para covardes — veio prestar respeito ou testar seu aço?",
+            options: [
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_how_pvp",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Desafie outro bruxo para um duelo 1v1 em arena fechada, sem poções e com 5 minutos no relógio. O tempo só corre após o primeiro golpe — quem ficar de pé volta honrado ao Pomar Branco!",
+            options: [
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_pass",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Em Skellige ninguém ganha glória de graça. Adquira o Passe de Batalha, cumpra os desafios da temporada e saqueie recompensas dignas de um guerreiro.",
+            options: [
+              { text: "Comprar Passe de Batalha (150 Coroas)", action: "open_lugos_battle_pass" },
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_chars",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Quer saber quem está no topo do Continente? Confira no Ranking de Personagens os guerreiros mais fortes e suas conquistas.",
+            options: [
+              { text: "Abrir Ranking de Personagens", action: "open_ranking_characters" },
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_pvp",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Conversa de taverna não vence duelos. Veja no Ranking de PVP quem realmente derrubou rivais na arena!",
+            options: [
+              { text: "Abrir Ranking de PVP", action: "open_ranking_pvp" },
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          },
+          {
+            id: "page_rank_pve",
+            speaker: "Lugos Louco",
+            title: "Jarl de Faroe — Coliseu PVP",
+            avatar: "/sprites_padronizados/lugosmaluco.png",
+            text: "Nem só de aço contra homens vive um bruxo. Veja no Ranking de PVE os maiores caçadores de monstros e bestas amaldiçoadas.",
+            options: [
+              { text: "Abrir Ranking de PVE", action: "open_ranking_pve" },
+              { text: "Voltar", nextPage: "page_intro", action: "goto_page", targetPage: "page_intro" }
+            ]
+          }
+        ]
+      };
+      await client.execute({
+        sql: "UPDATE npcs SET dialogue_data = ? WHERE id = 'lugos_louco'",
+        args: [JSON.stringify(lugosDialogue)]
+      });
+    }
   }
 ];
 

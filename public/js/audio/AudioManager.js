@@ -35,6 +35,26 @@ const SFX_PATHS = {
   ui_denied: "/assets/audio/bgm/10_UI_Menu_SFX/033_Denied_03.wav"
 };
 
+const AUDIO_SETTINGS_KEY = "witcher_audio_settings";
+const DEFAULT_AUDIO_SETTINGS = {
+  master: 80,
+  bgm: 70,
+  sfx: 90,
+  ambient: 60,
+  muted: false,
+  mutedChannels: {
+    bgm: false,
+    sfx: false,
+    ambient: false
+  }
+};
+
+function clampPct(val, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
 class WitcherAudioManager {
   constructor() {
     this.currentBgmAudio = null;
@@ -42,33 +62,168 @@ class WitcherAudioManager {
     this.lastSfxAt = new Map();
     this.sfxCache = new Map();
     this._gestureBound = false;
+    this._settings = this._loadSettings();
+  }
+
+  _loadSettings() {
+    try {
+      const raw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return this._sanitizeSettings(parsed);
+      }
+      // Migração única a partir das chaves legadas
+      const legacyMuted = localStorage.getItem("witcher_bgm_muted") === "true";
+      const legacyBgm = localStorage.getItem("witcher_bgm_volume");
+      const legacySfx = localStorage.getItem("witcher_sfx_volume");
+      const migrated = this._sanitizeSettings({
+        master: DEFAULT_AUDIO_SETTINGS.master,
+        bgm: legacyBgm != null ? Math.round(parseFloat(legacyBgm) * 100) : DEFAULT_AUDIO_SETTINGS.bgm,
+        sfx: legacySfx != null ? Math.round(parseFloat(legacySfx) * 100) : DEFAULT_AUDIO_SETTINGS.sfx,
+        ambient: DEFAULT_AUDIO_SETTINGS.ambient,
+        muted: legacyMuted,
+        mutedChannels: { bgm: false, sfx: false, ambient: false }
+      });
+      localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(migrated));
+      return migrated;
+    } catch {
+      return this._sanitizeSettings(DEFAULT_AUDIO_SETTINGS);
+    }
+  }
+
+  _sanitizeSettings(input) {
+    const src = input && typeof input === "object" ? input : {};
+    const ch = src.mutedChannels && typeof src.mutedChannels === "object" ? src.mutedChannels : {};
+    return {
+      master: clampPct(src.master, DEFAULT_AUDIO_SETTINGS.master),
+      bgm: clampPct(src.bgm, DEFAULT_AUDIO_SETTINGS.bgm),
+      sfx: clampPct(src.sfx, DEFAULT_AUDIO_SETTINGS.sfx),
+      ambient: clampPct(src.ambient, DEFAULT_AUDIO_SETTINGS.ambient),
+      muted: Boolean(src.muted),
+      mutedChannels: {
+        bgm: Boolean(ch.bgm),
+        sfx: Boolean(ch.sfx),
+        ambient: Boolean(ch.ambient)
+      }
+    };
+  }
+
+  getSettings() {
+    return {
+      ...this._settings,
+      mutedChannels: { ...this._settings.mutedChannels }
+    };
+  }
+
+  saveSettings(partial) {
+    const cur = this.getSettings();
+    const merged = {
+      ...cur,
+      ...(partial || {}),
+      mutedChannels: {
+        ...cur.mutedChannels,
+        ...((partial && partial.mutedChannels) || {})
+      }
+    };
+    this._settings = this._sanitizeSettings(merged);
+    try {
+      localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(this._settings));
+      localStorage.setItem("witcher_bgm_muted", this._settings.muted || this._settings.mutedChannels.bgm ? "true" : "false");
+      localStorage.setItem("witcher_bgm_volume", String(this.getBgmVolume()));
+      localStorage.setItem("witcher_sfx_volume", String(this.getSfxVolume()));
+    } catch {}
+    this.applySettings();
+    return this.getSettings();
   }
 
   isMuted() {
-    return localStorage.getItem("witcher_bgm_muted") === "true";
+    return Boolean(this._settings.muted);
+  }
+
+  isChannelMuted(channel) {
+    return Boolean(this._settings.muted || this._settings.mutedChannels?.[channel]);
+  }
+
+  getEffectiveVolume(channel) {
+    if (this.isChannelMuted(channel)) return 0;
+    const master = clampPct(this._settings.master, 80) / 100;
+    const chVal = clampPct(this._settings[channel], 70) / 100;
+    return Math.max(0, Math.min(1, master * chVal));
   }
 
   getBgmVolume() {
-    const v = parseFloat(localStorage.getItem("witcher_bgm_volume") ?? "0.42");
-    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.42;
+    return this.getEffectiveVolume("bgm");
   }
 
   getSfxVolume() {
-    const v = parseFloat(localStorage.getItem("witcher_sfx_volume") ?? "0.55");
-    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.55;
+    return this.getEffectiveVolume("sfx");
+  }
+
+  getAmbientVolume() {
+    return this.getEffectiveVolume("ambient");
+  }
+
+  applySettings() {
+    const bgmVol = this.getBgmVolume();
+    const bgmMuted = this.isChannelMuted("bgm");
+    if (this.currentBgmAudio) {
+      this.currentBgmAudio.volume = bgmVol;
+      this.currentBgmAudio.muted = bgmMuted;
+    }
+
+    const sfxVol = this.getSfxVolume();
+    const sfxMuted = this.isChannelMuted("sfx");
+    for (const audio of this.sfxCache.values()) {
+      try {
+        audio.volume = sfxVol;
+        audio.muted = sfxMuted;
+      } catch {}
+    }
+
+    if (typeof window !== "undefined") {
+      try {
+        const phaserSound = window.phaserGame?.sound;
+        if (phaserSound) {
+          phaserSound.mute = this.isMuted();
+          phaserSound.volume = clampPct(this._settings.master, 80) / 100;
+        }
+      } catch {}
+      try {
+        window.uiManager?.syncAmbientAudioVolume?.();
+      } catch {}
+      try {
+        window.dispatchEvent(new CustomEvent("witcher_audio_settings_changed", { detail: this.getSettings() }));
+      } catch {}
+    }
+  }
+
+  setMasterVolume(pct) {
+    return this.saveSettings({ master: clampPct(pct, this._settings.master) });
+  }
+
+  setChannelVolume(channel, pct) {
+    if (!["bgm", "sfx", "ambient"].includes(channel)) return this.getSettings();
+    return this.saveSettings({ [channel]: clampPct(pct, this._settings[channel]) });
+  }
+
+  setMuted(muted) {
+    return this.saveSettings({ muted: Boolean(muted) });
+  }
+
+  setChannelMuted(channel, muted) {
+    if (!["bgm", "sfx", "ambient"].includes(channel)) return this.getSettings();
+    return this.saveSettings({ mutedChannels: { [channel]: Boolean(muted) } });
   }
 
   setVolume(v) {
-    const vol = Math.max(0, Math.min(1, parseFloat(v) || 0.42));
-    localStorage.setItem("witcher_bgm_volume", String(vol));
-    if (this.currentBgmAudio) this.currentBgmAudio.volume = vol;
+    const pct = Math.max(0, Math.min(100, Math.round((parseFloat(v) || 0) * 100)));
+    this.setChannelVolume("bgm", pct);
   }
 
   toggleMute() {
-    const nextMuted = !this.isMuted();
-    localStorage.setItem("witcher_bgm_muted", nextMuted ? "true" : "false");
-    if (this.currentBgmAudio) this.currentBgmAudio.muted = nextMuted;
-    return nextMuted;
+    const next = !this.isMuted();
+    this.setMuted(next);
+    return next;
   }
 
   stopBgm() {
@@ -86,6 +241,8 @@ class WitcherAudioManager {
     if (!url) return;
     const resolved = url.startsWith("http") || url.startsWith("/") ? url : `/assets/audio/bgm/${url}`;
     if (this.currentBgmUrl === resolved && this.currentBgmAudio) {
+      this.currentBgmAudio.volume = this.getBgmVolume();
+      this.currentBgmAudio.muted = this.isChannelMuted("bgm");
       if (this.currentBgmAudio.paused) {
         this.currentBgmAudio.play().catch(() => {});
       }
@@ -97,7 +254,7 @@ class WitcherAudioManager {
       const audio = new Audio(resolved);
       audio.loop = true;
       audio.volume = this.getBgmVolume();
-      audio.muted = this.isMuted();
+      audio.muted = this.isChannelMuted("bgm");
       this.currentBgmAudio = audio;
       const p = audio.play();
       if (p && typeof p.catch === "function") {
@@ -131,7 +288,9 @@ class WitcherAudioManager {
   }
 
   playSfx(key, throttleMs = 65) {
-    if (this.isMuted()) return;
+    if (this.isChannelMuted("sfx")) return;
+    const vol = this.getSfxVolume();
+    if (vol <= 0) return;
     const src = SFX_PATHS[key];
     if (!src) return;
     const now = Date.now();
@@ -145,8 +304,8 @@ class WitcherAudioManager {
         base.preload = "auto";
         this.sfxCache.set(src, base);
       }
-      base.volume = this.getSfxVolume();
-      base.muted = this.isMuted();
+      base.volume = vol;
+      base.muted = this.isChannelMuted("sfx");
       try { base.currentTime = 0; } catch {}
       base.play().catch(() => {});
     } catch {}

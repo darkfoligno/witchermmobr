@@ -1669,18 +1669,123 @@ const HERO_STANCE_SUMMARIES = {
       }
 
       this.audioPlaying = !this.audioPlaying;
-      const svgMuted = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
-      const svgActive = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f5d06f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
-      if (this.audioPlaying) {
-        this.masterGain.gain.setTargetAtTime(0.35, this.audioCtx.currentTime, 0.4);
-        if (iconSpan) iconSpan.innerHTML = svgActive;
-        if (labelSpan) labelSpan.textContent = "Áudio Ativo";
-      } else {
-        this.masterGain.gain.setTargetAtTime(0.0001, this.audioCtx.currentTime, 0.3);
-        if (iconSpan) iconSpan.innerHTML = svgMuted;
-        if (labelSpan) labelSpan.textContent = "Som Ambiente";
+      if (this.audioPlaying && window.WitcherAudio?.isChannelMuted?.("ambient")) {
+        window.WitcherAudio.setChannelMuted("ambient", false);
       }
+      this.syncAmbientAudioVolume();
     });
+  }
+
+  syncAmbientAudioVolume() {
+    const toggleBtn = document.getElementById("btn-ambient-audio");
+    const iconSpan = document.getElementById("audio-icon");
+    const labelSpan = document.getElementById("audio-label");
+    const svgMuted = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+    const svgActive = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f5d06f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+
+    const eff = window.WitcherAudio?.getAmbientVolume?.() ?? 0.6;
+    const active = Boolean(this.audioPlaying) && eff > 0;
+    if (this.masterGain && this.audioCtx) {
+      const targetGain = active ? Math.max(0.0001, eff * 0.5) : 0.0001;
+      this.masterGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.25);
+    }
+    if (toggleBtn) {
+      if (iconSpan) iconSpan.innerHTML = active ? svgActive : svgMuted;
+      if (labelSpan) labelSpan.textContent = active ? "Áudio Ativo" : "Som Ambiente";
+    }
+  }
+
+  initAudioSettingsControls() {
+    if (this._audioControlsBound) return;
+    this._audioControlsBound = true;
+
+    const elMaster = document.getElementById("cfg-vol-master");
+    const elBgm = document.getElementById("cfg-vol-bgm");
+    const elSfx = document.getElementById("cfg-vol-sfx");
+    const elAmbient = document.getElementById("cfg-vol-ambient");
+
+    const valMaster = document.getElementById("cfg-vol-master-val");
+    const valBgm = document.getElementById("cfg-vol-bgm-val");
+    const valSfx = document.getElementById("cfg-vol-sfx-val");
+    const valAmbient = document.getElementById("cfg-vol-ambient-val");
+
+    const muteAll = document.getElementById("cfg-mute-all");
+    const muteBgm = document.getElementById("cfg-mute-bgm");
+    const muteSfx = document.getElementById("cfg-mute-sfx");
+    const muteAmbient = document.getElementById("cfg-mute-ambient");
+
+    const setMuteBtnState = (btn, muted) => {
+      if (!btn) return;
+      btn.classList.toggle("is-muted", Boolean(muted));
+      btn.setAttribute("aria-pressed", muted ? "true" : "false");
+      btn.textContent = muted ? "Mudo" : "Ativo";
+    };
+
+    const syncUi = () => {
+      const audio = window.WitcherAudio;
+      if (!audio?.getSettings) return;
+      const s = audio.getSettings();
+      if (elMaster) elMaster.value = String(s.master);
+      if (elBgm) elBgm.value = String(s.bgm);
+      if (elSfx) elSfx.value = String(s.sfx);
+      if (elAmbient) elAmbient.value = String(s.ambient);
+
+      if (valMaster) valMaster.textContent = `${s.master}%`;
+      if (valBgm) valBgm.textContent = `${s.bgm}%`;
+      if (valSfx) valSfx.textContent = `${s.sfx}%`;
+      if (valAmbient) valAmbient.textContent = `${s.ambient}%`;
+
+      setMuteBtnState(muteAll, s.muted);
+      setMuteBtnState(muteBgm, s.muted || s.mutedChannels?.bgm);
+      setMuteBtnState(muteSfx, s.muted || s.mutedChannels?.sfx);
+      setMuteBtnState(muteAmbient, s.muted || s.mutedChannels?.ambient);
+    };
+
+    elMaster?.addEventListener("input", (e) => {
+      window.WitcherAudio?.setMasterVolume?.(e.target.value);
+      syncUi();
+    });
+    elBgm?.addEventListener("input", (e) => {
+      window.WitcherAudio?.setChannelVolume?.("bgm", e.target.value);
+      syncUi();
+    });
+    elSfx?.addEventListener("input", (e) => {
+      window.WitcherAudio?.setChannelVolume?.("sfx", e.target.value);
+      syncUi();
+    });
+    elSfx?.addEventListener("change", () => {
+      window.WitcherAudio?.playSfx?.("ui_click", 0);
+    });
+    elAmbient?.addEventListener("input", (e) => {
+      window.WitcherAudio?.setChannelVolume?.("ambient", e.target.value);
+      syncUi();
+    });
+
+    muteAll?.addEventListener("click", () => {
+      window.WitcherAudio?.toggleMute?.();
+      syncUi();
+    });
+    muteBgm?.addEventListener("click", () => {
+      const s = window.WitcherAudio?.getSettings?.();
+      if (!s) return;
+      window.WitcherAudio?.setChannelMuted?.("bgm", !s.mutedChannels?.bgm);
+      syncUi();
+    });
+    muteSfx?.addEventListener("click", () => {
+      const s = window.WitcherAudio?.getSettings?.();
+      if (!s) return;
+      window.WitcherAudio?.setChannelMuted?.("sfx", !s.mutedChannels?.sfx);
+      syncUi();
+    });
+    muteAmbient?.addEventListener("click", () => {
+      const s = window.WitcherAudio?.getSettings?.();
+      if (!s) return;
+      window.WitcherAudio?.setChannelMuted?.("ambient", !s.mutedChannels?.ambient);
+      syncUi();
+    });
+
+    window.addEventListener("witcher_audio_settings_changed", syncUi);
+    syncUi();
   }
 
   setupProceduralAtmosphere() {
@@ -6490,6 +6595,8 @@ const HERO_STANCE_SUMMARIES = {
         window.open("https://discord.gg/zS7UkAnqDV", "_blank", "noopener,noreferrer");
       }
     });
+
+    this.initAudioSettingsControls();
 
     const cookieBanner = document.getElementById("cookie-consent-banner");
     if (cookieBanner) {

@@ -770,11 +770,22 @@ export class GameEngine {
   onGaunterMonsterKill(player, monster) {
     const gq = player?.flags?.gaunter_quest;
     if (!gq || gq.completed) return;
-    const monId = String(monster.template?.id || monster.code || "");
+    if (monster?.behavior === "passive_fauna" || monster?.template?.behavior === "passive_fauna") return;
+    const monId = String(monster.template?.id || monster.code || "").toLowerCase();
+    const monCode = String(monster.template?.code || monster.code || monId).toLowerCase();
 
     let matched = false;
-    if (gq.kind === "hunt") {
-      matched = monId === gq.monsterId;
+    if (gq.kind === "no_death_hunt") {
+      const targetM = String(gq.monsterId || "").toLowerCase();
+      matched = (monId === targetM || monCode === targetM) && String(monster.mapId) === String(gq.mapId);
+    } else if (gq.kind === "hero_trial") {
+      matched = String(monster.mapId) === String(gq.mapId)
+        && String(player.heroId || "").toLowerCase() === String(gq.requiredHeroId || "").toLowerCase();
+    } else if (gq.kind === "boss_challenge") {
+      const targetB = String(gq.bossId || "").toLowerCase();
+      matched = (monId === targetB || monCode === targetB) && String(monster.mapId) === String(gq.mapId);
+    } else if (gq.kind === "hunt") {
+      matched = monId === String(gq.monsterId || "").toLowerCase();
     } else if (["no_death", "no_heal", "no_switch"].includes(gq.kind)) {
       matched = String(monster.mapId) === String(gq.mapId);
     }
@@ -785,12 +796,12 @@ export class GameEngine {
       gq.completed = true;
       this.io?.to(player.socketId).emit("system_event", {
         category: "quest",
-        text: `✨ Pacto de O'Dimm concluído (${gq.title})! Volte ao Gaunter O'Dimm em Pomar Branco para receber sua recompensa!`
+        text: `Pacto de O'Dimm concluído (${gq.title})! Volte ao Gaunter O'Dimm em Pomar Branco para receber sua recompensa!`
       });
     } else if (gq.progress % 5 === 0 || gq.targetCount <= 12) {
       this.io?.to(player.socketId).emit("system_event", {
         category: "quest",
-        text: `⏳ [O'Dimm] ${gq.title}: ${gq.progress}/${gq.targetCount}`
+        text: `[O'Dimm] ${gq.title}: ${gq.progress}/${gq.targetCount}`
       });
     }
     this.persistGaunterQuest(player);
@@ -798,13 +809,13 @@ export class GameEngine {
 
   onGaunterPlayerDeath(player) {
     const gq = player?.flags?.gaunter_quest;
-    if (!gq || gq.completed || gq.kind !== "no_death") return;
+    if (!gq || gq.completed || (gq.kind !== "no_death" && gq.kind !== "no_death_hunt")) return;
     if (Number(gq.progress || 0) > 0) {
       gq.progress = 0;
       this.persistGaunterQuest(player);
       this.io?.to(player.socketId).emit("system_event", {
         category: "system",
-        text: `⏳ Gaunter O'Dimm sorri nas sombras: "Você morreu! Seu pacto Sem Morrer foi zerado (0/${gq.targetCount})."`
+        text: `Um deslize mortal... o pacto recomeça do zero! (0/${gq.targetCount})`
       });
     }
   }
@@ -2805,6 +2816,47 @@ export class GameEngine {
                     targetCount: 3
                   });
                 }
+              }
+            }
+
+            // Vernon Roche: Patrulha Diária por sub-objetivos (10x monstro principal por mapa desbloqueado do capítulo)
+            const rocheSubs = Array.isArray(p.flags?.roche_daily_subobjectives) ? p.flags.roche_daily_subobjectives : null;
+            if (rocheSubs && rocheSubs.length > 0) {
+              const curMapId = String(monster.mapId || "").toLowerCase();
+              const mCode = String(monCodeForQuest || "").toLowerCase();
+              const mId = String(monIdForQuest || "").toLowerCase();
+              const hitSub = rocheSubs.find(
+                (s) => s && String(s.mapId).toLowerCase() === curMapId && (String(s.monsterId).toLowerCase() === mCode || String(s.monsterId).toLowerCase() === mId) && Number(s.progress || 0) < Number(s.target || 10)
+              );
+              if (hitSub) {
+                hitSub.progress = Math.min(Number(hitSub.target || 10), Number(hitSub.progress || 0) + 1);
+                const totalProg = rocheSubs.reduce((acc, s) => acc + Number(s.progress || 0), 0);
+                const totalTgt = rocheSubs.reduce((acc, s) => acc + Number(s.target || 10), 0);
+                p.markDirty?.("flags");
+                await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(p.flags), p.id] });
+                const rUpd = await db.execute({
+                  sql: "UPDATE character_quests SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id LIKE 'q_roche_daily_cap%' AND status = 'active' RETURNING quest_id",
+                  args: [totalProg, p.id]
+                }).catch(() => ({ rows: [] }));
+                const rQid = rUpd.rows?.[0]?.quest_id || "q_roche_daily_cap1";
+                this.io.to(p.socketId).emit("self_stats", p.toSelfStats());
+                this.io.to(p.socketId).emit("quest_progress_update", { questId: rQid, progress: totalProg, targetCount: totalTgt });
+              }
+            }
+
+            // Ves: Diária de 100 inimigos hostis em qualquer mapa
+            const isPassiveFauna = monster.behavior === "passive_fauna" || monster.template?.behavior === "passive_fauna" || /^(vaca|ovelha|porco)$/i.test(String(monCodeForQuest || ""));
+            if (!isPassiveFauna) {
+              const vUpd = await db.execute({
+                sql: "UPDATE character_quests SET progress = MIN(target_count, progress + 1), updated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND quest_id = 'q_ves_daily_100' AND status = 'active' AND progress < target_count RETURNING progress, target_count",
+                args: [p.id]
+              }).catch(() => ({ rows: [] }));
+              if (vUpd.rows?.length) {
+                this.io.to(p.socketId).emit("quest_progress_update", {
+                  questId: "q_ves_daily_100",
+                  progress: Number(vUpd.rows[0].progress || 0),
+                  targetCount: Number(vUpd.rows[0].target_count || 100)
+                });
               }
             }
           } catch (qErr) {

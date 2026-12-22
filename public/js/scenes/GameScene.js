@@ -4508,11 +4508,11 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      // Injeta opção "Me dê uma missão nova" no diálogo introdutório do Gaunter O'Dimm
+      // Injeta opção "Me dê uma missão nova" no diálogo introdutório do Gaunter O'Dimm (sem duplicar se já existir)
       if (String(npcId || "").toLowerCase() === "gaunter" && (page.id === "page_intro" || !page.id)) {
-        if (!resolvedOptions.some((o) => o.action === "gaunter_dynamic_quest")) {
+        if (!resolvedOptions.some((o) => o.action === "gaunter_dynamic_quest" || o.action === "gaunter_quest")) {
           resolvedOptions.unshift({
-            text: "🎲 Me dê uma missão nova (Pactos de O'Dimm)",
+            text: "Me dê uma missão nova (Pactos de O'Dimm)",
             action: "gaunter_dynamic_quest"
           });
         }
@@ -5041,9 +5041,43 @@ export class GameScene extends Phaser.Scene {
               document.getElementById("modal-npc-dialog")?.classList.add("hidden");
             } else if (act === "roche_daily") {
               this.socket?.once("roche_daily_result", (res) => {
-                const opts = res.canTurnIn
+                if (res?.offer) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: `Oferta Diária: ${res.offer.title}`,
+                      text: res.text,
+                      avatar: defaultAvatar,
+                      options: [
+                        { text: "Aceitar Missão", action: "accept_roche" },
+                        { text: "Recusar", action: "decline" }
+                      ],
+                      onSelectOption: (o) => {
+                        if (o.action === "accept_roche") {
+                          this.socket?.once("roche_daily_result", (accRes) => {
+                            this.socket?.emit("quest_sync");
+                            window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                              detail: {
+                                speaker: npcData.name,
+                                title: npcData.title,
+                                text: accRes?.text || "Patrulha aceita!",
+                                avatar: defaultAvatar,
+                                options: [{ text: "À ordem, Comandante.", action: "back" }],
+                                onSelectOption: () => showPage("page_intro")
+                              }
+                            }));
+                          });
+                          this.socket?.emit("roche_daily_accept");
+                        } else {
+                          showPage("page_intro");
+                        }
+                      }
+                    }
+                  }));
+                }
+                const opts = res?.canTurnIn
                   ? [
-                      { text: "🎁 Receber Recompensa", action: "turn_in_quest", questId: res.questId },
+                      { text: "Receber Recompensa", action: "turn_in_quest", questId: res.questId },
                       { text: "Voltar", action: "goto_page", target: "page_intro" }
                     ]
                   : [{ text: "Entendido, Comandante.", action: "goto_page", target: "page_intro" }];
@@ -5051,21 +5085,63 @@ export class GameScene extends Phaser.Scene {
                   detail: {
                     speaker: npcData.name,
                     title: npcData.title,
-                    text: res.text,
+                    text: res?.text || "Nenhuma patrulha disponível.",
                     avatar: defaultAvatar,
                     options: opts,
-                    onSelectOption: (o) => o.action === "turn_in_quest"
-                      ? this.socket?.emit("quest_turn_in", { questId: o.questId, npcId })
-                      : showPage("page_intro")
+                    onSelectOption: (o) => {
+                      if (o.action === "turn_in_quest") {
+                        this.socket?.once("quest_completed", () => {
+                          this.socket?.emit("quest_sync");
+                          showPage("page_intro");
+                        });
+                        this.socket?.emit("quest_turn_in", { questId: o.questId, npcId });
+                      } else {
+                        showPage("page_intro");
+                      }
+                    }
                   }
                 }));
               });
               this.socket?.emit("roche_daily_interact");
             } else if (act === "ves_daily") {
               this.socket?.once("ves_daily_result", (res) => {
-                const opts = res.canTurnIn
+                if (res?.offer) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: `Oferta Diária: ${res.offer.title}`,
+                      text: res.text,
+                      avatar: defaultAvatar,
+                      options: [
+                        { text: "Aceitar Missão", action: "accept_ves" },
+                        { text: "Recusar", action: "decline" }
+                      ],
+                      onSelectOption: (o) => {
+                        if (o.action === "accept_ves") {
+                          this.socket?.once("ves_daily_result", (accRes) => {
+                            this.socket?.emit("quest_sync");
+                            window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                              detail: {
+                                speaker: npcData.name,
+                                title: npcData.title,
+                                text: accRes?.text || "Treino aceito!",
+                                avatar: defaultAvatar,
+                                options: [{ text: "Certo, Ves.", action: "back" }],
+                                onSelectOption: () => showPage("page_intro")
+                              }
+                            }));
+                          });
+                          this.socket?.emit("ves_daily_accept");
+                        } else {
+                          showPage("page_intro");
+                        }
+                      }
+                    }
+                  }));
+                }
+                const opts = res?.canTurnIn
                   ? [
-                      { text: "🎁 Receber Recompensa", action: "turn_in_quest", questId: res.questId },
+                      { text: "Receber Recompensa", action: "turn_in_quest", questId: res.questId },
                       { text: "Voltar", action: "goto_page", target: "page_intro" }
                     ]
                   : [{ text: "Certo, Ves.", action: "goto_page", target: "page_intro" }];
@@ -5073,12 +5149,20 @@ export class GameScene extends Phaser.Scene {
                   detail: {
                     speaker: npcData.name,
                     title: npcData.title,
-                    text: res.text,
+                    text: res?.text || "Nenhuma missão diária disponível.",
                     avatar: defaultAvatar,
                     options: opts,
-                    onSelectOption: (o) => o.action === "turn_in_quest"
-                      ? this.socket?.emit("quest_turn_in", { questId: o.questId, npcId })
-                      : showPage("page_intro")
+                    onSelectOption: (o) => {
+                      if (o.action === "turn_in_quest") {
+                        this.socket?.once("quest_completed", () => {
+                          this.socket?.emit("quest_sync");
+                          showPage("page_intro");
+                        });
+                        this.socket?.emit("quest_turn_in", { questId: o.questId, npcId });
+                      } else {
+                        showPage("page_intro");
+                      }
+                    }
                   }
                 }));
               });
@@ -5094,22 +5178,45 @@ export class GameScene extends Phaser.Scene {
                   onSelectOption: () => showPage("page_intro")
                 }
               }));
-            } else if (act === "gaunter_dynamic_quest") {
-              const openGaunterQuestModal = (q) => {
+            } else if (act === "gaunter_dynamic_quest" || act === "gaunter_quest") {
+              const openGaunterQuestModal = (q, offer = null) => {
+                if (offer && !q) {
+                  return window.dispatchEvent(new CustomEvent("show_npc_dialog", {
+                    detail: {
+                      speaker: npcData.name,
+                      title: `Pacto de O'Dimm: ${offer.title}`,
+                      text: `${offer.description}\n\nMapa: ${offer.mapName}\nRecompensa: ${offer.rewardGold} Coroas + ${offer.rewardExp} EXP`,
+                      avatar: defaultAvatar,
+                      options: [
+                        { text: "Aceitar Missão", action: "accept_offer" },
+                        { text: "Recusar", action: "decline_offer" }
+                      ],
+                      onSelectOption: (o) => {
+                        if (o.action === "accept_offer") {
+                          this.socket?.once("gaunter_quest_result", (res) => openGaunterQuestModal(res?.quest || null, null));
+                          this.socket?.emit("gaunter_accept_quest");
+                        } else {
+                          this.socket?.emit("gaunter_decline_quest");
+                          showPage("page_intro");
+                        }
+                      }
+                    }
+                  }));
+                }
                 if (!q) {
                   window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                     detail: {
                       speaker: npcData.name,
                       title: npcData.title,
-                      text: "Ah... procura um novo entretenimento? Posso sortear uma caçada, um troféu de boss ou um pacto peculiar nas terras que você já desbloqueou.",
+                      text: "Ah... procura um novo entretenimento? Posso sortear um Pacto de O'Dimm sob medida para o seu nível atual.",
                       avatar: defaultAvatar,
                       options: [
-                        { text: "🎲 Me dê uma missão nova", action: "req_new" },
+                        { text: "Me dê uma missão nova", action: "req_new" },
                         { text: "Voltar", action: "back" }
                       ],
                       onSelectOption: (o) => {
                         if (o.action === "req_new") {
-                          this.socket?.once("gaunter_quest_result", (res) => openGaunterQuestModal(res?.quest || null));
+                          this.socket?.once("gaunter_quest_result", (res) => openGaunterQuestModal(res?.quest || null, res?.offer || null));
                           this.socket?.emit("gaunter_request_quest");
                         } else {
                           showPage("page_intro");
@@ -5119,31 +5226,31 @@ export class GameScene extends Phaser.Scene {
                   }));
                   return;
                 }
-                const progStr = q.kind === "escort_sheep" ? `${q.progress}s / ${q.targetCount}s` : `${q.progress} / ${q.targetCount}`;
-                const statusBadge = q.completed ? "✅ PRONTA PARA ENTREGA" : `Em andamento (${progStr})`;
+                const progStr = `${q.progress} / ${q.targetCount}`;
+                const statusBadge = q.completed ? "PRONTA PARA ENTREGA" : `Em andamento (${progStr})`;
                 const opts = [];
-                if (q.completed || q.kind === "boss_drop") {
-                  opts.push({ text: "🎁 Entregar Missão ao Gaunter", action: "turn_in" });
+                if (q.completed) {
+                  opts.push({ text: "Entregar Missão ao Gaunter", action: "turn_in" });
                 }
-                opts.push({ text: "❌ Abandonar Missão", action: "abandon" });
+                opts.push({ text: "Abandonar Pacto", action: "abandon" });
                 opts.push({ text: "Voltar", action: "back" });
 
                 window.dispatchEvent(new CustomEvent("show_npc_dialog", {
                   detail: {
                     speaker: npcData.name,
                     title: npcData.title,
-                    text: `📜 ${q.title}\n${q.description}\n\n🗺️ Mapa: ${q.mapName} • ${statusBadge}\n💰 Recompensa: ${q.rewardGold} Coroas + ${q.rewardExp} EXP (+15% chance de artefato de O'Dimm)`,
+                    text: `${q.title}\n${q.description}\n\nMapa: ${q.mapName} • ${statusBadge}\nRecompensa: ${q.rewardGold} Coroas + ${q.rewardExp} EXP (+15% chance de artefato de O'Dimm)`,
                     avatar: defaultAvatar,
                     options: opts,
                     onSelectOption: (o) => {
                       if (o.action === "turn_in") {
                         this.socket?.once("gaunter_quest_result", (res) => {
                           if (res?.ok) showPage("page_intro");
-                          else openGaunterQuestModal(res?.quest || q);
+                          else openGaunterQuestModal(res?.quest || q, null);
                         });
                         this.socket?.emit("gaunter_turn_in");
                       } else if (o.action === "abandon") {
-                        this.socket?.once("gaunter_quest_result", () => openGaunterQuestModal(null));
+                        this.socket?.once("gaunter_quest_result", () => openGaunterQuestModal(null, null));
                         this.socket?.emit("gaunter_abandon_quest");
                       } else {
                         showPage("page_intro");
@@ -5152,7 +5259,7 @@ export class GameScene extends Phaser.Scene {
                   }
                 }));
               };
-              this.socket?.once("gaunter_quest_status_result", (res) => openGaunterQuestModal(res?.quest || null));
+              this.socket?.once("gaunter_quest_status_result", (res) => openGaunterQuestModal(res?.quest || null, res?.offer || null));
               this.socket?.emit("gaunter_quest_status");
             } else if (act === "gaunter_meta") {
               this.socket?.once("gaunter_meta_result", (res) => {

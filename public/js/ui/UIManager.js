@@ -7344,6 +7344,19 @@ const HERO_STANCE_SUMMARIES = {
             const ok = Boolean(st[si.key]);
             return `<div style="font-size:0.6rem; color:${ok ? "#9ae6b4" : "#cbd5e0"};">${ok ? "1/1" : "0/1"} - ${si.label}</div>`;
           }).join("") + `</div>`;
+      } else if (qid.startsWith("q_roche_daily_cap")) {
+        shortObj = `Patrulha Diária (${count}/${target})`;
+        const subs = Array.isArray(this.localPlayerState?.flags?.roche_daily_subobjectives)
+          ? this.localPlayerState.flags.roche_daily_subobjectives
+          : [];
+        if (subs.length > 0) {
+          checklistHtml = `<div style="margin-top:3px; display:flex; flex-direction:column; gap:1px;">` +
+            subs.map((s) => {
+              const sp = Number(s.progress || 0);
+              const st = Number(s.target || 10);
+              return `<div style="font-size:0.6rem; color:${sp >= st ? "#9ae6b4" : "#cbd5e0"};">${sp}/${st} - ${escapeHtml(s.monsterName)} (${escapeHtml(s.mapName)})</div>`;
+            }).join("") + `</div>`;
+        }
       } else if (isTut && (prog.description || meta?.description)) {
         shortObj = prog.description || meta?.description;
       } else if (tType === "collect_item" || tType === "collect" || tType === "item") {

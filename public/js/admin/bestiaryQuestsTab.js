@@ -292,9 +292,9 @@ export function createBestiaryQuestsModule(ctx) {
       return { key: "principal_vesemir", label: "Principal - Vesemir" };
     }
     if (npc === "arminho" || id.startsWith("q_arminho_") || cat === "arminho_resources") return { key: "recursos_arminho", label: "Recursos - Arminho" };
-    if (npc === "vernonroche" || id.startsWith("q_roche_")) return { key: "diaria_roche", label: "Diária - Vernon Roche" };
-    if (npc === "ves" || id.startsWith("q_ves_")) return { key: "diaria_ves", label: "Diária - Ves" };
-    if (npc === "gaunter" || id.startsWith("q_gaunter_")) return { key: "pactos_gaunter", label: "Pactos - Gaunter" };
+    if (npc === "vernonroche" || id.startsWith("q_roche_") || cat === "roche_daily") return { key: "diaria_roche", label: "Diária - Vernon Roche" };
+    if (npc === "ves" || id.startsWith("q_ves_") || cat === "ves_daily") return { key: "diaria_ves", label: "Diária - Ves" };
+    if (npc === "gaunter" || id.startsWith("q_gaunter_") || cat === "gaunter_pacts") return { key: "pactos_gaunter", label: "Pactos - Gaunter" };
     if (npc.startsWith("npc_dlc_") || id.startsWith("q_dlc_")) return { key: "dlc", label: "Capítulo 6 (DLC)" };
     return { key: "secundarias", label: "Secundárias" };
   }
@@ -320,7 +320,8 @@ export function createBestiaryQuestsModule(ctx) {
     if (q.target_item_id && itemSet.size > 0 && !itemSet.has(String(q.target_item_id))) {
       issues.push(`item_alvo:${q.target_item_id}`);
     }
-    const targetMon = q.target_type === "bestiary_count"
+    const skipMonCheck = ["bestiary_count", "roche_patrol", "kill_any", "gaunter_pact"].includes(String(q.target_type || ""));
+    const targetMon = skipMonCheck
       ? ""
       : (q.target_monster_code || ((q.target_type === "kill_monster" || q.target_type === "kill") ? q.target_id : ""));
     if (targetMon && monSet.size > 0 && !monSet.has(String(targetMon))) {

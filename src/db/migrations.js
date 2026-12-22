@@ -4572,6 +4572,132 @@ const MIGRATIONS = [
         });
       }
     }
+  },
+  {
+    version: "058_daily_and_pact_templates",
+    description: "Registra templates/missões oficiais no banco para Pactos de O'Dimm, Diária Vernon Roche (Cap. 1-5) e Diária Ves (100 inimigos).",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_058_daily_and_pact_templates");
+
+      const entries = [
+        {
+          id: "q_ves_daily_100",
+          category: "ves_daily",
+          title: "Treino Diário da Ves (100 Inimigos)",
+          description: "Mate 100 inimigos hostis em qualquer mapa de combate e retorne à Ves. Reset diário às 00:00 (America/Sao_Paulo).",
+          lore: "Nos Listras Azuis ninguém enferruja a lâmina. Cem alvos por dia mantêm o braço firme.",
+          target_type: "kill_any",
+          target_id: "any",
+          target_count: 100,
+          reward_gold: 650,
+          reward_exp: 900,
+          map_id: "pomarbranco",
+          npc_id: "ves"
+        },
+        {
+          id: "q_roche_daily_cap1",
+          category: "roche_daily",
+          title: "Patrulha Diária — Capítulo 1",
+          description: "Limpe os mapas já desbloqueados do Capítulo 1 (10 abates do monstro principal de cada mapa). Reset diário às 00:00 BRT.",
+          lore: "Vernon Roche exige relatórios limpos de cada território liberado sob sua jurisdição.",
+          target_type: "roche_patrol",
+          target_id: "cap_1",
+          target_count: 10,
+          reward_gold: 800,
+          reward_exp: 1200,
+          map_id: "pomarbranco",
+          npc_id: "vernonroche"
+        },
+        {
+          id: "q_roche_daily_cap2",
+          category: "roche_daily",
+          title: "Patrulha Diária — Capítulo 2",
+          description: "Limpe os mapas já desbloqueados do Capítulo 2 (10 abates do monstro principal de cada mapa). Reset diário às 00:00 BRT.",
+          lore: "As estradas de Teméria e Redânia exigem aço constante contra as pragas locais.",
+          target_type: "roche_patrol",
+          target_id: "cap_2",
+          target_count: 10,
+          reward_gold: 2500,
+          reward_exp: 18000,
+          map_id: "pomarbranco",
+          npc_id: "vernonroche"
+        },
+        {
+          id: "q_roche_daily_cap3",
+          category: "roche_daily",
+          title: "Patrulha Diária — Capítulo 3",
+          description: "Limpe os mapas já desbloqueados do Capítulo 3 (10 abates do monstro principal de cada mapa). Reset diário às 00:00 BRT.",
+          lore: "Mesmo sob o sol de Toussaint, os Listras Azuis mantêm as rotas livres de monstros.",
+          target_type: "roche_patrol",
+          target_id: "cap_3",
+          target_count: 10,
+          reward_gold: 5500,
+          reward_exp: 65000,
+          map_id: "pomarbranco",
+          npc_id: "vernonroche"
+        },
+        {
+          id: "q_roche_daily_cap4",
+          category: "roche_daily",
+          title: "Patrulha Diária — Capítulo 4",
+          description: "Limpe os mapas já desbloqueados do Capítulo 4 (10 abates do monstro principal de cada mapa). Reset diário às 00:00 BRT.",
+          lore: "As ilhas de Skellige testam a disciplina de qualquer patrulha em mares gelados.",
+          target_type: "roche_patrol",
+          target_id: "cap_4",
+          target_count: 10,
+          reward_gold: 9500,
+          reward_exp: 160000,
+          map_id: "pomarbranco",
+          npc_id: "vernonroche"
+        },
+        {
+          id: "q_roche_daily_cap5",
+          category: "roche_daily",
+          title: "Patrulha Diária — Capítulo 5",
+          description: "Limpe os mapas já desbloqueados do Capítulo 5 (10 abates do monstro principal de cada mapa). Reset diário às 00:00 BRT.",
+          lore: "Nas areias escaldantes de Ofieri, apenas os mais preparados sobrevivem à patrulha.",
+          target_type: "roche_patrol",
+          target_id: "cap_5",
+          target_count: 10,
+          reward_gold: 16000,
+          reward_exp: 380000,
+          map_id: "pomarbranco",
+          npc_id: "vernonroche"
+        },
+        {
+          id: "q_gaunter_pact_tpl",
+          category: "gaunter_pacts",
+          title: "Pactos de O'Dimm (Dinâmico: Modelos A, B, C)",
+          description: "Sorteio server-side: Modelo A (20/30/50 monstros sem morrer), Modelo B (10/20/30 inimigos com herói desbloqueado sorteado), Modelo C (10x Chefe de mapa <= nível).",
+          lore: "Gaunter O'Dimm nunca oferece o mesmo contrato duas vezes sem cobrar atenção absoluta.",
+          target_type: "gaunter_pact",
+          target_id: "dynamic",
+          target_count: 1,
+          reward_gold: 1000,
+          reward_exp: 2500,
+          map_id: "pomarbranco",
+          npc_id: "gaunter"
+        }
+      ];
+
+      for (const e of entries) {
+        await client.execute({
+          sql: `INSERT INTO game_quests (
+                  id, category, title, level_req, min_level, max_level, description, lore,
+                  target_type, target_id, target_monster_code, target_count, required_count,
+                  reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id,
+                  status, prerequisite_quest_id, is_fixed, created_at
+                ) VALUES (?, ?, ?, 'Nv. 1+', 1, 99, ?, ?, ?, ?, '', ?, ?, ?, ?, '', 1, ?, ?, 'active', NULL, 0, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                  category=excluded.category, title=excluded.title, description=excluded.description,
+                  lore=excluded.lore, target_type=excluded.target_type, target_id=excluded.target_id,
+                  target_count=excluded.target_count, required_count=excluded.required_count,
+                  reward_gold=excluded.reward_gold, reward_exp=excluded.reward_exp,
+                  npc_id=excluded.npc_id, status='active'`,
+          args: [e.id, e.category, e.title, e.description, e.lore, e.target_type, e.target_id, e.target_count, e.target_count, e.reward_gold, e.reward_exp, e.map_id, e.npc_id]
+        });
+      }
+    }
   }
 ];
 

@@ -77,6 +77,69 @@ export function getEligibleCap15BestiaryCodes(gameData) {
   return valid;
 }
 
+export const ROCHE_CHAPTER_MAPS = {
+  1: [
+    { mapId: "encruzilhadadopomar", mapName: "Encruzilhada do Pomar", minLvl: 2, monsterId: "lobo", monsterName: "Lobo Selvagem" },
+    { mapId: "ilhatarrafa", mapName: "Ilha Tarrafa", minLvl: 2, monsterId: "afogador", monsterName: "Afogador" },
+    { mapId: "midcopse", mapName: "Midcopse", minLvl: 9, monsterId: "aparicao", monsterName: "Aparição" },
+    { mapId: "ruinascarbonizadas", mapName: "Ruínas Carbonizadas", minLvl: 17, monsterId: "harpia", monsterName: "Harpia" },
+    { mapId: "lindenvale", mapName: "Lindenvale", minLvl: 25, monsterId: "carnical_atroz", monsterName: "Carniçal Atroz" },
+    { mapId: "byways", mapName: "Byways", minLvl: 33, monsterId: "gargula", monsterName: "Gárgula" },
+    { mapId: "minadoirmao", mapName: "Mina do Irmão Desaparecido", minLvl: 38, monsterId: "nekker", monsterName: "Nekker" },
+    { mapId: "carvalhoancestral", mapName: "Carvalho Ancestral", minLvl: 40, monsterId: "pantera", monsterName: "Pantera Negra" },
+    { mapId: "pantanoretorcido", mapName: "Pântano Retorcido", minLvl: 48, monsterId: "bruxaquatica", monsterName: "Bruxa Aquática" },
+    { mapId: "poleirodocorvo", mapName: "Poleiro do Corvo", minLvl: 56, monsterId: "necroso", monsterName: "Necroso" }
+  ],
+  2: [
+    { mapId: "apiario_de_honeyfill", mapName: "Apiário de Honeyfill", minLvl: 61, monsterId: "javali_selvagem", monsterName: "Javali Selvagem" },
+    { mapId: "florestas_de_flotsam", mapName: "Florestas de Flotsam", minLvl: 62, monsterId: "endriuga_macho", monsterName: "Endriúga Macho" },
+    { mapId: "margens_do_rio_pontar", mapName: "Margens do Rio Pontar", minLvl: 62, monsterId: "afogador_mortal", monsterName: "Afogador Mortal" },
+    { mapId: "catacumbas_da_ilha_do_templo", mapName: "Catacumbas da Ilha do Templo", minLvl: 69, monsterId: "aracnomorfo", monsterName: "Aracnomorfo" },
+    { mapId: "cripta_real_de_vizima", mapName: "Cripta Real de Vizima", minLvl: 67, monsterId: "devoradora", monsterName: "Devoradora" },
+    { mapId: "esgotos_de_vizima", mapName: "Esgotos de Vizima", minLvl: 67, monsterId: "perfuroso", monsterName: "Perfuroso" },
+    { mapId: "planicie_da_nevoa_kaedwen", mapName: "Planície da Névoa", minLvl: 70, monsterId: "equinope", monsterName: "Equinope" },
+    { mapId: "ruas_e_esgotos_de_oxenfurt", mapName: "Ruas e Esgotos de Oxenfurt", minLvl: 69, monsterId: "nevoloso", monsterName: "Nevoloso" },
+    { mapId: "mansao_von_everec", mapName: "Mundo Pintado da Mansão Von Everec", minLvl: 76, monsterId: "kikimore", monsterName: "Kikimore" },
+    { mapId: "ruinas_de_kaer_morhen", mapName: "Ruínas de Kaer Morhen", minLvl: 76, monsterId: "elemental_do_fogo", monsterName: "Elemental do Fogo" }
+  ],
+  3: [
+    { mapId: "arena_do_torneio_de_beauclair", mapName: "Arena do Torneio de Beauclair", minLvl: 81, monsterId: "centopeia_gigante", monsterName: "Centopeia Gigante" },
+    { mapId: "moinho_de_dulcinea", mapName: "Moinho de Dulcinea", minLvl: 79, monsterId: "javali_de_toussaint", monsterName: "Javali de Toussaint" },
+    { mapId: "vinhedos_de_coronata_e_vermentino", mapName: "Vinhedos de Coronata e Vermentino", minLvl: 82, monsterId: "verme", monsterName: "Verme" },
+    { mapId: "monte_gorgon", mapName: "Monte Gorgon", minLvl: 85, monsterId: "royal_wyvern", monsterName: "Royal Wyvern" },
+    { mapId: "picos_de_sansretour", mapName: "Picos de Sansretour", minLvl: 86, monsterId: "basilisco", monsterName: "Basilisco" },
+    { mapId: "ruinas_de_trastamara", mapName: "Ruínas de Trastamara", minLvl: 84, monsterId: "tordo", monsterName: "Tordo" },
+    { mapId: "ruinas_do_castelo_de_zurbarran", mapName: "Ruínas do Castelo de Zurbarrán", minLvl: 87, monsterId: "barbegazi", monsterName: "Barbegazi" },
+    { mapId: "caverna_do_sonegado_anciao", mapName: "Caverna do Sonegado Ancião", minLvl: 91, monsterId: "moola", monsterName: "Moola" },
+    { mapId: "terra_das_mil_fabulas", mapName: "Terra das Mil Fábulas", minLvl: 93, monsterId: "lobo_mau", monsterName: "Lobo Mau" },
+    { mapId: "tesham_mutna", mapName: "Tesham Mutna", minLvl: 89, monsterId: "plumard", monsterName: "Plumard" }
+  ],
+  4: [
+    { mapId: "altar_submerso_de_skellige", mapName: "Altar Submerso de Skellige", minLvl: 97, monsterId: "guerreiro_vodyanoi", monsterName: "Guerreiro Vodyanoi" },
+    { mapId: "costa_de_ard_skellig", mapName: "Costa de Ard Skellig", minLvl: 94, monsterId: "sereia", monsterName: "Sereia" },
+    { mapId: "floresta_de_fayrlund", mapName: "Floresta de Fayrlund", minLvl: 95, monsterId: "ulfhedinn", monsterName: "Ulfhedinn" },
+    { mapId: "ilha_de_eldberg", mapName: "Ilha de Eldberg", minLvl: 96, monsterId: "warg", monsterName: "Warg" },
+    { mapId: "jardim_de_freya", mapName: "Jardim de Freya", minLvl: 95, monsterId: "rusalka", monsterName: "Rusalka" },
+    { mapId: "montanha_careca_ilha_sagrada", mapName: "Montanha Careca", minLvl: 97, monsterId: "fugas", monsterName: "Fugas" },
+    { mapId: "montanhas_de_an_skellig", mapName: "Montanhas de An Skellig", minLvl: 95, monsterId: "knocker", monsterName: "Knocker" },
+    { mapId: "penhascos_de_spikeroog", mapName: "Penhascos de Spikeroog", minLvl: 95, monsterId: "erinia", monsterName: "Erínia" },
+    { mapId: "slorvag", mapName: "Slorvag", minLvl: 96, monsterId: "rotfiend", monsterName: "Rotfiend" },
+    { mapId: "undvik_skellige", mapName: "Undvik", minLvl: 96, monsterId: "troll_do_gelo", monsterName: "Troll do Gelo" }
+  ],
+  5: [
+    { mapId: "dunas_da_costa_de_ofieri", mapName: "Dunas da Costa de Ofieri", minLvl: 102, monsterId: "caranguejo_das_dunas", monsterName: "Caranguejo das Dunas" },
+    { mapId: "oasis_de_zangvebar", mapName: "Oásis de Zangvebar", minLvl: 105, monsterId: "vibora_de_zerrikania", monsterName: "Víbora de Zerrikania" },
+    { mapId: "deserto_de_korath", mapName: "Deserto de Korath", minLvl: 116, monsterId: "tatterwing", monsterName: "Tatterwing" },
+    { mapId: "ruinas_do_templo_solar", mapName: "Ruínas do Templo Solar", minLvl: 118, monsterId: "assassino_da_salamandra", monsterName: "Assassino da Salamandra" },
+    { mapId: "canion_das_sombras_escaldantes", mapName: "Cânion das Sombras Escaldantes", minLvl: 126, monsterId: "hirikka", monsterName: "Hirikka" },
+    { mapId: "catacumbas_dos_sultoes_antigos", mapName: "Catacumbas dos Sultões Antigos", minLvl: 128, monsterId: "cavaleiro_amaldicoado", monsterName: "Cavaleiro Amaldiçoado" },
+    { mapId: "fortaleza_de_obsidiana", mapName: "Fortaleza de Obsidiana", minLvl: 129, monsterId: "bes", monsterName: "Bés" },
+    { mapId: "palacio_astral_de_ofieri", mapName: "Palácio Astral de Ofieri", minLvl: 145, monsterId: "miasma", monsterName: "Miasma" },
+    { mapId: "sea_of_sands", mapName: "Sea of Sands", minLvl: 138, monsterId: "vigilosaur", monsterName: "Vigilosaur" },
+    { mapId: "torre_dos_ventos_de_ofieri", mapName: "Torre dos Ventos de Ofieri", minLvl: 142, monsterId: "silfide_arcana", monsterName: "Sílfide Arcana" }
+  ]
+};
+
 const CATEGORY_BY_CODE = {
   // Necrófago
   afogador: "Necrófago",

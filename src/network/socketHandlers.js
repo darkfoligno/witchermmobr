@@ -13,7 +13,7 @@ import { getHeroStanceConfig } from "../game/data/HeroStances.js";
 import { rpgMakerStatForLevel as rpgMakerStat, rpgMakerNextLevelExp } from "../game/rpgMakerCurves.js";
 import { resolveSafeSpawn, waitAndResolveSafeZoneSpawn } from "../game/spawnUtils.js";
 import { getUnlockedMapSetForPlayer, collectEligiblePoolForPlayer, computeScaledQuestReward, pickValidDropForMonsters, hasKaenHologram, getKaenHologramProgress, KAEN_POMAR_REQUIRED_QUESTS } from "../game/QuestPools.js";
-import { EXCLUDED_BESTIARY_CODES, getEligibleCap15BestiaryCodes } from "../data/bestiaryLore.js";
+import { EXCLUDED_BESTIARY_CODES, getEligibleCap15BestiaryCodes, ROCHE_CHAPTER_MAPS } from "../data/bestiaryLore.js";
 import { pickRandomConjunctionBossMetadata, parseItemMetadata, formatConjunctionScrollDisplayName } from "../game/conjunctionScrollUtils.js";
 import { canSellItemForFlorins, MarketListingInputSchema } from "../game/auctionFlorinsPolicy.js";
 import { syncCharacterProgression } from "../game/progressionSync.js";
@@ -5065,6 +5065,7 @@ export function registerSocketHandlers(io, gameEngine) {
           if (String(questId).startsWith("q_roche_")) {
             nextFlags.roche_daily_date = getBrtResetKey();
             nextFlags.roche_daily_done = true;
+            nextFlags.roche_daily_subobjectives = [];
           } else if (String(questId).startsWith("q_ves_daily_")) {
             nextFlags.ves_daily_date = getBrtResetKey();
             nextFlags.ves_daily_done = true;
@@ -6576,7 +6577,68 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // 1. VERNON ROCHE: Missão Diária (reset 00:01 BRT) conforme bosses já derrotados
+    // 1. VERNON ROCHE: Missão Diária do Capítulo Atual (1x/dia, reset 00:00 America/Sao_Paulo)
+    const buildRocheDailyOffer = (player) => {
+      const f = player.flags || {};
+      const unlocked = new Set(Array.isArray(f.discovered_maps) ? f.discovered_maps.map((x) => String(x).toLowerCase()) : []);
+      if (player.mapId) unlocked.add(String(player.mapId).toLowerCase());
+      for (const [k, v] of Object.entries(f)) {
+        if (k.startsWith("unlock_ready_") && v) {
+          unlocked.add(k.slice("unlock_ready_".length).toLowerCase());
+        }
+      }
+      // Capítulo atual: o capítulo mais alto (1..5) com ao menos 1 mapa já desbloqueado
+      let currentChapter = 0;
+      for (let ch = 1; ch <= 5; ch++) {
+        const list = ROCHE_CHAPTER_MAPS[ch] || [];
+        if (list.some((m) => unlocked.has(m.mapId))) {
+          currentChapter = ch;
+        }
+      }
+      if (currentChapter === 0) {
+        return { ok: false, reason: "A patrulha diária libera assim que você iniciar o Capítulo 1 (Encruzilhada do Pomar)." };
+      }
+      const pLvl = Math.max(1, Number(player.level || 1));
+      const eligibleMaps = (ROCHE_CHAPTER_MAPS[currentChapter] || []).filter(
+        (m) => unlocked.has(m.mapId) && pLvl >= Number(m.minLvl || 1)
+      );
+      if (eligibleMaps.length === 0) {
+        return {
+          ok: false,
+          reason: `Você está no Capítulo ${currentChapter}, mas ainda não possui nível suficiente para patrulhar os mapas desbloqueados deste capítulo.`
+        };
+      }
+      const subObjectives = eligibleMaps.map((m) => ({
+        mapId: m.mapId,
+        mapName: m.mapName,
+        monsterId: m.monsterId,
+        monsterName: m.monsterName,
+        target: 10,
+        progress: 0
+      }));
+      const targetCount = subObjectives.length * 10;
+      const chapBaseGold = [0, 350, 900, 1800, 3200, 5200][currentChapter] || 350;
+      const chapBaseExp = [0, 600, 8000, 28000, 75000, 180000][currentChapter] || 600;
+      const rewardGold = chapBaseGold + subObjectives.length * 180 * currentChapter;
+      const rewardExp = Math.round(chapBaseExp + subObjectives.length * 350 * Math.pow(currentChapter, 2.2));
+      const questId = `q_roche_daily_cap${currentChapter}`;
+      const title = `Patrulha Diária — Capítulo ${currentChapter}`;
+      const checklistText = subObjectives.map((s) => `• Derrote 10 ${s.monsterName} em ${s.mapName}`).join("\n");
+      return {
+        ok: true,
+        offer: {
+          questId,
+          chapter: currentChapter,
+          title,
+          description: `Patrulha do Capítulo ${currentChapter} (${subObjectives.length} mapa(s) desbloqueado(s)):\n${checklistText}`,
+          subObjectives,
+          targetCount,
+          rewardGold,
+          rewardExp
+        }
+      };
+    };
+
     socket.on("roche_daily_interact", async () => {
       if (!currentPlayer) return;
       try {
@@ -6585,18 +6647,19 @@ export function registerSocketHandlers(io, gameEngine) {
         if (f.roche_daily_date === today && f.roche_daily_done) {
           return socket.emit("roche_daily_result", {
             ok: false,
-            text: "Você já cumpriu sua patrulha diária para os Listras Azuis hoje. Volte após 00:01 BRT."
+            text: "Você já cumpriu sua patrulha diária para os Listras Azuis hoje. Volte após 00:00 (Horário de Brasília)."
           });
         }
-        // Se já tem missão diária do Roche ativa
         const activeRes = await db.execute({
-          sql: `SELECT cq.*, gq.title, gq.description, gq.map_id FROM character_quests cq
+          sql: `SELECT cq.*, gq.title, gq.description FROM character_quests cq
                 JOIN game_quests gq ON gq.id = cq.quest_id
-                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id LIKE 'q_roche_%' LIMIT 1`,
+                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id LIKE 'q_roche_daily_cap%' LIMIT 1`,
           args: [currentPlayer.id]
         });
         if (activeRes.rows.length > 0) {
           const aq = activeRes.rows[0];
+          const subs = Array.isArray(f.roche_daily_subobjectives) ? f.roche_daily_subobjectives : [];
+          const checklist = subs.map((s) => `• ${s.monsterName} (${s.mapName}): ${s.progress}/${s.target}`).join("\n");
           if (Number(aq.progress || 0) >= Number(aq.target_count || 1)) {
             return socket.emit("roche_daily_result", {
               ok: true,
@@ -6607,137 +6670,86 @@ export function registerSocketHandlers(io, gameEngine) {
           }
           return socket.emit("roche_daily_result", {
             ok: false,
-            text: `Sua diária "${aq.title}" ainda está em andamento: ${aq.progress}/${aq.target_count}.`
+            text: `Sua patrulha "${aq.title}" está em andamento (${aq.progress}/${aq.target_count}):\n${checklist || aq.description}`
           });
         }
 
-        // Seleciona tier mais alto conforme bosses já derrotados (flags.kills_<boss>)
-        const tiersRaw = gameData.getSetting("roche_daily_tiers_json", null);
-        const tiers = Array.isArray(tiersRaw) ? tiersRaw : [
-          { boss: "fetulho", questId: "q_roche_10" },
-          { boss: "fiend", questId: "q_roche_09" },
-          { boss: "liche", questId: "q_roche_08" },
-          { boss: "harrisi", questId: "q_roche_07" },
-          { boss: "sarasti", questId: "q_roche_06" },
-          { boss: "mourntart", questId: "q_roche_05" },
-          { boss: "cocatriz", questId: "q_roche_04" },
-          { boss: "jenny_dos_bosques", questId: "q_roche_03" },
-          { boss: "damadapeste", questId: "q_roche_02" },
-          { boss: "grifo", questId: "q_roche_01" }
-        ];
-        let q = null;
-        // Se o jogador desbloqueou mapas além de Cap 1 / início Cap 2, sorteia patrulha dinâmica nos mapas desbloqueados (Cap 2-6)
-        const pool = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
-        const advancedTargets = [...pool.commons, ...pool.miniBosses].filter((e) => Number(e.level || 1) >= 60);
-        if (advancedTargets.length > 0) {
-          const picked = advancedTargets[Math.floor(Math.random() * advancedTargets.length)];
-          const mInfo = gameEngine.mapManager.getMap(picked.mapId);
-          const mapName = mInfo?.name || picked.mapId;
-          const tCount = picked.tier === "mini_boss" ? 5 : 20;
-          const { rewardGold, rewardExp } = computeScaledQuestReward(currentPlayer.level, picked.level, picked.tier, picked.tier === "mini_boss" ? 1.2 : 1.0);
-          const dynId = `q_roche_dyn_${picked.mapId}_${picked.code}`;
-          const dynTitle = `Patrulha em ${mapName}: ${picked.name}`;
-          const dynDesc = `Derrote ${tCount}x ${picked.name} em ${mapName} e retorne ao Vernon Roche.`;
-          await db.execute({
-            sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
-                  VALUES (?, 'cacadas', ?, 'Nv. 60+', 1, 150, ?, 'Patrulha avançada dos Listras Azuis.', 'kill', ?, ?, ?, ?, ?, '', 1, ?, 'roche', 'active')
-                  ON CONFLICT(id) DO UPDATE SET reward_gold = excluded.reward_gold, reward_exp = excluded.reward_exp, target_count = excluded.target_count, title = excluded.title, description = excluded.description`,
-            args: [dynId, dynTitle, dynDesc, picked.code, picked.code, tCount, rewardGold, rewardExp, picked.mapId]
-          });
-          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [dynId] });
-          q = qRes.rows[0];
-        } else {
-          let chosenQuestId = "q_roche_00";
-          for (const t of tiers) {
-            if (Number(f[`kills_${t.boss}`] || 0) > 0) {
-              chosenQuestId = t.questId;
-              break;
-            }
-          }
-          const qRes = await db.execute({ sql: "SELECT * FROM game_quests WHERE id = ? LIMIT 1", args: [chosenQuestId] });
-          q = qRes.rows[0];
+        const built = buildRocheDailyOffer(currentPlayer);
+        if (!built.ok) {
+          return socket.emit("roche_daily_result", { ok: false, text: built.reason });
         }
-        if (!q) {
-          return socket.emit("roche_daily_result", { ok: false, text: "Nenhuma missão diária configurada no momento." });
-        }
-        const targetCount = Math.max(1, Number(q.target_count || 1));
-        await db.execute({
-          sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, ?, CURRENT_TIMESTAMP)",
-          args: [`cq_${currentPlayer.id}_${q.id}_${today}`, currentPlayer.id, q.id, targetCount]
-        });
-        currentPlayer.flags.roche_daily_date = today;
-        currentPlayer.flags.roche_daily_done = false;
-        currentPlayer.markDirty?.("flags");
-        if (questId === "q_diana_espada") {
-          const addSword = await PersistenceManager.addItemToInventory(
-            currentPlayer.id,
-            "sw_prata_melitele",
-            1,
-            currentPlayer.maxInventorySlots || 60
-          );
-          if (!addSword?.success) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
-            }).catch(() => {});
-            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
-          } else {
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
-          }
-        }
-        if (questId === "q_dlc_02") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          const expiresAt = Date.now() + 120000;
-          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
-          socket.emit("system_event", { category: "system", text: "⏱️ Cronômetro de Baltazar iniciado: derrote 10 Denvis em 2 minutos sem matar nenhum outro monstro!" });
-        } else if (questId === "q_dlc_03") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.dlc_afflair_failed = false;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-        } else if (questId === "q_dlc_04") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.dlc_vespera_kills = {};
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-        } else if (questId === "q_dlc_07") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.sylvanna_dlc_active = true;
-          currentPlayer.flags.diedToCorvinoInRhys = false;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-          const addPkg = await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
-          if (!addPkg?.success) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Sylvanna', 'Encomenda de Sylvanna', 'Seu alforje estava cheio! Resgate a encomenda para Darko aqui.', 0, ?, datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "quest_encomenda_sylvanna", qty: 1 }])]
-            }).catch(() => {});
-          } else {
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-          }
-          socket.emit("system_event", { category: "system", text: "📦 Sylvanna entregou a Encomenda! Fale com Darko pacificamente (sem morrer para Corvino e sem atacá-lo)." });
-        }
-        socket.emit("quest_accepted", { questId: q.id, targetCount, status: "active", progress: 0, title: q.title || q.id, description: q.description || "" });
-        socket.emit("roche_daily_result", {
+        currentPlayer._pendingRocheOffer = built.offer;
+        return socket.emit("roche_daily_result", {
           ok: true,
-          accepted: true,
-          questId: q.id,
-          text: `Missão diária atribuída: "${q.title}" — ${q.description} (Volte até mim ao concluir!)`
+          offer: built.offer,
+          text: `${built.offer.description}\n\nRecompensas: ${built.offer.rewardGold} Coroas + ${built.offer.rewardExp} EXP`
         });
       } catch (err) {
         console.error("[Roche] Erro:", err.message);
       }
     });
 
-    // 2. VES: Diária 1x/dia por herói diferente (reset 00:01 BRT) sorteando 1 mapa desbloqueado
+    socket.on("roche_daily_accept", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.roche_daily_date === today && f.roche_daily_done) {
+          return socket.emit("roche_daily_result", { ok: false, text: "Diária já concluída hoje. Volte após 00:00 BRT." });
+        }
+        const offer = currentPlayer._pendingRocheOffer || buildRocheDailyOffer(currentPlayer).offer;
+        if (!offer) {
+          return socket.emit("roche_daily_result", { ok: false, text: "Nenhuma oferta de patrulha disponível no momento." });
+        }
+        currentPlayer._pendingRocheOffer = null;
+
+        await db.execute({
+          sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, required_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
+                VALUES (?, 'roche_daily', ?, 'Nv. 1+', 1, 99, ?, 'Patrulha diária dos Listras Azuis.', 'roche_patrol', ?, '', ?, ?, ?, ?, '', 1, 'pomarbranco', 'vernonroche', 'active')
+                ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description, target_count=excluded.target_count, required_count=excluded.required_count, reward_gold=excluded.reward_gold, reward_exp=excluded.reward_exp`,
+          args: [offer.questId, offer.title, offer.description, `cap_${offer.chapter}`, offer.targetCount, offer.targetCount, offer.rewardGold, offer.rewardExp]
+        });
+
+        await db.execute({
+          sql: `INSERT INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at)
+                VALUES (?, ?, ?, 'active', 0, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET status='active', progress=0, target_count=excluded.target_count, updated_at=CURRENT_TIMESTAMP`,
+          args: [`cq_${currentPlayer.id}_${offer.questId}`, currentPlayer.id, offer.questId, offer.targetCount]
+        });
+
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.roche_daily_date = today;
+        currentPlayer.flags.roche_daily_done = false;
+        currentPlayer.flags.roche_daily_subobjectives = offer.subObjectives;
+        currentPlayer.markDirty?.("flags");
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+
+        socket.emit("self_stats", currentPlayer.toSelfStats());
+        socket.emit("quest_accepted", {
+          questId: offer.questId,
+          targetCount: offer.targetCount,
+          status: "active",
+          progress: 0,
+          title: offer.title,
+          description: offer.description
+        });
+        socket.emit("roche_daily_result", {
+          ok: true,
+          accepted: true,
+          questId: offer.questId,
+          text: `Patrulha aceita: "${offer.title}"! Conclua os objetivos e volte até mim.`
+        });
+      });
+    });
+
+    // 2. VES: Diária de Grind Fixa (100 inimigos em qualquer mapa, 1x/dia, reset 00:00 America/Sao_Paulo)
+    const computeVesDailyReward = (level) => {
+      const lv = Math.max(1, Number(level || 1));
+      const rewardGold = 450 + lv * 110;
+      const rewardExp = Math.round(rpgMakerNextLevelExp(Math.min(149, lv)) * 0.22);
+      return { rewardGold, rewardExp };
+    };
+
     socket.on("ves_daily_interact", async () => {
       if (!currentPlayer) return;
       try {
@@ -6746,127 +6758,90 @@ export function registerSocketHandlers(io, gameEngine) {
         if (f.ves_daily_date === today && f.ves_daily_done) {
           return socket.emit("ves_daily_result", {
             ok: false,
-            text: `Este herói (${currentPlayer.heroId}) já completou o treino diário com a Ves hoje. Troque de herói ou volte após 00:01 BRT!`
+            text: "Você já completou o treino diário de 100 inimigos com a Ves hoje. Volte após 00:00 (Horário de Brasília)!"
           });
         }
         const activeRes = await db.execute({
-          sql: `SELECT cq.*, gq.title, gq.map_id FROM character_quests cq
+          sql: `SELECT cq.*, gq.title FROM character_quests cq
                 JOIN game_quests gq ON gq.id = cq.quest_id
-                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id LIKE 'q_ves_daily_%' LIMIT 1`,
+                WHERE cq.character_id = ? AND cq.status = 'active' AND cq.quest_id = 'q_ves_daily_100' LIMIT 1`,
           args: [currentPlayer.id]
         });
         if (activeRes.rows.length > 0) {
           const aq = activeRes.rows[0];
-          if (Number(aq.progress || 0) >= Number(aq.target_count || 30)) {
+          if (Number(aq.progress || 0) >= Number(aq.target_count || 100)) {
             return socket.emit("ves_daily_result", {
               ok: true,
               canTurnIn: true,
-              questId: aq.quest_id,
-              text: `Mandou bem! Você derrotou ${aq.progress}/${aq.target_count} monstros em ${aq.map_id}. Quer receber sua recompensa?`
+              questId: "q_ves_daily_100",
+              text: `Mandou bem! Você derrotou ${aq.progress}/100 inimigos. Quer receber sua recompensa de hoje?`
             });
           }
           return socket.emit("ves_daily_result", {
             ok: false,
-            text: `Continue o treino! Falta concluir "${aq.title}" (${aq.progress}/${aq.target_count}).`
+            text: `Continue o treino! Progresso atual: ${aq.progress}/100 inimigos derrotados em qualquer mapa.`
           });
         }
 
-        // Mapas desbloqueados dinamicamente (Cap 1 a Cap 6 com trava Lv 50+)
-        const vesPool = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
-        const mapsWithMobs = Array.from(new Set([...vesPool.commons, ...vesPool.miniBosses].map((e) => e.mapId)));
-        const unlocked = mapsWithMobs.length > 0 ? mapsWithMobs : vesPool.unlockedMaps;
-        if (unlocked.length === 0) unlocked.push("encruzilhadadopomar");
-        const pickedMapId = unlocked[Math.floor(Math.random() * unlocked.length)];
-        const mInfo = gameEngine.mapManager.getMap(pickedMapId);
-        const mapName = mInfo?.name || pickedMapId;
-        const mapMobs = [...vesPool.commons, ...vesPool.miniBosses].filter((e) => e.mapId === pickedMapId);
-        const avgMapLv = mapMobs.length > 0
-          ? Math.round(mapMobs.reduce((s, e) => s + Number(e.level || 1), 0) / mapMobs.length)
-          : Number(currentPlayer.level || 1);
-        const { rewardGold: vesGold, rewardExp: vesExp } = computeScaledQuestReward(currentPlayer.level, avgMapLv, "normal", 1.15);
-        const qId = `q_ves_daily_${pickedMapId}`;
-
-        // Garante que a quest existe em game_quests (editável no /admin) e atualiza recompensa escalada
-        await db.execute({
-          sql: `INSERT INTO game_quests (id, category, title, level_req, min_level, max_level, description, lore, target_type, target_id, target_monster_code, target_count, reward_gold, reward_exp, reward_item_id, reward_item_count, map_id, npc_id, status)
-                VALUES (?, 'cacadas', ?, 'Nv. 1+', 1, 150, ?, 'Treino intensivo dos Listras Azuis.', 'kill_any_in_map', '', '', 30, ?, ?, '', 1, ?, 'ves', 'active')
-                ON CONFLICT(id) DO UPDATE SET reward_gold = excluded.reward_gold, reward_exp = excluded.reward_exp, max_level = 150`,
-          args: [qId, `Treino em ${mapName}`, `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.`, vesGold, vesExp, pickedMapId]
-        });
-        await db.execute({
-          sql: "INSERT OR IGNORE INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at) VALUES (?, ?, ?, 'active', 0, 30, CURRENT_TIMESTAMP)",
-          args: [`cq_${currentPlayer.id}_${qId}_${today}`, currentPlayer.id, qId]
-        });
-        currentPlayer.flags.ves_daily_date = today;
-        currentPlayer.flags.ves_daily_done = false;
-        currentPlayer.markDirty?.("flags");
-        if (questId === "q_diana_espada") {
-          const addSword = await PersistenceManager.addItemToInventory(
-            currentPlayer.id,
-            "sw_prata_melitele",
-            1,
-            currentPlayer.maxInventorySlots || 60
-          );
-          if (!addSword?.success) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Diana', 'Espada de Prata de Melitele', 'Seu alforje estava cheio! Resgate a espada de Diana aqui.', 0, ?, datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "sw_prata_melitele", qty: 1 }])]
-            }).catch(() => {});
-            socket.emit("system_event", { category: "system", text: "📬 Alforje cheio! A Espada de Prata de Melitele foi enviada ao seu Correio." });
-          } else {
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-            socket.emit("system_event", { category: "system", text: "⚔️ Diana entregou a Espada de Prata de Melitele! Equipe-a e derrote 20 monstros." });
-          }
-        }
-        if (questId === "q_dlc_02") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          const expiresAt = Date.now() + 120000;
-          currentPlayer.flags.dlc_baltazar_timer_end = expiresAt;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-          socket.emit("dlc_baltazar_timer", { active: true, expiresAt, progress: 0, target: 10 });
-          socket.emit("system_event", { category: "system", text: "⏱️ Cronômetro de Baltazar iniciado: derrote 10 Denvis em 2 minutos sem matar nenhum outro monstro!" });
-        } else if (questId === "q_dlc_03") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.dlc_afflair_failed = false;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-        } else if (questId === "q_dlc_04") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.dlc_vespera_kills = {};
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-        } else if (questId === "q_dlc_07") {
-          if (!currentPlayer.flags || typeof currentPlayer.flags !== "object") currentPlayer.flags = {};
-          currentPlayer.flags.sylvanna_dlc_active = true;
-          currentPlayer.flags.diedToCorvinoInRhys = false;
-          currentPlayer.markDirty?.("flags");
-          await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
-          const addPkg = await PersistenceManager.addItemToInventory(currentPlayer.id, "quest_encomenda_sylvanna", 1, currentPlayer.maxInventorySlots || 60);
-          if (!addPkg?.success) {
-            await db.execute({
-              sql: `INSERT INTO mail (id, to_character_id, from_name, subject, body, gold, items, expires_at)
-                    VALUES (?, ?, 'Sylvanna', 'Encomenda de Sylvanna', 'Seu alforje estava cheio! Resgate a encomenda para Darko aqui.', 0, ?, datetime('now', '+30 days'))`,
-              args: [`mail_${crypto.randomUUID()}`, currentPlayer.id, JSON.stringify([{ itemId: "quest_encomenda_sylvanna", qty: 1 }])]
-            }).catch(() => {});
-          } else {
-            currentPlayer.inventory = await PersistenceManager.getInventory(currentPlayer.id);
-            socket.emit("inventory_data", { items: currentPlayer.inventory, gold: currentPlayer.gold });
-          }
-          socket.emit("system_event", { category: "system", text: "📦 Sylvanna entregou a Encomenda! Fale com Darko pacificamente (sem morrer para Corvino e sem atacá-lo)." });
-        }
-        socket.emit("quest_accepted", { questId: qId, targetCount: 30, status: "active", progress: 0, title: `Treino em ${mapName}`, description: `Derrote 30 monstros no mapa ${mapName} e volte até a Ves.` });
+        const { rewardGold, rewardExp } = computeVesDailyReward(currentPlayer.level);
+        const offer = {
+          questId: "q_ves_daily_100",
+          title: "Treino Diário da Ves (100 Inimigos)",
+          description: "Mate 100 inimigos em qualquer mapa de combate e volte até a Ves.",
+          targetCount: 100,
+          rewardGold,
+          rewardExp
+        };
         socket.emit("ves_daily_result", {
           ok: true,
-          accepted: true,
-          questId: qId,
-          text: `Desafio diário sorteado para este herói: Derrote 30 monstros no mapa ${mapName} e volte aqui para receber sua recompensa!`
+          offer,
+          text: `${offer.description}\n\nRecompensas: ${rewardGold} Coroas + ${rewardExp} EXP`
         });
       } catch (err) {
         console.error("[Ves] Erro:", err.message);
       }
+    });
+
+    socket.on("ves_daily_accept", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        const today = getBrtResetKey();
+        const f = currentPlayer.flags || {};
+        if (f.ves_daily_date === today && f.ves_daily_done) {
+          return socket.emit("ves_daily_result", { ok: false, text: "Diária da Ves já concluída hoje. Volte após 00:00 BRT." });
+        }
+        const { rewardGold, rewardExp } = computeVesDailyReward(currentPlayer.level);
+        await db.execute({
+          sql: "UPDATE game_quests SET reward_gold = ?, reward_exp = ? WHERE id = 'q_ves_daily_100'",
+          args: [rewardGold, rewardExp]
+        });
+        await db.execute({
+          sql: `INSERT INTO character_quests (id, character_id, quest_id, status, progress, target_count, updated_at)
+                VALUES (?, ?, 'q_ves_daily_100', 'active', 0, 100, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET status='active', progress=0, target_count=100, updated_at=CURRENT_TIMESTAMP`,
+          args: [`cq_${currentPlayer.id}_q_ves_daily_100`, currentPlayer.id]
+        });
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.ves_daily_date = today;
+        currentPlayer.flags.ves_daily_done = false;
+        currentPlayer.markDirty?.("flags");
+        await db.execute({ sql: "UPDATE characters SET flags = ? WHERE id = ?", args: [JSON.stringify(currentPlayer.flags), currentPlayer.id] });
+
+        socket.emit("quest_accepted", {
+          questId: "q_ves_daily_100",
+          targetCount: 100,
+          status: "active",
+          progress: 0,
+          title: "Treino Diário da Ves (100 Inimigos)",
+          description: "Mate 100 inimigos em qualquer mapa de combate."
+        });
+        socket.emit("ves_daily_result", {
+          ok: true,
+          accepted: true,
+          questId: "q_ves_daily_100",
+          text: "Missão aceita! Derrote 100 inimigos em qualquer mapa e volte até mim."
+        });
+      });
     });
 
     // 3. GAUNTER O'DIMM: Metagame (4ª parede), 30 Enigmas Canônicos e Troca de Cartas Gwent
@@ -6997,10 +6972,13 @@ export function registerSocketHandlers(io, gameEngine) {
       });
     });
 
-    // Missões Dinâmicas Aleatórias do Gaunter O'Dimm ("Me dê uma missão nova")
+    // Missões Dinâmicas Aleatórias do Gaunter O'Dimm ("Me dê uma missão nova" — Modelos A, B, C)
     socket.on("gaunter_quest_status", () => {
       if (!currentPlayer) return;
-      socket.emit("gaunter_quest_status_result", { quest: currentPlayer.flags?.gaunter_quest || null });
+      socket.emit("gaunter_quest_status_result", {
+        quest: currentPlayer.flags?.gaunter_quest || null,
+        offer: currentPlayer._pendingGaunterOffer || null
+      });
     });
 
     socket.on("gaunter_request_quest", async () => {
@@ -7010,140 +6988,165 @@ export function registerSocketHandlers(io, gameEngine) {
         if (currentPlayer.flags.gaunter_quest) {
           return socket.emit("gaunter_quest_result", { ok: true, quest: currentPlayer.flags.gaunter_quest });
         }
+        if (currentPlayer._pendingGaunterOffer) {
+          return socket.emit("gaunter_quest_result", { ok: true, offer: currentPlayer._pendingGaunterOffer });
+        }
 
-        const { unlockedMaps, commons, miniBosses, bosses } = await collectEligiblePoolForPlayer(currentPlayer, gameEngine);
+        const pLvl = Math.max(1, Number(currentPlayer.level || 1));
+        const eligibleCodes = getEligibleCap15BestiaryCodes(gameData);
+        const cap15NormalPool = [];
+        const cap15MapPool = [];
+        const cap15BossPool = [];
 
-        const roll = Math.random();
-        let newQuest = null;
-
-        // Tipo B: Troféu / Drop de Boss, Mini-Boss ou Monstro Desbloqueado (30%)
-        if (roll >= 0.35 && roll < 0.65) {
-          const dropPool = bosses.length > 0 && Math.random() < 0.65
-            ? bosses
-            : [...miniBosses, ...commons];
-          const pickedDrop = await pickValidDropForMonsters(dropPool);
-          if (pickedDrop) {
-            const { monster: targetMon, drop } = pickedDrop;
-            const mInfo = gameEngine.mapManager.getMap(targetMon.mapId);
-            const { rewardGold, rewardExp } = computeScaledQuestReward(currentPlayer.level, targetMon.level, targetMon.tier, 1.15);
-            newQuest = {
-              id: `gdq_${Date.now()}`,
-              kind: "boss_drop",
-              title: `Troféu de O'Dimm: ${drop.name}`,
-              description: `Derrote ${targetMon.name} em ${mInfo?.name || targetMon.mapId} e entregue 1x ${drop.name} ao Gaunter O'Dimm.`,
-              mapId: targetMon.mapId,
-              mapName: mInfo?.name || targetMon.mapId,
-              monsterId: targetMon.id,
-              monsterName: targetMon.name,
-              itemId: drop.id,
-              itemName: drop.name,
-              targetCount: 1,
-              progress: 0,
-              completed: false,
-              rewardGold,
-              rewardExp,
-              createdAt: Date.now()
-            };
+        for (let ch = 1; ch <= 5; ch++) {
+          for (const mEntry of (ROCHE_CHAPTER_MAPS[ch] || [])) {
+            if (pLvl < Number(mEntry.minLvl || 1)) continue;
+            const mInfo = gameEngine.mapManager.getMap(mEntry.mapId);
+            if (!mInfo) continue;
+            cap15MapPool.push({ mapId: mEntry.mapId, mapName: mEntry.mapName || mInfo.name, minLvl: mEntry.minLvl });
+            const spawns = [...(mInfo.spawns || []), ...(mInfo.monsters || [])];
+            const seen = new Set();
+            for (const sp of spawns) {
+              const k = String(sp.monsterId || sp.code || sp.id || "").toLowerCase();
+              if (!k || seen.has(k)) continue;
+              seen.add(k);
+              const tpl = gameData.monsters.get(k) || Array.from(gameData.monsters.values()).find((x) => String(x.code || "").toLowerCase() === k);
+              if (!tpl) continue;
+              const codeLow = String(tpl.code || tpl.id).toLowerCase();
+              if (!eligibleCodes.has(codeLow)) continue;
+              if (tpl.is_boss) {
+                cap15BossPool.push({ mapId: mEntry.mapId, mapName: mEntry.mapName || mInfo.name, id: codeLow, name: tpl.name, level: Number(tpl.level || mEntry.minLvl) });
+              } else {
+                cap15NormalPool.push({ mapId: mEntry.mapId, mapName: mEntry.mapName || mInfo.name, id: codeLow, name: tpl.name, level: Number(tpl.level || mEntry.minLvl) });
+              }
+            }
           }
         }
 
-        // Tipo C: Pactos / Desafios Divertidos de O'Dimm (35%)
-        if (!newQuest && roll >= 0.65) {
-          const pickedMapId = unlockedMaps[Math.floor(Math.random() * unlockedMaps.length)];
-          const mInfo = gameEngine.mapManager.getMap(pickedMapId);
-          const mapName = mInfo?.name || pickedMapId;
-          const mapLvl = Math.max(1, Number(currentPlayer.level || 1));
-          const pacts = [
-            {
-              kind: "no_death",
-              title: "Pacto de O'Dimm: Sem Morrer",
-              description: `Abata 10 inimigos em ${mapName} sem morrer nenhuma vez. Morrer zera o progresso!`,
-              targetCount: 10,
-              mult: 1.25
-            },
-            {
-              kind: "no_heal",
-              title: "Pacto de O'Dimm: Sem Se Curar",
-              description: `Abata 8 inimigos em ${mapName} sem usar poções ou skills de cura. Curar-se zera o progresso!`,
-              targetCount: 8,
-              mult: 1.35
-            },
-            {
-              kind: "no_switch",
-              title: "Pacto de O'Dimm: Rosto Único",
-              description: `Abata 12 inimigos em ${mapName} sem trocar de herói. Trocar de personagem zera o progresso!`,
-              targetCount: 12,
-              mult: 1.20
-            },
-            {
-              kind: "escort_sheep",
-              title: "Pacto de O'Dimm: A Ovelha Amaldiçoada",
-              description: `Vá até ${mapName} fora da Zona Segura e proteja a Ovelha Amaldiçoada por 60 segundos!`,
-              targetCount: 60,
-              mult: 1.45
-            }
-          ];
-          const pact = pacts[Math.floor(Math.random() * pacts.length)];
-          const { rewardGold: pactGold, rewardExp: pactExp } = computeScaledQuestReward(mapLvl, mapLvl, "normal", pact.mult);
-          newQuest = {
-            id: `gdq_${Date.now()}`,
-            kind: pact.kind,
-            title: pact.title,
-            description: pact.description,
-            mapId: pickedMapId,
-            mapName,
-            monsterId: null,
-            monsterName: null,
-            itemId: null,
-            itemName: null,
-            targetCount: pact.targetCount,
-            progress: 0,
-            completed: false,
-            rewardGold: pactGold,
-            rewardExp: pactExp,
-            createdAt: Date.now()
-          };
+        if (cap15NormalPool.length === 0) {
+          cap15NormalPool.push({ mapId: "encruzilhadadopomar", mapName: "Encruzilhada do Pomar", id: "lobo", name: "Lobo Selvagem", level: 2 });
+        }
+        if (cap15MapPool.length === 0) {
+          cap15MapPool.push({ mapId: "encruzilhadadopomar", mapName: "Encruzilhada do Pomar", minLvl: 2 });
         }
 
-        // Tipo A: Caçada RNG (Normal, Mini-Boss ou Boss desbloqueado) — padrão e fallback seguro
-        if (!newQuest) {
-          const allHuntTargets = [...commons, ...miniBosses, ...bosses];
-          const target = allHuntTargets.length
-            ? allHuntTargets[Math.floor(Math.random() * allHuntTargets.length)]
-            : { mapId: "encruzilhadadopomar", id: "lobo", name: "Lobo", level: 2, tier: "normal" };
-          const targetCount = target.tier === "boss"
-            ? (Math.random() < 0.5 ? 1 : 2)
-            : (target.tier === "mini_boss" ? [3, 5, 8][Math.floor(Math.random() * 3)] : [10, 20, 50][Math.floor(Math.random() * 3)]);
-          const countMult = target.tier === "normal"
-            ? (targetCount === 50 ? 2.0 : targetCount === 20 ? 1.4 : 1.0)
-            : (targetCount > 1 ? 1.35 : 1.0);
-          const mInfo = gameEngine.mapManager.getMap(target.mapId);
-          const { rewardGold: huntGold, rewardExp: huntExp } = computeScaledQuestReward(currentPlayer.level, target.level, target.tier, countMult);
-          newQuest = {
+        // Heróis realmente desbloqueados na conta do jogador
+        let unlockedHeroIds = new Set(["geralt", "ciri", "yennefer", "triss", "vesemir", "jaskier", "zoltan", "lambert", "eskel"]);
+        try {
+          if (currentPlayer.userId) {
+            const gwentSet = await getUnlockedGwentHeroesForUser(currentPlayer.userId);
+            for (const hid of gwentSet) unlockedHeroIds.add(String(hid).toLowerCase());
+            const chRows = (await db.execute({ sql: "SELECT hero_id FROM characters WHERE user_id = ?", args: [currentPlayer.userId] })).rows || [];
+            for (const r of chRows) {
+              if (r?.hero_id) unlockedHeroIds.add(String(r.hero_id).toLowerCase());
+            }
+          }
+        } catch {}
+        const availableHeroes = Array.from(unlockedHeroIds)
+          .map((hid) => ({ id: hid, name: gameData.heroClasses?.get?.(hid)?.name || hid.charAt(0).toUpperCase() + hid.slice(1) }))
+          .filter((h) => h.id);
+        if (availableHeroes.length === 0) availableHeroes.push({ id: currentPlayer.heroId || "geralt", name: currentPlayer.heroId || "Geralt" });
+
+        // Sorteia 1 dos 3 modelos (A, B, C)
+        const models = cap15BossPool.length > 0 ? ["A", "B", "C"] : ["A", "B"];
+        const chosenModel = models[Math.floor(Math.random() * models.length)];
+        let offer = null;
+
+        if (chosenModel === "A") {
+          const target = cap15NormalPool[Math.floor(Math.random() * cap15NormalPool.length)];
+          const qty = [20, 30, 50][Math.floor(Math.random() * 3)];
+          const mult = qty === 50 ? 2.1 : (qty === 30 ? 1.55 : 1.25);
+          const { rewardGold, rewardExp } = computeScaledQuestReward(pLvl, target.level, "normal", mult);
+          offer = {
             id: `gdq_${Date.now()}`,
-            kind: "hunt",
-            title: `Caçada de O'Dimm: ${targetCount}x ${target.name}`,
-            description: `Abata ${targetCount}x ${target.name} em ${mInfo?.name || target.mapId} e retorne ao Gaunter O'Dimm.`,
+            model: "A",
+            kind: "no_death_hunt",
+            title: `Pacto Sem Morrer: ${qty}x ${target.name}`,
+            description: `Derrote ${qty} ${target.name} (${target.mapName}) sem morrer nenhuma vez!`,
             mapId: target.mapId,
-            mapName: mInfo?.name || target.mapId,
+            mapName: target.mapName,
             monsterId: target.id,
             monsterName: target.name,
-            itemId: null,
-            itemName: null,
-            targetCount,
+            targetCount: qty,
             progress: 0,
             completed: false,
-            rewardGold: huntGold,
-            rewardExp: huntExp,
+            rewardGold,
+            rewardExp,
+            createdAt: Date.now()
+          };
+        } else if (chosenModel === "B") {
+          const mPicked = cap15MapPool[Math.floor(Math.random() * cap15MapPool.length)];
+          const hPicked = availableHeroes[Math.floor(Math.random() * availableHeroes.length)];
+          const qty = [10, 20, 30][Math.floor(Math.random() * 3)];
+          const mult = qty === 30 ? 1.65 : (qty === 20 ? 1.35 : 1.1);
+          const { rewardGold, rewardExp } = computeScaledQuestReward(pLvl, mPicked.minLvl, "normal", mult);
+          offer = {
+            id: `gdq_${Date.now()}`,
+            model: "B",
+            kind: "hero_trial",
+            title: `Prova de Identidade: ${hPicked.name}`,
+            description: `Derrote ${qty} inimigos em ${mPicked.mapName} usando ${hPicked.name}!`,
+            mapId: mPicked.mapId,
+            mapName: mPicked.mapName,
+            requiredHeroId: hPicked.id,
+            requiredHeroName: hPicked.name,
+            targetCount: qty,
+            progress: 0,
+            completed: false,
+            rewardGold,
+            rewardExp,
+            createdAt: Date.now()
+          };
+        } else {
+          const bPicked = cap15BossPool[Math.floor(Math.random() * cap15BossPool.length)];
+          const { rewardGold, rewardExp } = computeScaledQuestReward(pLvl, bPicked.level, "boss", 2.2);
+          offer = {
+            id: `gdq_${Date.now()}`,
+            model: "C",
+            kind: "boss_challenge",
+            title: `Desafio ao Chefe: ${bPicked.name}`,
+            description: `Derrote o Chefe ${bPicked.name} de ${bPicked.mapName} 10 vezes!`,
+            mapId: bPicked.mapId,
+            mapName: bPicked.mapName,
+            bossId: bPicked.id,
+            bossName: bPicked.name,
+            targetCount: 10,
+            progress: 0,
+            completed: false,
+            rewardGold,
+            rewardExp,
             createdAt: Date.now()
           };
         }
 
-        currentPlayer.flags.gaunter_quest = newQuest;
-        gameEngine.persistGaunterQuest(currentPlayer);
-        socket.emit("gaunter_quest_result", { ok: true, quest: newQuest });
-        socket.emit("system_event", { category: "quest", text: `🎲 Nova missão de O'Dimm aceita: ${newQuest.title}!` });
+        currentPlayer._pendingGaunterOffer = offer;
+        socket.emit("gaunter_quest_result", { ok: true, offer });
       });
+    });
+
+    socket.on("gaunter_accept_quest", async () => {
+      if (!currentPlayer) return;
+      return withPlayerLock(currentPlayer.id, async () => {
+        if (currentPlayer.flags?.gaunter_quest) {
+          return socket.emit("gaunter_quest_result", { ok: true, quest: currentPlayer.flags.gaunter_quest });
+        }
+        const offer = currentPlayer._pendingGaunterOffer;
+        if (!offer) {
+          return socket.emit("gaunter_quest_result", { ok: false, error: "Nenhuma oferta pendente do Gaunter." });
+        }
+        currentPlayer._pendingGaunterOffer = null;
+        currentPlayer.flags = currentPlayer.flags || {};
+        currentPlayer.flags.gaunter_quest = offer;
+        gameEngine.persistGaunterQuest(currentPlayer);
+        socket.emit("gaunter_quest_result", { ok: true, quest: offer });
+        socket.emit("system_event", { category: "quest", text: `Pacto de O'Dimm aceito: ${offer.title}!` });
+      });
+    });
+
+    socket.on("gaunter_decline_quest", () => {
+      if (!currentPlayer) return;
+      currentPlayer._pendingGaunterOffer = null;
+      socket.emit("gaunter_quest_result", { ok: true, quest: null, offer: null });
     });
 
     socket.on("gaunter_abandon_quest", async () => {

@@ -50,7 +50,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=20261221_combatRestored">
+  <link rel="stylesheet" href="/css/style.css?v=20261221_witcherUiV3">
   <link rel="stylesheet" href="/css/mobile-hud.css?v=20261218_mobfix1">
   <script src="/js/i18n.js?v=20261211_switch1"></script>
 </head>
@@ -279,17 +279,19 @@
       <!-- Fundo Atmosférico com Vinheta -->
       <div class="select-bg-layer"></div>
       <div class="select-vignette-layer"></div>
+      <div class="select-embers-layer"></div>
 
       <div class="select-screen-container">
         <!-- Cabeçalho -->
         <div class="select-screen-header">
           <div class="select-title-wrap">
-            <span class="select-tagline">UNIVERSO THE WITCHER</span>
+            <span class="select-tagline">O CONTINENTE • CRÔNICAS</span>
             <h1 class="select-main-title">SELEÇÃO DE PERSONAGEM</h1>
-            <p class="select-subtitle">Escolha seu combatente para explorar as terras do norte</p>
+            <div class="select-header-divider"><span class="divider-diamond"></span></div>
           </div>
           <button type="button" id="btn-back-to-login" class="witcher-btn secondary-btn select-back-btn" title="Voltar para a tela inicial">
-            ← Trocar Conta
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Trocar Conta</span>
           </button>
         </div>
 
@@ -298,15 +300,15 @@
           <!-- Coluna 1: Lista / Grade de Heróis Disponíveis -->
           <div class="select-roster-column">
             <div class="select-roster-header">
-              <span class="roster-header-title" id="roster-header-title">PERSONAGENS DISPONÍVEIS (23)</span>
-              <span class="roster-header-hint">Clique para inspecionar</span>
+              <span class="roster-header-title" id="roster-header-title">PERSONAGENS DISPONÍVEIS (26)</span>
+              <span class="roster-header-hint">Selecione para inspecionar</span>
             </div>
             <div class="heroes-grid" id="heroes-grid-container">
               <!-- Injetado dinamicamente via UIManager.js -->
             </div>
           </div>
 
-          <!-- Coluna 2: Vitrine e Ficha de Prévia do Personagem Selecionado -->
+          <!-- Coluna 2: Ficha de RPG Estilo The Witcher 3 -->
           <div class="select-showcase-column" id="hero-showcase-panel">
             <div class="showcase-card gothic-frame">
               <div class="showcase-top">
@@ -315,63 +317,80 @@
                   <div class="showcase-portrait-border"></div>
                 </div>
                 <div class="showcase-identity">
-                  <div class="showcase-level-pill">NÍVEL 1 • DISPONÍVEL</div>
+                  <div class="showcase-level-pill">Nível 1 • Disponível</div>
                   <h2 id="showcase-hero-name" class="showcase-name">Geralt de Rívia</h2>
                   <div id="showcase-hero-title" class="showcase-title">O Lobo Branco</div>
-                  <div id="showcase-hero-archetype" class="showcase-archetype">⚔️ Bruxo Combatente</div>
+                  <div id="showcase-hero-archetype" class="showcase-archetype">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/><path d="M11 5L5 11"/></svg>
+                    <span>Bruxo • Combatente Híbrido</span>
+                  </div>
                 </div>
               </div>
 
-              <!-- Atributos em Barras Horizontais (0-100% proporcionais) -->
-              <div class="showcase-stats-section">
-                <h4 class="showcase-section-title">ATRIBUTOS DE COMBATE (NV. 1)</h4>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">❤️ Vida (HP)</span>
-                  <div class="stat-bar-track"><div id="bar-hero-hp" class="stat-bar-fill hp-fill" style="width: 75%;"></div></div>
-                  <span id="val-hero-hp" class="stat-val">220</span>
-                </div>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">⚔️ Ataque Físico (ATK)</span>
-                  <div class="stat-bar-track"><div id="bar-hero-attack" class="stat-bar-fill atk-fill" style="width: 65%;"></div></div>
-                  <span id="val-hero-attack" class="stat-val">48</span>
-                </div>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">✨ Poder Mágico (MATK)</span>
-                  <div class="stat-bar-track"><div id="bar-hero-matk" class="stat-bar-fill matk-fill" style="width: 50%;"></div></div>
-                  <span id="val-hero-matk" class="stat-val">25</span>
-                </div>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">🛡️ Defesa (DEF)</span>
-                  <div class="stat-bar-track"><div id="bar-hero-defense" class="stat-bar-fill def-fill" style="width: 50%;"></div></div>
-                  <span id="val-hero-defense" class="stat-val">25</span>
-                </div>
-                <div class="showcase-stat-row">
-                  <span class="stat-name">💨 Velocidade (SPD)</span>
-                  <div class="stat-bar-track"><div id="bar-hero-speed" class="stat-bar-fill speed-fill" style="width: 55%;"></div></div>
-                  <span id="val-hero-speed" class="stat-val">125</span>
-                </div>
-              </div>
+              <div class="showcase-blade-divider"></div>
 
-              <!-- Classe • Subclasse + Estilo de Combate (2 linhas) -->
+              <!-- Diário do Dandelion / Papel em Combate -->
               <div class="showcase-lore-section">
-                <div id="showcase-class-badge" class="showcase-class-badge">⚔️ Bruxo • Combatente Híbrido</div>
+                <div id="showcase-class-badge" class="showcase-class-badge">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/></svg>
+                  <span>Bruxo • Combatente Híbrido</span>
+                </div>
                 <p id="showcase-hero-desc" class="showcase-desc-text">
                   Combate corpo a corpo com espadas e Sinais. Alterna entre ataques rápidos com sangramento e golpes pesados.
                 </p>
               </div>
 
-              <!-- Habilidades Iniciais -->
-              <div class="showcase-skills-section">
-                <h4 class="showcase-section-title">HABILIDADES DE CLASSE</h4>
-                <div id="showcase-skills-list" class="showcase-skills-row">
-                  <!-- Injetado dinamicamente -->
+              <div class="showcase-blade-divider"></div>
+
+              <!-- Atributos de Combate Estilo Ficha TW3 -->
+              <div class="showcase-stats-section">
+                <h4 class="showcase-section-title">ATRIBUTOS DE COMBATE (NV. 1)</h4>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">
+                    <svg class="stat-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+                    <span>Vida</span>
+                  </span>
+                  <div class="stat-bar-track"><div id="bar-hero-hp" class="stat-bar-fill hp-fill" style="width: 75%;"></div></div>
+                  <span id="val-hero-hp" class="stat-val">220</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">
+                    <svg class="stat-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+                    <span>Ataque Físico</span>
+                  </span>
+                  <div class="stat-bar-track"><div id="bar-hero-attack" class="stat-bar-fill atk-fill" style="width: 65%;"></div></div>
+                  <span id="val-hero-attack" class="stat-val">48</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">
+                    <svg class="stat-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                    <span>Poder Mágico</span>
+                  </span>
+                  <div class="stat-bar-track"><div id="bar-hero-matk" class="stat-bar-fill matk-fill" style="width: 50%;"></div></div>
+                  <span id="val-hero-matk" class="stat-val">25</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">
+                    <svg class="stat-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span>Defesa</span>
+                  </span>
+                  <div class="stat-bar-track"><div id="bar-hero-defense" class="stat-bar-fill def-fill" style="width: 50%;"></div></div>
+                  <span id="val-hero-defense" class="stat-val">25</span>
+                </div>
+                <div class="showcase-stat-row">
+                  <span class="stat-name">
+                    <svg class="stat-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                    <span>Velocidade</span>
+                  </span>
+                  <div class="stat-bar-track"><div id="bar-hero-speed" class="stat-bar-fill speed-fill" style="width: 55%;"></div></div>
+                  <span id="val-hero-speed" class="stat-val">125</span>
                 </div>
               </div>
 
               <!-- Ação de Entrada -->
               <div class="showcase-action-bar">
                 <button type="button" id="btn-confirm-hero" class="btn-enter-continent showcase-btn-enter" disabled>
-                  <span class="btn-text">ENTRAR NO CONTINENTE</span>
+                  <span class="btn-text">Entrar no Continente — Geralt de Rívia (Nv. 1)</span>
                   <span class="btn-shine"></span>
                 </button>
               </div>
@@ -395,7 +414,10 @@
         <div class="mob-bars-col">
           <div class="mob-char-name-row">
             <span id="mob-hud-name" class="mob-char-name">Bruxo</span>
-            <button type="button" id="mob-btn-switch-hero" class="mob-switch-btn">🔄 Trocar</button>
+            <button type="button" id="mob-btn-switch-hero" class="mob-switch-btn">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span>Trocar</span>
+            </button>
           </div>
           <div class="mob-stat-bar">
             <div id="mob-hp-fill" class="mob-stat-fill hp" style="width:100%;"></div>
@@ -428,25 +450,25 @@
           <span class="mob-nav-label">Missões</span>
         </button>
         <button type="button" id="mob-nav-chat" class="mob-nav-btn" title="Chat">
-          <span class="mob-nav-circle">💬</span>
+          <span class="mob-nav-circle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d4d8dd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
           <span class="mob-nav-label">Chat</span>
         </button>
         <button type="button" id="mob-nav-map" class="mob-nav-btn" title="Mapa">
-          <span class="mob-nav-circle">🗺️</span>
+          <span class="mob-nav-circle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d4d8dd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg></span>
           <span class="mob-nav-label">Mapa</span>
         </button>
         <button type="button" id="mob-nav-config" class="mob-nav-btn" title="Configurações">
-          <span class="mob-nav-circle">⚙️</span>
+          <span class="mob-nav-circle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d4d8dd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
           <span class="mob-nav-label">Config</span>
         </button>
       </nav>
 
       <div id="mobile-combat-cluster" style="display:none;">
         <button type="button" id="btn-mobile-auto-combat" title="Combate Automático">AUTO</button>
-        <button type="button" id="btn-mobile-basic-attack" title="Ataque Básico">⚔️</button>
+        <button type="button" id="btn-mobile-basic-attack" title="Ataque Básico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/></svg></button>
       </div>
 
-      <!-- HUD DO PERSONAGEM (NOVA HUD PRINCIPAL FANTASIA PIXEL ART) -->
+      <!-- HUD DO PERSONAGEM (ESTILO THE WITCHER 3) -->
       <div class="player-hud-frame fantasy-pixel-hud">
         <!-- Container do Frame Pixel Art e Barras Internas -->
         <div class="fantasy-hud-stage">
@@ -454,7 +476,8 @@
           <div class="fantasy-hud-header-row">
             <span id="hud-player-name" class="fantasy-player-name">Geralt de Rívia</span>
             <button id="btn-switch-hero" class="fantasy-switch-btn" title="Trocar de Personagem [Cooldown 10s]">
-              <span>🔄 Trocar</span>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span>Trocar</span>
               <span id="btn-switch-hero-cd" class="compact-switch-cd hidden">10s</span>
             </button>
           </div>
@@ -477,18 +500,18 @@
                 <polygon points="1080,785 2420,785 2520,856 2420,925 1080,925" />
               </clipPath>
 
-              <!-- Gradiente de Vida (HP) -->
+              <!-- Gradiente de Vida (HP) Carmesim Profundo TW3 -->
               <linearGradient id="hp-gradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#ff4d4d" />
-                <stop offset="55%" stop-color="#c51414" />
-                <stop offset="100%" stop-color="#7a0606" />
+                <stop offset="0%" stop-color="#c43035" />
+                <stop offset="30%" stop-color="#a91d22" />
+                <stop offset="100%" stop-color="#6f0f13" />
               </linearGradient>
 
-              <!-- Gradiente de EXP -->
+              <!-- Gradiente de EXP Ouro Envelhecido -->
               <linearGradient id="exp-gradient" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#996e1b" />
-                <stop offset="60%" stop-color="#d4af37" />
-                <stop offset="100%" stop-color="#ffd700" />
+                <stop offset="0%" stop-color="#87611d" />
+                <stop offset="55%" stop-color="#b98c36" />
+                <stop offset="100%" stop-color="#d4aa52" />
               </linearGradient>
 
               <!-- Gradientes de Recursos Dinâmicos (Vigor / Caos / Fúria / Poder / Sangue) -->
@@ -560,7 +583,7 @@
           <div id="hud-exp-fill" style="display: none !important;"></div>
         </div>
         <div id="hud-status-effects" class="hud-status-effects"></div>
-        <button type="button" id="btn-toggle-player-hud" class="hud-collapse-btn" title="Ocultar / Exibir Painel do Jogador" style="position:absolute;top:4px;left:4px;z-index:20;width:20px;height:20px;border-radius:4px;background:rgba(16,13,10,0.85);color:#ecc94b;border:1px solid #c89b3c;font-size:0.72rem;font-weight:900;cursor:pointer;line-height:1;">−</button>
+        <button type="button" id="btn-toggle-player-hud" class="hud-collapse-btn tw3-hud-collapse-btn" title="Ocultar / Exibir Painel do Jogador">−</button>
       </div>
 
       <!-- HUD DOS MEMBROS DO GRUPO (ABAIXO DA HUD DO JOGADOR) -->
@@ -569,7 +592,7 @@
       <!-- BARRA DE VIDA DE CHEFÕES / BOSSES (DUNGEON BOSS & WORLD BOSS - BOSSBARS.gif) -->
       <div id="boss-hud-container" class="boss-hud-container hidden">
         <div class="boss-info-row">
-          <span class="boss-skull-badge">💀</span>
+          <span class="boss-skull-badge"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><path d="M8 20v2h8v-2"/><path d="M12.5 17l-.5-1-.5 1h1z"/><path d="M16 20a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20"/></svg></span>
           <span id="boss-name" class="boss-name-label">KAYRAN — TERROR DOS RIOS</span>
           <span id="boss-level" class="boss-level-label">CHEFÃO • NV. 15</span>
         </div>
@@ -617,7 +640,7 @@
             <span class="nav-label">Loja</span>
           </button>
           <button class="top-nav-btn" id="btn-menu-changelog" title="Novidades & Atualizações [N]">
-            <div class="nav-btn-icon-circle"><span style="font-size: 14px;">📜</span></div>
+            <div class="nav-btn-icon-circle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
             <span class="nav-label" data-i18n="nav_news">Novidades</span>
           </button>
           <button class="top-nav-btn" id="btn-menu-config" title="Configurações do Jogo [ESC]">
@@ -645,10 +668,11 @@
           <span class="ribbon-tail left">◆</span>
           <span class="minimap-floating-title" id="minimap-region">VIZIMA — CAPITAL REAL DE TEMÉRIA</span>
           <span class="ribbon-tail right">◆</span>
-          <button type="button" id="btn-toggle-minimap" class="hud-collapse-btn" title="Ocultar / Exibir Minimapa" style="width:20px;height:20px;border-radius:4px;background:rgba(16,13,10,0.88);color:#ecc94b;border:1px solid #c89b3c;font-size:0.72rem;font-weight:900;cursor:pointer;line-height:1;pointer-events:auto;">−</button>
+          <button type="button" id="btn-toggle-minimap" class="hud-collapse-btn tw3-collapse-mini" title="Ocultar / Exibir Minimapa">−</button>
         </div>
-        <div id="hud-safezone-badge" class="hidden" style="margin-top:4px; padding:3px 10px; border-radius:999px; background:rgba(16, 48, 44, 0.88); border:1px solid #38b2ac; color:#81e6d9; font-size:0.68rem; font-weight:700; letter-spacing:0.6px; text-align:center; box-shadow:0 2px 10px rgba(0,0,0,0.65); pointer-events:none;">
-          🛡️ Zona Segura
+        <div id="hud-safezone-badge" class="hidden tw3-safezone-badge">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#7fd8df" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Zona Segura</span>
         </div>
         
         <div id="minimap-collapse-body">
@@ -679,20 +703,21 @@
           </div>
           <!-- Miniatura do Sol / Clima preso à borda do círculo (Órbita Solar / Relógio Celestial) -->
           <div class="minimap-weather-orb" id="minimap-weather" title="Hora e Clima de Teméria">
-            <span class="weather-sun-icon">☀️</span>
+            <span class="weather-sun-icon"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>
             <span class="weather-text">14:32 Céu Limpo</span>
           </div>
         </div>
 
         <!-- Coordenadas e Ping em Tempo Real Abaixo do Minimapa -->
         <div class="minimap-coords-text" id="minimap-coords">X: 512, Y: 448</div>
-        <div id="hud-ping-ms" style="font-size:0.66rem; color:#68d391; font-weight:700; text-align:center; margin-top:2px; letter-spacing:0.3px;">-- ms</div>
+        <div id="hud-ping-ms" style="font-size:0.66rem; color:#68d391; font-weight:700; text-align:center; margin-top:2px; letter-spacing:0.3px; font-variant-numeric:tabular-nums;">-- ms</div>
 
         <!-- Controles de Zoom de Câmera The Witcher MMO -->
         <div class="hud-zoom-controls" id="hud-zoom-controls">
           <button type="button" class="zoom-btn" id="btn-zoom-out" title="Afastar Câmera (Visão Tática Ampla MMO)">−</button>
           <button type="button" class="zoom-indicator-btn" id="btn-zoom-cycle" title="Alternar Zoom (0.75x, 1.0x, 1.25x, 1.5x)">
-            🔍 <span id="zoom-value-label">1.0x</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <span id="zoom-value-label">1.0x</span>
           </button>
           <button type="button" class="zoom-btn" id="btn-zoom-in" title="Aproximar Câmera (Foco em Detalhes)">+</button>
         </div>
@@ -700,9 +725,9 @@
 
         <!-- RASTREADOR DE MISSÕES ATIVAS EM MINIATURA COM BARRA ROLANTE -->
         <div class="tw3-floating-quest-tracker" id="quest-tracker">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:0.66rem; color:#ecc94b; font-weight:800; letter-spacing:0.04em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px;">
-            <span>📜 MISSÕES ATIVAS (0)</span>
-            <button type="button" id="btn-toggle-quest-tracker" class="hud-collapse-btn" title="Ocultar / Exibir Missões" style="width:18px;height:18px;border-radius:4px;background:rgba(16,13,10,0.88);color:#ecc94b;border:1px solid #c89b3c;font-size:0.68rem;font-weight:900;cursor:pointer;line-height:1;">−</button>
+          <div class="tw3-quest-tracker-header">
+            <span class="tw3-quest-tracker-title"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> MISSÕES ATIVAS (0)</span>
+            <button type="button" id="btn-toggle-quest-tracker" class="hud-collapse-btn tw3-collapse-mini" title="Ocultar / Exibir Missões">−</button>
           </div>
           <div id="mini-quest-scroll-list" style="max-height:112px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; margin-top:4px; padding-right:2px;">
             <div style="font-size:0.64rem; color:#a0998b; font-style:italic;">Nenhuma missão ativa. Fale com NPCs em Pomar Branco.</div>
@@ -711,7 +736,7 @@
       </aside>
 
       <!-- BOTÃO FLUTUANTE DISCRETO PARA ABRIR CHAT NO MODO MOBILE -->
-      <button id="btn-mobile-chat-open" class="mobile-chat-fab-btn" title="Abrir Chat [💬]">💬</button>
+      <button id="btn-mobile-chat-open" class="mobile-chat-fab-btn" title="Abrir Chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
 
       <!-- CHAT MMORPG ESTILO PERGAMINHO ESCURO / COURO COM BORDAS EM SVG -->
       <section class="chat-container tw1-chat-container" id="chat-widget">
@@ -2089,9 +2114,9 @@
   <script src="/socket.io/socket.io.js?v=20261217_atlas_fix12"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script src="/js/vfxDirectionSync.js?v=20261221_combatRestored"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261221_combatRestored"></script>
-  <script type="module" src="/js/main.js?v=20261221_combatRestored"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261221_witcherUiV3"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261221_witcherUiV3"></script>
+  <script type="module" src="/js/main.js?v=20261221_witcherUiV3"></script>
 
 </body>
 </html>

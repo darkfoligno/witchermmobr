@@ -1604,11 +1604,12 @@ export class UIManager {
     if (titleEl) titleEl.textContent = h.title || "";
 
     const archLabel = h.subclass ? `${h.archetype || "Herói"} • ${h.subclass}` : (h.archetype || "Herói de Teméria");
+    const swordsSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M9.5 6.5L21 18v3h-3L6.5 9.5"/></svg>`;
     const archEl = document.getElementById("showcase-hero-archetype");
-    if (archEl) archEl.textContent = `⚔️ ${archLabel}`;
+    if (archEl) archEl.innerHTML = `${swordsSvg}<span>${escapeHtml(archLabel)}</span>`;
 
     const classBadgeEl = document.getElementById("showcase-class-badge");
-    if (classBadgeEl) classBadgeEl.textContent = `⚔️ ${archLabel}`;
+    if (classBadgeEl) classBadgeEl.innerHTML = `${swordsSvg}<span>${escapeHtml(archLabel)}</span>`;
 
     const st = h.lv1Stats || {};
     const hp = Number(st.hp ?? h.hp ?? h.base_hp ?? 220);
@@ -1644,33 +1645,6 @@ export class UIManager {
 
     const descEl = document.getElementById("showcase-hero-desc");
     if (descEl) descEl.textContent = h.description || "Personagem explorando os reinos do Continente.";
-
-    // Habilidades de Classe (prioriza skills reais do banco)
-    const skillsList = document.getElementById("showcase-skills-list");
-    if (skillsList) {
-      skillsList.innerHTML = "";
-      const dbSkills = Array.isArray(h.skills) && h.skills.length > 0 ? h.skills.slice(0, 6).map(s => s.name).filter(Boolean) : null;
-      const heroSkillsMap = {
-        geralt: ["Aard", "Igni", "Quen", "Yrden", "Axii", "Torvelinho"],
-        triss: ["Bola de Fogo", "Chuva de Meteoros", "Escudo de Chamas", "Chama Vital"],
-        ciri: ["Lampejo Dimensional", "Corte Temporal", "Fúria das Deusas", "Salto Etéreo"],
-        yennefer: ["Raios de Alzur", "Tempestade do Caos", "Corvos Espectrais", "Teletransporte"],
-        keira: ["Espinhos Arcanos", "Ilusão Hipnótica", "Névoa Protetora", "Brilho Cegante"],
-        dandelion: ["Balada Heroica", "Canção Desorientadora", "Harmonia Curativa", "Ritmo Acelerado"],
-        lambert: ["Disparo Preciso", "Virote Perfurante", "Bomba de Fragmentação", "Armadilha"],
-        eskel: ["Postura Defensiva", "Égide do Lobo", "Contra-Ataque Brutal", "Golpe Sísmico"],
-        zoltan: ["Golpe de Machado", "Ira dos Anões", "Grito de Batalha", "Pancada com Escudo"]
-      };
-
-      const skillNames = dbSkills || heroSkillsMap[h.id] || ["Golpe Básico", "Habilidade Especial", "Ataque Pesado"];
-      skillNames.forEach(skName => {
-        const chip = document.createElement("span");
-        chip.className = "showcase-skill-chip";
-        chip.style.cssText = "display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; background: rgba(200, 155, 60, 0.15); border: 1px solid rgba(200, 155, 60, 0.4); border-radius: 4px; font-size: 0.72rem; color: #f0e6d2;";
-        chip.innerHTML = `✨ <span>${escapeHtml(skName)}</span>`;
-        skillsList.appendChild(chip);
-      });
-    }
   }
 
   renderHeroesSelection(heroes) {
@@ -1715,15 +1689,17 @@ export class UIManager {
     this._heroSelectFilter = this._heroSelectFilter || "all";
 
     const filterBar = document.createElement("div");
-    filterBar.style.cssText = "display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; grid-column: 1 / -1;";
+    filterBar.className = "hero-select-filters";
+    const lockOpenSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
+    const lockClosedSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
     const filters = [
-      { key: "all", label: `Todos (${heroes.length})` },
-      { key: "unlocked", label: `🔓 Desbloqueados (${unlockedCount})` },
-      { key: "locked", label: `🔒 Gaunter (${lockedCount})` }
+      { key: "all", html: `Todos (${heroes.length})` },
+      { key: "unlocked", html: `${lockOpenSvg}<span>Desbloqueados (${unlockedCount})</span>` },
+      { key: "locked", html: `${lockClosedSvg}<span>Gaunter (${lockedCount})</span>` }
     ];
 
     const gridWrap = document.createElement("div");
-    gridWrap.style.cssText = "display:grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap:8px; width:100%;";
+    gridWrap.className = "hero-select-grid-wrap";
 
     const selectHeroCard = (h, cardEl) => {
       gridWrap.querySelectorAll(".hero-card").forEach((c) => c.classList.remove("selected"));
@@ -1733,18 +1709,15 @@ export class UIManager {
       this.updateHeroShowcase(h);
       if (btnConfirm) {
         const textSpan = btnConfirm.querySelector(".btn-text");
+        const lvNum = Number(h.charLevel || 1);
         if (h.isLocked) {
           btnConfirm.disabled = true;
           btnConfirm.style.opacity = "0.55";
-          if (textSpan) textSpan.textContent = "🔒 DESBLOQUEIE COM GAUNTER O'DIMM";
-        } else if (h.hasCharacter) {
-          btnConfirm.disabled = false;
-          btnConfirm.style.opacity = "1";
-          if (textSpan) textSpan.textContent = `Continuar com ${h.name} (Lv. ${Number(h.charLevel || 1)})`;
+          if (textSpan) textSpan.textContent = "Desbloqueie com Gaunter O'Dimm";
         } else {
           btnConfirm.disabled = false;
           btnConfirm.style.opacity = "1";
-          if (textSpan) textSpan.textContent = `Iniciar jornada com ${h.name}`;
+          if (textSpan) textSpan.textContent = `Entrar no Continente — ${h.name} (Nv. ${lvNum})`;
         }
       }
     };
@@ -1761,29 +1734,24 @@ export class UIManager {
 
       visible.forEach((h) => {
         const card = document.createElement("div");
-        card.className = `hero-card${h.isLocked ? " hero-card-locked" : ""}`;
+        card.className = `hero-card tw3-hero-card${h.isLocked ? " hero-card-locked" : ""}`;
         card.dataset.heroId = h.id;
-        card.style.cssText = `padding:8px; display:flex; flex-direction:column; align-items:center; text-align:center; gap:5px; position:relative; ${h.isLocked ? "opacity:0.72; border-color:rgba(160,120,60,0.45);" : ""}`;
 
         const spriteKey = encodeURIComponent(h.sprite_key || h.sprite || h.id || "geralt");
         const portraitSrc = `/assets/portraits/${spriteKey}_bust.png`;
         const fallbackSrc = `/sprites_padronizados/${spriteKey}.png`;
+        const isLastUsed = Boolean(!h.isLocked && h.hasCharacter && Number(h.charOrder) === 0);
+        const lvNum = Number(h.charLevel || 1);
 
         card.innerHTML = `
-          ${h.isLocked ? `<span style="position:absolute; top:4px; right:5px; font-size:0.65rem; background:rgba(20,12,8,0.88); color:#f6ad55; border:1px solid #c89b3c; border-radius:4px; padding:1px 4px;">🔒 Gaunter</span>` : ""}
-          <div class="hero-avatar" style="width:54px; height:54px; ${h.isLocked ? "filter:grayscale(0.75) brightness(0.75);" : ""}">
+          ${h.isLocked ? `<span class="hero-card-tag hero-card-tag-locked">${lockClosedSvg}<span>Gaunter</span></span>` : (isLastUsed ? `<span class="hero-card-tag hero-card-tag-last">Último</span>` : "")}
+          <div class="hero-avatar tw3-hero-avatar">
             <img src="${portraitSrc}" data-fallback="${fallbackSrc}" alt="${escapeHtml(h.name)}">
           </div>
-          <div class="hero-info" style="width:100%;">
-            <h3 style="margin:0; font-size:0.84rem; color:#f0e6d2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.name)}</h3>
-            <span style="font-size:0.68rem; color:#c89b3c; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(h.archetype || h.title || "")}</span>
-            <div style="font-size:0.64rem; color:${h.isLocked ? "#f6ad55" : (h.hasCharacter ? "#ecc94b" : "#48bb78")}; font-weight:${h.hasCharacter ? "700" : "500"}; margin-top:2px;">
-              ${h.isLocked
-                ? "Troca com Gaunter O'Dimm"
-                : (h.hasCharacter
-                  ? `Lv. ${Number(h.charLevel || 1)} • Último/Criado`
-                  : "Nv. 1 • Novo Herói")}
-            </div>
+          <div class="hero-info tw3-hero-info">
+            <h3 class="tw3-hero-card-name">${escapeHtml(h.name)}</h3>
+            <span class="tw3-hero-card-class">${escapeHtml(h.archetype || h.title || "")}</span>
+            <span class="tw3-hero-card-lv ${h.isLocked ? "is-locked" : ""}">${h.isLocked ? "Gaunter O'Dimm" : `Nv. ${lvNum}`}</span>
           </div>
         `;
 
@@ -1808,9 +1776,9 @@ export class UIManager {
       fBtn.type = "button";
       const updateStyle = () => {
         const active = this._heroSelectFilter === f.key;
-        fBtn.style.cssText = `padding:4px 8px; border-radius:4px; font-size:0.72rem; cursor:pointer; border:1px solid ${active ? "#ecc94b" : "#4a3828"}; background:${active ? "#3a2816" : "rgba(20,16,12,0.85)"}; color:${active ? "#fff5d6" : "#cbd5e0"}; font-weight:${active ? "bold" : "normal"};`;
+        fBtn.className = `hero-filter-btn${active ? " is-active" : ""}`;
       };
-      fBtn.textContent = f.label;
+      fBtn.innerHTML = f.html;
       updateStyle();
       fBtn.onclick = () => {
         this._heroSelectFilter = f.key;
@@ -3183,22 +3151,23 @@ export class UIManager {
     const hudOverlay = document.getElementById("hud-overlay");
     if (!hudOverlay) return;
 
+    const crownSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z"/><path d="M4 21h16"/></svg>`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "btn-gm-hud";
-    btn.textContent = "👑 GM";
+    btn.className = "tw3-gm-seal-btn";
+    btn.innerHTML = `${crownSvg}<span>GM</span>`;
     btn.title = "Painel Rápido GM (Level / Coroas)";
-    btn.style.cssText = "position:fixed;top:calc(74px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:85;padding:4px 9px;font-size:0.7rem;font-weight:800;background:#2b1d0e;color:#ffd700;border:1.5px solid #ffd700;border-radius:8px;cursor:pointer;pointer-events:auto;box-shadow:0 3px 10px rgba(0,0,0,0.8);";
     hudOverlay.appendChild(btn);
 
     const panel = document.createElement("div");
     panel.id = "gm-quick-panel";
     panel.className = "hidden";
-    panel.style.cssText = "position:fixed;top:calc(108px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));z-index:86;width:220px;padding:10px;background:rgba(14,14,18,0.94);border:1.5px solid #c8a253;border-radius:10px;color:#f5e6c8;font-size:0.75rem;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.9);";
+    panel.style.cssText = "position:fixed;top:calc(198px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));z-index:86;width:220px;padding:10px;background:rgba(14,12,10,0.94);border:1px solid #7d6338;border-radius:4px;color:#f0e6d2;font-size:0.75rem;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.9);";
     panel.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(200,162,83,0.35);padding-bottom:4px;">
-        <b style="color:#ffd700;">👑 Controle GM</b>
-        <button type="button" id="gm-panel-close" style="background:none;border:none;color:#ecc94b;cursor:pointer;font-weight:900;">✕</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(125,99,56,0.4);padding-bottom:4px;">
+        <b style="display:inline-flex;align-items:center;gap:5px;color:#d9b86c;font-family:'Cinzel',serif;">${crownSvg}<span>Controle GM</span></b>
+        <button type="button" id="gm-panel-close" style="background:none;border:none;color:#c8a258;cursor:pointer;font-weight:900;">✕</button>
       </div>
       <div style="margin-bottom:8px;">
         <div style="margin-bottom:4px;color:#cbd5e1;">Level: <b id="gm-cur-lvl" style="color:#ffd700;">1</b></div>
@@ -6539,18 +6508,19 @@ export class UIManager {
     const activeEntries = Object.entries(progressMap).filter(([, p]) => p && p.status === "active");
 
     let listEl = document.getElementById("mini-quest-scroll-list");
-    const headerTitle = tracker.querySelector(".quest-tracker-title") || tracker.firstElementChild?.querySelector("span") || tracker.firstElementChild;
+    const questSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+    const headerTitle = tracker.querySelector(".tw3-quest-tracker-title") || tracker.querySelector(".quest-tracker-title") || tracker.firstElementChild?.querySelector("span") || tracker.firstElementChild;
     if (!listEl) {
       if (headerTitle) {
-        headerTitle.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+        headerTitle.innerHTML = `${questSvg}<span>MISSÕES ATIVAS (${activeEntries.length})</span>`;
       } else {
-        tracker.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:0.64rem; color:#ecc94b; font-weight:800; letter-spacing:0.03em; border-bottom:1px solid rgba(200,155,60,0.35); padding-bottom:2px; text-align:left;"><span class="quest-tracker-title">📜 MISSÕES ATIVAS (${activeEntries.length})</span><button type="button" id="btn-toggle-quest-tracker" class="hud-collapse-btn" title="Ocultar / Exibir Missões" style="width:18px;height:18px;border-radius:4px;background:rgba(16,13,10,0.88);color:#ecc94b;border:1px solid #c89b3c;font-size:0.68rem;font-weight:900;cursor:pointer;line-height:1;">−</button></div>`;
+        tracker.innerHTML = `<div class="tw3-quest-tracker-header"><span class="tw3-quest-tracker-title">${questSvg}<span>MISSÕES ATIVAS (${activeEntries.length})</span></span><button type="button" id="btn-toggle-quest-tracker" class="hud-collapse-btn tw3-collapse-mini" title="Ocultar / Exibir Missões">−</button></div>`;
       }
       listEl = document.createElement("div");
       listEl.id = "mini-quest-scroll-list";
       tracker.appendChild(listEl);
     } else if (headerTitle) {
-      headerTitle.textContent = `📜 MISSÕES ATIVAS (${activeEntries.length})`;
+      headerTitle.innerHTML = `${questSvg}<span>MISSÕES ATIVAS (${activeEntries.length})</span>`;
     }
     const wasCollapsed = listEl.classList.contains("hud-collapsed-hidden")
       || (!listEl.dataset.userToggled && (window.innerWidth <= 820 || window.innerHeight <= 600 || document.body.classList.contains("is-mobile-ui")));

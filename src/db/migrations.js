@@ -4961,6 +4961,160 @@ const MIGRATIONS = [
         }
       }
     }
+  },
+  {
+    version: "063_vfx_visual_inspection_pass",
+    description: "Padronização visual real (Kit Enxuto) com projéteis em voo para magos/ranged/monstros e limpeza de vfx_override.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_063_vfx_visual_inspection_pass");
+
+      // [hero_id, slot, animation_id, vfx_override_json_or_null]
+      const heroPass = [
+        // TRISS MERIGOLD (Padrão Ouro Fogo)
+        ["triss", 1, "pvfx:projectiles/fireball-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 2, "pvfx:projectiles/fireball-flight", JSON.stringify({ scale: 1.35, meleeEngine: { enabled: false } })],
+        ["triss", 3, "pvfx:fire/fire-breath", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 4, "pvfx:fire/flame-ring", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 5, "pvfx:explosions/fire-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 6, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 7, "pvfx:fire/fire-dash", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["triss", 8, "pvfx:fire/meteor-strike", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // YENNEFER (Raio / Sombra / Corvo)
+        ["yennefer", 1, "pvfx:projectiles/lightning-bolt-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["yennefer", 3, "pvfx:shadow/shadow-burst", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["yennefer", 4, "pvfx:arcane/teleport-in", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["yennefer", 5, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["yennefer", 6, "pvfx:shadow/shadow-burst", JSON.stringify({ scale: 1.25, meleeEngine: { enabled: false } })],
+        ["yennefer", 8, "pvfx:lightning/lightning-strike", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // KEIRA METZ (Raio / Luz / Barreira)
+        ["keira", 1, "pvfx:projectiles/lightning-bolt-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 2, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 3, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 4, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 5, "pvfx:lightning/lightning-strike", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 6, "pvfx:holy/regen-aura", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["keira", 8, "pvfx:lightning/lightning-strike", JSON.stringify({ scale: 1.25, meleeEngine: { enabled: false } })],
+
+        // FILIPPA EILHART (Arcano / Coruja / Cristal / Raio)
+        ["filippa", 1, "pvfx:projectiles/arcane-bolt-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["filippa", 3, "pvfx:ice/frost-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["filippa", 4, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["filippa", 6, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["filippa", 8, "pvfx:lightning/lightning-strike", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // FRINGILLA VIGO (Sombra / Espelhos)
+        ["fringilla", 1, "pvfx:projectiles/shadow-bolt-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["fringilla", 2, "pvfx:projectiles/shadow-bolt-flight", JSON.stringify({ scale: 1.3, meleeEngine: { enabled: false } })],
+        ["fringilla", 6, "pvfx:shadow/shadow-burst", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["fringilla", 7, "pvfx:arcane/teleport-in", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // VIVIENNE (Vento / Dourado)
+        ["vivienne", 1, "pvfx:projectiles/holy-lance-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["vivienne", 2, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["vivienne", 3, "pvfx:wind/tornado", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["vivienne", 5, "pvfx:projectiles/shadow-bolt-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["vivienne", 6, "pvfx:projectiles/holy-lance-flight", JSON.stringify({ scale: 1.25, meleeEngine: { enabled: false } })],
+        ["vivienne", 7, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // BRUXOS PADRONIZADOS (Igni, Aard, Quen, Yrden, Axii)
+        ["geralt", 2, "pvfx:fire/fire-breath", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["geralt", 3, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["geralt", 4, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["geralt", 5, "pvfx:arcane/magic-circle", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["eskel", 2, "pvfx:fire/fire-breath", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["eskel", 3, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["eskel", 4, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["eskel", 5, "pvfx:arcane/magic-circle", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 2, "pvfx:explosions/fire-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 3, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 4, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 5, "pvfx:arcane/magic-circle", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 7, "pvfx:explosions/fire-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["lambert", 8, "pvfx:ice/frost-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["letho", 2, "pvfx:arcane/magic-circle", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["letho", 3, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["letho", 4, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["letho", 5, "pvfx:fire/fire-breath", JSON.stringify({ meleeEngine: { enabled: false } })],
+
+        // ARQUEIRO & SUPORTE & SANGUE
+        ["iorveth", 3, "pvfx:projectiles/arrow-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["iorveth", 4, "pvfx:wind/wind-slash-wave", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["iorveth", 7, "pvfx:nature/poison-cloud", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["iorveth", 8, "pvfx:projectiles/arrow-flight", JSON.stringify({ scale: 1.3, meleeEngine: { enabled: false } })],
+        ["shani", 2, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["shani", 6, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["priscilla", 5, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["priscilla", 6, "pvfx:holy/shield-bubble", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["dandelion", 6, "pvfx:holy/regen-aura", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["regis", 1, "pvfx:projectiles/acid-glob-flight", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["regis", 6, "pvfx:holy/holy-heal", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["regis", 8, "pvfx:shadow/blood-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["dettlaff", 4, "pvfx:shadow/blood-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["dettlaff", 8, "pvfx:shadow/blood-nova", JSON.stringify({ scale: 1.25, meleeEngine: { enabled: false } })],
+        ["saskia", 2, "pvfx:fire/fire-breath", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["saskia", 5, "pvfx:fire/flame-ring", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["saskia", 7, "pvfx:fire/meteor-strike", JSON.stringify({ meleeEngine: { enabled: false } })],
+        ["saskia", 8, "pvfx:explosions/fire-nova", JSON.stringify({ meleeEngine: { enabled: false } })],
+      ];
+
+      for (const [heroId, slot, animId, ovJson] of heroPass) {
+        await client.execute({
+          sql: "UPDATE skills SET animation_id = ?, vfx_override = ? WHERE hero_id = ? AND slot = ?",
+          args: [animId, ovJson, heroId, slot],
+        });
+      }
+
+      // Monstros ranged que cospem/disparam projéteis + áreas coerentes
+      const mobPass = [
+        ["arachna", "Jato de Ácido", "pvfx:projectiles/acid-glob-flight"],
+        ["manticora", "Ferroada Letal", "pvfx:projectiles/acid-glob-flight"],
+        ["boss_caranthir", "Lança Glacial", "pvfx:projectiles/ice-shard-flight"],
+        ["boss_imlerith", "Ruptura Glacial", "pvfx:ice/frost-nova"],
+        ["geels_reflexo", "Raio Ilusório", "pvfx:projectiles/lightning-bolt-flight"],
+        ["djinn", "Tempestade dos Desejos", "pvfx:lightning/lightning-strike"],
+        ["djinn", "Vórtice Planar", "pvfx:wind/tornado"],
+        ["sereia", "Investida Aquática", "pvfx:projectiles/water-bolt-flight"],
+        ["guerreiro_vodyanoi", "Lança Abissal", "pvfx:projectiles/water-bolt-flight"],
+        ["perfuroso", "Rajada de Espinhos", "pvfx:projectiles/thorn-shot-flight"],
+        ["bruxa_ma", "Rasante de Fogo", "pvfx:projectiles/fireball-flight"],
+        ["damadapeste", "Nuvem de Veneno", "pvfx:nature/poison-cloud"],
+        ["liche", "Sombra da Floresta Antiga", "pvfx:shadow/shadow-burst"],
+        ["liche_anciao", "Explosão do Abismo", "pvfx:shadow/shadow-burst"],
+        ["boss_geels", "Reflexo Ancestral", "pvfx:arcane/magic-circle"],
+        ["gaunter_odimm_boss", "Relógio Reverso", "pvfx:arcane/magic-circle"],
+        ["dlc_rainha_branca", "Fios de Osso e Sangue", "pvfx:shadow/blood-nova"],
+        ["tecela", "Teia de Sangue", "pvfx:shadow/blood-nova"],
+      ];
+
+      const byMob = new Map();
+      for (const [mobId, skillName, vfxId] of mobPass) {
+        if (!byMob.has(mobId)) byMob.set(mobId, []);
+        byMob.get(mobId).push([skillName, vfxId]);
+      }
+      for (const [mobId, pairs] of byMob.entries()) {
+        const res = await client.execute({ sql: "SELECT skills FROM monsters WHERE id = ?", args: [mobId] });
+        if (!res.rows.length) continue;
+        let obj = {};
+        try { obj = JSON.parse(res.rows[0].skills || "{}"); } catch { continue; }
+        let changed = false;
+        for (const [skName, vfxId] of pairs) {
+          for (const sk of Object.values(obj)) {
+            if (sk && sk.name === skName) {
+              sk.vfx = vfxId;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await client.execute({
+            sql: "UPDATE monsters SET skills = ? WHERE id = ?",
+            args: [JSON.stringify(obj), mobId],
+          });
+        }
+      }
+    }
   }
 ];
 

@@ -8197,6 +8197,12 @@ export class GameScene extends Phaser.Scene {
         ? (this.monsters?.get(data.targetId) || this.otherPlayers?.get(data.targetId) || (data.targetId === this.localPlayer?.id ? this.localPlayerSprite : null))
         : null;
       const norm = normalizePvfxEffect(data, pvfxEntry, casterSprite, targetSprite);
+      const pvfxOv = (data.vfx_override && typeof data.vfx_override === "object") ? data.vfx_override : {};
+      const ovScale = Number(pvfxOv.scale);
+      const ovScaleMult = (Number.isFinite(ovScale) && ovScale > 0) ? ovScale : 1;
+      const ovTint = (typeof pvfxOv.tint === "string" && /^#[0-9a-fA-F]{6}$/.test(pvfxOv.tint))
+        ? parseInt(pvfxOv.tint.slice(1), 16)
+        : (Number.isFinite(Number(pvfxOv.tint)) ? Number(pvfxOv.tint) : null);
       const playPvfxEntry = (key, entry, opts = {}) => {
         const texKey = `pvfx_tex_${key}`;
         const animKey = `pvfx_anim_${key}`;
@@ -8216,11 +8222,12 @@ export class GameScene extends Phaser.Scene {
           }
           const spr = this.add.sprite(opts.x ?? norm.startX, opts.y ?? norm.startY, texKey, 0);
           spr.setOrigin(opts.originX ?? norm.originX, opts.originY ?? norm.originY);
-          spr.setScale(opts.scaleX ?? norm.scale, opts.scaleY ?? norm.scaleY);
+          spr.setScale((opts.scaleX ?? norm.scale) * ovScaleMult, (opts.scaleY ?? norm.scaleY) * ovScaleMult);
           spr.setRotation(opts.rotation ?? norm.rotation);
           spr.setFlipY(Boolean(opts.flipY ?? norm.flipY));
           spr.setDepth(opts.depth ?? norm.depth);
-          if (opts.tint) spr.setTint(opts.tint);
+          const finalTint = opts.tint ?? ovTint;
+          if (finalTint) spr.setTint(finalTint);
           if (this.anims.exists(specificAnimKey) && fc > 1) {
             spr.play(specificAnimKey);
             if (!loop) spr.once("animationcomplete", () => { opts.onDone?.(); spr.destroy(); });

@@ -238,6 +238,7 @@ export function normalizePvfxEffect(skillData, pvfxEntry, casterSprite = null, t
     startY: Math.round(startY),
     endX: Math.round(endX),
     endY: Math.round(endY),
+    travelDist: Math.round(flightDist),
     aimAngle,
     shouldRotate,
     rotation,

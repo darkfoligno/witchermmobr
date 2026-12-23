@@ -4,7 +4,7 @@
 const I18N_DICTIONARY = {
   pt: {
     game_title: "THE WITCHER",
-    game_subtitle: "O CONTINENTE • MMORPG",
+    game_subtitle: "LOBO BRANCO • MMORPG",
     ambient_audio: "Som Ambiente",
     user_label: "USUÁRIO / E-MAIL",
     user_placeholder: "Digite seu usuário ou e-mail...",
@@ -42,7 +42,7 @@ const I18N_DICTIONARY = {
   },
   en: {
     game_title: "THE WITCHER",
-    game_subtitle: "THE CONTINENT • MMORPG",
+    game_subtitle: "WHITEWOLF ONLINE • MMORPG",
     ambient_audio: "Ambient Sound",
     user_label: "USERNAME / EMAIL",
     user_placeholder: "Enter username or email...",
@@ -80,7 +80,7 @@ const I18N_DICTIONARY = {
   },
   es: {
     game_title: "THE WITCHER",
-    game_subtitle: "EL CONTINENTE • MMORPG",
+    game_subtitle: "LOBO BLANCO • MMORPG",
     ambient_audio: "Sonido Ambiental",
     user_label: "USUARIO / CORREO",
     user_placeholder: "Introduce tu usuario o correo...",
@@ -118,7 +118,7 @@ const I18N_DICTIONARY = {
   },
   pl: {
     game_title: "WIEDŹMIN",
-    game_subtitle: "KONTYNENT • MMORPG",
+    game_subtitle: "BIAŁY WILK • MMORPG",
     ambient_audio: "Dźwięk Otoczenia",
     user_label: "UŻYTKOWNIK / E-MAIL",
     user_placeholder: "Wpisz nazwę użytkownika lub e-mail...",
@@ -156,7 +156,7 @@ const I18N_DICTIONARY = {
   },
   ja: {
     game_title: "ウィッチャー",
-    game_subtitle: "大陸 • MMORPG",
+    game_subtitle: "白狼 • MMORPG",
     ambient_audio: "環境音",
     user_label: "ユーザー名 / メール",
     user_placeholder: "ユーザー名またはメールを入力...",

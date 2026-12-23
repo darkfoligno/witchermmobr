@@ -4,4 +4,4 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: https://playwitchermmo.squareweb.app/sitemap.xml
+Sitemap: https://www.whitewolfmmo.com/sitemap.xml

@@ -69,10 +69,32 @@ app.set("trust proxy", trustProxyVal);
 
 const server = http.createServer(app);
 
-// Configuração do Socket.io compatível com localhost e domínios externos HTTPS (*.trycloudflare.com)
+const allowedCorsOrigins = new Set([
+  "https://www.whitewolfmmo.com",
+  "https://whitewolfmmo.com",
+  "https://playwitchermmo.squareweb.app",
+  ...String(process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+]);
+
+const isOriginAllowed = (origin, reqHost = "") => {
+  if (!origin) return true;
+  if (allowedCorsOrigins.has(origin)) return true;
+  if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  try {
+    if (reqHost && new URL(origin).host.toLowerCase() === reqHost) return true;
+  } catch {}
+  return false;
+};
+
+// Configuração do Socket.io compatível com produção (whitewolfmmo.com / squareweb.app) e localhost em dev
 const io = new Server(server, {
   cors: {
-    origin: true,
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
     methods: ["GET", "POST"],
     credentials: true
   },
@@ -88,27 +110,10 @@ const io = new Server(server, {
   maxHttpBufferSize: 1e5 // 100 KB
 });
 
-const allowedCorsOrigins = new Set([
-  "https://playwitchermmo.squareweb.app",
-  ...String(process.env.CORS_ORIGINS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-]);
 app.use((req, res, next) => {
   const reqHost = String(req.get("x-forwarded-host") || req.get("host") || "").toLowerCase();
   return cors({
-    origin: (origin, cb) => {
-      if (!origin) return cb(null, true);
-      if (allowedCorsOrigins.has(origin)) return cb(null, true);
-      if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
-        return cb(null, true);
-      }
-      try {
-        if (new URL(origin).host.toLowerCase() === reqHost) return cb(null, true);
-      } catch {}
-      return cb(null, false);
-    },
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin, reqHost)),
     credentials: true
   })(req, res, next);
 });

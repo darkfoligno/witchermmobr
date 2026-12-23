@@ -410,11 +410,20 @@ export function registerSocketHandlers(io, gameEngine) {
       socket.emit("heroes_list", heroesList);
     });
 
-    // 2. Login com Proteção contra Força Bruta (IP real + rate-limit)
+    // 2. Login com Proteção contra Força Bruta, XSS e Race Condition
+    const hasUnsafeAuthChars = (v) => typeof v !== "string" || v.length > 128 || /[<>\x00-\x1f\x7f]/.test(v);
+
     socket.on("auth_login", async (payload = {}) => {
+      if (socket._authInFlight) {
+        return socket.emit("auth_error", "Autenticação em andamento. Aguarde...");
+      }
       if (!enforceLimit("auth_login", 10, 30, 60000, "auth_error")) return;
-      const { username, password } = payload;
-      const rateKey = `${clientIp}_${String(username || "").toLowerCase().trim()}`;
+      const { username, password } = payload || {};
+      if (hasUnsafeAuthChars(username) || typeof password !== "string" || password.length === 0 || password.length > 128) {
+        PersistenceManager.logSecurityViolation(null, null, "AUTH_INPUT_REJECTED", "Payload inválido ou suspeito em auth_login", clientIp);
+        return socket.emit("auth_error", "Usuário ou senha inválidos.");
+      }
+      const rateKey = `${clientIp}_${username.toLowerCase().trim()}`;
       const record = loginAttempts.get(rateKey);
 
       if (record && record.lockUntil > Date.now()) {
@@ -422,6 +431,7 @@ export function registerSocketHandlers(io, gameEngine) {
         return socket.emit("auth_error", `Muitas tentativas incorretas. Conta bloqueada temporariamente. Aguarde ${remainingSec}s.`);
       }
 
+      socket._authInFlight = true;
       try {
         const res = await AuthManager.login(username, password);
         if (!res.success) {
@@ -431,13 +441,12 @@ export function registerSocketHandlers(io, gameEngine) {
             prev.lockUntil = Date.now() + 5 * 60 * 1000;
           }
           loginAttempts.set(rateKey, prev);
-          PersistenceManager.logSecurityViolation(null, null, "LOGIN_FAILED", `Falha de login para '${String(username || "").slice(0, 40)}'`, clientIp);
+          PersistenceManager.logSecurityViolation(null, null, "LOGIN_FAILED", `Falha de login para '${username.slice(0, 40)}'`, clientIp);
           return socket.emit("auth_error", res.reason);
         }
 
         const maint = getServerStatus();
         if (maint.offline && !res.user.isAdmin) {
-          socket.emit("server_maintenance", { offline: true, message: maint.message });
           return socket.emit("auth_error", maint.message);
         }
 
@@ -453,48 +462,93 @@ export function registerSocketHandlers(io, gameEngine) {
           characters: res.characters
         });
       } catch (err) {
-        console.error("[Socket auth_login]", err);
+        console.error("[Socket auth_login]", err?.message || err);
         return socket.emit("auth_error", "Erro ao autenticar: falha no servidor");
+      } finally {
+        socket._authInFlight = false;
       }
     });
 
-    // 3. Registro com E-mail (rate-limited)
+    // 3. Registro com E-mail (rate-limited + anti-XSS + lock)
     socket.on("auth_register", async (payload = {}) => {
       const maint = getServerStatus();
       if (maint.offline) {
-        socket.emit("server_maintenance", { offline: true, message: maint.message });
         return socket.emit("auth_error", maint.message);
       }
+      if (socket._authInFlight) {
+        return socket.emit("auth_error", "Requisição em andamento. Aguarde...");
+      }
       if (!enforceLimit("auth_register", 5, 10, 60000, "auth_error")) return;
+      const { username, password, email } = payload || {};
+      if (hasUnsafeAuthChars(username) || (email && hasUnsafeAuthChars(email)) || typeof password !== "string" || password.length > 128) {
+        PersistenceManager.logSecurityViolation(null, null, "REGISTER_INPUT_REJECTED", "Payload inválido em auth_register", clientIp);
+        return socket.emit("auth_error", "Dados de cadastro inválidos.");
+      }
+      socket._authInFlight = true;
       try {
-        const { username, password, email } = payload;
         const res = await AuthManager.register(username, password, email);
         if (!res.success) {
           return socket.emit("auth_error", res.reason);
         }
         socket.emit("register_success", res.message);
       } catch (err) {
-        console.error("[Socket auth_register]", err);
-        return socket.emit("auth_error", "Erro ao criar conta: " + (err?.message || "falha no servidor"));
+        console.error("[Socket auth_register]", err?.message || err);
+        return socket.emit("auth_error", "Erro ao criar conta: falha no servidor");
+      } finally {
+        socket._authInFlight = false;
       }
     });
 
-    // 3.1. Recuperar Senha (Esqueceu a Senha — token hash + expiração + resposta neutra)
+    // 3.1. Recuperar Senha (desativado durante manutenção + anti-brute-force + anti-XSS + lock)
     socket.on("auth_forgot_password", async (payload = {}) => {
-      if (!enforceLimit("auth_forgot_password", 5, 10, 60000, "auth_error")) return;
-      const { identifier, newPassword, resetToken } = payload;
-      const res = await AuthManager.resetPassword(identifier, newPassword, resetToken || null);
-      if (!res.success) {
-        return socket.emit("forgot_password_error", res.reason);
+      const maint = getServerStatus();
+      if (maint.offline) {
+        return socket.emit("forgot_password_error", maint.message);
       }
-      if (res.userId) {
-        gameEngine.disconnectUser(res.userId, "Sua senha foi redefinida. Faça login novamente.");
+      if (socket._authInFlight) {
+        return socket.emit("forgot_password_error", "Requisição em andamento. Aguarde...");
       }
-      socket.emit("forgot_password_success", res.message);
+      if (!enforceLimit("auth_forgot_password", 3, 6, 60000, "forgot_password_error")) return;
+      const { identifier, newPassword, resetToken } = payload || {};
+      if (hasUnsafeAuthChars(identifier) || (resetToken && hasUnsafeAuthChars(resetToken))) {
+        PersistenceManager.logSecurityViolation(null, null, "FORGOT_INPUT_REJECTED", "Payload inválido em auth_forgot_password", clientIp);
+        return socket.emit("forgot_password_error", "Solicitação inválida.");
+      }
+      const forgotKey = `forgot_${clientIp}_${String(identifier || "").toLowerCase().trim()}`;
+      const fRec = loginAttempts.get(forgotKey);
+      if (fRec && fRec.lockUntil > Date.now()) {
+        return socket.emit("forgot_password_error", "Muitas tentativas. Aguarde alguns minutos.");
+      }
+      socket._authInFlight = true;
+      try {
+        const res = await AuthManager.resetPassword(identifier, newPassword, resetToken || null);
+        if (!res.success) {
+          const prev = fRec || { attempts: 0, lockUntil: 0 };
+          prev.attempts += 1;
+          if (prev.attempts >= 5) prev.lockUntil = Date.now() + 10 * 60 * 1000;
+          loginAttempts.set(forgotKey, prev);
+          return socket.emit("forgot_password_error", res.reason);
+        }
+        loginAttempts.delete(forgotKey);
+        if (res.userId) {
+          gameEngine.disconnectUser(res.userId, "Sua senha foi redefinida. Faça login novamente.");
+        }
+        socket.emit("forgot_password_success", res.message);
+      } finally {
+        socket._authInFlight = false;
+      }
     });
 
-    // 3.2. Confirmar E-mail
+    // 3.2. Confirmar E-mail (bloqueado em manutenção + rate-limited + anti-XSS)
     safeOn("auth_confirm_email", async ({ identifier, code } = {}) => {
+      const maint = getServerStatus();
+      if (maint.offline) {
+        return socket.emit("email_confirmed_error", maint.message);
+      }
+      if (!enforceLimit("auth_confirm_email", 4, 8, 60000, "email_confirmed_error")) return;
+      if (hasUnsafeAuthChars(identifier) || (code && hasUnsafeAuthChars(code))) {
+        return socket.emit("email_confirmed_error", "Dados inválidos.");
+      }
       const res = await AuthManager.confirmEmail(identifier, code);
       if (!res.success) {
         socket.emit("email_confirmed_error", res.reason);
@@ -506,6 +560,8 @@ export function registerSocketHandlers(io, gameEngine) {
     // 4. Entrar no Jogo (Anti-Spoofing Estrito: Nunca aceita userId arbitrário do cliente)
     // Fase 3.5 (Item G): Regex de nome NÃO bloqueia join_game de personagens já existentes (apenas criação/rename)
     socket.on("join_game", async (payload = {}) => {
+      if (socket._joinInFlight) return;
+      socket._joinInFlight = true;
       try {
         if (gameEngine?.shuttingDown) {
           return socket.emit("join_error", "🔄 Servidor em atualização. Aguarde alguns segundos para reconectar.");
@@ -978,6 +1034,8 @@ export function registerSocketHandlers(io, gameEngine) {
       } catch (err) {
         console.error("[Join] Erro ao entrar no jogo:", err);
         socket.emit("join_error", "Erro ao carregar personagem no banco.");
+      } finally {
+        socket._joinInFlight = false;
       }
     });
 

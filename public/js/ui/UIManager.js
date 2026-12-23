@@ -1345,6 +1345,11 @@ export class UIManager {
 
     this.socket.on("server_maintenance", (data) => {
       const msg = data?.message || "Em Manutenção...";
+      const authScreen = document.getElementById("auth-screen");
+      if (authScreen && !authScreen.classList.contains("hidden")) {
+        showError(msg);
+        return;
+      }
       window.WitcherLoading?.showMaintenance(msg, async () => {
         try {
           const res = await fetch("/api/server-status", { cache: "no-store" });

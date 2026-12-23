@@ -87,28 +87,24 @@ if (document.readyState === "loading") {
   bindAuthAndUI();
 }
 
-// Verificação assíncrona de Modo Manutenção
+// Verificação assíncrona de Modo Manutenção (mantém tela de login aberta para ADM)
 (async function checkInitialMaintenance() {
   try {
     const res = await fetch("/api/server-status", { cache: "no-store" });
     if (!res.ok) return;
     const st = await res.json();
     if (st?.offline) {
-      window.WitcherLoading?.showMaintenance(st.message, async () => {
-        const again = await fetch("/api/server-status", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-        if (again && !again.offline) {
-          window.WitcherLoading?.hideMaintenance();
-          window.location.reload();
-        } else if (again?.message) {
-          window.WitcherLoading?.showMaintenance(again.message);
-        }
-      });
-    } else {
-      const loadingEl = document.getElementById("witcher-loading-screen");
-      if (loadingEl && loadingEl.classList.contains("hidden")) {
-        loadingEl.style.display = "none";
-        loadingEl.style.pointerEvents = "none";
+      const box = document.getElementById("auth-error-box");
+      if (box) {
+        box.className = "auth-error-banner";
+        box.textContent = st.message || "Servidor em manutenção. Apenas administradores podem acessar no momento.";
+        box.classList.remove("hidden");
       }
+    }
+    const loadingEl = document.getElementById("witcher-loading-screen");
+    if (loadingEl && loadingEl.classList.contains("hidden")) {
+      loadingEl.style.display = "none";
+      loadingEl.style.pointerEvents = "none";
     }
   } catch {}
 })();

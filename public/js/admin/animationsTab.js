@@ -100,6 +100,11 @@ export function createAnimationsModule(ctx) {
   let inFlightTraj = false;
   let walkTestMode = true;
   let arenaTestMode = false;
+  let freeTestMoveTarget = null;
+  let freeTestAttackTarget = false;
+  let freeTestCastSlot = null;
+  let freeTestCastUntil = 0;
+  let preFreeTestEditState = null;
   const pressedKeys = new Set();
   let heroWalkFrame = 0;
   let heroWalkTimer = 0;
@@ -942,6 +947,7 @@ export function createAnimationsModule(ctx) {
   }
 
   function positionTargetForRange(rangePx, targetMode) {
+    if (arenaTestMode) return;
     vfxOrigin = { x: 260, y: 240 };
     const r = Number(rangePx || 0);
     if (r <= 0 || String(targetMode || "").toLowerCase() === "self") {
@@ -1274,6 +1280,8 @@ export function createAnimationsModule(ctx) {
     lastSimTickTs = nowTs;
 
     if (walkTestMode && pressedKeys.size > 0) {
+      freeTestMoveTarget = null;
+      freeTestAttackTarget = false;
       let dx = 0;
       let dy = 0;
       if (pressedKeys.has("w") || pressedKeys.has("arrowup")) dy -= 1;
@@ -1302,7 +1310,46 @@ export function createAnimationsModule(ctx) {
           heroWalkFrame = (heroWalkFrame + 1) % 4;
         }
       }
-    } else if (!walkTestMode || pressedKeys.size === 0) {
+    } else if (arenaTestMode && freeTestMoveTarget) {
+      const dx = freeTestMoveTarget.x - vfxOrigin.x;
+      const dy = freeTestMoveTarget.y - vfxOrigin.y;
+      const distToPt = Math.hypot(dx, dy);
+      const hero = heroesList.find((h) => h.id === selectedHeroId);
+      const sk1 = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === 1);
+      const attackReach = Math.max(64, Math.min(260, Number(sk1?.range || 68)));
+      if (freeTestAttackTarget && Math.hypot(vfxTarget.x - vfxOrigin.x, vfxTarget.y - vfxOrigin.y) <= attackReach) {
+        const adx = vfxTarget.x - vfxOrigin.x;
+        const ady = vfxTarget.y - vfxOrigin.y;
+        heroFacing = Math.abs(adx) >= Math.abs(ady) ? (adx < 0 ? "left" : "right") : (ady < 0 ? "up" : "down");
+        freeTestMoveTarget = null;
+        freeTestAttackTarget = false;
+        heroWalkFrame = 0;
+        if (sk1) {
+          selectHeroSkill({ ...sk1, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
+        }
+        freeTestCastSlot = 1;
+        freeTestCastUntil = Date.now() + 220;
+        playOnce();
+        renderFreeTestHotbar();
+      } else if (distToPt <= 4) {
+        vfxOrigin.x = freeTestMoveTarget.x;
+        vfxOrigin.y = freeTestMoveTarget.y;
+        freeTestMoveTarget = null;
+        freeTestAttackTarget = false;
+        heroWalkFrame = 0;
+      } else {
+        const speed = 175;
+        const step = Math.min(distToPt, speed * tickDt);
+        vfxOrigin.x = Math.max(24, Math.min(W - 24, vfxOrigin.x + (dx / distToPt) * step));
+        vfxOrigin.y = Math.max(56, Math.min(H - 14, vfxOrigin.y + (dy / distToPt) * step));
+        heroFacing = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
+        heroWalkTimer += tickDt * 1000;
+        if (heroWalkTimer >= 135) {
+          heroWalkTimer = 0;
+          heroWalkFrame = (heroWalkFrame + 1) % 4;
+        }
+      }
+    } else {
       heroWalkFrame = 0;
     }
 
@@ -2828,13 +2875,16 @@ export function createAnimationsModule(ctx) {
       const sk = skills.find((s) => Number(s.slot) === slot);
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `vfx-freetest-slot ${activeSkill && Number(activeSkill.slot) === slot ? "active" : ""}`;
+      const isCastFlash = freeTestCastSlot === slot && Date.now() < freeTestCastUntil;
+      b.className = `vfx-freetest-slot ${activeSkill && Number(activeSkill.slot) === slot ? "active" : ""}${isCastFlash ? " is-casting" : ""}`;
       b.title = sk ? `[${slot}] ${sk.name}` : `Slot ${slot}`;
       b.innerHTML = `<strong style="color:#c5a059;">[${slot}]</strong><span>${escapeHtml(sk?.name || "—")}</span>`;
       b.addEventListener("click", () => {
         if (sk) {
           selectHeroSkill({ ...sk, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
         }
+        freeTestCastSlot = slot;
+        freeTestCastUntil = Date.now() + 220;
         playOnce();
         renderFreeTestHotbar();
       });
@@ -2843,8 +2893,44 @@ export function createAnimationsModule(ctx) {
     bar.classList.remove("hidden");
   }
 
+  function updateFreeTestZoomLabel() {
+    const lbl = document.getElementById("vfx-ft-zoom-label");
+    if (lbl) lbl.textContent = `${arenaZoom.toFixed(1)}x`;
+  }
+
   function setArenaTestMode(free) {
-    arenaTestMode = Boolean(free);
+    const next = Boolean(free);
+    const grid = document.querySelector(".vfx-studio-grid");
+    if (next && !arenaTestMode) {
+      preFreeTestEditState = {
+        arenaZoom,
+        vfxOrigin: { ...vfxOrigin },
+        vfxTarget: { ...vfxTarget },
+        heroFacing
+      };
+      dragInfo = null;
+      pathPickStep = 0;
+      freeTestMoveTarget = null;
+      freeTestAttackTarget = false;
+      setArenaZoom(1.4);
+      updateFreeTestZoomLabel();
+    } else if (!next && arenaTestMode) {
+      pressedKeys.clear();
+      freeTestMoveTarget = null;
+      freeTestAttackTarget = false;
+      dragInfo = null;
+      if (preFreeTestEditState) {
+        vfxOrigin = { ...preFreeTestEditState.vfxOrigin };
+        vfxTarget = { ...preFreeTestEditState.vfxTarget };
+        heroFacing = preFreeTestEditState.heroFacing || "down";
+        setArenaZoom(preFreeTestEditState.arenaZoom ?? 1.0);
+        preFreeTestEditState = null;
+      }
+    }
+    arenaTestMode = next;
+    grid?.classList.toggle("vfx-freetest-active", arenaTestMode);
+    if (simCanvas) simCanvas.style.cursor = arenaTestMode ? "pointer" : "grab";
+
     const editBtn = document.getElementById("btn-vfx-arena-edit");
     const freeBtn = document.getElementById("btn-vfx-arena-freetest");
     if (editBtn) {
@@ -2860,10 +2946,21 @@ export function createAnimationsModule(ctx) {
       freeBtn.style.color = arenaTestMode ? "#f6e05e" : "#b8ad99";
     }
     renderFreeTestHotbar();
+    drawSimulatorFrame(performance.now());
   }
 
   document.getElementById("btn-vfx-arena-edit")?.addEventListener("click", () => setArenaTestMode(false));
   document.getElementById("btn-vfx-arena-freetest")?.addEventListener("click", () => setArenaTestMode(true));
+  document.getElementById("btn-vfx-ft-zoom-out")?.addEventListener("click", () => { setArenaZoom(arenaZoom - 0.2); updateFreeTestZoomLabel(); });
+  document.getElementById("btn-vfx-ft-zoom-in")?.addEventListener("click", () => { setArenaZoom(arenaZoom + 0.2); updateFreeTestZoomLabel(); });
+  document.getElementById("btn-vfx-ft-reset-pos")?.addEventListener("click", () => {
+    freeTestMoveTarget = null;
+    freeTestAttackTarget = false;
+    vfxOrigin = { x: 260, y: 240 };
+    vfxTarget = { x: 315, y: 240 };
+    heroFacing = "right";
+    drawSimulatorFrame(performance.now());
+  });
 
   window.addEventListener("keydown", (ev) => {
     const galModal = document.getElementById("modal-vfx-gallery");
@@ -2997,6 +3094,40 @@ export function createAnimationsModule(ctx) {
     simCanvas.addEventListener("mousedown", (ev) => {
       const pt = getCanvasCoords(ev);
 
+      if (arenaTestMode) {
+        dragInfo = null;
+        const distToTarget = Math.hypot(pt.x - vfxTarget.x, pt.y - (vfxTarget.y - 24));
+        const hero = heroesList.find((h) => h.id === selectedHeroId);
+        const sk1 = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === 1);
+        if (distToTarget <= 42) {
+          const adx = vfxTarget.x - vfxOrigin.x;
+          const ady = vfxTarget.y - vfxOrigin.y;
+          heroFacing = Math.abs(adx) >= Math.abs(ady) ? (adx < 0 ? "left" : "right") : (ady < 0 ? "up" : "down");
+          const attackReach = Math.max(64, Math.min(260, Number(sk1?.range || 68)));
+          if (Math.hypot(adx, ady) <= attackReach) {
+            freeTestMoveTarget = null;
+            freeTestAttackTarget = false;
+            if (sk1) {
+              selectHeroSkill({ ...sk1, heroName: hero?.name || selectedHeroId, heroSprite: hero?.sprite_key || selectedHeroId });
+            }
+            freeTestCastSlot = 1;
+            freeTestCastUntil = Date.now() + 220;
+            playOnce();
+            renderFreeTestHotbar();
+          } else {
+            freeTestAttackTarget = true;
+            freeTestMoveTarget = { x: vfxTarget.x, y: vfxTarget.y };
+          }
+        } else {
+          freeTestAttackTarget = false;
+          freeTestMoveTarget = {
+            x: Math.max(24, Math.min((simCanvas.width || 800) - 24, pt.x)),
+            y: Math.max(56, Math.min((simCanvas.height || 480) - 14, pt.y))
+          };
+        }
+        return;
+      }
+
       if (pathPickStep === 1) {
         startPin = { offX: Math.round(pt.x - vfxOrigin.x), offY: Math.round(pt.y - vfxOrigin.y) };
         pathPickStep = 2;
@@ -3066,7 +3197,7 @@ export function createAnimationsModule(ctx) {
     });
 
     simCanvas.addEventListener("mousemove", (ev) => {
-      if (!dragInfo) return;
+      if (arenaTestMode || !dragInfo) return;
       const pt = getCanvasCoords(ev);
       if (dragInfo.mode === "hero") {
         vfxOrigin = pt;
@@ -3190,17 +3321,6 @@ export function createAnimationsModule(ctx) {
 
     window.addEventListener("mouseup", () => { dragInfo = null; });
   }
-
-  window.addEventListener("keydown", (ev) => {
-    const tab = document.getElementById("tab-animations");
-    if (!tab || !tab.classList.contains("active")) return;
-    if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    const n = Number(ev.key);
-    if (n >= 1 && n <= 8 && selectedHeroId) {
-      const sk = allHeroSkills.find((s) => s.hero_id === selectedHeroId && Number(s.slot) === n);
-      if (sk) selectHeroSkill(sk);
-    }
-  });
 
   // =========================================================================
   // EDITOR REAL DE SPRITESHEET (#modal-vfx-sheet-editor)

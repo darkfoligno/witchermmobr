@@ -2761,6 +2761,32 @@ html, body.rpg-maker-desktop {
   padding-bottom: 5px;
   border-bottom: 1px solid #262421;
 }
+.vfx-studio-grid.vfx-freetest-active {
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+.vfx-studio-grid.vfx-freetest-active .vfx-col-right,
+.vfx-studio-grid.vfx-freetest-active #vfx-4dir-ministrip,
+.vfx-studio-grid.vfx-freetest-active .vfx-edit-only {
+  display: none !important;
+}
+.vfx-studio-grid:not(.vfx-freetest-active) .vfx-freetest-only {
+  display: none !important;
+}
+.vfx-freetest-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 3px 10px;
+  background: rgba(12, 10, 8, 0.86);
+  border: 1px solid rgba(197, 160, 89, 0.35);
+  border-radius: 4px;
+  color: #cbbda2;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .vfx-freetest-hotbar {
   position: absolute;
   left: 50%;
@@ -2768,27 +2794,39 @@ html, body.rpg-maker-desktop {
   transform: translateX(-50%);
   z-index: 5;
   display: flex;
-  gap: 4px;
-  padding: 4px 6px;
-  background: rgba(14, 12, 10, 0.92);
-  border: 1px solid #5a4829;
-  border-radius: 4px;
+  flex-wrap: nowrap;
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(14, 12, 10, 0.94);
+  border: 1px solid #6b5332;
+  border-radius: 5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
 }
 .vfx-freetest-slot {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
+  gap: 5px;
+  padding: 5px 9px;
   background: #1b1815;
-  border: 1px solid #383026;
-  border-radius: 3px;
-  color: #cbbda2;
-  font-size: 0.67rem;
+  border: 1px solid #3f3528;
+  border-radius: 4px;
+  color: #dfd3ba;
+  font-size: 0.71rem;
   cursor: pointer;
-  max-width: 96px;
+  min-width: 82px;
+  max-width: 145px;
+  flex: 0 0 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+.vfx-freetest-slot.is-casting {
+  border-color: #f6e05e;
+  background: #3a2b16;
+  transform: scale(0.97);
 }
 .vfx-freetest-slot.active,
 .vfx-freetest-slot:hover {

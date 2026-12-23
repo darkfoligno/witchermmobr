@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
-  <link rel="icon" href="/assets/favicon.png?v=20261222_qaEmergencyAdmin" type="image/png">
-  <link rel="shortcut icon" href="/favicon.ico?v=20261222_qaEmergencyAdmin">
-  <link rel="stylesheet" href="/css/admin.css?v=20261222_qaEmergencyAdmin">
+  <link rel="icon" href="/assets/favicon.png?v=20261223_freeTestSandbox" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261223_freeTestSandbox">
+  <link rel="stylesheet" href="/css/admin.css?v=20261223_freeTestSandbox">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -801,15 +801,21 @@
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; height:40px; min-height:40px; border-bottom:1px solid #4a3828; padding-bottom:4px; box-sizing:border-box; flex-shrink:0;">
             <div style="display:flex; align-items:center; gap:10px; min-width:0;">
               <div id="vfx-stage-title" style="font-size:0.88rem; color:#ecc94b; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Geralt — [1] Corte do Lobo Branco</div>
-              <div id="vfx-sim-distance-badge" style="font-size:0.72rem; color:#68d391; font-weight:bold; white-space:nowrap;">72px (2.3t)</div>
+              <div id="vfx-sim-distance-badge" class="vfx-edit-only" style="font-size:0.72rem; color:#68d391; font-weight:bold; white-space:nowrap;">72px (2.3t)</div>
             </div>
             <div style="display:flex; gap:5px; align-items:center; flex-shrink:0;">
               <div style="display:inline-flex; background:#121110; border:1px solid #3a3024; border-radius:4px; padding:2px; gap:2px;">
                 <button type="button" id="btn-vfx-arena-edit" class="btn-micro active" style="padding:3px 8px; font-size:0.69rem; font-weight:bold; background:#2b2116; border-color:#c5a059; color:#f6e05e;">Modo Edição</button>
                 <button type="button" id="btn-vfx-arena-freetest" class="btn-micro" style="padding:3px 8px; font-size:0.69rem; font-weight:bold; background:transparent; border-color:transparent; color:#b8ad99;">Modo Teste Livre</button>
               </div>
-              <button type="button" id="btn-vfx-autofit" class="btn-micro vfx-legacy-only" style="background:#262421; border-color:#c5a059; color:#f3e9d2; padding:4px 9px; font-weight:bold;">Auto-Encaixar</button>
-              <button type="button" id="btn-vfx-vision-align" class="btn-micro" style="background:#2d223b; border-color:#805ad5; color:#e9d8fd; padding:4px 9px; font-weight:bold;">Gemini Vision</button>
+              <div class="vfx-freetest-only" style="display:inline-flex; align-items:center; gap:4px; background:#121110; border:1px solid #3a3024; border-radius:4px; padding:2px 5px;">
+                <button type="button" id="btn-vfx-ft-zoom-out" class="btn-micro" style="padding:2px 7px; font-weight:bold;" title="Reduzir zoom">-</button>
+                <strong id="vfx-ft-zoom-label" style="font-size:0.69rem; color:#ecc94b; min-width:30px; text-align:center;">1.4x</strong>
+                <button type="button" id="btn-vfx-ft-zoom-in" class="btn-micro" style="padding:2px 7px; font-weight:bold;" title="Aumentar zoom">+</button>
+                <button type="button" id="btn-vfx-ft-reset-pos" class="btn-micro" style="padding:2px 7px; font-size:0.68rem;">Resetar Posição</button>
+              </div>
+              <button type="button" id="btn-vfx-autofit" class="btn-micro vfx-legacy-only vfx-edit-only" style="background:#262421; border-color:#c5a059; color:#f3e9d2; padding:4px 9px; font-weight:bold;">Auto-Encaixar</button>
+              <button type="button" id="btn-vfx-vision-align" class="btn-micro vfx-edit-only" style="background:#2d223b; border-color:#805ad5; color:#e9d8fd; padding:4px 9px; font-weight:bold;">Gemini Vision</button>
             </div>
           </div>
 
@@ -817,6 +823,7 @@
           <div id="vfx-stage-wrap" style="position:relative; width:100%; flex:1 1 auto; min-height:420px; background:#120e0a; border:1px solid #705335; border-radius:6px; overflow:hidden; box-sizing:border-box;">
             <canvas id="anim-test-canvas" width="800" height="480" style="width:100%; height:100%; cursor:grab; display:block;"></canvas>
             <div id="vfx-arena-zoom-badge" style="position:absolute; right:8px; top:8px; z-index:4; background:rgba(16,12,8,0.82); border:1px solid #5a452e; color:#ecc94b; font-size:0.68rem; font-weight:bold; padding:3px 8px; border-radius:4px; pointer-events:none;">Zoom: 1.0x (Scroll p/ Zoom)</div>
+            <div id="vfx-freetest-hint" class="vfx-freetest-hint vfx-freetest-only">WASD ou Clique no chão p/ andar • Clique no alvo ou teclas 1–8 p/ atacar</div>
             <div id="vfx-freetest-hotbar" class="vfx-freetest-hotbar hidden"></div>
 
             <div id="vfx-vision-error-banner" class="hidden" style="position:absolute; left:8px; right:8px; top:8px; z-index:6; background:rgba(120,24,24,0.95); border:1px solid #fc8181; color:#fed7d7; border-radius:5px; padding:6px 10px; font-size:0.74rem; font-weight:bold;"></div>
@@ -5082,8 +5089,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261222_qaEmergencyAdmin"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261222_qaEmergencyAdmin"></script>
-  <script type="module" src="/js/admin.js?v=20261222_qaEmergencyAdmin"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261223_freeTestSandbox"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261223_freeTestSandbox"></script>
+  <script type="module" src="/js/admin.js?v=20261223_freeTestSandbox"></script>
 </body>
 </html>

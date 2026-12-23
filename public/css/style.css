@@ -9211,12 +9211,24 @@ body {
   font-size: 0.78rem !important;
 }
 
-/* 2. HABILIDADES EM 2 COLUNAS */
+/* 2. HABILIDADES EM 2 COLUNAS (Responsivo sem sobreposição) */
+.skills-modal-window {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+#modal-skills .modal-header {
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+
 .skills-two-column-layout {
   display: flex !important;
-  gap: 16px !important;
+  gap: 14px !important;
+  flex: 1 1 auto !important;
   min-height: 0 !important;
-  max-height: calc(88vh - 110px) !important;
+  max-height: calc(88vh - 96px) !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   box-sizing: border-box !important;
@@ -9225,7 +9237,8 @@ body {
 
 .skills-grid-pane {
   flex: 0 0 320px !important;
-  max-width: 330px !important;
+  max-width: 340px !important;
+  min-height: 0 !important;
   background: rgba(10, 8, 6, 0.75) !important;
   border: 1px solid #3d2a14 !important;
   border-radius: 4px !important;
@@ -9237,9 +9250,9 @@ body {
 
 .skills-compact-grid {
   display: grid !important;
-  grid-template-columns: repeat(2, 1fr) !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 8px !important;
-  max-height: 440px !important;
+  max-height: min(440px, 56vh) !important;
   overflow-y: auto !important;
   padding-right: 4px !important;
 }
@@ -9306,15 +9319,38 @@ body {
 .skill-detail-pane {
   flex: 1 1 0 !important;
   min-width: 0 !important;
+  min-height: 0 !important;
   overflow-x: hidden !important;
+  overflow-y: auto !important;
   background: rgba(14, 11, 8, 0.85) !important;
   border: 1px solid #5a4223 !important;
   border-radius: 4px !important;
-  padding: 16px !important;
+  padding: 14px !important;
   display: flex !important;
   flex-direction: column !important;
-  justify-content: space-between !important;
+  justify-content: flex-start !important;
+  gap: 12px !important;
   box-sizing: border-box !important;
+}
+
+@media (max-width: 860px) {
+  .skills-two-column-layout {
+    flex-direction: column !important;
+  }
+  .skills-grid-pane {
+    flex: 0 0 auto !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+  .skills-compact-grid {
+    max-height: 220px !important;
+  }
+}
+
+@media (max-width: 520px) {
+  .skills-compact-grid {
+    grid-template-columns: 1fr !important;
+  }
 }
 
 .skill-detail-header {

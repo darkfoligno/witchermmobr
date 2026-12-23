@@ -3935,6 +3935,18 @@ export class UIManager {
     const lvlEl = document.getElementById("stat-level");
     if (lvlEl) lvlEl.innerText = player.level ?? 0;
 
+    const pdNameEl = document.getElementById("paperdoll-hero-name");
+    if (pdNameEl) pdNameEl.textContent = heroDisplayName;
+    const pdLevelEl = document.getElementById("paperdoll-hero-level");
+    if (pdLevelEl) {
+      const clsName = player.archetype || player.title || (player.sprite === "geralt" ? "Bruxo" : "Combatente");
+      pdLevelEl.textContent = `${clsName} • Nv. ${player.level || 1}`;
+    }
+    const pdAtkEl = document.getElementById("paperdoll-val-atk");
+    if (pdAtkEl) pdAtkEl.textContent = player.attack ?? player.physAtk ?? 48;
+    const pdDefEl = document.getElementById("paperdoll-val-def");
+    if (pdDefEl) pdDefEl.textContent = player.defense ?? player.physDef ?? 28;
+
     const hpEl = document.getElementById("stat-hp");
     if (hpEl) hpEl.innerText = `${player.hp ?? 0} / ${player.maxHp ?? 0}`;
 
@@ -4075,66 +4087,26 @@ export class UIManager {
     // Escala do Radar: 1px de tela do minimapa = ~5px do mundo (alcance visível de ~350px)
     const worldScale = 0.18;
 
-    // 2. Áreas de Safe Zone do mapa atual (1 bloco verde liso contínuo + contorno externo único, zero grade)
+    // 2. Áreas de Safe Zone do mapa atual (retângulos exatos sem quantização de grade)
     const activeScene = window.gameScene || window.phaserGame?.scene?.getScene("GameScene");
     const safeZones = activeScene?.safeZones;
     if (Array.isArray(safeZones) && safeZones.length > 0) {
-      const firstZ = safeZones.find((z) => z && Number(z.w || z.width || 0) > 0);
-      const unitW = Math.max(8, Number(firstZ?.w || firstZ?.width || 32));
-      const unitH = Math.max(8, Number(firstZ?.h || firstZ?.height || 32));
-      const cellSet = new Set();
-      const cells = [];
-
+      ctx.save();
+      ctx.fillStyle = "rgba(34, 197, 94, 0.24)";
+      ctx.strokeStyle = "rgba(74, 222, 128, 0.72)";
+      ctx.lineWidth = 1;
       for (const z of safeZones) {
         const zw = Number(z?.w || z?.width || 0);
         const zh = Number(z?.h || z?.height || 0);
         if (zw <= 0 || zh <= 0) continue;
-        const gx0 = Math.round(Number(z.x || 0) / unitW);
-        const gy0 = Math.round(Number(z.y || 0) / unitH);
-        const spanX = Math.max(1, Math.round(zw / unitW));
-        const spanY = Math.max(1, Math.round(zh / unitH));
-        for (let dx = 0; dx < spanX; dx++) {
-          for (let dy = 0; dy < spanY; dy++) {
-            const gx = gx0 + dx;
-            const gy = gy0 + dy;
-            const key = `${gx},${gy}`;
-            if (!cellSet.has(key)) {
-              cellSet.add(key);
-              cells.push([gx, gy]);
-            }
-          }
-        }
+        const zx = cx + (Number(z.x || 0) - player.x) * worldScale;
+        const zy = cy + (Number(z.y || 0) - player.y) * worldScale;
+        const rw = Math.max(2, zw * worldScale);
+        const rh = Math.max(2, zh * worldScale);
+        ctx.fillRect(zx, zy, rw, rh);
+        ctx.strokeRect(zx, zy, rw, rh);
       }
-
-      if (cells.length > 0) {
-        ctx.save();
-        ctx.fillStyle = "rgba(34, 197, 94, 0.32)";
-        const cellW = unitW * worldScale;
-        const cellH = unitH * worldScale;
-        const drawW = Math.ceil(cellW);
-        const drawH = Math.ceil(cellH);
-        for (const [gx, gy] of cells) {
-          const zx = cx + (gx * unitW - player.x) * worldScale;
-          const zy = cy + (gy * unitH - player.y) * worldScale;
-          ctx.fillRect(Math.floor(zx), Math.floor(zy), drawW, drawH);
-        }
-
-        ctx.strokeStyle = "rgba(74, 222, 128, 0.85)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (const [gx, gy] of cells) {
-          const x0 = cx + (gx * unitW - player.x) * worldScale;
-          const y0 = cy + (gy * unitH - player.y) * worldScale;
-          const x1 = x0 + cellW;
-          const y1 = y0 + cellH;
-          if (!cellSet.has(`${gx},${gy - 1}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); }
-          if (!cellSet.has(`${gx},${gy + 1}`)) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1); }
-          if (!cellSet.has(`${gx - 1},${gy}`)) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1); }
-          if (!cellSet.has(`${gx + 1},${gy}`)) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); }
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
+      ctx.restore();
     }
 
     // 2.5 NPCs completos no Minimapa (Missões !/?, Fast Travel, Leilão Vivaldi, Heróis Crach, Comerciantes)

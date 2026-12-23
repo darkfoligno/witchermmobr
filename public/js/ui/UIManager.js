@@ -1,6 +1,145 @@
 import { escapeHtml, renderChatMessageHtml, renderPartyMemberRowHtml } from "./safeRender.js";
 import { getHeroBothStances, getHeroStanceConfig } from "../data/HeroStances.js";
 
+const EYE_OPEN_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_CLOSED_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+const HERO_PASSIVE_SUMMARIES = {
+  cerys: "Bloqueia golpes pesados com o escudo e devolve contra-ataques precisos.",
+  ciri: "Teleporta-se pelo campo com alta mobilidade e golpes críticos letais.",
+  dandelion: "Inspira aliados com baladas que ampliam atributos e desorientam inimigos.",
+  dettlaff: "Dilacera alvos acumulando sangramento intenso e recupera vida em combate.",
+  dijkstra: "Marca alvos vulneráveis e arma emboscadas que ampliam o dano da equipe.",
+  eskel: "Sustenta a linha de frente com Égide do Lobo e contra-ataques defensivos.",
+  filippa: "Domina o campo com prismas arcanos, silêncio e neutralização mágica.",
+  fringilla: "Alterna ilusões sombrias, esquivas mágicas e rajadas de fogo nilfgaardianas.",
+  geralt: "Mestre versátil de espadas e Sinais, alternando sangramento, impacto e escudo Quen.",
+  hjalmar: "Entra em fúria crescente de Skellige, amplificando o poder conforme a luta avança.",
+  iorveth: "Ataca à distância com altíssima precisão, esquiva ágil e evolução acelerada.",
+  keira: "Combina relâmpagos de controle em grupo com barreiras protetoras e névoa.",
+  lambert: "Especialista tático em besta, bombas explosivas e armadilhas de alcance.",
+  letho: "Brutalidade da Escola da Víbora com golpes pesados, derrubada e veneno contínuo.",
+  morkvarg: "Predador amaldiçoado com regeneração contínua e garras de sangramento profundo.",
+  olgierd: "Duelista preciso que recompensa aparos perfeitos e cortes flamejantes com críticos.",
+  priscilla: "Sustenta aliados em lutas longas com melodias curativas e controle suave.",
+  regis: "Combina alquimia corrosiva com drenagem vital em média distância.",
+  saskia: "Vanguarda dracônica de resistência extrema e habilidades de alto impacto.",
+  shani: "Médica de campo focada em cura direta, purificação de efeitos e proteção.",
+  syanna: "Ataca das sombras aplicando venenos letais e sangramento antes de recuar.",
+  triss: "Incendeia grupos inteiros com meteoros, bolas de fogo e queimaduras contínuas.",
+  vivienne: "Encantadora elemental dos ventos com altíssimo poder mágico, energia e esquiva.",
+  vlodimir: "Duelista espectral de estocadas ágeis e esquiva elevada contra golpes físicos.",
+  yennefer: "Conjura relâmpagos, corvos e magia arcana explosiva à distância.",
+  zoltan: "Muralha anã de machado pesado, provocação em área e proteção aos aliados."
+};
+
+const HERO_STANCE_SUMMARIES = {
+  cerys: {
+    a: "Ergue parede de escudos para proteger aliados e contra-ataca com atordoamento.",
+    b: "Marca alvo prioritário para acelerar o grupo e reduzir recargas."
+  },
+  ciri: {
+    a: "Salta para o flanco com corte extra e esquiva elevada.",
+    b: "Detona onda dimensional em área e acelera magias ao abater."
+  },
+  dandelion: {
+    a: "Cega inimigos enfraquecidos, recupera vigor e contra-ataca ao esquivar.",
+    b: "Emite ondas musicais que curam aliados, purificam e geram escudo."
+  },
+  dettlaff: {
+    a: "Fica inatingível ao esquivar, drenando sangue e vigor próximos.",
+    b: "Aplica hemorragia letal com ataques duplos e alto roubo vital."
+  },
+  dijkstra: {
+    a: "Marca pontos fracos para o grupo e gera escudo tático.",
+    b: "Cria aura anti-magia protetora que silencia conjuradores inimigos."
+  },
+  eskel: {
+    a: "Imbui a espada com Sinais elementais e acelera outras conjurações.",
+    b: "Acumula postura defensiva para provocar inimigos e erguer escudo."
+  },
+  filippa: {
+    a: "Aumenta mobilidade e assume forma de coruja para escapar ilesa.",
+    b: "Invoca coruja arcana que dispara projéteis cegantes em cada magia."
+  },
+  fringilla: {
+    a: "Cria clone ilusório que absorve golpes, cega e concede invisibilidade.",
+    b: "Dispara projéteis teleguiados que perfuram defesas mágicas."
+  },
+  geralt: {
+    a: "Ataques em arco aplicam óleo letal e restauram vida ao abater.",
+    b: "Marca o duelo com crítico crescente e apara golpes automáticos."
+  },
+  hjalmar: {
+    a: "Amplifica o poder contra chefões e gera escudo em golpes pesados.",
+    b: "Fica mais veloz e letal conforme a vida cai em frenesi."
+  },
+  iorveth: {
+    a: "Disparos rápidos à distância com precisão crítica crescente.",
+    b: "Aumenta velocidade de ataque, esquiva ágil e dano em marcados."
+  },
+  keira: {
+    a: "Curas e escudos ricocheteiam para o aliado mais ferido.",
+    b: "Conjura relâmpagos em cadeia que atordoam após sequência mágica."
+  },
+  lambert: {
+    a: "Golpes pelas costas causam sangramento profundo e invisibilidade tática.",
+    b: "Amplia o alcance e enraíza inimigos presos em armadilhas."
+  },
+  letho: {
+    a: "Alternar espada e Sinais detona venenos acumulados em área.",
+    b: "Foco em alvo único com veneno paralisante e execução brutal."
+  },
+  morkvarg: {
+    a: "Converte golpes e uivos em cura contínua para si e aliados.",
+    b: "Dilacera inimigos com sangramento que cura e reinicia avanços."
+  },
+  olgierd: {
+    a: "Dispara cortes dimensionais que ignoram armadura e sangram.",
+    b: "Resiste a golpes letais, apara ataques frontais e regenera rápido."
+  },
+  priscilla: {
+    a: "Cria aura musical que regenera aliados e reduz recargas defensivas.",
+    b: "Notas dissonantes causam dano em área, lentidão e silêncio."
+  },
+  regis: {
+    a: "Cura aliados, purifica maldições e enfraquece o ataque inimigo.",
+    b: "Garras drenam sangue para curar Régis e prolongam sangramentos."
+  },
+  saskia: {
+    a: "Reforça defesa física e resistência elemental na linha de frente.",
+    b: "Desperta forma dracônica com aura dourada e sopro ampliado."
+  },
+  shani: {
+    a: "Dobra a potência de cura em aliados feridos com escudo.",
+    b: "Aplica veneno necrótico e hemorragia que detonam dano extra."
+  },
+  syanna: {
+    a: "Combina golpes e habilidades aplicando veneno e sangramento juntos.",
+    b: "Entra em furtividade tática ao recuar com alta esquiva."
+  },
+  triss: {
+    a: "Inimigos incendiados explodem em área espalhando chamas.",
+    b: "Magias de fogo curam aliados, purificam e erguem escudo de brasas."
+  },
+  vivienne: {
+    a: "Conjuração fluida dos ventos com alta energia e marcas de Oriol.",
+    b: "Manifesta o Oriol com aura dourada, agilidade e marcas dobradas."
+  },
+  vlodimir: {
+    a: "Esquiva espectral elevada com imunidade a controles de movimento.",
+    b: "Libera energia poltergeist em área causando pânico nos inimigos."
+  },
+  yennefer: {
+    a: "Drena energia, remove bônus inimigos e prolonga silêncio arcano.",
+    b: "Entra em frenesi sem custo mágico disparando ecos arcanos."
+  },
+  zoltan: {
+    a: "Rasga a armadura inimiga e acelera golpes em alvos sangrando.",
+    b: "Imune a empurrões, ergue escudo de pedra e reflete golpes."
+  }
+};
+
 export class UIManager {
   constructor(socket) {
     this.socket = socket;
@@ -905,145 +1044,6 @@ export class UIManager {
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-const EYE_OPEN_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
-const EYE_CLOSED_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c8a258" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
-
-const HERO_PASSIVE_SUMMARIES = {
-  cerys: "Bloqueia golpes pesados com o escudo e devolve contra-ataques precisos.",
-  ciri: "Teleporta-se pelo campo com alta mobilidade e golpes críticos letais.",
-  dandelion: "Inspira aliados com baladas que ampliam atributos e desorientam inimigos.",
-  dettlaff: "Dilacera alvos acumulando sangramento intenso e recupera vida em combate.",
-  dijkstra: "Marca alvos vulneráveis e arma emboscadas que ampliam o dano da equipe.",
-  eskel: "Sustenta a linha de frente com Égide do Lobo e contra-ataques defensivos.",
-  filippa: "Domina o campo com prismas arcanos, silêncio e neutralização mágica.",
-  fringilla: "Alterna ilusões sombrias, esquivas mágicas e rajadas de fogo nilfgaardianas.",
-  geralt: "Mestre versátil de espadas e Sinais, alternando sangramento, impacto e escudo Quen.",
-  hjalmar: "Entra em fúria crescente de Skellige, amplificando o poder conforme a luta avança.",
-  iorveth: "Ataca à distância com altíssima precisão, esquiva ágil e evolução acelerada.",
-  keira: "Combina relâmpagos de controle em grupo com barreiras protetoras e névoa.",
-  lambert: "Especialista tático em besta, bombas explosivas e armadilhas de alcance.",
-  letho: "Brutalidade da Escola da Víbora com golpes pesados, derrubada e veneno contínuo.",
-  morkvarg: "Predador amaldiçoado com regeneração contínua e garras de sangramento profundo.",
-  olgierd: "Duelista preciso que recompensa aparos perfeitos e cortes flamejantes com críticos.",
-  priscilla: "Sustenta aliados em lutas longas com melodias curativas e controle suave.",
-  regis: "Combina alquimia corrosiva com drenagem vital em média distância.",
-  saskia: "Vanguarda dracônica de resistência extrema e habilidades de alto impacto.",
-  shani: "Médica de campo focada em cura direta, purificação de efeitos e proteção.",
-  syanna: "Ataca das sombras aplicando venenos letais e sangramento antes de recuar.",
-  triss: "Incendeia grupos inteiros com meteoros, bolas de fogo e queimaduras contínuas.",
-  vivienne: "Encantadora elemental dos ventos com altíssimo poder mágico, energia e esquiva.",
-  vlodimir: "Duelista espectral de estocadas ágeis e esquiva elevada contra golpes físicos.",
-  yennefer: "Conjura relâmpagos, corvos e magia arcana explosiva à distância.",
-  zoltan: "Muralha anã de machado pesado, provocação em área e proteção aos aliados."
-};
-
-const HERO_STANCE_SUMMARIES = {
-  cerys: {
-    a: "Ergue parede de escudos para proteger aliados e contra-ataca com atordoamento.",
-    b: "Marca alvo prioritário para acelerar o grupo e reduzir recargas."
-  },
-  ciri: {
-    a: "Salta para o flanco com corte extra e esquiva elevada.",
-    b: "Detona onda dimensional em área e acelera magias ao abater."
-  },
-  dandelion: {
-    a: "Cega inimigos enfraquecidos, recupera vigor e contra-ataca ao esquivar.",
-    b: "Emite ondas musicais que curam aliados, purificam e geram escudo."
-  },
-  dettlaff: {
-    a: "Fica inatingível ao esquivar, drenando sangue e vigor próximos.",
-    b: "Aplica hemorragia letal com ataques duplos e alto roubo vital."
-  },
-  dijkstra: {
-    a: "Marca pontos fracos para o grupo e gera escudo tático.",
-    b: "Cria aura anti-magia protetora que silencia conjuradores inimigos."
-  },
-  eskel: {
-    a: "Imbui a espada com Sinais elementais e acelera outras conjurações.",
-    b: "Acumula postura defensiva para provocar inimigos e erguer escudo."
-  },
-  filippa: {
-    a: "Aumenta mobilidade e assume forma de coruja para escapar ilesa.",
-    b: "Invoca coruja arcana que dispara projéteis cegantes em cada magia."
-  },
-  fringilla: {
-    a: "Cria clone ilusório que absorve golpes, cega e concede invisibilidade.",
-    b: "Dispara projéteis teleguiados que perfuram defesas mágicas."
-  },
-  geralt: {
-    a: "Ataques em arco aplicam óleo letal e restauram vida ao abater.",
-    b: "Marca o duelo com crítico crescente e apara golpes automáticos."
-  },
-  hjalmar: {
-    a: "Amplifica o poder contra chefões e gera escudo em golpes pesados.",
-    b: "Fica mais veloz e letal conforme a vida cai em frenesi."
-  },
-  iorveth: {
-    a: "Disparos rápidos à distância com precisão crítica crescente.",
-    b: "Aumenta velocidade de ataque, esquiva ágil e dano em marcados."
-  },
-  keira: {
-    a: "Curas e escudos ricocheteiam para o aliado mais ferido.",
-    b: "Conjura relâmpagos em cadeia que atordoam após sequência mágica."
-  },
-  lambert: {
-    a: "Golpes pelas costas causam sangramento profundo e invisibilidade tática.",
-    b: "Amplia o alcance e enraíza inimigos presos em armadilhas."
-  },
-  letho: {
-    a: "Alternar espada e Sinais detona venenos acumulados em área.",
-    b: "Foco em alvo único com veneno paralisante e execução brutal."
-  },
-  morkvarg: {
-    a: "Converte golpes e uivos em cura contínua para si e aliados.",
-    b: "Dilacera inimigos com sangramento que cura e reinicia avanços."
-  },
-  olgierd: {
-    a: "Dispara cortes dimensionais que ignoram armadura e sangram.",
-    b: "Resiste a golpes letais, apara ataques frontais e regenera rápido."
-  },
-  priscilla: {
-    a: "Cria aura musical que regenera aliados e reduz recargas defensivas.",
-    b: "Notas dissonantes causam dano em área, lentidão e silêncio."
-  },
-  regis: {
-    a: "Cura aliados, purifica maldições e enfraquece o ataque inimigo.",
-    b: "Garras drenam sangue para curar Régis e prolongam sangramentos."
-  },
-  saskia: {
-    a: "Reforça defesa física e resistência elemental na linha de frente.",
-    b: "Desperta forma dracônica com aura dourada e sopro ampliado."
-  },
-  shani: {
-    a: "Dobra a potência de cura em aliados feridos com escudo.",
-    b: "Aplica veneno necrótico e hemorragia que detonam dano extra."
-  },
-  syanna: {
-    a: "Combina golpes e habilidades aplicando veneno e sangramento juntos.",
-    b: "Entra em furtividade tática ao recuar com alta esquiva."
-  },
-  triss: {
-    a: "Inimigos incendiados explodem em área espalhando chamas.",
-    b: "Magias de fogo curam aliados, purificam e erguem escudo de brasas."
-  },
-  vivienne: {
-    a: "Conjuração fluida dos ventos com alta energia e marcas de Oriol.",
-    b: "Manifesta o Oriol com aura dourada, agilidade e marcas dobradas."
-  },
-  vlodimir: {
-    a: "Esquiva espectral elevada com imunidade a controles de movimento.",
-    b: "Libera energia poltergeist em área causando pânico nos inimigos."
-  },
-  yennefer: {
-    a: "Drena energia, remove bônus inimigos e prolonga silêncio arcano.",
-    b: "Entra em frenesi sem custo mágico disparando ecos arcanos."
-  },
-  zoltan: {
-    a: "Rasga a armadura inimiga e acelera golpes em alvos sangrando.",
-    b: "Imune a empurrões, ergue escudo de pedra e reflete golpes."
-  }
-};
-
         if (input.type === "password") {
           input.type = "text";
           btn.innerHTML = EYE_CLOSED_SVG;
@@ -1686,8 +1686,15 @@ const HERO_STANCE_SUMMARIES = {
     const eff = window.WitcherAudio?.getAmbientVolume?.() ?? 0.6;
     const active = Boolean(this.audioPlaying) && eff > 0;
     if (this.masterGain && this.audioCtx) {
-      const targetGain = active ? Math.max(0.0001, eff * 0.5) : 0.0001;
-      this.masterGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.25);
+      const targetGain = active ? Math.max(0, eff * 0.5) : 0;
+      this.masterGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.08);
+      try {
+        if (!active && this.audioCtx.state === "running") {
+          this.audioCtx.suspend().catch(() => {});
+        } else if (active && this.audioCtx.state === "suspended") {
+          this.audioCtx.resume().catch(() => {});
+        }
+      } catch {}
     }
     if (toggleBtn) {
       if (iconSpan) iconSpan.innerHTML = active ? svgActive : svgMuted;
@@ -7391,6 +7398,7 @@ const HERO_STANCE_SUMMARIES = {
 
   playMissionConfirmSfx() {
     try {
+      if (window.WitcherAudio?.isChannelMuted?.("sfx") || (window.WitcherAudio?.getSfxVolume?.() ?? 1) <= 0) return;
       window.WitcherAudio?.playSfx?.("ui_confirm", 120);
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;

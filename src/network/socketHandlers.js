@@ -4730,10 +4730,10 @@ export function registerSocketHandlers(io, gameEngine) {
                   LEFT JOIN items it ON LOWER(it.id) = LOWER(gq.target_item_id)
                   LEFT JOIN npcs n ON LOWER(n.id) = LOWER(gq.npc_id)
                   LEFT JOIN maps mp ON LOWER(mp.id) = LOWER(gq.map_id)
-                  WHERE cq.character_id = ?`,
+                  WHERE cq.character_id = ? AND COALESCE(gq.status, 'active') != 'hidden'`,
             args: [currentPlayer.id]
           }),
-          db.execute("SELECT id, npc_id, min_level, max_level, target_count, prerequisite_quest_id FROM game_quests")
+          db.execute("SELECT id, npc_id, min_level, max_level, target_count, prerequisite_quest_id FROM game_quests WHERE COALESCE(status, 'active') != 'hidden'")
         ]);
         const gaunterQ = currentPlayer.flags?.gaunterActiveQuest;
         const enrichedQuests = (res.rows || []).map((r) => {
@@ -4748,8 +4748,10 @@ export function registerSocketHandlers(io, gameEngine) {
         const npcIndicators = {};
         const lvl = Number(currentPlayer.level || 1);
         for (const gq of (gqRes.rows || [])) {
+          const qid = String(gq.id || "");
+          if (qid.startsWith("q_roche_daily_") || qid.startsWith("q_ves_daily_") || qid.startsWith("q_gaunter_")) continue;
           let npcKey = gq.npc_id || null;
-          if (!npcKey && String(gq.id || "").startsWith("q_ves_")) npcKey = "ves";
+          if (!npcKey && qid.startsWith("q_ves_")) npcKey = "ves";
           if (!npcKey) continue;
           const cq = progMap.get(gq.id);
           if (cq && cq.status === "active") {
@@ -4759,19 +4761,44 @@ export function registerSocketHandlers(io, gameEngine) {
             }
           } else if (!cq) {
             const minL = Number(gq.min_level || 1);
+            const maxL = gq.max_level != null && Number(gq.max_level) > 0 ? Number(gq.max_level) : Infinity;
             const pre = String(gq.prerequisite_quest_id || "").trim();
-            if (lvl >= minL && (!pre || doneSet.has(pre))) {
+            if (lvl >= minL && lvl <= maxL && (!pre || doneSet.has(pre))) {
               if (npcIndicators[npcKey] !== "turn_in") npcIndicators[npcKey] = "available";
             }
           }
         }
         const today = getBrtResetKey();
         const f = currentPlayer.flags || {};
-        if (f.roche_daily_date !== today && npcIndicators.vernonroche !== "turn_in") {
-          npcIndicators.vernonroche = "available";
+
+        // Vernon Roche: ? somente se diária ativa e completa; ! somente se elegível hoje e sem diária ativa
+        const activeRoche = (res.rows || []).find((r) => r.status === "active" && String(r.quest_id || "").startsWith("q_roche_daily_cap"));
+        if (activeRoche) {
+          if (Number(activeRoche.progress || 0) >= Math.max(1, Number(activeRoche.target_count || 1))) {
+            npcIndicators.vernonroche = "turn_in";
+          }
+        } else if (!(f.roche_daily_date === today && f.roche_daily_done) && npcIndicators.vernonroche !== "turn_in") {
+          if (buildRocheDailyOffer(currentPlayer)?.ok) {
+            npcIndicators.vernonroche = "available";
+          }
         }
-        if (f.ves_daily_date !== today && npcIndicators.ves !== "turn_in") {
+
+        // Ves: ? somente se q_ves_daily_100 ativa e completa; ! somente se não fez hoje e não está ativa
+        const activeVes = progMap.get("q_ves_daily_100");
+        if (activeVes && activeVes.status === "active") {
+          if (Number(activeVes.progress || 0) >= Math.max(1, Number(activeVes.target_count || 100))) {
+            npcIndicators.ves = "turn_in";
+          }
+        } else if (!(f.ves_daily_date === today && f.ves_daily_done) && npcIndicators.ves !== "turn_in") {
           npcIndicators.ves = "available";
+        }
+
+        // Gaunter O'Dimm: ? somente se pacto ativo e completo; nunca ! enquanto pacto está ativo
+        if (gaunterQ && gaunterQ.id) {
+          const activeGaunter = progMap.get(gaunterQ.id);
+          if (activeGaunter && activeGaunter.status === "active" && Number(activeGaunter.progress || 0) >= Math.max(1, Number(activeGaunter.target_count || 1))) {
+            npcIndicators.gaunter = "turn_in";
+          }
         }
         socket.emit("quest_sync_data", { quests: enrichedQuests, npcIndicators });
       } catch (err) {

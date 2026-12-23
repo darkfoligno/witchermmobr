@@ -4707,6 +4707,16 @@ const MIGRATIONS = [
       await client.execute("UPDATE game_quests SET status = 'hidden' WHERE id IN ('q_roche_00','q_roche_01','q_roche_02','q_roche_03','q_roche_04','q_roche_05','q_roche_06','q_roche_07','q_roche_08','q_roche_09','q_roche_10')");
       await client.execute("UPDATE game_quests SET status = 'hidden' WHERE id LIKE 'q_ves_daily_%' AND id != 'q_ves_daily_100'");
     }
+  },
+  {
+    version: "060_qa_emergency_quest_cleanup",
+    description: "Oculta missões legadas órfãs (q_deliver_peles_ves, food_carne count=4, etc.) e limpa missões ocultas ativas em character_quests.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_060_qa_emergency_quest_cleanup");
+      await client.execute("UPDATE game_quests SET status = 'hidden' WHERE id IN ('q_deliver_peles_ves')");
+      await client.execute("UPDATE game_quests SET status = 'hidden' WHERE (LOWER(COALESCE(target_id, '')) = 'food_carne' OR LOWER(COALESCE(target_item_id, '')) = 'food_carne') AND target_count = 4");
+      await client.execute("DELETE FROM character_quests WHERE status = 'active' AND quest_id IN (SELECT id FROM game_quests WHERE status = 'hidden')");
+    }
   }
 ];
 

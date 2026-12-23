@@ -9973,6 +9973,7 @@ export class GameScene extends Phaser.Scene {
 
   _playMiningClinkSfx() {
     try {
+      if (window.WitcherAudio?.isChannelMuted?.("sfx") || (window.WitcherAudio?.getSfxVolume?.() ?? 1) <= 0) return;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       if (!this._miningAudioCtx) this._miningAudioCtx = new AudioCtx();

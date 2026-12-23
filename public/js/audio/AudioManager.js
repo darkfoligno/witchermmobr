@@ -94,11 +94,16 @@ class WitcherAudioManager {
   _sanitizeSettings(input) {
     const src = input && typeof input === "object" ? input : {};
     const ch = src.mutedChannels && typeof src.mutedChannels === "object" ? src.mutedChannels : {};
+    const normPct = (v, fb) => {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0 && n < 1) return clampPct(n * 100, fb);
+      return clampPct(v, fb);
+    };
     return {
-      master: clampPct(src.master, DEFAULT_AUDIO_SETTINGS.master),
-      bgm: clampPct(src.bgm, DEFAULT_AUDIO_SETTINGS.bgm),
-      sfx: clampPct(src.sfx, DEFAULT_AUDIO_SETTINGS.sfx),
-      ambient: clampPct(src.ambient, DEFAULT_AUDIO_SETTINGS.ambient),
+      master: normPct(src.master, DEFAULT_AUDIO_SETTINGS.master),
+      bgm: normPct(src.bgm, DEFAULT_AUDIO_SETTINGS.bgm),
+      sfx: normPct(src.sfx, DEFAULT_AUDIO_SETTINGS.sfx),
+      ambient: normPct(src.ambient, DEFAULT_AUDIO_SETTINGS.ambient),
       muted: Boolean(src.muted),
       mutedChannels: {
         bgm: Boolean(ch.bgm),
@@ -165,18 +170,24 @@ class WitcherAudioManager {
 
   applySettings() {
     const bgmVol = this.getBgmVolume();
-    const bgmMuted = this.isChannelMuted("bgm");
+    const bgmMuted = this.isChannelMuted("bgm") || bgmVol <= 0;
     if (this.currentBgmAudio) {
       this.currentBgmAudio.volume = bgmVol;
       this.currentBgmAudio.muted = bgmMuted;
+      if (bgmMuted) {
+        try { this.currentBgmAudio.pause(); } catch {}
+      } else if (this.currentBgmAudio.paused && this.currentBgmUrl) {
+        this.currentBgmAudio.play().catch(() => {});
+      }
     }
 
     const sfxVol = this.getSfxVolume();
-    const sfxMuted = this.isChannelMuted("sfx");
+    const sfxMuted = this.isChannelMuted("sfx") || sfxVol <= 0;
     for (const audio of this.sfxCache.values()) {
       try {
         audio.volume = sfxVol;
         audio.muted = sfxMuted;
+        if (sfxMuted) audio.pause();
       } catch {}
     }
 
@@ -184,8 +195,9 @@ class WitcherAudioManager {
       try {
         const phaserSound = window.phaserGame?.sound;
         if (phaserSound) {
-          phaserSound.mute = this.isMuted();
-          phaserSound.volume = clampPct(this._settings.master, 80) / 100;
+          const masterPct = clampPct(this._settings.master, 80);
+          phaserSound.mute = this.isMuted() || masterPct === 0;
+          phaserSound.volume = masterPct / 100;
         }
       } catch {}
       try {
@@ -240,10 +252,14 @@ class WitcherAudioManager {
   playBgmUrl(url) {
     if (!url) return;
     const resolved = url.startsWith("http") || url.startsWith("/") ? url : `/assets/audio/bgm/${url}`;
+    const bgmVol = this.getBgmVolume();
+    const bgmMuted = this.isChannelMuted("bgm") || bgmVol <= 0;
     if (this.currentBgmUrl === resolved && this.currentBgmAudio) {
-      this.currentBgmAudio.volume = this.getBgmVolume();
-      this.currentBgmAudio.muted = this.isChannelMuted("bgm");
-      if (this.currentBgmAudio.paused) {
+      this.currentBgmAudio.volume = bgmVol;
+      this.currentBgmAudio.muted = bgmMuted;
+      if (bgmMuted) {
+        try { this.currentBgmAudio.pause(); } catch {}
+      } else if (this.currentBgmAudio.paused) {
         this.currentBgmAudio.play().catch(() => {});
       }
       return;
@@ -253,9 +269,10 @@ class WitcherAudioManager {
     try {
       const audio = new Audio(resolved);
       audio.loop = true;
-      audio.volume = this.getBgmVolume();
-      audio.muted = this.isChannelMuted("bgm");
+      audio.volume = bgmVol;
+      audio.muted = bgmMuted;
       this.currentBgmAudio = audio;
+      if (bgmMuted) return;
       const p = audio.play();
       if (p && typeof p.catch === "function") {
         p.catch(() => {
@@ -263,7 +280,8 @@ class WitcherAudioManager {
             this._gestureBound = true;
             const resume = () => {
               this._gestureBound = false;
-              if (this.currentBgmAudio && this.currentBgmAudio.paused) {
+              const stillMuted = this.isChannelMuted("bgm") || this.getBgmVolume() <= 0;
+              if (!stillMuted && this.currentBgmAudio && this.currentBgmAudio.paused) {
                 this.currentBgmAudio.play().catch(() => {});
               }
               window.removeEventListener("pointerdown", resume);

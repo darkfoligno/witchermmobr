@@ -391,6 +391,14 @@ export class UIManager {
 
     window.addEventListener("player_level_up", (e) => {
       window.WitcherAudio?.playSfx("level_up", 300);
+      if (this.localPlayerState && Number.isFinite(Number(e?.detail?.level))) {
+        this.localPlayerState.level = Number(e.detail.level);
+        this.updatePlayerHUD(this.localPlayerState);
+        this.updateCharacterSheet(this.localPlayerState);
+        if (!document.getElementById("modal-inventory")?.classList.contains("hidden")) {
+          this.renderInventory?.();
+        }
+      }
       if (this.currentSkills) {
         this.setupHotbar(this.currentSkills, this.selectedHeroId || this.localPlayerState?.heroId);
       }
@@ -568,6 +576,11 @@ export class UIManager {
         this.localPlayerState.level = Number(payload.level);
         this.localPlayerState.flags = this.localPlayerState.flags || {};
         this.localPlayerState.flags.max_unlocked_level = Number(payload.level);
+        this.updatePlayerHUD(this.localPlayerState);
+        this.updateCharacterSheet(this.localPlayerState);
+        if (!document.getElementById("modal-inventory")?.classList.contains("hidden")) {
+          this.renderInventory?.();
+        }
       }
       if (Array.isArray(payload.skills) && payload.skills.length > 0) {
         this.currentSkills = payload.skills;
@@ -2749,7 +2762,12 @@ export class UIManager {
       btn.classList.toggle("active", isActive);
       const iconEl = btn.querySelector(".sword-icon");
       const nameEl = btn.querySelector(".sword-name");
-      if (iconEl) iconEl.textContent = cfg.icon;
+      if (iconEl) {
+        const isModeB = btn.dataset.sword === "silver" || btn.dataset.stance === "strong";
+        iconEl.innerHTML = isModeB
+          ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8Z"/></svg>`
+          : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/></svg>`;
+      }
       if (nameEl) nameEl.textContent = cfg.shortLabel;
       const sPro = cfg.summaryPro || cfg.pro || cfg.desc || "";
       const sContra = cfg.summaryContra || cfg.contra || "";
@@ -4093,8 +4111,6 @@ export class UIManager {
     if (Array.isArray(safeZones) && safeZones.length > 0) {
       ctx.save();
       ctx.fillStyle = "rgba(34, 197, 94, 0.24)";
-      ctx.strokeStyle = "rgba(74, 222, 128, 0.72)";
-      ctx.lineWidth = 1;
       for (const z of safeZones) {
         const zw = Number(z?.w || z?.width || 0);
         const zh = Number(z?.h || z?.height || 0);
@@ -4104,7 +4120,6 @@ export class UIManager {
         const rw = Math.max(2, zw * worldScale);
         const rh = Math.max(2, zh * worldScale);
         ctx.fillRect(zx, zy, rw, rh);
-        ctx.strokeRect(zx, zy, rw, rh);
       }
       ctx.restore();
     }

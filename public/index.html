@@ -17,9 +17,9 @@
   <meta name="theme-color" content="#140f0b">
   <link rel="canonical" href="https://www.whitewolfmmo.com/">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/assets/favicon.png?v=20261223_safeLevelSkillsVfxAudit" type="image/png">
-  <link rel="shortcut icon" href="/favicon.ico?v=20261223_safeLevelSkillsVfxAudit">
-  <link rel="apple-touch-icon" href="/assets/icons/witchericon.png?v=20261223_safeLevelSkillsVfxAudit">
+  <link rel="icon" href="/assets/favicon.png?v=20261223_hudSafeZoneFix" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261223_hudSafeZoneFix">
+  <link rel="apple-touch-icon" href="/assets/icons/witchericon.png?v=20261223_hudSafeZoneFix">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:site_name" content="The Witcher: Whitewolf Online (Fan Project)">
@@ -58,9 +58,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=MedievalSharp&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=20261223_safeLevelSkillsVfxAudit">
-  <link rel="stylesheet" href="/css/mobile-hud.css?v=20261223_safeLevelSkillsVfxAudit">
-  <script src="/js/i18n.js?v=20261223_safeLevelSkillsVfxAudit"></script>
+  <link rel="stylesheet" href="/css/style.css?v=20261223_hudSafeZoneFix">
+  <link rel="stylesheet" href="/css/mobile-hud.css?v=20261223_hudSafeZoneFix">
+  <script src="/js/i18n.js?v=20261223_hudSafeZoneFix"></script>
 </head>
 <body>
   <noscript>
@@ -815,43 +815,43 @@
 
       <!-- BARRA DE ATALHOS FLUIDA / CIRCULAR INFERIOR (ESTILO RODA DE SINAIS THE WITCHER 3) -->
       <nav class="tw3-hotbar-arc-container" id="tw3-hotbar">
-        <!-- Roda Central de Sinais & Habilidades The Witcher (8 Slots: 1 a 6 Sinais + 7 Andorinha + 8 Óleo) -->
-        <div class="tw3-skills-wheel-center" id="tw3-skills-wheel" style="border: none; background: transparent;">
-          <!-- Moldura Medieval CSS da Roda HUD -->
-
-          <!-- 6 Slots Circulares Gerados Dinamicamente nos Nós da Roda -->
-          <div class="tw3-skills-wheel-nodes" id="hud-hotbar-signs">
-            <!-- Injetado via setupHotbar -->
-          </div>
-
-          <!-- Centro da Roda: Postura / Espada [Z] e Nome da Habilidade Ativa -->
+        <div class="tw3-wheel-column">
+          <!-- Barra Compacta Acima da Roda: Postura / Espada [Z] (sem sobrepor o slot 5) -->
           <div class="tw3-wheel-center-hub">
             <div class="tw3-stance-pill" id="witcher-sword-indicator" title="Alternar Espada / Postura de Combate [Tecla Z]">
               <!-- Exibido para Bruxos -->
               <div class="stance-group witcher-swords-group" id="group-witcher-swords">
                 <button type="button" class="sword-toggle-btn active" id="btn-sword-steel" data-sword="steel" title="Espada de Aço [Z]">
-                  <span class="sword-icon">⚔️</span>
+                  <span class="sword-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/></svg></span>
                   <span class="sword-name">AÇO</span>
                 </button>
                 <button type="button" class="sword-toggle-btn" id="btn-sword-silver" data-sword="silver" title="Espada de Prata [Z]">
-                  <span class="sword-icon">🗡️</span>
+                  <span class="sword-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8Z"/></svg></span>
                   <span class="sword-name">PRATA</span>
                 </button>
               </div>
               <!-- Exibido para Não-Bruxos -->
               <div class="stance-group combat-stances-group hidden" id="group-combat-stances">
                 <button type="button" class="sword-toggle-btn active" id="btn-stance-agile" data-stance="agile" title="Postura Ágil [Z]">
-                  <span class="sword-icon">⚡</span>
+                  <span class="sword-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
                   <span class="sword-name">ÁGIL</span>
                 </button>
                 <button type="button" class="sword-toggle-btn" id="btn-stance-strong" data-stance="strong" title="Postura Forte [Z]">
-                  <span class="sword-icon">💥</span>
+                  <span class="sword-icon" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
                   <span class="sword-name">FORTE</span>
                 </button>
               </div>
             </div>
             <!-- Tooltip tradicional de habilidades e itens (oculto no centro da roda) -->
             <div class="tw3-active-skill-label hidden" id="tw3-active-skill-name" style="display: none !important;"></div>
+          </div>
+
+          <!-- Roda Central de Sinais & Habilidades The Witcher (8 Slots: 1 a 6 Sinais + 7 Andorinha + 8 Óleo) -->
+          <div class="tw3-skills-wheel-center" id="tw3-skills-wheel" style="border: none; background: transparent;">
+            <!-- 6 Slots Circulares Gerados Dinamicamente nos Nós da Roda -->
+            <div class="tw3-skills-wheel-nodes" id="hud-hotbar-signs">
+              <!-- Injetado via setupHotbar -->
+            </div>
           </div>
         </div>
 
@@ -2262,14 +2262,14 @@
   </div>
 
   <!-- Bibliotecas Frontend -->
-  <script src="/js/lib/phaser.min.js?v=20261223_safeLevelSkillsVfxAudit"></script>
-  <script src="/socket.io/socket.io.js?v=20261223_safeLevelSkillsVfxAudit"></script>
+  <script src="/js/lib/phaser.min.js?v=20261223_hudSafeZoneFix"></script>
+  <script src="/socket.io/socket.io.js?v=20261223_hudSafeZoneFix"></script>
 
   <!-- Módulos de Jogo do Cliente -->
-  <script src="/js/vfxDirectionSync.js?v=20261223_safeLevelSkillsVfxAudit"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261223_safeLevelSkillsVfxAudit"></script>
-  <script src="/js/weatherAtmosphere.js?v=20261223_safeLevelSkillsVfxAudit"></script>
-  <script type="module" src="/js/main.js?v=20261223_safeLevelSkillsVfxAudit"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261223_hudSafeZoneFix"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261223_hudSafeZoneFix"></script>
+  <script src="/js/weatherAtmosphere.js?v=20261223_hudSafeZoneFix"></script>
+  <script type="module" src="/js/main.js?v=20261223_hudSafeZoneFix"></script>
 
 </body>
 </html>

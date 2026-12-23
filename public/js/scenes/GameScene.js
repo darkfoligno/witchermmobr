@@ -6496,7 +6496,7 @@ export class GameScene extends Phaser.Scene {
         if (timeSinceMove > 100) {
           const spriteKey = this.localPlayerSprite.texture?.key || this.localPlayer.sprite || "geralt";
           const facing = this.localPlayer.facing || "down";
-          if (this.localPlayerSprite.anims.isPlaying) {
+          if (this.localPlayerSprite?.anims?.isPlaying) {
             this.localPlayerSprite.anims.stop();
           }
           const neutralFrame = this.getNeutralFrame(spriteKey, facing);
@@ -6916,7 +6916,7 @@ export class GameScene extends Phaser.Scene {
       } else {
         const timeSinceMove = Date.now() - (pSprite._lastMoveTime || 0);
         if (timeSinceMove > 120) {
-          if (pSprite.anims.isPlaying) {
+          if (pSprite?.anims?.isPlaying) {
             pSprite.anims.stop();
           }
           const neutralFrame = this.getNeutralFrame(actualPKey, p.facing || 'down');
@@ -7230,7 +7230,7 @@ export class GameScene extends Phaser.Scene {
         } else {
           const timeSinceMove = Date.now() - (mSprite._lastMoveTime || 0);
           if (timeSinceMove > 150) {
-            if (mSprite.anims.isPlaying) {
+            if (mSprite?.anims?.isPlaying) {
               mSprite.anims.stop();
             }
             const neutralFrame = this.getNeutralFrame(sKey, m.facing || 'down');
@@ -7869,7 +7869,7 @@ export class GameScene extends Phaser.Scene {
           clearTimeout(this._atkResetTimer);
           this.isAttacking = false;
           if (!this.localPlayer?.isMoving && this.localPlayerSprite) {
-            if (this.localPlayerSprite.anims.isPlaying) {
+            if (this.localPlayerSprite?.anims?.isPlaying) {
               this.localPlayerSprite.anims.stop();
             }
             const neutralFrame = this.getNeutralFrame(spriteKey, this.localPlayer.facing || "down");

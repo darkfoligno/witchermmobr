@@ -1722,7 +1722,7 @@ body {
   font-family: 'Cinzel', serif;
   font-size: 0.82rem;
   font-weight: 900;
-  border-radius: 2px;
+  border-radius: 50%;
   pointer-events: none;
 }
 
@@ -8832,13 +8832,67 @@ body {
   pointer-events: none; /* Apenas os nós e botões capturam cliques */
 }
 
-.tw3-wheel-center-hub {
-  position: absolute;
+.tw3-wheel-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
   pointer-events: none;
-  z-index: 10;
+}
+
+.tw3-wheel-center-hub {
+  position: relative;
+  margin: 0 auto 28px auto;
+  pointer-events: none;
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.tw3-wheel-center-hub .tw3-stance-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(14, 12, 10, 0.92);
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+.tw3-wheel-center-hub .stance-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw3-wheel-center-hub .stance-group.hidden {
+  display: none !important;
+}
+
+.tw3-wheel-center-hub .sword-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.tw3-wheel-center-hub .sword-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #c8a258;
+}
+
+.skill-slot.tw3-wheel-slot .skill-cooldown-overlay {
+  border-radius: 50% !important;
+  inset: 0;
 }
 
 .tw3-stance-pill,
@@ -8883,14 +8937,10 @@ body {
   transform: translate(-50%, -50%) !important;
 }
 
-/* Anel concêntrico fino */
+/* Anel concêntrico fino removido para manter slots limpos */
 .skill-slot.tw3-wheel-slot::before {
-  content: "";
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  border: 1px dashed rgba(200, 155, 60, 0.35);
-  pointer-events: none;
+  display: none;
+  content: none;
 }
 
 /* Posições exatas nos nós da roda de 8 slots perfeitamente alinhadas com os círculos metálicos */
@@ -10133,7 +10183,15 @@ body {
   #tw3-skills-wheel .skill-slot.tw3-wheel-slot.slot-node-8 { right: 14px !important; bottom: 136px !important; }
 
   /* Botão de Postura / Alternar Modo: 42x42 ao lado do arco externo */
-  .tw3-wheel-center-hub {
+  .tw3-wheel-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.tw3-wheel-center-hub {
     position: absolute !important;
     left: auto !important;
     top: auto !important;

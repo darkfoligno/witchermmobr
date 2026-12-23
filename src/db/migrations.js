@@ -4735,6 +4735,232 @@ const MIGRATIONS = [
         ]
       });
     }
+  },
+  {
+    version: "062_vfx_visual_bible_refactor",
+    description: "Refatoração visual de VFX (Bíblia Visual Enxuta) para heróis e monstros/bosses sem alterar mecânicas.",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_062_vfx_visual_bible_refactor");
+
+      // [hero_id, slot, animation_id, forceVfxMode]
+      const heroUpdates = [
+        ["cerys", 3, "anim_Howl", true],
+        ["cerys", 5, "anim_30FPS_FA01_01_Slash", false],
+        ["cerys", 6, "anim_StateUp1", false],
+        ["cerys", 8, "anim_aw_slashes_slash_spin", true],
+        ["ciri", 2, "anim_30FPS_FA01_01_Slash", false],
+        ["ciri", 3, "anim_aw_impacts_hit_heavy_blood", true],
+        ["ciri", 5, "anim_30FPS_FA01_10_Burst", true],
+        ["dandelion", 8, "anim_Holy3", true],
+        ["dettlaff", 1, "anim_aw_slashes_claw_swipe", false],
+        ["dettlaff", 4, "anim_aw_explosions_explosion_dark_blood", false],
+        ["dettlaff", 5, "anim_ClawSpecial2", false],
+        ["dettlaff", 6, "anim_Absorb", true],
+        ["dettlaff", 7, "anim_Howl", true],
+        ["dettlaff", 8, "anim_aw_explosions_explosion_dark_blood", false],
+        ["dijkstra", 3, "anim_Mist", false],
+        ["eskel", 3, "anim_Wind2", false],
+        ["filippa", 3, "anim_Ice4", false],
+        ["filippa", 8, "anim_Thunder5", false],
+        ["fringilla", 2, "anim_aw_explosions_explosion_dark_fire", false],
+        ["fringilla", 6, "anim_Darkness4", false],
+        ["fringilla", 7, "anim_aw_buffs_teleport_in", false],
+        ["geralt", 2, "anim_Fire1", false],
+        ["geralt", 3, "anim_Wind2", false],
+        ["geralt", 8, "anim_aw_slashes_slash_heavy", false],
+        ["hjalmar", 5, "anim_aw_slashes_slash_spin", true],
+        ["hjalmar", 6, "anim_aw_buffs_buff_up", false],
+        ["hjalmar", 8, "anim_aw_slashes_slash_heavy", false],
+        ["iorveth", 7, "anim_StatePoison", false],
+        ["keira", 5, "anim_Thunder4", false],
+        ["lambert", 3, "anim_Wind2", false],
+        ["lambert", 6, "anim_StateChaos", false],
+        ["letho", 7, "anim_StateChaos", false],
+        ["morkvarg", 1, "anim_aw_slashes_claw_swipe", false],
+        ["morkvarg", 2, "anim_aw_impacts_hit_heavy_blood", false],
+        ["morkvarg", 6, "anim_aw_buffs_buff_up", false],
+        ["morkvarg", 7, "anim_ClawSpecial2", false],
+        ["morkvarg", 8, "anim_aw_buffs_buff_up", false],
+        ["olgierd", 5, "anim_SlashSpecial3", false],
+        ["olgierd", 8, "anim_aw_slashes_slash_heavy", false],
+        ["priscilla", 6, "anim_30FPS_FA01_08_Shield", true],
+        ["priscilla", 8, "anim_Revival2", true],
+        ["regis", 2, "anim_aw_slashes_claw_swipe", false],
+        ["regis", 8, "anim_aw_explosions_explosion_dark_blood", true],
+        ["shani", 1, "anim_aw_impacts_hit_heavy_toxic", false],
+        ["shani", 3, "anim_aw_impacts_hit_heavy_blood", true],
+        ["shani", 7, "anim_aw_impacts_hit_critical_blood", true],
+        ["shani", 8, "anim_Holy5", true],
+        ["syanna", 5, "anim_aw_slashes_slash_spin", true],
+        ["triss", 3, "anim_Fire3", false],
+        ["triss", 4, "anim_aw_explosions_explosion_energy_fire", false],
+        ["triss", 6, "anim_Holy2", false],
+        ["vivienne", 2, "anim_Wind2", false],
+        ["vivienne", 3, "anim_Wind5", false],
+        ["vivienne", 5, "anim_Darkness4", false],
+        ["vivienne", 7, "anim_30FPS_FA01_08_Shield", false],
+        ["vivienne", 8, "anim_Holy5", false],
+        ["vlodimir", 6, "anim_SlashIce", false],
+        ["vlodimir", 8, "anim_Darkness5", true],
+        ["yennefer", 3, "anim_Darkness4", false],
+        ["yennefer", 4, "anim_aw_buffs_teleport_in", false],
+        ["yennefer", 6, "anim_Darkness5", false],
+        ["zoltan", 3, "anim_Howl", true],
+        ["zoltan", 5, "anim_aw_slashes_slash_spin", true],
+        ["zoltan", 6, "anim_StateUp1", false],
+        ["zoltan", 8, "anim_30FPS_FA01_08_Shield", false],
+      ];
+
+      for (const [heroId, slot, animId, forceVfxMode] of heroUpdates) {
+        if (forceVfxMode) {
+          const curRes = await client.execute({
+            sql: "SELECT vfx_override FROM skills WHERE hero_id = ? AND slot = ?",
+            args: [heroId, slot],
+          });
+          let ov = {};
+          try {
+            if (curRes.rows[0]?.vfx_override) {
+              ov = JSON.parse(curRes.rows[0].vfx_override);
+            }
+          } catch {}
+          ov.meleeEngine = { ...(ov.meleeEngine || {}), enabled: false };
+          await client.execute({
+            sql: "UPDATE skills SET animation_id = ?, vfx_override = ? WHERE hero_id = ? AND slot = ?",
+            args: [animId, JSON.stringify(ov), heroId, slot],
+          });
+        } else {
+          await client.execute({
+            sql: "UPDATE skills SET animation_id = ? WHERE hero_id = ? AND slot = ?",
+            args: [animId, heroId, slot],
+          });
+        }
+      }
+
+      const monsterSkillVfx = [
+        ["afogador", "Garras de Lodo", "anim_aw_slashes_claw_swipe"],
+        ["carnical", "Garras Vorazes", "anim_aw_slashes_claw_swipe"],
+        ["lobo", "Mordida", "anim_aw_slashes_claw_swipe"],
+        ["nekker", "Emboscada de Bando", "anim_aw_slashes_claw_swipe"],
+        ["pantera", "Salto Felino", "anim_aw_slashes_claw_swipe"],
+        ["harpia", "Rasante Inevitável", "anim_aw_slashes_claw_swipe"],
+        ["ekkimu", "Garra Sangrenta", "anim_aw_impacts_hit_heavy_blood"],
+        ["boss_morkvarg", "Estraçalhar", "anim_aw_impacts_hit_heavy_blood"],
+        ["dlc_nightfall", "Eclipse Carmesim", "anim_aw_impacts_hit_heavy_blood"],
+        ["dlc_denvis", "Investida Carmesim", "anim_aw_impacts_hit_heavy_blood"],
+        ["dlc_boss_lysandro", "Corte Incurável", "anim_aw_impacts_hit_heavy_blood"],
+        ["anfisbena", "Mordida Bilateral", "anim_aw_impacts_hit_heavy_blood"],
+        ["berserker", "Frenesi de Garras", "anim_aw_impacts_hit_heavy_blood"],
+        ["chorabash", "Sequência de Abate", "anim_aw_impacts_hit_heavy_blood"],
+        ["esfinge", "Garras Soberanas", "anim_aw_impacts_hit_heavy_blood"],
+        ["warg", "Mordida Rápida", "anim_aw_impacts_hit_heavy_blood"],
+        ["carnical_atroz", "Garra Atroz", "anim_aw_impacts_hit_heavy_blood"],
+        ["erinia", "Garra Cortante", "anim_aw_impacts_hit_heavy_blood"],
+        ["ulfhedinn", "Mordida Feroz", "anim_aw_impacts_hit_heavy_blood"],
+        ["cerberus_cacada", "Garra Gélida", "anim_SlashIce"],
+        ["boss_eredin", "Corte Espectral", "anim_SlashIce"],
+        ["boss_imlerith", "Ruptura Glacial", "anim_Ice5"],
+        ["boss_imlerith", "Investida Devastadora", "anim_HitSpecial2"],
+        ["protofleder", "Corte Relâmpago", "anim_SlashThunder"],
+        ["geels_reflexo", "Raio Ilusório", "anim_Thunder4"],
+        ["barghest", "Chama Espectral", "anim_aw_explosions_explosion_dark_fire"],
+        ["sereia", "Investida Aquática", "anim_Water2"],
+        ["guerreiro_vodyanoi", "Lança Abissal", "anim_Water2"],
+        ["arachna", "Jato de Ácido", "anim_StatePoison"],
+        ["harrisi", "Teia & Jato Ácido", "anim_StatePoison"],
+        ["manticora", "Ferroada Letal", "anim_StatePoison"],
+        ["rato", "Mordida Séptica", "anim_StatePoison"],
+        ["harrisi", "Combustão Venenosa", "anim_aw_explosions_explosion_toxic"],
+        ["kayran", "Jato Tóxico / Esmagamento de Arena", "anim_aw_explosions_explosion_toxic"],
+        ["assassino_da_salamandra", "Lâmina Tóxica", "anim_aw_impacts_hit_heavy_toxic"],
+        ["guerreiroendriuga", "Pinça Debilitante", "anim_aw_impacts_hit_heavy_toxic"],
+        ["aracnaquintinosa", "Golpe Oportunista", "anim_aw_impacts_hit_heavy_toxic"],
+        ["kikimore", "Grito de Enxame", "anim_Howl"],
+        ["nekker_warrior", "Grito de Guerra", "anim_Howl"],
+        ["rainha_endriuga", "Chamado da Colônia", "anim_Howl"],
+        ["dlc_rainha_branca", "Fios de Osso e Sangue", "anim_aw_explosions_explosion_dark_blood"],
+        ["tecela", "Teia de Sangue", "anim_aw_explosions_explosion_dark_blood"],
+        ["chernobog", "Explosão de Maldição", "anim_Darkness4"],
+        ["dlc_boss_darko", "Prisão Umbral", "anim_Darkness4"],
+        ["dlc_etereo_darko", "Eco Sombrio", "anim_Darkness4"],
+        ["damadapeste", "Maldição Pestilenta", "anim_Darkness4"],
+        ["bruxa_ma", "Caldeirão Amaldiçoado", "anim_Darkness4"],
+        ["dlc_nightfall", "Mortalha da Noite", "anim_Darkness4"],
+        ["peryton", "Galope Espectral", "anim_Darkness4"],
+        ["liche", "Sombra da Floresta Antiga", "anim_Darkness5"],
+        ["liche_anciao", "Explosão do Abismo", "anim_Darkness5"],
+        ["dlc_mabel", "Selo do Silêncio", "anim_StateSilent"],
+        ["jenny_dos_bosques", "Lamento Paralisante", "anim_StateParalys"],
+        ["aracnomorfo", "Teia Paralisante", "anim_StateParalys"],
+        ["boss_geels", "Reflexo Ancestral", "anim_Magic1"],
+        ["gaunter_odimm_boss", "Relógio Reverso", "anim_Magic1"],
+        ["nevoloso", "Névoa Ilusória", "anim_Mist"],
+        ["aranha_gigante_da_zerrikania", "Casulo de Teia", "anim_Mist"],
+        ["djinn", "Vórtice Planar", "anim_Wind5"],
+        ["basilisco_de_prata", "Mergulho Prateado", "anim_Wind2"],
+        ["cocatriz", "Golpe de Asa e Cauda", "anim_Wind2"],
+        ["ekhnidea", "Grito das Ondas", "anim_Wind2"],
+        ["harpia_celaeno", "Chuva de Penas", "anim_Wind2"],
+        ["opinicus", "Rajada de Asas", "anim_Wind2"],
+        ["silfide_arcana", "Rajada Arcana", "anim_Wind2"],
+        ["tatterwing", "Rasante das Dunas", "anim_Wind2"],
+        ["gruteiro", "Raízes Perfurantes", "anim_aw_spells_earth_rockspike"],
+        ["kernun", "Raízes do Relíquia", "anim_aw_spells_earth_rockspike"],
+        ["verdum", "Raízes Profanas", "anim_aw_spells_earth_rockspike"],
+        ["yghern", "Chuva de Espinhos", "anim_aw_spells_earth_rockspike"],
+        ["perfuroso", "Rajada de Espinhos", "anim_aw_spells_earth_rockspike"],
+        ["dlc_alex_tauren", "Lâmina Verdadeira", "anim_30FPS_FA01_01_Slash"],
+        ["dlc_boss_nargor", "Investida de Rompimento", "anim_30FPS_FA01_01_Slash"],
+        ["armored_hound", "Investida Blindada", "anim_30FPS_FA01_01_Slash"],
+        ["cocatriz", "Investida Perfurante", "anim_30FPS_FA01_01_Slash"],
+        ["grifo", "Golpe Físico Perfurante", "anim_30FPS_FA01_01_Slash"],
+        ["hirikka", "Investida Feral", "anim_30FPS_FA01_01_Slash"],
+        ["vigilosaur", "Investida Escamada", "anim_30FPS_FA01_01_Slash"],
+        ["rainha_endriuga", "Ferroada Real", "anim_30FPS_FA01_01_Slash"],
+        ["ekhnidea", "Investida Rasante", "anim_30FPS_FA01_01_Slash"],
+        ["melusine", "Bote em Zigue-Zague", "anim_30FPS_FA01_01_Slash"],
+        ["aeschna", "Arpão de Mandíbulas", "anim_30FPS_FA01_01_Slash"],
+        ["dlc_soldados_ordem", "Estocada de Falange", "anim_30FPS_FA01_02_Thrust"],
+        ["dlc_thalorien", "Estocada Disciplinada", "anim_30FPS_FA01_02_Thrust"],
+        ["alquimista", "Esmagamento do Cutelo", "anim_HitSpecial2"],
+        ["gargula", "Esmagar Armadura", "anim_HitSpecial2"],
+        ["equinope", "Investida Violenta", "anim_HitSpecial2"],
+        ["pryskirniks", "Salto Espinhoso", "anim_HitSpecial2"],
+        ["javali_selvagem", "Carga Selvagem", "anim_30FPS_FA01_03_Punch"],
+        ["javali_de_toussaint", "Investida de Manada", "anim_30FPS_FA01_03_Punch"],
+      ];
+
+      const byMob = new Map();
+      for (const [mobId, skillName, vfxId] of monsterSkillVfx) {
+        if (!byMob.has(mobId)) byMob.set(mobId, []);
+        byMob.get(mobId).push([skillName, vfxId]);
+      }
+
+      for (const [mobId, pairs] of byMob.entries()) {
+        const res = await client.execute({ sql: "SELECT skills FROM monsters WHERE id = ?", args: [mobId] });
+        if (!res.rows.length) continue;
+        let skillsObj = {};
+        try {
+          skillsObj = JSON.parse(res.rows[0].skills || "{}");
+        } catch {
+          continue;
+        }
+        let changed = false;
+        for (const [skillName, vfxId] of pairs) {
+          for (const sk of Object.values(skillsObj)) {
+            if (sk && sk.name === skillName) {
+              sk.vfx = vfxId;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await client.execute({
+            sql: "UPDATE monsters SET skills = ? WHERE id = ?",
+            args: [JSON.stringify(skillsObj), mobId],
+          });
+        }
+      }
+    }
   }
 ];
 

@@ -73,6 +73,9 @@ copyFiltered("public/js");
 copyFiltered("public/css");
 copyFiltered("public/index.html");
 copyFiltered("public/admin.html");
+copyFiltered("public/robots.txt");
+copyFiltered("public/sitemap.xml");
+copyFiltered("public/manifest.webmanifest");
 copyFiltered("public/assets/animations", (rel, isDir) => {
   if (isDir) {
     return (

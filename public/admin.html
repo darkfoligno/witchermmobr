@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
-  <link rel="icon" href="/assets/favicon.png?v=20261218_icon1" type="image/png">
-  <link rel="shortcut icon" href="/favicon.ico?v=20261218_icon1">
-  <link rel="stylesheet" href="/css/admin.css?v=20261218_autozones1">
+  <link rel="icon" href="/assets/favicon.png?v=20261222_qaEmergencyAdmin" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261222_qaEmergencyAdmin">
+  <link rel="stylesheet" href="/css/admin.css?v=20261222_qaEmergencyAdmin">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -349,11 +349,9 @@
             <details class="xray-group" open id="xray-group-safezones">
               <summary class="xray-group-title">
                 <span>🛡️ Safe Zones</span>
-                <span style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="btn-micro" id="btn-xray-clear-safezones" title="Limpar todas as Safe Zones" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
-                  <span class="xray-count" id="xray-count-safezones">0</span>
-                </span>
+                <span class="xray-count" id="xray-count-safezones">0</span>
               </summary>
+              <div style="display:flex;justify-content:flex-end;padding:2px 6px;"><button type="button" class="btn-micro" id="btn-xray-clear-safezones" title="Limpar todas as Safe Zones" style="background:#5c1d1d;color:#fed7d7;padding:1px 6px;font-size:0.68rem;">Limpar Safe Zones</button></div>
               <div class="xray-list" id="xray-list-safezones"></div>
             </details>
 
@@ -370,11 +368,9 @@
             <details class="xray-group" open id="xray-group-chestzones">
               <summary class="xray-group-title">
                 <span>🧰 Zonas de Baús</span>
-                <span style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="btn-micro" id="btn-xray-clear-chestzones" title="Limpar todas as Zonas de Baús" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
-                  <span class="xray-count" id="xray-count-chestzones">0</span>
-                </span>
+                <span class="xray-count" id="xray-count-chestzones">0</span>
               </summary>
+              <div style="display:flex;justify-content:flex-end;padding:2px 6px;"><button type="button" class="btn-micro" id="btn-xray-clear-chestzones" title="Limpar todas as Zonas de Baús" style="background:#5c1d1d;color:#fed7d7;padding:1px 6px;font-size:0.68rem;">Limpar Baús</button></div>
               <div class="xray-list" id="xray-list-chestzones"></div>
             </details>
 
@@ -382,11 +378,9 @@
             <details class="xray-group" open id="xray-group-fishingspots">
               <summary class="xray-group-title">
                 <span>🎣 Pontos de Pesca</span>
-                <span style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="btn-micro" id="btn-xray-clear-fishingspots" title="Limpar todos os Pontos de Pesca" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
-                  <span class="xray-count" id="xray-count-fishingspots">0</span>
-                </span>
+                <span class="xray-count" id="xray-count-fishingspots">0</span>
               </summary>
+              <div style="display:flex;justify-content:flex-end;padding:2px 6px;"><button type="button" class="btn-micro" id="btn-xray-clear-fishingspots" title="Limpar todos os Pontos de Pesca" style="background:#5c1d1d;color:#fed7d7;padding:1px 6px;font-size:0.68rem;">Limpar Pesca</button></div>
               <div class="xray-list" id="xray-list-fishingspots"></div>
             </details>
 
@@ -394,11 +388,9 @@
             <details class="xray-group" open id="xray-group-miningnodes">
               <summary class="xray-group-title">
                 <span>⛏️ Rochas de Minério</span>
-                <span style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="btn-micro" id="btn-xray-clear-miningnodes" title="Limpar todas as Rochas de Minério" style="background:#5c1d1d;color:#fed7d7;padding:1px 5px;font-size:0.68rem;">🧹</button>
-                  <span class="xray-count" id="xray-count-miningnodes">0</span>
-                </span>
+                <span class="xray-count" id="xray-count-miningnodes">0</span>
               </summary>
+              <div style="display:flex;justify-content:flex-end;padding:2px 6px;"><button type="button" class="btn-micro" id="btn-xray-clear-miningnodes" title="Limpar todas as Rochas de Minério" style="background:#5c1d1d;color:#fed7d7;padding:1px 6px;font-size:0.68rem;">Limpar Minérios</button></div>
               <div class="xray-list" id="xray-list-miningnodes"></div>
             </details>
 
@@ -546,7 +538,7 @@
 
             <div class="form-grid-compact" style="margin-top: 12px;">
               <div class="field" style="grid-column: 1 / -1;">
-                <label style="color: #ecc94b; font-weight: bold;">Padrão do Spritesheet:</label>
+                <label for="sprite-pattern-select" style="color: #ecc94b; font-weight: bold;">Padrão do Spritesheet:</label>
                 <select id="sprite-pattern-select" style="background: #241c14; border: 1px solid #705335; color: #f6e05e; font-weight: bold; padding: 4px;">
                   <option value="auto">🤖 Auto-Detectar pelo arquivo/proporção</option>
                   <option value="3x4">🎭 RPG Maker VX Ace / MV / MZ (Personagem Único — 3x4)</option>
@@ -557,11 +549,11 @@
               </div>
 
               <div class="field">
-                <label>Chave do Sprite (ID Único):</label>
+                <label for="new-sprite-key">Chave do Sprite (ID Único):</label>
                 <input type="text" id="new-sprite-key" placeholder="ex: bruxo_lobo, guarda_elite">
               </div>
               <div class="field">
-                <label>Categoria:</label>
+                <label for="new-sprite-category">Categoria:</label>
                 <select id="new-sprite-category">
                   <option value="hero">Herói Jogável</option>
                   <option value="npc">NPC Humanoide / Aldeão</option>
@@ -574,11 +566,11 @@
               <div class="field" id="sprite-custom-grid-container" style="display: none; grid-column: 1 / -1; background: #1a1410; padding: 6px 8px; border-radius: 4px; border: 1px solid #4a3828;">
                 <div style="display: flex; gap: 8px;">
                   <div style="flex: 1;">
-                    <label style="font-size: 0.72rem; color: #a0aec0;">Colunas do Grid:</label>
+                    <label for="sprite-cols-input" style="font-size: 0.72rem; color: #a0aec0;">Colunas do Grid:</label>
                     <input type="number" id="sprite-cols-input" min="1" max="24" value="3" style="font-size: 0.75rem; width: 100%;">
                   </div>
                   <div style="flex: 1;">
-                    <label style="font-size: 0.72rem; color: #a0aec0;">Linhas do Grid:</label>
+                    <label for="sprite-rows-input" style="font-size: 0.72rem; color: #a0aec0;">Linhas do Grid:</label>
                     <input type="number" id="sprite-rows-input" min="1" max="16" value="4" style="font-size: 0.75rem; width: 100%;">
                   </div>
                 </div>
@@ -621,7 +613,7 @@
             <!-- Slider de Escala no Jogo (Phaser 3) -->
             <div class="anim-controls" style="margin-top: 8px; background: #1c1712; padding: 8px 10px; border-radius: 4px; border: 1px solid #4a3828;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                <label style="font-size: 0.75rem; color: #cbd5e0; font-weight: bold;">Escala Visual no Jogo (Phaser 3):</label>
+                <label for="sprite-game-scale-slider" style="font-size: 0.75rem; color: #cbd5e0; font-weight: bold;">Escala Visual no Jogo (Phaser 3):</label>
                 <span id="sprite-game-scale-label" style="font-size: 0.85rem; color: #ecc94b; font-weight: bold;">1.0x</span>
               </div>
               <input type="range" id="sprite-game-scale-slider" min="0.5" max="3.0" step="0.1" value="1.0" style="width: 100%; accent-color: #ecc94b; cursor: pointer;">
@@ -629,7 +621,7 @@
             </div>
 
             <div class="anim-controls" style="margin-top: 6px;">
-              <label>Velocidade da Animação: <span id="fps-label">6 FPS</span></label>
+              <label for="anim-fps-slider">Velocidade da Animação: <span id="fps-label">6 FPS</span></label>
               <input type="range" id="anim-fps-slider" min="2" max="16" value="6" step="1">
             </div>
           </div>
@@ -675,7 +667,7 @@
 
               <!-- 1. Remoção de Fundo & Limpeza -->
               <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
-                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                <label for="chroma-target-color" style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
                   ✨ 1. Remoção de Fundo (Chroma Key &amp; Falso Xadrez):
                 </label>
                 <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 6px;">
@@ -697,9 +689,9 @@
 
               <!-- 2. Recortar & Espelhamento -->
               <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
-                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                <span style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
                   📐 2. Recorte Simples (Crop) &amp; Espelhamento:
-                </label>
+                </span>
                 <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                   <button type="button" id="btn-flip-sprite-h" class="btn-micro" style="padding: 4px 8px;">↔️ Espelhar H</button>
                   <button type="button" id="btn-crop-selection" class="btn-micro" style="background: #422d17; color: #f6e05e; border: 1px solid #c89b3c;" title="Recortar seleção ou ajustar na célula">✂️ Recortar Área</button>
@@ -710,9 +702,9 @@
 
               <!-- 4. Redimensionar, Esticar & Ajustar Dimensões do Spritesheet -->
               <div style="background: #201a14; padding: 10px; border-radius: 6px; border: 1px solid #423223;">
-                <label style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
+                <span style="color: #f6e05e; font-size: 0.8rem; font-weight: bold; display: block; margin-bottom: 6px;">
                   📏 4. Redimensionar & Esticar Spritesheet (Heróis, Monstros & Bosses):
-                </label>
+                </span>
                 <!-- Botões de Padronização com 1 Clique -->
                 <div style="display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap;">
                   <button type="button" id="btn-resize-preset-hero" class="btn-micro" style="background: #2d3748; color: #ecc94b; border-color: #705335;" title="Redimensiona a imagem inteira para 128x192 (4x4 de 32x48 px)">
@@ -910,21 +902,21 @@
             <!-- 2. Controles Essenciais Diretos (Tamanho, Posição X/Y, FPS, Cor, Origem, Alcance, Tipo de Alvo, Atrás) -->
             <div class="vfx-legacy-only" style="background:#121110; border:1px solid #2e261b; border-radius:5px; padding:8px; display:flex; flex-direction:column; gap:8px;">
               <div>
-                <label style="display:flex; justify-content:space-between; font-size:0.71rem; color:#cbbda2; margin-bottom:3px;"><span>Tamanho (%)</span><strong id="vfx-scale-label" style="color:#c5a059;">100%</strong></label>
+                <label for="vfx-scale-slider" style="display:flex; justify-content:space-between; font-size:0.71rem; color:#cbbda2; margin-bottom:3px;"><span>Tamanho (%)</span><strong id="vfx-scale-label" style="color:#c5a059;">100%</strong></label>
                 <input type="range" id="vfx-scale-slider" min="0.20" max="2.50" step="0.05" value="1.0" style="width:100%;">
               </div>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                 <div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.68rem; color:#b8ad99; margin-bottom:2px;"><span>Posição X</span><strong id="vfx-ox-label" style="color:#c5a059;">0px</strong></label>
+                  <label for="vfx-offset-x" style="display:flex; justify-content:space-between; font-size:0.68rem; color:#b8ad99; margin-bottom:2px;"><span>Posição X</span><strong id="vfx-ox-label" style="color:#c5a059;">0px</strong></label>
                   <input type="range" id="vfx-offset-x" min="-120" max="120" step="1" value="0" style="width:100%;">
                 </div>
                 <div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.68rem; color:#b8ad99; margin-bottom:2px;"><span>Posição Y</span><strong id="vfx-oy-label" style="color:#c5a059;">0px</strong></label>
+                  <label for="vfx-offset-y" style="display:flex; justify-content:space-between; font-size:0.68rem; color:#b8ad99; margin-bottom:2px;"><span>Posição Y</span><strong id="vfx-oy-label" style="color:#c5a059;">0px</strong></label>
                   <input type="range" id="vfx-offset-y" min="-120" max="120" step="1" value="0" style="width:100%;">
                 </div>
               </div>
               <div>
-                <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbbda2; margin-bottom:3px;"><span>Velocidade (FPS)</span><strong id="vfx-fps-label" style="color:#c5a059;">24</strong></label>
+                <label for="vfx-fps-slider" style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbbda2; margin-bottom:3px;"><span>Velocidade (FPS)</span><strong id="vfx-fps-label" style="color:#c5a059;">24</strong></label>
                 <input type="range" id="vfx-fps-slider" min="6" max="45" step="1" value="24" style="width:100%;">
               </div>
               <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
@@ -948,7 +940,7 @@
             <div style="background:#121110; border:1px solid #2e261b; border-radius:5px; padding:8px; display:flex; flex-direction:column; gap:7px;">
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                 <div class="vfx-legacy-only">
-                  <label style="display:block; font-size:0.67rem; color:#b8ad99; margin-bottom:2px;">Origem</label>
+                  <label for="vfx-origin" style="display:block; font-size:0.67rem; color:#b8ad99; margin-bottom:2px;">Origem</label>
                   <select id="vfx-origin" style="width:100%; font-size:0.71rem; background:#1a1714; color:#f3e9d2; border:1px solid #3a3024; border-radius:4px; padding:4px 5px;">
                     <option value="front">Frente</option>
                     <option value="caster">No Herói</option>
@@ -957,7 +949,7 @@
                   </select>
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.67rem; color:#b8ad99; margin-bottom:2px;">Tipo de Alvo</label>
+                  <label for="vfx-target-type" style="display:block; font-size:0.67rem; color:#b8ad99; margin-bottom:2px;">Tipo de Alvo</label>
                   <select id="vfx-target-type" style="width:100%; font-size:0.71rem; background:#1a1714; color:#f3e9d2; border:1px solid #3a3024; border-radius:4px; padding:4px 5px;">
                     <option value="self">Em si mesmo</option>
                     <option value="ally">Aliado</option>
@@ -971,7 +963,7 @@
                 </div>
               </div>
               <div>
-                <label style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbbda2; margin-bottom:2px;"><span>Alcance (px / tiles)</span><strong id="vfx-range-label" style="color:#68d391;">85px (2.7t)</strong></label>
+                <label for="vfx-range-slider" style="display:flex; justify-content:space-between; font-size:0.70rem; color:#cbbda2; margin-bottom:2px;"><span>Alcance (px / tiles)</span><strong id="vfx-range-label" style="color:#68d391;">85px (2.7t)</strong></label>
                 <input type="range" id="vfx-range-slider" min="0" max="450" step="5" value="85" style="width:100%;">
               </div>
             </div>
@@ -1008,7 +1000,7 @@
                   </div>
                   <div id="vfx-basic-auto4-fields" style="display:none; flex-direction:column; gap:4px;">
                     <div style="display:flex; align-items:center; gap:6px;">
-                      <label style="font-size:0.67rem; color:#b8ad99; white-space:nowrap;">Arte aponta para:</label>
+                      <label for="vfx-dir-native" style="font-size:0.67rem; color:#b8ad99; white-space:nowrap;">Arte aponta para:</label>
                       <select id="vfx-dir-native" style="flex:1; font-size:0.70rem; background:#121110; color:#fff; border:1px solid #3a3024; border-radius:3px; padding:2px 5px;">
                         <option value="right">Direita</option>
                         <option value="left">Esquerda</option>
@@ -1028,28 +1020,28 @@
 
                 <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:5px; align-items:end;">
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#b8ad99;"><span>Largura</span><strong id="vfx-w-label">96px</strong></label>
+                    <label for="vfx-width-px" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#b8ad99;"><span>Largura</span><strong id="vfx-w-label">96px</strong></label>
                     <input type="number" id="vfx-width-px" min="24" max="300" step="2" value="96" style="width:100%; font-size:0.71rem; background:#161310; color:#fff; border:1px solid #3a3024; border-radius:3px; padding:2px 4px; box-sizing:border-box;">
                   </div>
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#b8ad99;"><span>Altura</span><strong id="vfx-h-label">96px</strong></label>
+                    <label for="vfx-height-px" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#b8ad99;"><span>Altura</span><strong id="vfx-h-label">96px</strong></label>
                     <input type="number" id="vfx-height-px" min="24" max="300" step="2" value="96" style="width:100%; font-size:0.71rem; background:#161310; color:#fff; border:1px solid #3a3024; border-radius:3px; padding:2px 4px; box-sizing:border-box;">
                   </div>
                   <label style="display:flex; align-items:center; gap:3px; font-size:0.65rem; color:#cbbda2; cursor:pointer; padding-bottom:3px;"><input type="checkbox" id="vfx-keep-ratio" checked style="width:auto;"> Prop.</label>
                 </div>
 
                 <div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Rotação</span><strong id="vfx-rot-label" style="color:#c5a059;">0°</strong></label>
+                  <label for="vfx-rotation" style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Rotação</span><strong id="vfx-rot-label" style="color:#c5a059;">0°</strong></label>
                   <input type="range" id="vfx-rotation" min="-180" max="180" step="5" value="0" style="width:100%;">
                 </div>
 
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Quadro Inicial</span><strong id="vfx-sf-label">0</strong></label>
+                    <label for="vfx-start-frame" style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Quadro Inicial</span><strong id="vfx-sf-label">0</strong></label>
                     <input type="range" id="vfx-start-frame" min="0" max="14" step="1" value="0" style="width:100%;">
                   </div>
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Quadro Final</span><strong id="vfx-ef-label">10</strong></label>
+                    <label for="vfx-end-frame" style="display:flex; justify-content:space-between; font-size:0.66rem; color:#b8ad99;"><span>Quadro Final</span><strong id="vfx-ef-label">10</strong></label>
                     <input type="range" id="vfx-end-frame" min="0" max="14" step="1" value="10" style="width:100%;">
                   </div>
                 </div>
@@ -1065,7 +1057,7 @@
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; align-items:center;">
                   <div>
-                    <label style="display:block; font-size:0.65rem; color:#a0aec0; margin-bottom:2px;">Escudo na outra mão</label>
+                    <label for="vfx-melee-offhand" style="display:block; font-size:0.65rem; color:#a0aec0; margin-bottom:2px;">Escudo na outra mão</label>
                     <select id="vfx-melee-offhand" style="width:100%; font-size:0.69rem; background:#140f0b; color:#fff; border:1px solid #5a452e; border-radius:4px; padding:3px 4px;">
                       <option value="">Nenhum</option>
                       <option value="weapon_shield">Escudo</option>
@@ -1087,21 +1079,21 @@
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Tamanho (px)</span><strong id="vfx-melee-len-lbl" style="color:#ecc94b;">38px</strong></label>
+                    <label for="vfx-melee-len" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Tamanho (px)</span><strong id="vfx-melee-len-lbl" style="color:#ecc94b;">38px</strong></label>
                     <input type="range" id="vfx-melee-len" min="16" max="60" step="1" value="38" style="width:100%;">
                   </div>
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Velocidade (ms)</span><strong id="vfx-melee-dur-lbl" style="color:#ecc94b;">220ms</strong></label>
+                    <label for="vfx-melee-dur" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Velocidade (ms)</span><strong id="vfx-melee-dur-lbl" style="color:#ecc94b;">220ms</strong></label>
                     <input type="range" id="vfx-melee-dur" min="110" max="360" step="5" value="220" style="width:100%;">
                   </div>
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão X</span><strong id="vfx-melee-hx-lbl" style="color:#ecc94b;">0px</strong></label>
+                    <label for="vfx-melee-hx" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão X</span><strong id="vfx-melee-hx-lbl" style="color:#ecc94b;">0px</strong></label>
                     <input type="range" id="vfx-melee-hx" min="-25" max="25" step="1" value="0" style="width:100%;">
                   </div>
                   <div>
-                    <label style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão Y</span><strong id="vfx-melee-hy-lbl" style="color:#ecc94b;">0px</strong></label>
+                    <label for="vfx-melee-hy" style="display:flex; justify-content:space-between; font-size:0.65rem; color:#cbd5e0;"><span>Ajuste Mão Y</span><strong id="vfx-melee-hy-lbl" style="color:#ecc94b;">0px</strong></label>
                     <input type="range" id="vfx-melee-hy" min="-25" max="25" step="1" value="0" style="width:100%;">
                   </div>
                 </div>
@@ -1146,7 +1138,7 @@
                 </div>
                 <div id="vfx-gemini-redraw-banner" class="hidden" style="background:rgba(18,13,26,0.94); border:1px solid #68d391; border-radius:4px; padding:6px; display:flex; flex-direction:column; gap:5px;">
                   <div style="font-size:0.70rem; color:#9ae6b4; font-weight:bold;">Prévia ao vivo (será salva como nova cópia)</div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.68rem; color:#cbd5e0;"><span>Tolerância Verde</span><strong id="vfx-chroma-tol-label">95</strong></label>
+                  <label for="vfx-chroma-tolerance" style="display:flex; justify-content:space-between; font-size:0.68rem; color:#cbd5e0;"><span>Tolerância Verde</span><strong id="vfx-chroma-tol-label">95</strong></label>
                   <input type="range" id="vfx-chroma-tolerance" min="40" max="160" step="5" value="95" style="width:100%;">
                   <div style="display:flex; gap:5px;">
                     <button type="button" id="btn-vfx-redraw-approve" class="btn-micro" style="flex:1; background:#2f855a; border-color:#48bb78; color:#fff; padding:4px; font-weight:bold;">Aprovar &amp; Salvar Cópia</button>
@@ -1267,11 +1259,11 @@
 
               <div style="background:#110d0a; border:1px solid #3c2e21; border-radius:5px; padding:7px; display:flex; flex-direction:column; gap:6px;">
                 <div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Tamanho</span><strong id="se-size-label" style="color:#ecc94b;">8px</strong></label>
+                  <label for="se-size-slider" style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Tamanho</span><strong id="se-size-label" style="color:#ecc94b;">8px</strong></label>
                   <input type="range" id="se-size-slider" min="1" max="48" step="1" value="8" style="width:100%;">
                 </div>
                 <div>
-                  <label style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Opacidade Pincel</span><strong id="se-opacity-label" style="color:#ecc94b;">100%</strong></label>
+                  <label for="se-opacity-slider" style="display:flex; justify-content:space-between; font-size:0.69rem; color:#cbd5e0;"><span>Opacidade Pincel</span><strong id="se-opacity-label" style="color:#ecc94b;">100%</strong></label>
                   <input type="range" id="se-opacity-slider" min="10" max="100" step="5" value="100" style="width:100%;">
                 </div>
                 <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
@@ -1368,25 +1360,25 @@
               <legend style="color: #ecc94b; font-weight: bold; font-family: 'Cinzel', serif; padding: 0 6px;">1. Identidade & Visual do NPC</legend>
               <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-bottom: 10px;">
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#f6e05e; font-weight:bold; margin-bottom:3px;">Nome do Personagem:</label>
+                  <label for="npc-name" style="display:block; font-size:0.75rem; color:#f6e05e; font-weight:bold; margin-bottom:3px;">Nome do Personagem:</label>
                   <input type="text" id="npc-name" required placeholder="ex: Gaunter O'Dimm" style="width:100%; background:#1a1510; border:1px solid #ecc94b; color:#fff; padding:5px 8px; border-radius:4px;">
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Título / Subtítulo:</label>
+                  <label for="npc-title" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Título / Subtítulo:</label>
                   <input type="text" id="npc-title" placeholder="ex: Mestre dos Espelhos" style="width:100%; background:#1a1510; border:1px solid #705335; color:#f6e05e; padding:5px 8px; border-radius:4px;">
                 </div>
               </div>
 
               <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; align-items: flex-end;">
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Sprite (Folha ou 1x1 Estático):</label>
+                  <label for="npc-sprite-select" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Sprite (Folha ou 1x1 Estático):</label>
                   <select id="npc-sprite-select" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                     <option value="gaunter">gaunter (1x1 Estático HD)</option>
                   </select>
                 </div>
                 <div>
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
-                    <label style="font-size:0.75rem; color:#cbd5e0;">Escala (scale):</label>
+                    <label for="npc-scale-slider" style="font-size:0.75rem; color:#cbd5e0;">Escala (scale):</label>
                     <span id="npc-scale-val" style="font-size:0.75rem; color:#ecc94b; font-family:monospace; font-weight:bold;">0.24</span>
                   </div>
                   <div style="display:flex; gap:6px; align-items:center;">
@@ -1395,7 +1387,7 @@
                   </div>
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Direção Inicial:</label>
+                  <label for="npc-facing" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Direção Inicial:</label>
                   <select id="npc-facing" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                     <option value="down" selected>Baixo (Frente)</option>
                     <option value="left">Esquerda</option>
@@ -1447,11 +1439,11 @@
                 <div class="tech-settings-body">
                   <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 10px;">
                     <div>
-                      <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">ID Único do NPC:</label>
+                      <label for="npc-id" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">ID Único do NPC:</label>
                       <input type="text" id="npc-id" required placeholder="ex: gaunter" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px; font-family:monospace;">
                     </div>
                     <div>
-                      <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Avatar / Retrato URL:</label>
+                      <label for="npc-avatar-url" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Avatar / Retrato URL:</label>
                       <input type="text" id="npc-avatar-url" placeholder="/sprites_padronizados/gaunter.png" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px; font-size:0.75rem;">
                     </div>
                   </div>
@@ -1464,7 +1456,7 @@
               <legend style="color: #ecc94b; font-weight: bold; font-family: 'Cinzel', serif; padding: 0 6px;">2. Posicionamento no Mundo & Física</legend>
               <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Mapa / Região:</label>
+                  <label for="npc-map-select" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Mapa / Região:</label>
                   <select id="npc-map-select" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                     <option value="vila_teste_hd" selected>Vila de Teste (HD)</option>
                     <option value="map_parallax_751753">Pomar Branco</option>
@@ -1473,15 +1465,15 @@
                   </select>
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Posição X (px):</label>
+                  <label for="npc-x" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Posição X (px):</label>
                   <input type="number" id="npc-x" value="680" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Posição Y (px):</label>
+                  <label for="npc-y" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Posição Y (px):</label>
                   <input type="number" id="npc-y" value="650" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Raio Interação (px):</label>
+                  <label for="npc-radius" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Raio Interação (px):</label>
                   <input type="number" id="npc-radius" value="60" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                 </div>
               </div>
@@ -1522,7 +1514,7 @@
               <legend style="color: #ecc94b; font-weight: bold; font-family: 'Cinzel', serif; padding: 0 6px;">3. Função & Comportamento</legend>
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Tipo de Função do NPC:</label>
+                  <label for="npc-role-type" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Tipo de Função do NPC:</label>
                   <select id="npc-role-type" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                     <option value="dialogue" selected>💬 Diálogo & Lore do Continente</option>
                     <option value="merchant">💰 Mercador & Loja de Itens</option>
@@ -1533,7 +1525,7 @@
                   </select>
                 </div>
                 <div>
-                  <label style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Comportamento:</label>
+                  <label for="npc-behavior" style="display:block; font-size:0.75rem; color:#cbd5e0; margin-bottom:3px;">Comportamento:</label>
                   <select id="npc-behavior" style="width:100%; background:#1a1510; border:1px solid #705335; color:#fff; padding:5px 8px; border-radius:4px;">
                     <option value="static" selected>🧍 Parado (Estático / Fixo no Ponto)</option>
                     <option value="patrol">🚶 Patrulha / Caminhada nos Arredores</option>
@@ -1680,11 +1672,11 @@
                   <div style="display:flex; flex-direction:column; gap:10px;">
                     <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
                       <div>
-                        <label style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Folha de Sprites (Sheet):</label>
+                        <label for="m-sprite" style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Folha de Sprites (Sheet):</label>
                         <select id="m-sprite" class="sprite-selector-dropdown" style="width:100%; font-size:0.8rem;"></select>
                       </div>
                       <div>
-                        <label style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Ícone / Retrato Visual:</label>
+                        <label for="m-icon" style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Ícone / Retrato Visual:</label>
                         <div style="display:flex; gap:6px; align-items:center;">
                           <input type="text" id="m-icon" placeholder="/assets/icons/it_brain.png" style="flex:1; font-size:0.8rem; height:28px;">
                           <div id="m-icon-preview-box" style="width:28px; height:28px; border:1px solid #705335; border-radius:4px; background:#120e0a; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
@@ -1699,9 +1691,9 @@
 
                     <!-- Seletor de Índice de Personagem (Para folhas de 8 monstros: Monster.png, Evil.png) -->
                     <div id="monster-char-index-container" style="background:#1a1410; padding:8px; border-radius:4px; border:1px solid #4a3828;">
-                      <label style="font-size:0.75rem; color:#ecc94b; font-weight:bold; display:block; margin-bottom:4px;">
+                      <span style="font-size:0.75rem; color:#ecc94b; font-weight:bold; display:block; margin-bottom:4px;">
                         Índice do Personagem na Folha (Para folhas com 8 monstros: 4 colunas x 2 linhas):
-                      </label>
+                      </span>
                       <div id="monster-char-index-grid" style="display:flex; gap:6px; flex-wrap:wrap;">
                         <button type="button" class="btn-char-idx active" data-index="0" style="padding:3px 8px; font-size:0.75rem; background:#4a3828; color:#fff; border:1px solid #705335; border-radius:2px; cursor:pointer;">1</button>
                         <button type="button" class="btn-char-idx" data-index="1" style="padding:3px 8px; font-size:0.75rem; background:#261e16; color:#cbd5e0; border:1px solid #4a3828; border-radius:2px; cursor:pointer;">2</button>
@@ -1718,15 +1710,15 @@
                     <!-- Configurações de Dimensões -->
                     <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px;">
                       <div>
-                        <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Largura Quadro (px):</label>
+                        <label for="m-frame-w" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Largura Quadro (px):</label>
                         <input type="number" id="m-frame-w" value="48" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                       </div>
                       <div>
-                        <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Altura Quadro (px):</label>
+                        <label for="m-frame-h" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Altura Quadro (px):</label>
                         <input type="number" id="m-frame-h" value="48" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                       </div>
                       <div>
-                        <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Velocidade Animação (ms):</label>
+                        <label for="m-walk-speed" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Velocidade Animação (ms):</label>
                         <input type="number" id="m-walk-speed" value="180" step="20" min="60" max="500" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                       </div>
                     </div>
@@ -1737,15 +1729,15 @@
             <!-- 📋 2. ATRIBUTOS ESSENCIAIS DO MONSTRO (MODO SIMPLES & INTUITIVO) -->
             <div class="form-grid" style="margin-top: 12px;">
               <div class="form-field">
-                <label style="color:#f6e05e; font-weight:bold;">Nome Visível:</label>
+                <label for="m-name" style="color:#f6e05e; font-weight:bold;">Nome Visível:</label>
                 <input type="text" id="m-name" required placeholder="Afogador do Pântano" style="border-color:#ecc94b;">
               </div>
               <div class="form-field">
-                <label style="color:#ecc94b; font-weight:bold;">Nível do Monstro (LV):</label>
+                <label for="m-level" style="color:#ecc94b; font-weight:bold;">Nível do Monstro (LV):</label>
                 <input type="number" id="m-level" required min="1" max="300" value="1" style="color:#ecc94b; font-weight:bold;">
               </div>
               <div class="form-field">
-                <label>Tipo de Monstro:</label>
+                <label for="m-type">Tipo de Monstro:</label>
                 <select id="m-type">
                   <option value="construct">Construtos</option>
                   <option value="draconid">Draconídeos</option>
@@ -1761,7 +1753,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Comportamento de IA (18 Presets):</label>
+                <label for="m-behavior">Comportamento de IA (18 Presets):</label>
                 <select id="m-behavior">
                   <option value="passive">1. Passivo (Só ataca se atacado)</option>
                   <option value="aggressive">2. Agressivo (Ataca ao avistar)</option>
@@ -1784,42 +1776,42 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Vida Máxima (HP):</label>
+                <label for="m-hp">Vida Máxima (HP):</label>
                 <input type="number" id="m-hp" required min="10" value="150">
               </div>
               <div class="form-field">
-                <label>Poder de Ataque:</label>
+                <label for="m-attack">Poder de Ataque:</label>
                 <input type="number" id="m-attack" required min="1" value="20">
               </div>
               <div class="form-field">
-                <label>Defesa / Mitigação:</label>
+                <label for="m-defense">Defesa / Mitigação:</label>
                 <input type="number" id="m-defense" required min="0" value="6">
               </div>
               <div class="form-field">
-                <label>Ataque Mágico:</label>
+                <label for="m-magic-attack">Ataque Mágico:</label>
                 <input type="number" id="m-magic-attack" min="0" value="15">
               </div>
               <div class="form-field">
-                <label>Defesa Mágica:</label>
+                <label for="m-magic-defense">Defesa Mágica:</label>
                 <input type="number" id="m-magic-defense" min="0" value="8">
               </div>
               <div class="form-field">
-                <label>Resistência Crítico (%):</label>
+                <label for="m-crit-resistance">Resistência Crítico (%):</label>
                 <input type="number" id="m-crit-resistance" min="0" max="100" value="5">
               </div>
               <div class="form-field">
-                <label>Resistência Debuff (%):</label>
+                <label for="m-debuff-resistance">Resistência Debuff (%):</label>
                 <input type="number" id="m-debuff-resistance" min="0" max="100" value="5">
               </div>
               <div class="form-field">
-                <label>EXP Recompensa:</label>
+                <label for="m-exp">EXP Recompensa:</label>
                 <input type="number" id="m-exp" required min="1" value="30">
               </div>
 
               <!-- Escala e Comparador com o Herói -->
               <div class="form-field full-width">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
-                  <label>Escala Visual (<span id="m-scale-val" style="color:#ecc94b; font-weight:bold;">0.34</span>x):</label>
+                  <label for="m-scale-slider">Escala Visual (<span id="m-scale-val" style="color:#ecc94b; font-weight:bold;">0.34</span>x):</label>
                   <small style="color:#a0aec0; font-size:0.75rem;">Comum: ~0.34 | Boss: ~0.60+</small>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center;">
@@ -1877,7 +1869,7 @@
                     <button type="button" id="btn-mon-ai-generate" class="btn-action" style="background:linear-gradient(135deg,#6b46c1,#4c1d95); border-color:#b794f4;">✨ Gerar com Gemini IA</button>
                   </div>
                   <div>
-                    <label style="font-size:0.78rem; color:#ecc94b; font-weight:600; display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                    <label for="monster-special-behaviors-json" style="font-size:0.78rem; color:#ecc94b; font-weight:600; display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
                       <span>Configuração Estruturada (JSON de special_behaviors):</span>
                     </label>
                     <textarea id="monster-special-behaviors-json" rows="4" placeholder="{&#10;  &quot;immunities&quot;: [&quot;magic&quot;],&#10;  &quot;fleeBelowHpPercent&quot;: 30&#10;}" style="width:100%; background:#0e0a13; color:#a3e635; font-family:Consolas, monospace; border:1px solid #5a3c82; border-radius:4px; padding:8px; font-size:0.78rem; resize:vertical;"></textarea>
@@ -1896,27 +1888,27 @@
                 <div class="tech-settings-body">
                   <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
                     <div>
-                      <label style="font-size:0.75rem;">ID Único:</label>
+                      <label for="m-id" style="font-size:0.75rem;">ID Único:</label>
                       <input type="text" id="m-id" required readonly placeholder="m_afogador" style="font-family:monospace; background:#0c0906;">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Código Interno:</label>
+                      <label for="m-code" style="font-size:0.75rem;">Código Interno:</label>
                       <input type="text" id="m-code" required placeholder="afogador" style="font-family:monospace;">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Velocidade de Movimento (px/s):</label>
+                      <label for="m-speed" style="font-size:0.75rem;">Velocidade de Movimento (px/s):</label>
                       <input type="number" id="m-speed" required min="20" max="250" value="65">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Raio de Aggro (px):</label>
+                      <label for="m-aggro" style="font-size:0.75rem;">Raio de Aggro (px):</label>
                       <input type="number" id="m-aggro" required min="50" max="600" value="160">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Alcance de Ataque (px):</label>
+                      <label for="m-range" style="font-size:0.75rem;">Alcance de Ataque (px):</label>
                       <input type="number" id="m-range" required min="20" max="300" value="35">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Cooldown de Ataque:</label>
+                      <label for="m-cooldown-sec" style="font-size:0.75rem;">Cooldown de Ataque:</label>
                       <div style="display:flex; align-items:center; gap:6px;">
                         <input type="number" id="m-cooldown-sec" step="0.1" min="0.2" max="10.0" value="1.4" style="flex:1;">
                         <span style="font-size:0.72rem; color:#ecc94b; font-weight:bold;">segundos</span>
@@ -1924,7 +1916,7 @@
                       <input type="hidden" id="m-cooldown" value="1400">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Tempo de Respawn:</label>
+                      <label for="m-respawn-sec" style="font-size:0.75rem;">Tempo de Respawn:</label>
                       <div style="display:flex; align-items:center; gap:6px;">
                         <input type="number" id="m-respawn-sec" step="1" min="1" max="600" value="30" style="flex:1;">
                         <span style="font-size:0.72rem; color:#ecc94b; font-weight:bold;">segundos</span>
@@ -1932,7 +1924,7 @@
                       <input type="hidden" id="m-respawn" value="30000">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Debuff ao Atacar:</label>
+                      <label for="m-debuff-type" style="font-size:0.75rem;">Debuff ao Atacar:</label>
                       <select id="m-debuff-type">
                         <option value="none">Nenhum</option>
                         <option value="bleed">Sangramento (Dano contínuo)</option>
@@ -1944,11 +1936,11 @@
                       </select>
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Chance do Debuff (%):</label>
+                      <label for="m-debuff-chance" style="font-size:0.75rem;">Chance do Debuff (%):</label>
                       <input type="number" id="m-debuff-chance" min="0" max="100" value="0">
                     </div>
                     <div>
-                      <label style="font-size:0.75rem;">Duração do Debuff (seg):</label>
+                      <label for="m-debuff-duration" style="font-size:0.75rem;">Duração do Debuff (seg):</label>
                       <input type="number" id="m-debuff-duration" min="1" max="30" value="3">
                     </div>
                   </div>
@@ -1972,23 +1964,23 @@
                       </div>
                       <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:6px;">
                         <div>
-                          <label style="font-size:0.72rem;">Nome:</label>
+                          <label for="m-skill1-name" style="font-size:0.72rem;">Nome:</label>
                           <input type="text" id="m-skill1-name" placeholder="Investida Feroz" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Fórmula de Dano:</label>
+                          <label for="m-skill1-formula" style="font-size:0.72rem;">Fórmula de Dano:</label>
                           <input type="text" id="m-skill1-formula" placeholder="a.atk * 1.5 - b.def" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Cooldown (ms):</label>
+                          <label for="m-skill1-cooldown" style="font-size:0.72rem;">Cooldown (ms):</label>
                           <input type="number" id="m-skill1-cooldown" value="3000" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Alcance (px):</label>
+                          <label for="m-skill1-range" style="font-size:0.72rem;">Alcance (px):</label>
                           <input type="number" id="m-skill1-range" value="60" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Animação VFX:</label>
+                          <label for="m-skill1-vfx" style="font-size:0.72rem;">Animação VFX:</label>
                           <select id="m-skill1-vfx" style="font-size:0.75rem;">
                             <option value="none">-- Padrão (Sem Animação) --</option>
                             <option value="bite">🦷 Mordida de Fera (Bite)</option>
@@ -1999,7 +1991,7 @@
                           </select>
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Status / Efeito:</label>
+                          <label for="m-skill1-status" style="font-size:0.72rem;">Status / Efeito:</label>
                           <select id="m-skill1-status" style="font-size:0.75rem;">
                             <option value="none">Nenhum</option>
                             <option value="bleed">🩸 Sangramento (Bleed)</option>
@@ -2019,23 +2011,23 @@
                       </div>
                       <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:6px;">
                         <div>
-                          <label style="font-size:0.72rem;">Nome:</label>
+                          <label for="m-skill2-name" style="font-size:0.72rem;">Nome:</label>
                           <input type="text" id="m-skill2-name" placeholder="Explosão Ácida em Área" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Fórmula de Dano:</label>
+                          <label for="m-skill2-formula" style="font-size:0.72rem;">Fórmula de Dano:</label>
                           <input type="text" id="m-skill2-formula" placeholder="a.atk * 2.2 - b.def * 0.5" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Cooldown (ms):</label>
+                          <label for="m-skill2-cooldown" style="font-size:0.72rem;">Cooldown (ms):</label>
                           <input type="number" id="m-skill2-cooldown" value="8000" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Alcance (px):</label>
+                          <label for="m-skill2-range" style="font-size:0.72rem;">Alcance (px):</label>
                           <input type="number" id="m-skill2-range" value="120" style="font-size:0.75rem;">
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Animação VFX:</label>
+                          <label for="m-skill2-vfx" style="font-size:0.72rem;">Animação VFX:</label>
                           <select id="m-skill2-vfx" style="font-size:0.75rem;">
                             <option value="none">-- Padrão (Sem Animação) --</option>
                             <option value="heavy_slash">⚔️ Corte Pesado Devastador</option>
@@ -2045,7 +2037,7 @@
                           </select>
                         </div>
                         <div>
-                          <label style="font-size:0.72rem;">Status / Efeito:</label>
+                          <label for="m-skill2-status" style="font-size:0.72rem;">Status / Efeito:</label>
                           <select id="m-skill2-status" style="font-size:0.75rem;">
                             <option value="none">Nenhum</option>
                             <option value="stun">💫 Atordoamento (Stun)</option>
@@ -2156,20 +2148,20 @@
             </div>
 
             <div class="form-group" style="grid-column: span 2; background: #16120e; padding: 10px; border-radius: 4px; border: 1px solid #3d2c1c;">
-              <label style="color: #ecc94b; font-weight: bold; margin-bottom: 6px; display: block;">⚔️ Fraquezas Táticas (Óleos, Sinais e Bombas):</label>
+              <span style="color: #ecc94b; font-weight: bold; margin-bottom: 6px; display: block;">⚔️ Fraquezas Táticas (Óleos, Sinais e Bombas):</span>
               <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
                 <div>
-                  <label style="font-size: 0.72rem;">Fraqueza 1 (Nome):</label>
+                  <label for="bestiary-weak-1-name" style="font-size: 0.72rem;">Fraqueza 1 (Nome):</label>
                   <input type="text" id="bestiary-weak-1-name" placeholder="ex: Óleo Necrófago">
                   <input type="text" id="bestiary-weak-1-icon" style="margin-top: 4px; font-size: 0.72rem;" placeholder="URL do ícone">
                 </div>
                 <div>
-                  <label style="font-size: 0.72rem;">Fraqueza 2 (Nome):</label>
+                  <label for="bestiary-weak-2-name" style="font-size: 0.72rem;">Fraqueza 2 (Nome):</label>
                   <input type="text" id="bestiary-weak-2-name" placeholder="ex: Sinal Igni">
                   <input type="text" id="bestiary-weak-2-icon" style="margin-top: 4px; font-size: 0.72rem;" placeholder="URL do ícone">
                 </div>
                 <div>
-                  <label style="font-size: 0.72rem;">Fraqueza 3 (Nome):</label>
+                  <label for="bestiary-weak-3-name" style="font-size: 0.72rem;">Fraqueza 3 (Nome):</label>
                   <input type="text" id="bestiary-weak-3-name" placeholder="ex: Bomba Samum">
                   <input type="text" id="bestiary-weak-3-icon" style="margin-top: 4px; font-size: 0.72rem;" placeholder="URL do ícone">
                 </div>
@@ -2225,12 +2217,12 @@
           <form id="admin-quest-form" class="editor-form">
             <div class="form-grid">
               <div class="form-field">
-                <label>ID da Missão (Único):</label>
+                <label for="quest-id">ID da Missão (Único):</label>
                 <input type="text" id="quest-id" required placeholder="ex: q_investigar_pantano">
               </div>
 
               <div class="form-field">
-                <label>Categoria:</label>
+                <label for="quest-category">Categoria:</label>
                 <select id="quest-category" required>
                   <option value="main_boss">Principal - Boss (Vesemir)</option>
                   <option value="bestiary">Bestiário (Vesemir)</option>
@@ -2248,17 +2240,17 @@
               </div>
 
               <div class="form-field" style="grid-column: 1 / -1;">
-                <label>Título da Missão:</label>
+                <label for="quest-title">Título da Missão:</label>
                 <input type="text" id="quest-title" required placeholder="ex: Contrato: O Terror das Colinas">
               </div>
 
               <div class="form-field">
-                <label>Nível Requerido / Recomendado:</label>
+                <label for="quest-level-req">Nível Requerido / Recomendado:</label>
                 <input type="text" id="quest-level-req" placeholder="ex: Nv. 2+ ou Nv. 5">
               </div>
 
               <div class="form-field">
-                <label>Status:</label>
+                <label for="quest-status">Status:</label>
                 <select id="quest-status">
                   <option value="active">Ativa / Disponível</option>
                   <option value="completed">Concluída</option>
@@ -2267,7 +2259,7 @@
               </div>
 
               <div class="form-field">
-                <label>Tipo de Objetivo da Missão:</label>
+                <label for="quest-target-type">Tipo de Objetivo da Missão:</label>
                 <select id="quest-target-type">
                   <option value="kill_monster">👹 Eliminar Monstro / Inimigo</option>
                   <option value="interact_npc">🗣️ Conversar com NPC / Entregar</option>
@@ -2277,19 +2269,19 @@
               </div>
 
               <div class="form-field">
-                <label>Monstro / Alvo do Banco:</label>
+                <label for="quest-target-id">Monstro / Alvo do Banco:</label>
                 <select id="quest-target-id">
                   <option value="">Carregando alvos...</option>
                 </select>
               </div>
 
               <div class="form-field">
-                <label>Quantidade Necessária:</label>
+                <label for="quest-target-count">Quantidade Necessária:</label>
                 <input type="number" id="quest-target-count" min="1" value="1">
               </div>
 
               <div class="form-field">
-                <label>Mapa / Região da Missão:</label>
+                <label for="quest-map-id">Mapa / Região da Missão:</label>
                 <select id="quest-map-id">
                   <option value="vizima">Vizima (Capital Real)</option>
                   <option value="flotsam">Flotsam (Floresta e Pântano)</option>
@@ -2300,44 +2292,44 @@
               </div>
 
               <div class="form-field">
-                <label>Recompensa em Item (game_items):</label>
+                <label for="quest-reward-item-id">Recompensa em Item (game_items):</label>
                 <select id="quest-reward-item-id">
                   <option value="">Nenhum item</option>
                 </select>
               </div>
 
               <div class="form-field">
-                <label>Quantidade do Item Recompensa:</label>
+                <label for="quest-reward-item-count">Quantidade do Item Recompensa:</label>
                 <input type="number" id="quest-reward-item-count" min="1" value="1">
               </div>
 
               <div class="form-field">
-                <label>Recompensa em Ouro (Coroas):</label>
+                <label for="quest-reward-gold">Recompensa em Ouro (Coroas):</label>
                 <input type="number" id="quest-reward-gold" min="0" value="50">
               </div>
 
               <div class="form-field">
-                <label>NPC Responsável (npc_id):</label>
+                <label for="quest-npc-id">NPC Responsável (npc_id):</label>
                 <input type="text" id="quest-npc-id" placeholder="ex: vesemir, arminho, vernonroche">
               </div>
 
               <div class="form-field">
-                <label>Pré-requisito (ID):</label>
+                <label for="quest-prereq-id">Pré-requisito (ID):</label>
                 <input type="text" id="quest-prereq-id" placeholder="ex: q_vesemir_01 (opcional)">
               </div>
 
               <div class="form-field">
-                <label>Recompensa em EXP:</label>
+                <label for="quest-reward-exp">Recompensa em EXP:</label>
                 <input type="number" id="quest-reward-exp" min="0" value="150">
               </div>
 
               <div class="form-field" style="grid-column: 1 / -1;">
-                <label>Objetivo Principal (exibido na lista e sob o minimapa):</label>
+                <label for="quest-description">Objetivo Principal (exibido na lista e sob o minimapa):</label>
                 <textarea id="quest-description" rows="2" required placeholder="Descreva de forma clara e direta o objetivo do jogador..."></textarea>
               </div>
 
               <div class="form-field" style="grid-column: 1 / -1;">
-                <label>Lore / Descrição Detalhada do Pergaminho:</label>
+                <label for="quest-lore">Lore / Descrição Detalhada do Pergaminho:</label>
                 <textarea id="quest-lore" rows="4" placeholder="Detalhes narrativos, rumores dos aldeões, avisos dos intendentes..."></textarea>
               </div>
             </div>
@@ -2367,39 +2359,39 @@
           <form id="skill-form" class="editor-form">
             <div class="form-grid">
               <div class="form-field">
-                <label>ID da Habilidade:</label>
+                <label for="sk-id">ID da Habilidade:</label>
                 <input type="text" id="sk-id" placeholder="ex: sk_corte_lunar">
               </div>
               <div class="form-field">
-                <label>Nome:</label>
+                <label for="sk-name">Nome:</label>
                 <input type="text" id="sk-name" required>
               </div>
               <div class="form-field">
-                <label>Slot da Hotbar (1 a 16):</label>
+                <label for="sk-slot">Slot da Hotbar (1 a 16):</label>
                 <input type="number" id="sk-slot" min="1" max="16" value="1" required>
               </div>
               <div class="form-field">
-                <label>Custo de Vigor / Energia:</label>
+                <label for="sk-cost">Custo de Vigor / Energia:</label>
                 <input type="number" id="sk-cost" min="0" value="15">
               </div>
               <div class="form-field">
-                <label>Recarga / Cooldown (ms):</label>
+                <label for="sk-cd">Recarga / Cooldown (ms):</label>
                 <input type="number" id="sk-cd" min="200" max="60000" value="1800">
               </div>
               <div class="form-field">
-                <label>Nível de Desbloqueio (Lock Level):</label>
+                <label for="sk-level">Nível de Desbloqueio (Lock Level):</label>
                 <input type="number" id="sk-level" min="1" max="100" value="1">
               </div>
               <div class="form-field">
-                <label>Multiplicador de Dano Base:</label>
+                <label for="sk-dmg">Multiplicador de Dano Base:</label>
                 <input type="number" id="sk-dmg" step="0.1" min="0" max="10" value="1.5">
               </div>
               <div class="form-field">
-                <label>Alcance / Range (pixels):</label>
+                <label for="sk-range">Alcance / Range (pixels):</label>
                 <input type="number" id="sk-range" min="10" max="800" value="65" placeholder="65">
               </div>
               <div class="form-field">
-                <label>Preset de Alcance Rápido:</label>
+                <label for="sk-range-preset">Preset de Alcance Rápido:</label>
                 <select id="sk-range-preset">
                   <option value="custom">Personalizado...</option>
                   <option value="40">Melee / Curto (40 px)</option>
@@ -2411,7 +2403,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Modo de Alvo (Target):</label>
+                <label for="sk-target-mode">Modo de Alvo (Target):</label>
                 <select id="sk-target-mode">
                   <option value="single_enemy">Inimigo Único (Alvo Selecionado)</option>
                   <option value="area_target">Área de Impacto (AoE no Cursor)</option>
@@ -2420,7 +2412,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Personagem / Dono da Skill:</label>
+                <label for="sk-owner-hero">Personagem / Dono da Skill:</label>
                 <select id="sk-owner-hero">
                   <option value="geralt">Geralt de Rívia</option>
                   <option value="ciri">Cirilla de Cintra</option>
@@ -2436,7 +2428,7 @@
               </div>
               <div class="form-field full-width">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                  <label style="margin:0;">Fórmula de Dano / Cura RPG Maker:</label>
+                  <label for="sk-formula" style="margin:0;">Fórmula de Dano / Cura RPG Maker:</label>
                   <button type="button" id="btn-toggle-formula-helper" class="btn-micro" style="padding: 2px 8px; color: #ecc94b; border: 1px solid #c89b3c;">📐 Ajuda de Fórmulas</button>
                 </div>
                 <input type="text" id="sk-formula" placeholder="ex: a.atk * 4 - b.def * 2 ou a.atk * 2.2 + 30">
@@ -2456,7 +2448,7 @@
                 </div>
               </div>
               <div class="form-field">
-                <label>Efeito de Status / Debuff:</label>
+                <label for="sk-effect-type">Efeito de Status / Debuff:</label>
                 <select id="sk-effect-type">
                   <option value="damage">Dano Direto Normal</option>
                   <option value="burn">Incineração (Fogo Contínuo / Igni)</option>
@@ -2471,11 +2463,11 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Duração do Status (ms):</label>
+                <label for="sk-dur">Duração do Status (ms):</label>
                 <input type="number" id="sk-dur" min="0" max="60000" value="3000" placeholder="3000">
               </div>
               <div class="form-field">
-                <label>Animação de Impacto RPG Maker:</label>
+                <label for="sk-anim">Animação de Impacto RPG Maker:</label>
                 <select id="sk-anim">
                   <option value="anim_slash">anim_slash (Corte Espada)</option>
                   <option value="anim_heavy_slash">anim_heavy_slash (Golpe Pesado)</option>
@@ -2498,7 +2490,7 @@
                 </select>
               </div>
               <div class="form-field full-width">
-                <label>Ícone Pixel Art:</label>
+                <label for="sk-icon-select">Ícone Pixel Art:</label>
                 <div style="display:flex; gap:8px; align-items:center;">
                   <img id="sk-icon-preview" src="/assets/icons/sk_aard.png" style="width:32px; height:32px; image-rendering:pixelated; border:1px solid #6b5336; border-radius:4px; background:#12100d;">
                   <select id="sk-icon-select" style="flex:1;">
@@ -2531,7 +2523,7 @@
                 </div>
               </div>
               <div class="form-field full-width">
-                <label>Descrição Detalhada do Efeito:</label>
+                <label for="sk-desc">Descrição Detalhada do Efeito:</label>
                 <textarea id="sk-desc" rows="3"></textarea>
               </div>
             </div>
@@ -2569,23 +2561,23 @@
               <span>Agendamento Automático Ativo</span>
             </label>
             <div class="form-field" style="margin:0;">
-              <label style="font-size:0.76rem; color:#cbd5e0;">Horários (BRT):</label>
+              <label for="hunt-cfg-hours" style="font-size:0.76rem; color:#cbd5e0;">Horários (BRT):</label>
               <input type="text" id="hunt-cfg-hours" value="12:00,21:00" placeholder="12:00,21:00">
             </div>
             <div class="form-field" style="margin:0;">
-              <label style="font-size:0.76rem; color:#cbd5e0;">Nível Mínimo:</label>
+              <label for="hunt-cfg-min-level" style="font-size:0.76rem; color:#cbd5e0;">Nível Mínimo:</label>
               <input type="number" id="hunt-cfg-min-level" min="1" max="150" value="100">
             </div>
             <div class="form-field" style="margin:0;">
-              <label style="font-size:0.76rem; color:#cbd5e0;">Monstros Normais:</label>
+              <label for="hunt-cfg-normal" style="font-size:0.76rem; color:#cbd5e0;">Monstros Normais:</label>
               <input type="number" id="hunt-cfg-normal" min="1" max="40" value="24">
             </div>
             <div class="form-field" style="margin:0;">
-              <label style="font-size:0.76rem; color:#cbd5e0;">Mini-Bosses:</label>
+              <label for="hunt-cfg-miniboss" style="font-size:0.76rem; color:#cbd5e0;">Mini-Bosses:</label>
               <input type="number" id="hunt-cfg-miniboss" min="0" max="12" value="5">
             </div>
             <div class="form-field" style="margin:0;">
-              <label style="font-size:0.76rem; color:#cbd5e0;">Lobby (s):</label>
+              <label for="hunt-cfg-lobby" style="font-size:0.76rem; color:#cbd5e0;">Lobby (s):</label>
               <input type="number" id="hunt-cfg-lobby" min="0" max="180" value="30">
             </div>
             <div>
@@ -2628,15 +2620,15 @@
           <form id="boss-form" style="padding: 16px;">
             <div class="form-grid">
               <div class="form-field">
-                <label>ID do Boss:</label>
+                <label for="wb-id">ID do Boss:</label>
                 <input type="text" id="wb-id" required placeholder="wb_griffin">
               </div>
               <div class="form-field">
-                <label>Nome do Boss:</label>
+                <label for="wb-name">Nome do Boss:</label>
                 <input type="text" id="wb-name" required placeholder="Grifo Real Alado">
               </div>
               <div class="form-field">
-                <label>Mapa de Spawn:</label>
+                <label for="wb-map">Mapa de Spawn:</label>
                 <select id="wb-map">
                   <option value="vizima">Vizima (Capital Real de Teméria)</option>
                   <option value="kaer_morhen">Kaer Morhen (Fortaleza)</option>
@@ -2645,23 +2637,23 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Coordenada X (px):</label>
+                <label for="wb-x">Coordenada X (px):</label>
                 <input type="number" id="wb-x" value="480">
               </div>
               <div class="form-field">
-                <label>Coordenada Y (px):</label>
+                <label for="wb-y">Coordenada Y (px):</label>
                 <input type="number" id="wb-y" value="320">
               </div>
               <div class="form-field">
-                <label>Intervalo de Respawn (min):</label>
+                <label for="wb-interval">Intervalo de Respawn (min):</label>
                 <input type="number" id="wb-interval" min="1" value="30">
               </div>
               <div class="form-field">
-                <label>Duração do Evento (min):</label>
+                <label for="wb-duration">Duração do Evento (min):</label>
                 <input type="number" id="wb-duration" min="1" value="15">
               </div>
               <div class="form-field">
-                <label>Recompensa em Ouro:</label>
+                <label for="wb-gold">Recompensa em Ouro:</label>
                 <input type="number" id="wb-gold" min="10" value="500">
               </div>
             </div>
@@ -3115,19 +3107,19 @@
           <form id="item-form" class="editor-form">
             <div class="form-grid">
               <div class="form-field">
-                <label>ID do Item:</label>
+                <label for="it-id">ID do Item:</label>
                 <input type="text" id="it-id" required readonly placeholder="it_pocao_cura">
               </div>
               <div class="form-field">
-                <label>Código Interno:</label>
+                <label for="it-code">Código Interno:</label>
                 <input type="text" id="it-code" required placeholder="pocao_andorinha">
               </div>
               <div class="form-field">
-                <label>Nome:</label>
+                <label for="it-name">Nome:</label>
                 <input type="text" id="it-name" required placeholder="Elixir de Andorinha">
               </div>
               <div class="form-field">
-                <label>Tipo Geral:</label>
+                <label for="it-type">Tipo Geral:</label>
                 <select id="it-type">
                   <option value="equipment">Equipamento / Vestimenta</option>
                   <option value="weapon">Arma / Espada</option>
@@ -3147,7 +3139,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Slot de Equipamento:</label>
+                <label for="it-equip-slot">Slot de Equipamento:</label>
                 <select id="it-equip-slot">
                   <option value="none">Não Equipável (Consumível/Material)</option>
                   <option value="weapon_main">Arma Principal (Espada de Aço / Cajado / Machado)</option>
@@ -3166,7 +3158,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Restrição de Personagem / Herói:</label>
+                <label for="it-allowed-heroes">Restrição de Personagem / Herói:</label>
                 <select id="it-allowed-heroes">
                   <option value="all">Todos os Personagens</option>
                   <option value="geralt,lambert,eskel,letho,ciri">Bruxos (Geralt, Lambert, Eskel, Letho, Ciri)</option>
@@ -3204,7 +3196,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Raridade do Item:</label>
+                <label for="it-rarity">Raridade do Item:</label>
                 <select id="it-rarity">
                   <option value="common">Comum (Cinza)</option>
                   <option value="uncommon">Incomum (Verde)</option>
@@ -3214,43 +3206,43 @@
                 </select>
               </div>
               <div class="form-field">
-                <label>Valor em Coroas:</label>
+                <label for="it-value">Valor em Coroas:</label>
                 <input type="number" id="it-value" required min="1" value="50">
               </div>
               <div class="form-field">
-                <label>Bônus de Ataque Físico (+ATK):</label>
+                <label for="it-bonus-atk">Bônus de Ataque Físico (+ATK):</label>
                 <input type="number" id="it-bonus-atk" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Bônus de Ataque Mágico (+MATK):</label>
+                <label for="it-bonus-magic-atk">Bônus de Ataque Mágico (+MATK):</label>
                 <input type="number" id="it-bonus-magic-atk" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Bônus de Defesa Física (+DEF):</label>
+                <label for="it-bonus-def">Bônus de Defesa Física (+DEF):</label>
                 <input type="number" id="it-bonus-def" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Bônus de Defesa Mágica (+MDEF):</label>
+                <label for="it-bonus-magic-def">Bônus de Defesa Mágica (+MDEF):</label>
                 <input type="number" id="it-bonus-magic-def" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Bônus de Vida (+HP):</label>
+                <label for="it-bonus-hp">Bônus de Vida (+HP):</label>
                 <input type="number" id="it-bonus-hp" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Bônus de Energia (+Vigor):</label>
+                <label for="it-bonus-energy">Bônus de Energia (+Vigor):</label>
                 <input type="number" id="it-bonus-energy" min="0" value="0">
               </div>
               <div class="form-field">
-                <label>Resistência a Debuffs (%):</label>
+                <label for="it-res-debuff">Resistência a Debuffs (%):</label>
                 <input type="number" id="it-res-debuff" min="0" max="100" value="0">
               </div>
               <div class="form-field">
-                <label>Resistência a Crítico (%):</label>
+                <label for="it-res-crit">Resistência a Crítico (%):</label>
                 <input type="number" id="it-res-crit" min="0" max="100" value="0">
               </div>
               <div class="form-field full-width">
-                <label>Bônus Passivo Funcional:</label>
+                <label for="it-passive">Bônus Passivo Funcional:</label>
                 <select id="it-passive">
                   <option value="none">Sem Passiva</option>
                   <option value="exp_10">+10% Ganho de EXP</option>
@@ -3266,17 +3258,17 @@
                 </select>
               </div>
               <div class="form-field full-width">
-                <label>Ícone Visual do Item:</label>
+                <span>Ícone Visual do Item:</span>
                 <div style="display:flex; align-items:center; gap:10px;">
                   <div id="it-icon-preview-box" style="width:42px; height:42px; background:#0a0806; border:2px solid #5a452e; border-radius:4px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                    <img id="it-icon-preview" src="/assets/icons/it_potion_red.png" style="width:32px; height:32px; object-fit:contain; image-rendering:pixelated;" onerror="this.src='/assets/icons/slot_mochila.png'">
+                    <img id="it-icon-preview" src="/assets/icons/it_potion_red.png" style="width:32px; height:32px; object-fit:contain; image-rendering:pixelated;">
                   </div>
                   <input type="text" id="it-icon" value="/assets/icons/it_potion_red.png" style="flex:1;">
                   <button type="button" id="btn-open-item-icons" class="btn-micro" style="padding:8px 12px; background:#2b4360; border-color:#4299e1; color:#fff; font-weight:bold;">🖼️ Galeria</button>
                 </div>
               </div>
               <div class="form-field full-width">
-                <label>Descrição do Item:</label>
+                <label for="it-desc">Descrição do Item:</label>
                 <textarea id="it-desc" rows="3"></textarea>
               </div>
             </div>
@@ -3297,7 +3289,7 @@
               <!-- 1. Presets Pré-Configurados -->
               <div class="form-grid" style="margin-bottom: 12px;">
                 <div class="form-field full-width">
-                  <label style="color:#f6e05e; font-weight:bold;">📦 Carregar Mecânica Pré-Configurada (Presets Populares de RPG/MMO):</label>
+                  <label for="it-script-preset" style="color:#f6e05e; font-weight:bold;">📦 Carregar Mecânica Pré-Configurada (Presets Populares de RPG/MMO):</label>
                   <select id="it-script-preset" style="background:#0a0805; border:1px solid #ecc94b; color:#ecc94b; font-weight:600; padding:7px;">
                     <option value="none">-- Selecione um Modelo Pronto ou Escreva Personalizado --</option>
                     <option value="teleport_spawn">🌀 1. Teletransporte ao Ponto de Spawn (Pomar Branco / Kaer Morhen)</option>
@@ -3319,13 +3311,13 @@
               <!-- 2. Switches e Variáveis RPG Maker -->
               <div class="form-grid" style="margin-bottom: 12px; background:#120e0a; border:1px solid #3d2c1c; border-radius:4px; padding:10px;">
                 <div class="form-field">
-                  <label>Atribuir a Interruptor (Switch):</label>
+                  <label for="it-switch-id">Atribuir a Interruptor (Switch):</label>
                   <select id="it-switch-id">
                     <option value="0">Nenhum Interruptor</option>
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Ação no Interruptor:</label>
+                  <label for="it-switch-action">Ação no Interruptor:</label>
                   <select id="it-switch-action">
                     <option value="none">Nenhuma</option>
                     <option value="on">Ligar (ON = 1)</option>
@@ -3334,13 +3326,13 @@
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Atribuir a Variável de Jogo:</label>
+                  <label for="it-variable-id">Atribuir a Variável de Jogo:</label>
                   <select id="it-variable-id">
                     <option value="0">Nenhuma Variável</option>
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Operação na Variável:</label>
+                  <label for="it-variable-op">Operação na Variável:</label>
                   <div style="display:flex; gap:6px;">
                     <select id="it-variable-op" style="flex:1;">
                       <option value="none">Nenhuma</option>
@@ -3356,7 +3348,7 @@
               <!-- 3. Condicional de Uso (Validação Prévia) -->
               <div class="form-grid" style="margin-bottom: 12px; background:#120e0a; border:1px solid #3d2c1c; border-radius:4px; padding:10px;">
                 <div class="form-field">
-                  <label>Condição de Validação para Uso:</label>
+                  <label for="it-condition-type">Condição de Validação para Uso:</label>
                   <select id="it-condition-type">
                     <option value="none">Livre (Qualquer condição)</option>
                     <option value="min_level">Nível Mínimo do Herói</option>
@@ -3367,7 +3359,7 @@
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Parâmetro da Condição:</label>
+                  <label for="it-condition-param">Parâmetro da Condição:</label>
                   <input type="text" id="it-condition-param" placeholder="Ex: 10 (nível), 5 (switch id), ciri (herói)...">
                 </div>
               </div>
@@ -3375,9 +3367,9 @@
               <!-- 4. Editor de Script Personalizado (JavaScript com Validação) -->
               <div class="form-field full-width">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                  <label style="color:#cbd5e0; font-weight:bold; font-size:0.8rem; margin:0;">
+                  <span style="color:#cbd5e0; font-weight:bold; font-size:0.8rem; margin:0;">
                     📜 Código do Script JavaScript do Item:
-                  </label>
+                  </span>
                   <div style="display:flex; gap:8px; align-items:center;">
                     <span id="script-validation-badge" style="font-size:0.75rem; padding:2px 8px; border-radius:3px; background:#2d3748; color:#a0aec0;">
                       ⚪ Não validado
@@ -3464,11 +3456,11 @@
                 <div style="display:flex; flex-direction:column; gap:10px;">
                   <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
                     <div>
-                      <label style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Folha de Sprites (Sheet):</label>
+                      <label for="cl-sprite" style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Folha de Sprites (Sheet):</label>
                       <select id="cl-sprite" class="sprite-selector-dropdown" style="width:100%; font-size:0.8rem;"></select>
                     </div>
                     <div>
-                      <label style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Ícone / Avatar Visual:</label>
+                      <label for="cl-avatar" style="font-size:0.78rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Ícone / Avatar Visual:</label>
                       <div style="display:flex; gap:6px; align-items:center;">
                         <input type="text" id="cl-avatar" placeholder="/assets/icons/clean_icon_char.png" style="flex:1; font-size:0.8rem; height:28px;">
                         <div id="cl-avatar-preview-box" style="width:28px; height:28px; border:1px solid #705335; border-radius:4px; background:#120e0a; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
@@ -3483,15 +3475,15 @@
 
                   <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px;">
                     <div>
-                      <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Largura Quadro (px):</label>
+                      <label for="cl-frame-w" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Largura Quadro (px):</label>
                       <input type="number" id="cl-frame-w" value="48" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                     </div>
                     <div>
-                      <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Altura Quadro (px):</label>
+                      <label for="cl-frame-h" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Altura Quadro (px):</label>
                       <input type="number" id="cl-frame-h" value="48" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                     </div>
                     <div>
-                      <label style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Velocidade Animação (ms):</label>
+                      <label for="cl-walk-speed" style="font-size:0.72rem; color:#cbd5e0; display:block; margin-bottom:3px; font-weight:600;">Velocidade Animação (ms):</label>
                       <input type="number" id="cl-walk-speed" value="160" step="20" min="60" max="500" style="font-size:0.75rem; width:100%; box-sizing:border-box;">
                     </div>
                   </div>
@@ -3502,19 +3494,19 @@
             <!-- Atributos do Personagem -->
             <div class="form-grid">
               <div class="form-field">
-                <label>ID do Personagem (Único):</label>
+                <label for="cl-id">ID do Personagem (Único):</label>
                 <input type="text" id="cl-id" required placeholder="ex: vesemir">
               </div>
               <div class="form-field">
-                <label>Nome Completo:</label>
+                <label for="cl-name">Nome Completo:</label>
                 <input type="text" id="cl-name" required placeholder="ex: Vesemir de Kaer Morhen">
               </div>
               <div class="form-field">
-                <label>Título Honorífico:</label>
+                <label for="cl-title">Título Honorífico:</label>
                 <input type="text" id="cl-title" required placeholder="ex: O Mais Antigo dos Bruxos">
               </div>
               <div class="form-field">
-                <label>Classe Principal:</label>
+                <label for="cl-archetype">Classe Principal:</label>
                 <select id="cl-archetype">
                   <option value="Bruxo Combatente">⚔️ Bruxo Combatente</option>
                   <option value="Bruxo dos Sinais">✨ Bruxo dos Sinais (Especialista em Magia)</option>
@@ -3526,7 +3518,7 @@
                 </select>
               </div>
               <div class="form-field">
-                <label style="color:#ecc94b; font-weight:bold;">Subclasse / Especialização:</label>
+                <label for="cl-subclass" style="color:#ecc94b; font-weight:bold;">Subclasse / Especialização:</label>
                 <select id="cl-subclass" style="color:#ecc94b; font-weight:bold;">
                   <option value="Escola do Lobo">🐺 Escola do Lobo (Equilíbrio Espada & Sinais)</option>
                   <option value="Escola do Gato">🐱 Escola do Gato (Agilidade & Acertos Críticos)</option>
@@ -3551,19 +3543,19 @@
                 </div>
                 <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:8px;">
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">+ HP Médio / Nível:</label>
+                    <label for="cl-hp-per-level" style="font-size:0.72rem; color:#a0aec0;">+ HP Médio / Nível:</label>
                     <input type="number" id="cl-hp-per-level" min="10" max="200" value="35" style="font-size:0.78rem;">
                   </div>
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">+ Energia Média / Nível:</label>
+                    <label for="cl-energy-per-level" style="font-size:0.72rem; color:#a0aec0;">+ Energia Média / Nível:</label>
                     <input type="number" id="cl-energy-per-level" min="5" max="100" value="15" style="font-size:0.78rem;">
                   </div>
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">+ Ataque Médio / Nível:</label>
+                    <label for="cl-atk-per-level" style="font-size:0.72rem; color:#a0aec0;">+ Ataque Médio / Nível:</label>
                     <input type="number" id="cl-atk-per-level" min="1" max="50" value="4" style="font-size:0.78rem;">
                   </div>
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">+ Defesa Média / Nível:</label>
+                    <label for="cl-def-per-level" style="font-size:0.72rem; color:#a0aec0;">+ Defesa Média / Nível:</label>
                     <input type="number" id="cl-def-per-level" min="1" max="30" value="2" style="font-size:0.78rem;">
                   </div>
                 </div>
@@ -3576,90 +3568,90 @@
                 </div>
                 <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:8px;">
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">Arma Inicial:</label>
+                    <label for="cl-init-weapon" style="font-size:0.72rem; color:#a0aec0;">Arma Inicial:</label>
                     <select id="cl-init-weapon" style="font-size:0.78rem; width:100%;"></select>
                   </div>
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">Armadura Inicial:</label>
+                    <label for="cl-init-armor" style="font-size:0.72rem; color:#a0aec0;">Armadura Inicial:</label>
                     <select id="cl-init-armor" style="font-size:0.78rem; width:100%;"></select>
                   </div>
                   <div>
-                    <label style="font-size:0.72rem; color:#a0aec0;">Amuleto Inicial:</label>
+                    <label for="cl-init-amulet" style="font-size:0.72rem; color:#a0aec0;">Amuleto Inicial:</label>
                     <select id="cl-init-amulet" style="font-size:0.78rem; width:100%;"></select>
                   </div>
                 </div>
               </div>
 
               <div class="form-field">
-                <label>HP Base:</label>
+                <label for="cl-hp">HP Base:</label>
                 <input type="number" id="cl-hp" required min="100" value="500">
               </div>
               <div class="form-field">
-                <label>Energia / Vigor Base:</label>
+                <label for="cl-energy">Energia / Vigor Base:</label>
                 <input type="number" id="cl-energy" required min="50" value="200">
               </div>
               <div class="form-field">
-                <label>Poder de Ataque Físico (a.atk):</label>
+                <label for="cl-attack">Poder de Ataque Físico (a.atk):</label>
                 <input type="number" id="cl-attack" required min="5" value="48">
               </div>
               <div class="form-field">
-                <label>Poder Mágico / Sinais (a.mat):</label>
+                <label for="cl-magic-attack">Poder Mágico / Sinais (a.mat):</label>
                 <input type="number" id="cl-magic-attack" required min="5" value="35">
               </div>
               <div class="form-field">
-                <label>Defesa Física / Armadura (b.def):</label>
+                <label for="cl-defense">Defesa Física / Armadura (b.def):</label>
                 <input type="number" id="cl-defense" required min="5" value="22">
               </div>
               <div class="form-field">
-                <label>Defesa Mágica / Elemental (b.mdf):</label>
+                <label for="cl-magic-defense">Defesa Mágica / Elemental (b.mdf):</label>
                 <input type="number" id="cl-magic-defense" required min="5" value="18">
               </div>
               <div class="form-field">
-                <label>Velocidade Movimento Sprite (px/s):</label>
+                <label for="cl-move-speed">Velocidade Movimento Sprite (px/s):</label>
                 <input type="number" id="cl-move-speed" required min="50" max="250" value="125" placeholder="Velocidade no mapa">
               </div>
               <div class="form-field">
-                <label>Velocidade de Combate / Recarga (ms):</label>
+                <label for="cl-attack-speed">Velocidade de Combate / Recarga (ms):</label>
                 <input type="number" id="cl-attack-speed" required min="200" max="3000" value="800" placeholder="Cooldown entre golpes">
               </div>
               <div class="form-field">
-                <label>Resistência a Debuffs (%):</label>
+                <label for="cl-res-debuff">Resistência a Debuffs (%):</label>
                 <input type="number" id="cl-res-debuff" min="0" max="90" value="20" placeholder="Reduz stun, freeze, burn">
               </div>
               <div class="form-field">
-                <label>Resistência a Dano Crítico (%):</label>
+                <label for="cl-res-crit">Resistência a Dano Crítico (%):</label>
                 <input type="number" id="cl-res-crit" min="0" max="90" value="15" placeholder="Reduz chance/dano crítico recebido">
               </div>
               <div class="form-field">
-                <label>Chance Crítica (%):</label>
+                <label for="cl-crit-rate">Chance Crítica (%):</label>
                 <input type="number" id="cl-crit-rate" min="0" max="100" value="10">
               </div>
               <div class="form-field">
-                <label>Dano Crítico (%):</label>
+                <label for="cl-crit-dmg">Dano Crítico (%):</label>
                 <input type="number" id="cl-crit-dmg" min="100" max="400" value="150">
               </div>
               <div class="form-field">
-                <label>Esquiva (%):</label>
+                <label for="cl-dodge">Esquiva (%):</label>
                 <input type="number" id="cl-dodge" min="0" max="75" value="8">
               </div>
               <div class="form-field">
-                <label>Regeneração HP (por seg):</label>
+                <label for="cl-hp-regen">Regeneração HP (por seg):</label>
                 <input type="number" id="cl-hp-regen" min="0" max="100" value="5">
               </div>
               <div class="form-field">
-                <label>Regen. Energia (por seg):</label>
+                <label for="cl-energy-regen">Regen. Energia (por seg):</label>
                 <input type="number" id="cl-energy-regen" min="0" max="100" value="8">
               </div>
               <div class="form-field">
-                <label>Resistência Física (%):</label>
+                <label for="cl-res-phys">Resistência Física (%):</label>
                 <input type="number" id="cl-res-phys" min="0" max="80" value="15">
               </div>
               <div class="form-field">
-                <label>Resistência Elemental (%):</label>
+                <label for="cl-res-elem">Resistência Elemental (%):</label>
                 <input type="number" id="cl-res-elem" min="0" max="80" value="10">
               </div>
               <div class="form-field full-width">
-                <label>Restrições de Equipamento Permitidas:</label>
+                <label for="cl-equip-restrict">Restrições de Equipamento Permitidas:</label>
                 <select id="cl-equip-restrict">
                   <option value="witcher_all">⚔️ Bruxos: Espadas de Aço, Espadas de Prata & Armaduras Médias</option>
                   <option value="sorceress">🔮 Feiticeiras: Cajados Arcanos, Grimórios & Túnicas Mágicas</option>
@@ -3688,7 +3680,7 @@
               </div>
 
               <div class="form-field full-width">
-                <label>História, Biografia & Lore:</label>
+                <label for="cl-desc">História, Biografia & Lore:</label>
                 <textarea id="cl-desc" rows="3" placeholder="Biografia do herói..."></textarea>
               </div>
             </div>
@@ -3872,9 +3864,9 @@
           <form id="state-form" class="editor-form">
             <h2 style="color:#ecc94b; margin-top:0;">Editor de Estado (Buff / Debuff / DoT / CC)</h2>
             <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
-              <div class="field"><label>ID (slug):</label><input type="text" id="st-id" required placeholder="ex: iron_skin"></div>
-              <div class="field"><label>Nome:</label><input type="text" id="st-name" required placeholder="ex: Pele de Ferro"></div>
-              <div class="field"><label>Tipo:</label>
+              <div class="field"><label for="st-id">ID (slug):</label><input type="text" id="st-id" required placeholder="ex: iron_skin"></div>
+              <div class="field"><label for="st-name">Nome:</label><input type="text" id="st-name" required placeholder="ex: Pele de Ferro"></div>
+              <div class="field"><label for="st-type">Tipo:</label>
                 <select id="st-type">
                   <option value="buff">Buff</option>
                   <option value="debuff">Debuff</option>
@@ -3882,16 +3874,16 @@
                   <option value="cc">CC (Controle)</option>
                 </select>
               </div>
-              <div class="field"><label>Ícone:</label><input type="text" id="st-icon" value="✨"></div>
-              <div class="field"><label>Duração (ms):</label><input type="number" id="st-duration" min="500" max="600000" value="5000"></div>
-              <div class="field"><label>Tick (ms):</label><input type="number" id="st-tick" min="250" max="60000" value="1000"></div>
-              <div class="field"><label>Dano/Tick (DoT):</label><input type="number" id="st-dot" step="1" min="0" value="0"></div>
-              <div class="field"><label>Cura/Tick (HoT):</label><input type="number" id="st-hot" step="1" min="0" value="0"></div>
-              <div class="field"><label>Defesa Flat (+/-):</label><input type="number" id="st-def-flat" step="1" value="0"></div>
-              <div class="field"><label>Mult. Defesa:</label><input type="number" id="st-def-mult" step="0.05" min="0" max="5" value="1"></div>
-              <div class="field"><label>Mult. Ataque:</label><input type="number" id="st-atk-mult" step="0.05" min="0" max="5" value="1"></div>
-              <div class="field"><label>Mult. Velocidade:</label><input type="number" id="st-spd-mult" step="0.05" min="0" max="3" value="1"></div>
-              <div class="field"><label>Reflexão Escudo (0..2):</label><input type="number" id="st-reflect" step="0.05" min="0" max="2" value="0"></div>
+              <div class="field"><label for="st-icon">Ícone:</label><input type="text" id="st-icon" value="✨"></div>
+              <div class="field"><label for="st-duration">Duração (ms):</label><input type="number" id="st-duration" min="500" max="600000" value="5000"></div>
+              <div class="field"><label for="st-tick">Tick (ms):</label><input type="number" id="st-tick" min="250" max="60000" value="1000"></div>
+              <div class="field"><label for="st-dot">Dano/Tick (DoT):</label><input type="number" id="st-dot" step="1" min="0" value="0"></div>
+              <div class="field"><label for="st-hot">Cura/Tick (HoT):</label><input type="number" id="st-hot" step="1" min="0" value="0"></div>
+              <div class="field"><label for="st-def-flat">Defesa Flat (+/-):</label><input type="number" id="st-def-flat" step="1" value="0"></div>
+              <div class="field"><label for="st-def-mult">Mult. Defesa:</label><input type="number" id="st-def-mult" step="0.05" min="0" max="5" value="1"></div>
+              <div class="field"><label for="st-atk-mult">Mult. Ataque:</label><input type="number" id="st-atk-mult" step="0.05" min="0" max="5" value="1"></div>
+              <div class="field"><label for="st-spd-mult">Mult. Velocidade:</label><input type="number" id="st-spd-mult" step="0.05" min="0" max="3" value="1"></div>
+              <div class="field"><label for="st-reflect">Reflexão Escudo (0..2):</label><input type="number" id="st-reflect" step="0.05" min="0" max="2" value="0"></div>
             </div>
             <div style="display:flex; gap:18px; margin:10px 0; flex-wrap:wrap;">
               <label><input type="checkbox" id="st-blocks-action"> Bloqueia Ações (Stun/CC)</label>
@@ -3901,13 +3893,13 @@
               <label><input type="checkbox" id="st-stackable"> Empilhável (Stackable)</label>
             </div>
             <div class="grid-2" style="margin-bottom:10px;">
-              <div class="field"><label>Potência (%):</label><input type="number" id="st-potency" step="1" min="0" max="500" value="0"></div>
-              <div class="field"><label>Cor Aura (Hex):</label><input type="text" id="st-tint" placeholder="#48bb78"></div>
-              <div class="field"><label>Ícone URL:</label><input type="text" id="st-icon-url" placeholder="/assets/icons/status/poison.svg"></div>
-              <div class="field"><label>Msg Chat Sistema:</label><input type="text" id="st-chat-msg" placeholder="Você foi envenenado!"></div>
+              <div class="field"><label for="st-potency">Potência (%):</label><input type="number" id="st-potency" step="1" min="0" max="500" value="0"></div>
+              <div class="field"><label for="st-tint">Cor Aura (Hex):</label><input type="text" id="st-tint" placeholder="#48bb78"></div>
+              <div class="field"><label for="st-icon-url">Ícone URL:</label><input type="text" id="st-icon-url" placeholder="/assets/icons/status/poison.svg"></div>
+              <div class="field"><label for="st-chat-msg">Msg Chat Sistema:</label><input type="text" id="st-chat-msg" placeholder="Você foi envenenado!"></div>
             </div>
             <div class="field" style="margin-bottom:12px;">
-              <label>Descrição:</label>
+              <label for="st-desc">Descrição:</label>
               <textarea id="st-desc" rows="2" style="width:100%;"></textarea>
             </div>
             <div style="display:flex; gap:8px;">
@@ -3930,14 +3922,14 @@
         </div>
         <div style="background:#17120e; border:1px solid #5a4228; border-radius:6px; padding:14px; display:flex; flex-direction:column; gap:10px;">
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#0e0a07; border:1px solid #4a3828; padding:10px; border-radius:4px;">
-            <label style="color:#ecc94b; font-weight:bold; font-size:0.8rem;">🔑 Gemini API Key:</label>
+            <label for="ai-gemini-key-input" style="color:#ecc94b; font-weight:bold; font-size:0.8rem;">🔑 Gemini API Key:</label>
             <input type="password" id="ai-gemini-key-input" placeholder="Cole a Gemini API Key (deixe vazio para manter a atual)..." style="flex:1; min-width:220px; background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px; font-size:0.8rem;">
             <input type="text" id="ai-gemini-model-input" value="gemini-flash-latest" placeholder="Modelo" style="width:170px; background:#0c0906; border:1px solid #5a4228; color:#a3e635; padding:6px 10px; border-radius:4px; font-size:0.8rem; font-family:monospace;">
             <button type="button" id="btn-save-gemini-key" class="btn-action save">💾 Salvar &amp; Testar Key</button>
             <span id="ai-gemini-key-status" style="font-size:0.78rem; color:#cbd5e0;"></span>
           </div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-            <label style="color:#ecc94b; font-weight:bold;">Tipo:</label>
+            <label for="ai-assist-target" style="color:#ecc94b; font-weight:bold;">Tipo:</label>
             <select id="ai-assist-target" style="background:#0c0906; border:1px solid #5a4228; color:#fff; padding:6px 10px; border-radius:4px;">
               <option value="monster">Monstro</option>
               <option value="npc">NPC</option>
@@ -4067,15 +4059,15 @@
         </div>
         <form id="form-upload-hd-map" style="display: flex; flex-direction: column; gap: 12px;">
           <div>
-            <label style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">Nome de Exibição do Mapa:</label>
+            <label for="hd-map-name-input" style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">Nome de Exibição do Mapa:</label>
             <input type="text" id="hd-map-name-input" required placeholder="Ex: Aldeia dos Pescadores" style="width: 100%; background: #1a202c; border: 1px solid #4a5568; color: #fff; padding: 6px 10px; border-radius: 4px; font-size: 0.85rem;">
           </div>
           <div>
-            <label style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">ID Único do Mapa (slug sem espaços):</label>
+            <label for="hd-map-id-input" style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">ID Único do Mapa (slug sem espaços):</label>
             <input type="text" id="hd-map-id-input" required placeholder="Ex: aldeia_pescadores" style="width: 100%; background: #1a202c; border: 1px solid #4a5568; color: #fff; padding: 6px 10px; border-radius: 4px; font-size: 0.85rem;">
           </div>
           <div>
-            <label style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">Arquivo de Imagem (.png / .jpg / .jfif / .webp):</label>
+            <label for="hd-map-file-input" style="font-size: 0.78rem; color: #81e6d9; font-weight: bold; display: block; margin-bottom: 4px;">Arquivo de Imagem (.png / .jpg / .jfif / .webp):</label>
             <input type="file" id="hd-map-file-input" accept="image/png,image/jpeg,image/jfif,image/webp" required style="width: 100%; background: #1a202c; border: 1px dashed #38b2ac; color: #cbd5e0; padding: 8px; border-radius: 4px; font-size: 0.8rem; cursor: pointer;">
           </div>
           <div id="hd-map-upload-status" style="font-size: 0.78rem; color: #e2e8f0; min-height: 20px;"></div>
@@ -4101,7 +4093,7 @@
       <div class="rpg-modal-body" style="padding: 16px; background: #120c10;">
         <div style="display: flex; flex-direction: column; gap: 12px;">
           <div>
-            <label style="font-size: 0.78rem; color: #fbb6ce; font-weight: bold; display: block; margin-bottom: 4px;">Faixa de Áudio BGM Atual deste Mapa:</label>
+            <label for="select-active-map-bgm" style="font-size: 0.78rem; color: #fbb6ce; font-weight: bold; display: block; margin-bottom: 4px;">Faixa de Áudio BGM Atual deste Mapa:</label>
             <div style="display: flex; gap: 6px; align-items: center;">
               <select id="select-active-map-bgm" style="flex: 1; background: #22141c; border: 1px solid #702459; color: #fce7f3; padding: 6px 10px; border-radius: 4px; font-size: 0.85rem;">
                 <option value="">-- Nenhuma Música (Silêncio) --</option>
@@ -4111,7 +4103,7 @@
             </div>
           </div>
           <div style="border-top: 1px solid #4a1f38; padding-top: 10px;">
-            <label style="font-size: 0.78rem; color: #fbb6ce; font-weight: bold; display: block; margin-bottom: 4px;">Enviar Nova Trilha do PC (.mp3 / .ogg / .wav):</label>
+            <label for="input-upload-bgm-file" style="font-size: 0.78rem; color: #fbb6ce; font-weight: bold; display: block; margin-bottom: 4px;">Enviar Nova Trilha do PC (.mp3 / .ogg / .wav):</label>
             <div style="display: flex; gap: 6px; align-items: center;">
               <input type="file" id="input-upload-bgm-file" accept="audio/mpeg,audio/ogg,audio/wav" style="flex: 1; background: #22141c; border: 1px dashed #ed64a6; color: #fce7f3; padding: 6px; border-radius: 4px; font-size: 0.78rem;">
               <button type="button" id="btn-upload-bgm-file" class="btn-micro" style="background: #702459; border: 1px solid #ed64a6; color: #fff; padding: 6px 12px; font-weight: bold; cursor: pointer;">⬆️ Enviar</button>
@@ -4146,15 +4138,15 @@
           <div style="background: #1a1410; border: 1px solid #4a3828; border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
             <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 1.5fr; gap: 10px; align-items: center;">
               <div>
-                <label style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Nome do Evento:</label>
+                <label for="ev-name" style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Nome do Evento:</label>
                 <input type="text" id="ev-name" required placeholder="Ex: EV_Portal_Tarrafa" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
               </div>
               <div>
-                <label style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">ID:</label>
+                <label for="ev-id" style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">ID:</label>
                 <input type="text" id="ev-id" readonly style="width: 100%; padding: 6px; background: #080604; border: 1px solid #332619; color: #8c827a; border-radius: 3px; font-family: monospace;">
               </div>
               <div>
-                <label style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Coords Tile:</label>
+                <label for="ev-x" style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Coords Tile:</label>
                 <div style="display: flex; gap: 4px; align-items: center;">
                   <input type="number" id="ev-x" readonly style="width: 45px; padding: 6px; background: #080604; border: 1px solid #332619; color: #ecc94b; text-align: center; border-radius: 3px;">
                   <span style="color: #8c827a;">,</span>
@@ -4162,7 +4154,7 @@
                 </div>
               </div>
               <div>
-                <label style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Gráfico (Sprite):</label>
+                <label for="ev-graphic" style="color: #cbd5e0; font-size: 0.78rem; display: block; margin-bottom: 3px;">Gráfico (Sprite):</label>
                 <select id="ev-graphic" class="sprite-selector-dropdown" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
                   <option value="none">-- Sem Gráfico (Invisível) --</option>
                   <option value="canoleta" selected>canoleta (Guarda / Humano)</option>
@@ -4317,7 +4309,7 @@
       <div style="padding: 16px; overflow-y: auto; flex: 1; background: #120e0a; display: flex; flex-direction: column; gap: 14px;">
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label style="color: #ecc94b; font-weight: bold; font-size: 0.85rem;">Selecione o Inimigo ou Criatura:</label>
+            <label for="search-mon-modal" style="color: #ecc94b; font-weight: bold; font-size: 0.85rem;">Selecione o Inimigo ou Criatura:</label>
             <input type="text" id="search-mon-modal" placeholder="🔍 Filtrar monstro ou animal..." style="width: 220px; padding: 4px 8px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px; font-size: 0.78rem;">
           </div>
           <div id="spawn-monster-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; max-height: 230px; overflow-y: auto; padding: 6px; background: #0c0906; border: 1px solid #332619; border-radius: 4px;"></div>
@@ -4325,29 +4317,29 @@
 
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; background: #1a1410; padding: 12px; border-radius: 4px; border: 1px solid #3d2d1e;">
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Modo de Movimento no Mapa:</label>
+            <label for="spawn-mon-move-mode" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Modo de Movimento no Mapa:</label>
             <select id="spawn-mon-move-mode" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
               <option value="stationary" selected>🛑 Parado (Padrão MMO)</option>
               <option value="roam">🔄 Perambular em Área</option>
             </select>
           </div>
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Raio de Movimento (tiles):</label>
+            <label for="spawn-mon-radius" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Raio de Movimento (tiles):</label>
             <input type="number" id="spawn-mon-radius" min="0" max="15" value="0" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
           </div>
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Comportamento de Aggro:</label>
+            <label for="spawn-mon-behavior" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Comportamento de Aggro:</label>
             <select id="spawn-mon-behavior" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
               <option value="passive" selected>🛡️ Passivo (Só reage se atacado)</option>
               <option value="aggressive">⚔️ Agressivo (Detecta no raio)</option>
             </select>
           </div>
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Quantidade:</label>
+            <label for="spawn-mon-count" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Quantidade:</label>
             <input type="number" id="spawn-mon-count" min="1" max="20" value="1" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
           </div>
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Tempo de Respawn (seg):</label>
+            <label for="spawn-mon-respawn" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Tempo de Respawn (seg):</label>
             <input type="number" id="spawn-mon-respawn" min="5" max="3600" value="25" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
           </div>
           <div style="grid-column: 1 / -1;">
@@ -4387,7 +4379,7 @@
         <!-- Seleção de NPC com Campo de Busca -->
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label style="color: #ecc94b; font-weight: bold; font-size: 0.85rem;">Selecione o NPC Cadastrado no Banco:</label>
+            <label for="search-npc-modal" style="color: #ecc94b; font-weight: bold; font-size: 0.85rem;">Selecione o NPC Cadastrado no Banco:</label>
             <input type="text" id="search-npc-modal" placeholder="🔍 Filtrar NPC por nome..." style="width: 220px; padding: 4px 8px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px; font-size: 0.78rem;">
           </div>
           <div id="spawn-npc-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; max-height: 200px; overflow-y: auto; padding: 6px; background: #0c0906; border: 1px solid #332619; border-radius: 4px;"></div>
@@ -4396,7 +4388,7 @@
         <!-- Parâmetros de Postura e Movimentação No-Code -->
         <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; background: #1a1410; padding: 12px; border-radius: 4px; border: 1px solid #3d2d1e;">
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Direção Inicial:</label>
+            <label for="spawn-npc-facing" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Direção Inicial:</label>
             <select id="spawn-npc-facing" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
               <option value="down">Baixo (Olhando para o Sul)</option>
               <option value="left">Esquerda (Oeste)</option>
@@ -4405,7 +4397,7 @@
             </select>
           </div>
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Comportamento de Movimento:</label>
+            <label for="spawn-npc-movement" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Comportamento de Movimento:</label>
             <select id="spawn-npc-movement" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
               <option value="fixed">Fixo (Imóvel)</option>
               <option value="look_player" selected>Fixo (Olhar p/ Jogador)</option>
@@ -4414,14 +4406,14 @@
             </select>
           </div>
           <div id="box-npc-wander-radius">
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Raio Perambular (tiles):</label>
+            <label for="spawn-npc-wander-radius" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Raio Perambular (tiles):</label>
             <input type="number" id="spawn-npc-wander-radius" min="1" max="15" value="3" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
           </div>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr; gap: 12px; background: #1a1410; padding: 12px; border-radius: 4px; border: 1px solid #3d2d1e;">
           <div>
-            <label style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Escala Visual (x):</label>
+            <label for="spawn-npc-scale" style="color: #cbd5e0; font-size: 0.8rem; display: block; margin-bottom: 4px;">Escala Visual (x):</label>
             <input type="number" id="spawn-npc-scale" step="0.25" min="0.5" max="5" value="1" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px;">
           </div>
         </div>
@@ -4477,14 +4469,14 @@
 
         <!-- Seletor e Adicionar Item -->
         <div style="background: #1a1510; border: 1px solid #4a3828; border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
-          <label style="color: #ecc94b; font-weight: bold; font-size: 0.8rem;">Adicionar Item ao Estoque:</label>
+          <span style="color: #ecc94b; font-weight: bold; font-size: 0.8rem;">Adicionar Item ao Estoque:</span>
           <div style="display: grid; grid-template-columns: 2fr 1fr auto; gap: 10px; align-items: flex-end;">
             <div>
-              <label style="color: #cbd5e0; font-size: 0.74rem; display: block; margin-bottom: 3px;">Item:</label>
+              <label for="quick-shop-item-select" style="color: #cbd5e0; font-size: 0.74rem; display: block; margin-bottom: 3px;">Item:</label>
               <select id="quick-shop-item-select" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #fff; border-radius: 3px; font-size: 0.8rem;"></select>
             </div>
             <div>
-              <label style="color: #cbd5e0; font-size: 0.74rem; display: block; margin-bottom: 3px;">Preço em Ouro:</label>
+              <label for="quick-shop-price-input" style="color: #cbd5e0; font-size: 0.74rem; display: block; margin-bottom: 3px;">Preço em Ouro:</label>
               <input type="number" id="quick-shop-price-input" min="1" max="99999" value="50" style="width: 100%; padding: 6px; background: #0c0906; border: 1px solid #5a422d; color: #f6e05e; font-weight: bold; border-radius: 3px; font-size: 0.8rem;">
             </div>
             <button type="button" id="btn-quick-shop-add-item" class="btn-action" style="background: #2b4c2f; border: 1px solid #48bb78; color: #9ae6b4; padding: 6px 14px; font-weight: bold; font-size: 0.8rem; cursor: pointer; border-radius: 3px; white-space: nowrap;">+ Adicionar</button>
@@ -4494,7 +4486,7 @@
         <!-- Lista de Itens no Estoque -->
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label style="color: #ecc94b; font-weight: bold; font-size: 0.82rem;">Itens Atuais à Venda:</label>
+            <span style="color: #ecc94b; font-weight: bold; font-size: 0.82rem;">Itens Atuais à Venda:</span>
             <span id="quick-shop-items-count" style="color: #a0aec0; font-size: 0.74rem;">0 itens</span>
           </div>
           <div id="quick-shop-items-table" style="max-height: 240px; overflow-y: auto; background: #0c0906; border: 1px solid #3d2d1e; border-radius: 4px; padding: 6px; display: flex; flex-direction: column; gap: 6px;">
@@ -4523,24 +4515,24 @@
         <form id="form-map-props">
           <div class="form-grid-compact">
             <div class="field">
-              <label>ID do Mapa:</label>
+              <label for="prop-map-id">ID do Mapa:</label>
               <input type="text" id="prop-map-id" required placeholder="ex: bosque_valk">
             </div>
             <div class="field">
-              <label>Nome Visível:</label>
+              <label for="prop-map-name">Nome Visível:</label>
               <input type="text" id="prop-map-name" required placeholder="ex: Bosque dos Afogadores">
             </div>
             <div class="field">
-              <label>Largura (Tiles):</label>
+              <label for="prop-map-width">Largura (Tiles):</label>
               <input type="number" id="prop-map-width" value="64" min="20" max="200">
             </div>
             <div class="field">
-              <label>Altura (Tiles):</label>
+              <label for="prop-map-height">Altura (Tiles):</label>
               <input type="number" id="prop-map-height" value="50" min="20" max="200">
             </div>
             <div class="field">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
-                <label>Escala do Mapa (map_scale):</label>
+                <label for="prop-map-scale-slider">Escala do Mapa (map_scale):</label>
                 <span id="prop-map-scale-val" style="color:#ecc94b; font-weight:bold; font-family:monospace;">1.0x</span>
               </div>
               <div style="display:flex; gap:8px; align-items:center;">
@@ -4552,7 +4544,7 @@
             <!-- Prévia Visual da Proporção Mapa vs Herói -->
             <div class="field" style="grid-column: 1 / -1; background:#0b0805; border:1px solid #4a3417; border-radius:4px; padding:10px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <label style="color:#ecc94b; font-weight:bold; font-size:0.78rem;">🗺️ Prévia da Proporção (Recorte do Mapa com o Herói em Cima):</label>
+                <span style="color:#ecc94b; font-weight:bold; font-size:0.78rem;">🗺️ Prévia da Proporção (Recorte do Mapa com o Herói em Cima):</span>
                 <small style="color:#a0aec0; font-size:0.70rem;">Geralt (0.28x) sobre o mapa escalado em <strong id="prop-map-preview-scale-text" style="color:#ffd700;">1.35x</strong></small>
               </div>
               <div style="display:flex; justify-content:center; overflow:hidden; border-radius:3px; border:1px solid #332313; background:#120e0a;">
@@ -4561,15 +4553,15 @@
               <small style="color:#718096; font-size:0.70rem; margin-top:4px; display:block;">Verifique se portas, escadas e caixotes fazem sentido visual em relação à altura do bruxo.</small>
             </div>
             <div class="field">
-              <label>Ponto Inicial Spawn X (Tile):</label>
+              <label for="prop-map-spawn-x">Ponto Inicial Spawn X (Tile):</label>
               <input type="number" id="prop-map-spawn-x" value="32" min="1" max="200" title="Coordenada X em tiles onde o jogador dá respawn ao entrar">
             </div>
             <div class="field">
-              <label>Ponto Inicial Spawn Y (Tile):</label>
+              <label for="prop-map-spawn-y">Ponto Inicial Spawn Y (Tile):</label>
               <input type="number" id="prop-map-spawn-y" value="25" min="1" max="200" title="Coordenada Y em tiles onde o jogador dá respawn ao entrar">
             </div>
             <div class="field">
-              <label>Tema Ambiental:</label>
+              <label for="prop-map-ambient">Tema Ambiental:</label>
               <select id="prop-map-ambient">
                 <option value="forest">Floresta / Temeria</option>
                 <option value="swamp">Pântano / Afogadores</option>
@@ -4578,7 +4570,7 @@
               </select>
             </div>
             <div class="field">
-              <label>Tileset Base:</label>
+              <label for="prop-map-tileset">Tileset Base:</label>
               <select id="prop-map-tileset">
                 <option value="witcher_base">witcher_base.png (Padrão)</option>
               </select>
@@ -4908,11 +4900,11 @@
               ⚙️ Parâmetros do Atributo: Vida (HP)
             </div>
             <div>
-              <label style="font-size:0.75rem; color:#a0aec0;">Valor no Nível 1 (Mínimo):</label>
+              <label for="stat-val1" style="font-size:0.75rem; color:#a0aec0;">Valor no Nível 1 (Mínimo):</label>
               <input type="number" id="stat-val1" min="1" max="99999" value="500" style="width:100%; font-size:0.82rem; background:#1c150e; border:1px solid #5a4228; color:#fff; padding:4px 6px; border-radius:3px;">
             </div>
             <div>
-              <label style="font-size:0.75rem; color:#a0aec0;">Valor no Nível 99 (Máximo):</label>
+              <label for="stat-val99" style="font-size:0.75rem; color:#a0aec0;">Valor no Nível 99 (Máximo):</label>
               <input type="number" id="stat-val99" min="5" max="99999" value="5800" style="width:100%; font-size:0.82rem; background:#1c150e; border:1px solid #5a4228; color:#fff; padding:4px 6px; border-radius:3px;">
             </div>
             <div>
@@ -4962,22 +4954,22 @@
       <div class="rpg-modal-body" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
         <div style="display:grid; grid-template-columns:1fr 78px 1fr 1fr; gap:8px; align-items:end;">
           <div>
-            <label style="display:block; font-size:0.72rem; color:#ecc94b; margin-bottom:3px;">Herói:</label>
+            <label for="sim-hero-id" style="display:block; font-size:0.72rem; color:#ecc94b; margin-bottom:3px;">Herói:</label>
             <select id="sim-hero-id" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:5px; border-radius:4px; font-size:0.78rem;"></select>
           </div>
           <div>
-            <label style="display:block; font-size:0.72rem; color:#ecc94b; margin-bottom:3px;">Nível:</label>
+            <label for="sim-hero-level" style="display:block; font-size:0.72rem; color:#ecc94b; margin-bottom:3px;">Nível:</label>
             <input type="number" id="sim-hero-level" value="10" min="1" max="99" style="width:100%; background:#0e0a07; color:#ecc94b; font-weight:bold; border:1px solid #5a4228; padding:5px; border-radius:4px; font-size:0.78rem; text-align:center;">
           </div>
           <div>
-            <label style="display:block; font-size:0.72rem; color:#90cdf4; margin-bottom:3px;">Estilo de Luta (Postura):</label>
+            <label for="sim-stance" style="display:block; font-size:0.72rem; color:#90cdf4; margin-bottom:3px;">Estilo de Luta (Postura):</label>
             <select id="sim-stance" style="width:100%; background:#0e0a07; color:#90cdf4; border:1px solid #2b6cb0; padding:5px; border-radius:4px; font-size:0.78rem;">
               <option value="A">Modo A</option>
               <option value="B">Modo B</option>
             </select>
           </div>
           <div>
-            <label style="display:block; font-size:0.72rem; color:#fc8181; margin-bottom:3px;">Inimigo / Boss:</label>
+            <label for="sim-monster-id" style="display:block; font-size:0.72rem; color:#fc8181; margin-bottom:3px;">Inimigo / Boss:</label>
             <select id="sim-monster-id" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:5px; border-radius:4px; font-size:0.78rem;"></select>
           </div>
         </div>
@@ -4995,7 +4987,7 @@
 
         <div style="background:#110d09; border:1px solid #4a3828; border-radius:5px; padding:8px 10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
           <div style="display:flex; align-items:center; gap:8px;">
-            <label style="font-size:0.74rem; color:#81e6d9; font-weight:bold;">⚡ Habilidades:</label>
+            <label for="sim-use-skills" style="font-size:0.74rem; color:#81e6d9; font-weight:bold;">⚡ Habilidades:</label>
             <select id="sim-use-skills" style="background:#0b0806; color:#fff; border:1px solid #2c7a7b; padding:3px 6px; border-radius:3px; font-size:0.74rem;">
               <option value="1">Rotação Completa (Skills 1–8)</option>
               <option value="0">Apenas Ataque Básico (Slot 1)</option>
@@ -5041,44 +5033,44 @@
         </div>
         <div style="display:flex; flex-direction:column; gap:8px; font-size:0.76rem;">
           <div>
-            <label style="display:block; color:#81e6d9; margin-bottom:2px;">Categoria / Família VFX:</label>
+            <label for="sk-vfx-category-filter" style="display:block; color:#81e6d9; margin-bottom:2px;">Categoria / Família VFX:</label>
             <select id="sk-vfx-category-filter" style="width:100%; background:#0e0a07; color:#81e6d9; border:1px solid #2c7a7b; padding:4px; border-radius:4px; margin-bottom:6px;">
               <option value="all">Todas as Categorias</option>
             </select>
-            <label style="display:block; color:#ecc94b; margin-bottom:2px;">Tipo / Spritesheet de VFX:</label>
+            <label for="sk-vfx-anim-id" style="display:block; color:#ecc94b; margin-bottom:2px;">Tipo / Spritesheet de VFX:</label>
             <select id="sk-vfx-anim-id" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:5px; border-radius:4px;"></select>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Alcance (px):</label>
+              <label for="sk-vfx-range" style="display:block; color:#cbd5e0; margin-bottom:2px;">Alcance (px):</label>
               <input type="number" id="sk-vfx-range" min="20" max="800" value="120" style="width:100%; background:#0e0a07; color:#81e6d9; border:1px solid #5a4228; padding:4px; border-radius:4px;">
             </div>
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Escala (<span id="sk-vfx-scale-val">1.0x</span>):</label>
+              <label for="sk-vfx-scale" style="display:block; color:#cbd5e0; margin-bottom:2px;">Escala (<span id="sk-vfx-scale-val">1.0x</span>):</label>
               <input type="range" id="sk-vfx-scale" min="0.5" max="3.0" step="0.1" value="1.0" style="width:100%;">
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Cor Principal (Tint):</label>
+              <label for="sk-vfx-color" style="display:block; color:#cbd5e0; margin-bottom:2px;">Cor Principal (Tint):</label>
               <input type="color" id="sk-vfx-color" value="#ffffff" style="width:100%; height:30px; background:#0e0a07; border:1px solid #5a4228; border-radius:4px; cursor:pointer;">
             </div>
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Cor Secundária:</label>
+              <label for="sk-vfx-color-sec" style="display:block; color:#cbd5e0; margin-bottom:2px;">Cor Secundária:</label>
               <input type="color" id="sk-vfx-color-sec" value="#ecc94b" style="width:100%; height:30px; background:#0e0a07; border:1px solid #5a4228; border-radius:4px; cursor:pointer;">
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Duração (ms):</label>
+              <label for="sk-vfx-duration" style="display:block; color:#cbd5e0; margin-bottom:2px;">Duração (ms):</label>
               <input type="number" id="sk-vfx-duration" min="150" max="4000" step="50" value="750" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:4px; border-radius:4px;">
             </div>
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Opacidade:</label>
+              <label for="sk-vfx-opacity" style="display:block; color:#cbd5e0; margin-bottom:2px;">Opacidade:</label>
               <input type="number" id="sk-vfx-opacity" min="0.2" max="1.0" step="0.1" value="1.0" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:4px; border-radius:4px;">
             </div>
             <div>
-              <label style="display:block; color:#cbd5e0; margin-bottom:2px;">Rotação (°):</label>
+              <label for="sk-vfx-rotation" style="display:block; color:#cbd5e0; margin-bottom:2px;">Rotação (°):</label>
               <input type="number" id="sk-vfx-rotation" min="0" max="360" step="15" value="0" style="width:100%; background:#0e0a07; color:#fff; border:1px solid #5a4228; padding:4px; border-radius:4px;">
             </div>
           </div>
@@ -5090,8 +5082,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261222_securitySeo"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261222_securitySeo"></script>
-  <script type="module" src="/js/admin.js?v=20261222_securitySeo"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261222_qaEmergencyAdmin"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261222_qaEmergencyAdmin"></script>
+  <script type="module" src="/js/admin.js?v=20261222_qaEmergencyAdmin"></script>
 </body>
 </html>

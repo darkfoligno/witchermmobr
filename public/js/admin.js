@@ -13,20 +13,28 @@ import {
   getHeaders,
   asArray,
   apiFetch
-} from "./admin/ui.js";
-import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js";
-import { createSpriteManagerModule } from "./admin/spriteManagerTab.js";
-import { createAnimationsModule } from "./admin/animationsTab.js";
-import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js";
-import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261217_smartcol2";
-import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js";
-import { createNpcsModule } from "./admin/npcsTab.js";
-import { createGmModule } from "./admin/gmTab.js";
-import { createStatesModule } from "./admin/statesTab.js";
-import { createAiAssistantModule } from "./admin/aiAssistantTab.js";
-import { initMapClonePatchTool } from "./admin/mapClonePatchTool.js";
+} from "./admin/ui.js?v=20261222_qaEmergencyAdmin";
+import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js?v=20261222_qaEmergencyAdmin";
+import { createSpriteManagerModule } from "./admin/spriteManagerTab.js?v=20261222_qaEmergencyAdmin";
+import { createAnimationsModule } from "./admin/animationsTab.js?v=20261222_qaEmergencyAdmin";
+import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js?v=20261222_qaEmergencyAdmin";
+import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261222_qaEmergencyAdmin";
+import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js?v=20261222_qaEmergencyAdmin";
+import { createNpcsModule } from "./admin/npcsTab.js?v=20261222_qaEmergencyAdmin";
+import { createGmModule } from "./admin/gmTab.js?v=20261222_qaEmergencyAdmin";
+import { createStatesModule } from "./admin/statesTab.js?v=20261222_qaEmergencyAdmin";
+import { createAiAssistantModule } from "./admin/aiAssistantTab.js?v=20261222_qaEmergencyAdmin";
+import { initMapClonePatchTool } from "./admin/mapClonePatchTool.js?v=20261222_qaEmergencyAdmin";
 
 function initAdminApp() {
+  const _itIconPreviewFallbackEl = document.getElementById("it-icon-preview");
+  if (_itIconPreviewFallbackEl) {
+    _itIconPreviewFallbackEl.addEventListener("error", () => {
+      if (!_itIconPreviewFallbackEl.src.endsWith("/assets/icons/slot_mochila.png")) {
+        _itIconPreviewFallbackEl.src = "/assets/icons/slot_mochila.png";
+      }
+    });
+  }
   const adminKeyInput = document.getElementById("admin-key-input");
 
   // Cache de Dados Compartilhado entre Módulos

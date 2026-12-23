@@ -85,7 +85,7 @@ export function createAnimationsModule(ctx) {
   let simVfxImg = new Image();
   let heroFacing = "down"; // "down" | "left" | "right" | "up"
   let vfxOrigin = { x: 260, y: 240 };
-  let vfxTarget = { x: 350, y: 240 };
+  let vfxTarget = { x: 315, y: 240 };
   let pathPickStep = 0; // 0 = off, 1 = waiting PARTIDA, 2 = waiting CHEGADA
   let startPin = null;  // { offX, offY } relative to vfxOrigin
   let endPin = null;    // { offX, offY } relative to vfxTarget
@@ -943,11 +943,11 @@ export function createAnimationsModule(ctx) {
 
   function positionTargetForRange(rangePx, targetMode) {
     vfxOrigin = { x: 260, y: 240 };
-    const tm = String(targetMode || "").toLowerCase();
-    if (tm === "self" || Number(rangePx) === 0) {
-      vfxTarget = { x: 260, y: 240 };
+    const r = Number(rangePx || 0);
+    if (r <= 0 || String(targetMode || "").toLowerCase() === "self") {
+      vfxTarget = { x: 315, y: 240 };
     } else {
-      const dist = Math.max(60, Math.min(260, Math.round(Number(rangePx || 85) * 0.78)));
+      const dist = Math.max(48, Math.min(240, Math.round(r * 0.78)));
       vfxTarget = { x: vfxOrigin.x + dist, y: vfxOrigin.y };
     }
   }
@@ -1113,7 +1113,7 @@ export function createAnimationsModule(ctx) {
   }
 
   function loadSimMap(mapId) {
-    simMapKey = mapId || "pomarbranco";
+    simMapKey = mapId || "arena_do_torneio_de_beauclair";
     simMapLoaded = false;
     const mInfo = simMaps.find((m) => m.id === simMapKey);
     const primaryUrl = mInfo?.imageUrl || `/assets/maps/${simMapKey}.webp`;

@@ -3,7 +3,7 @@
 
 const I18N_DICTIONARY = {
   pt: {
-    game_title: "THE WITCHER",
+    game_title: "LOBO BRANCO MMORPG",
     game_subtitle: "LOBO BRANCO • MMORPG",
     ambient_audio: "Som Ambiente",
     user_label: "USUÁRIO / E-MAIL",
@@ -41,7 +41,7 @@ const I18N_DICTIONARY = {
     fan_disclaimer: "Projeto independente feito por apenas um fã, sem fins lucrativos. Não oficial e não afiliado, patrocinado ou endossado pela CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher é marca registrada de seus respectivos detentores."
   },
   en: {
-    game_title: "THE WITCHER",
+    game_title: "WHITEWOLF ONLINE MMORPG",
     game_subtitle: "WHITEWOLF ONLINE • MMORPG",
     ambient_audio: "Ambient Sound",
     user_label: "USERNAME / EMAIL",
@@ -79,7 +79,7 @@ const I18N_DICTIONARY = {
     fan_disclaimer: "Independent non-profit project developed by a single fan. Unofficial and not affiliated with, sponsored, or endorsed by CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher is a registered trademark of its respective owners."
   },
   es: {
-    game_title: "THE WITCHER",
+    game_title: "LOBO BLANCO MMORPG",
     game_subtitle: "LOBO BLANCO • MMORPG",
     ambient_audio: "Sonido Ambiental",
     user_label: "USUARIO / CORREO",
@@ -117,7 +117,7 @@ const I18N_DICTIONARY = {
     fan_disclaimer: "Proyecto independiente hecho por un solo fan, sin fines de lucro. No oficial y no afiliado, patrocinado ni respaldado por CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher es marca registrada de sus respectivos titulares."
   },
   pl: {
-    game_title: "WIEDŹMIN",
+    game_title: "BIAŁY WILK MMORPG",
     game_subtitle: "BIAŁY WILK • MMORPG",
     ambient_audio: "Dźwięk Otoczenia",
     user_label: "UŻYTKOWNIK / E-MAIL",
@@ -155,7 +155,7 @@ const I18N_DICTIONARY = {
     fan_disclaimer: "Niezależny projekt non-profit stworzony przez jednego fana. Nieoficjalny, niepowiązany, niesponsorowany i niezatwierdzony przez CD PROJEKT RED (CDPR) / CD PROJEKT S.A. Wiedźmin (The Witcher) jest znakiem towarowym odpowiednich właścicieli."
   },
   ja: {
-    game_title: "ウィッチャー",
+    game_title: "白狼 MMORPG",
     game_subtitle: "白狼 • MMORPG",
     ambient_audio: "環境音",
     user_label: "ユーザー名 / メール",

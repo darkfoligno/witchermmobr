@@ -3538,13 +3538,14 @@ body {
   border: none;
   border-right: 1px solid rgba(200, 155, 60, 0.28);
   box-shadow: 16px 0 48px rgba(0, 0, 0, 0.85);
-  padding: 28px 34px 20px 30px;
+  padding: 20px 30px;
   box-sizing: border-box;
   z-index: 50;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: center;
+  gap: 14px;
 }
 
 .witcher-login-card.tw3-login-sidebar::before {
@@ -3631,25 +3632,40 @@ body {
 }
 
 .tw3-legal-notice {
-  margin: 8px 0 4px;
-  font-size: 0.65rem;
-  line-height: 1.35;
-  color: #9b8e78;
+  margin: 10px 0 6px;
+  font-size: 0.76rem;
+  line-height: 1.42;
+  color: #e8dac0;
+  font-weight: 500;
   text-align: center;
+  background: rgba(20, 16, 12, 0.76);
+  border: 1px solid rgba(200, 162, 88, 0.32);
+  border-radius: 4px;
+  padding: 7px 9px;
 }
 
 .tw3-auth-legal-bar {
   position: fixed;
   left: 390px;
   right: 170px;
-  bottom: 10px;
+  bottom: 12px;
   z-index: 40;
-  text-align: center;
-  font-size: 0.70rem;
-  color: rgba(214, 200, 173, 0.78);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  display: flex;
+  justify-content: center;
   pointer-events: none;
   padding: 0 12px;
+}
+
+.tw3-auth-legal-bar span {
+  font-size: 0.80rem;
+  font-weight: 600;
+  color: #f3e4c8;
+  background: rgba(12, 10, 8, 0.82);
+  border: 1px solid rgba(200, 162, 88, 0.38);
+  border-radius: 4px;
+  padding: 6px 14px;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
 .tw3-legal-modal-body {

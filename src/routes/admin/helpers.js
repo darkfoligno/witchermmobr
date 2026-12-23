@@ -254,8 +254,14 @@ export function createAdminValidationAndAuditMiddleware() {
     mode: z.enum(["reset_keep_logins", "wipe_non_admins"]),
     confirmText: z.literal("RESETAR TUDO")
   });
+  const ServerStatusSchema = z.object({
+    offline: z.boolean(),
+    preset: z.string().trim().max(40).optional(),
+    message: z.string().trim().min(1).max(300).optional()
+  });
 
   const ADMIN_MUTATION_SCHEMAS = [
+    { method: "PUT",  re: /^\/server-status$/, schema: ServerStatusSchema },
     { method: "POST", re: /^\/users\/reset-all$/, schema: ResetAllUsersSchema },
     { method: "POST", re: /^\/users$/, schema: UserCreateSchema },
     { method: "PUT",  re: /^\/users\/[^/]+$/, schema: UserUpdateSchema },

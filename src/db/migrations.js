@@ -4717,6 +4717,24 @@ const MIGRATIONS = [
       await client.execute("UPDATE game_quests SET status = 'hidden' WHERE (LOWER(COALESCE(target_id, '')) = 'food_carne' OR LOWER(COALESCE(target_item_id, '')) = 'food_carne') AND target_count = 4");
       await client.execute("DELETE FROM character_quests WHERE status = 'active' AND quest_id IN (SELECT id FROM game_quests WHERE status = 'hidden')");
     }
+  },
+  {
+    version: "061_enable_maintenance_mode",
+    description: "Ativa modo manutenção inicial (apenas ADM pode logar até ser desativado no painel).",
+    async up(client) {
+      await runLocalSqliteBackup("pre_mig_061_enable_maintenance_mode");
+      await client.execute({
+        sql: "INSERT OR REPLACE INTO server_settings (key, value) VALUES (?, ?)",
+        args: [
+          "maintenance_mode",
+          JSON.stringify({
+            offline: true,
+            preset: "maintenance",
+            message: "Servidor em manutenção para ajustes finais. Apenas administradores podem acessar no momento."
+          })
+        ]
+      });
+    }
   }
 ];
 

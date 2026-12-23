@@ -419,11 +419,6 @@ export function registerSocketHandlers(io, gameEngine) {
 
     // 2. Login com Proteção contra Força Bruta (IP real + rate-limit)
     socket.on("auth_login", async (payload = {}) => {
-      const maint = getServerStatus();
-      if (maint.offline) {
-        socket.emit("server_maintenance", { offline: true, message: maint.message });
-        return socket.emit("auth_error", maint.message);
-      }
       if (!enforceLimit("auth_login", 10, 30, 60000, "auth_error")) return;
       const { username, password } = payload;
       const rateKey = `${clientIp}_${String(username || "").toLowerCase().trim()}`;
@@ -447,9 +442,16 @@ export function registerSocketHandlers(io, gameEngine) {
           return socket.emit("auth_error", res.reason);
         }
 
+        const maint = getServerStatus();
+        if (maint.offline && !res.user.isAdmin) {
+          socket.emit("server_maintenance", { offline: true, message: maint.message });
+          return socket.emit("auth_error", maint.message);
+        }
+
         loginAttempts.delete(rateKey);
         authenticatedUser = { userId: res.user.id, username: res.user.username, isAdmin: res.user.isAdmin, tokenVersion: res.user.tokenVersion };
         socket.data.userId = res.user.id;
+        socket.data.isAdmin = Boolean(res.user.isAdmin);
         socket.emit("auth_success", {
           token: res.token,
           userId: res.user.id,
@@ -459,7 +461,7 @@ export function registerSocketHandlers(io, gameEngine) {
         });
       } catch (err) {
         console.error("[Socket auth_login]", err);
-        return socket.emit("auth_error", "Erro ao autenticar: " + (err?.message || "falha no servidor"));
+        return socket.emit("auth_error", "Erro ao autenticar: falha no servidor");
       }
     });
 
@@ -531,8 +533,14 @@ export function registerSocketHandlers(io, gameEngine) {
         if (!authPayload || !authPayload.userId) {
           return socket.emit("join_error", "Sessão inválida, revogada ou conta banida. Faça login novamente.");
         }
+        const maintJoin = getServerStatus();
+        if (maintJoin.offline && !authPayload.isAdmin) {
+          socket.emit("server_maintenance", { offline: true, message: maintJoin.message });
+          return socket.emit("join_error", maintJoin.message);
+        }
         authenticatedUser = authPayload;
         socket.data.userId = authPayload.userId;
+        socket.data.isAdmin = Boolean(authPayload.isAdmin);
 
         const hero = gameData.heroes.get(heroId);
         if (!hero) {

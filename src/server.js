@@ -243,12 +243,13 @@ const requireAdminPageAuth = async (req, res, next) => {
     } catch {}
   }
 
-  if (auth.startsWith("Basic ") && CONFIG.ADMIN_KEY) {
+  const expectedAdminKey = String(process.env.ADMIN_KEY || CONFIG.ADMIN_KEY || "");
+  if (auth.startsWith("Basic ") && expectedAdminKey.length >= 8) {
     try {
       const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
       const colonIdx = decoded.indexOf(":");
       const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
-      if (safeTimingEqual(pass, String(CONFIG.ADMIN_KEY))) {
+      if (safeTimingEqual(pass, expectedAdminKey)) {
         return next();
       }
     } catch {}
@@ -260,8 +261,11 @@ const requireAdminPageAuth = async (req, res, next) => {
   }
   return res.status(403).send("Acesso Negado (403): faça login com a conta ADM no jogo para acessar o painel.");
 };
-app.use(["/admin", "/adm", "/admin.html"], requireAdminPageAuth);
-app.get("/adm", (_req, res) => res.redirect("/admin"));
+const SECRET_ADMIN_PATH = String(process.env.ADMIN_PATH || "/portal-kaer-morhen-9x7k2m").replace(/\/+$/, "") || "/portal-kaer-morhen-9x7k2m";
+app.use(["/admin", "/admin/*", "/adm", "/adm/*", "/admin.html", "/diagnostico.html", "/hud_test.html"], (_req, res) => {
+  return res.status(404).send("Not Found");
+});
+app.use(SECRET_ADMIN_PATH, requireAdminPageAuth);
 
 // Fallback automático .png/.jpg -> .webp, .wav -> .ogg, /assets/sprites/* -> sprites_padronizados e /assets/uploads/* -> maps/sprites_padronizados
 app.use((req, res, next) => {
@@ -1278,24 +1282,21 @@ app.use("/api/admin", express.json({ limit: "50mb" }), (req, res, next) => {
   }
   next();
 }, createAdminRouter(gameEngine));
-app.post("/admin/simulate-combat", express.json(), (req, res, next) => {
-  req.url = "/simulate-combat";
-  createAdminRouter(gameEngine)(req, res, next);
-});
 app.get("/favicon.ico", (_req, res) => {
   const favPath = path.join(publicDir, "assets", "favicon.png");
   if (fs.existsSync(favPath)) return res.sendFile(favPath);
   return res.status(204).end();
 });
 
-app.get(["/admin", "/adm", "/admin.html"], (_req, res) => {
+app.get(SECRET_ADMIN_PATH, (_req, res) => {
   return sendVersionedHtml(res, path.join(rootDir, "public", "admin.html"));
 });
 
 app.use((err, req, res, _next) => {
-  console.error("[Express Error]", req.method, req.originalUrl, err);
+  console.error("[Express Error]", req.method, req.originalUrl, err?.message || err);
   if (res.headersSent) return;
-  res.status(err?.status || 500).json({ ok: false, error: err?.message || "Erro interno do servidor" });
+  const isProd = process.env.NODE_ENV === "production";
+  res.status(err?.status || 500).json({ ok: false, error: isProd ? "Erro interno do servidor" : (err?.message || "Erro interno do servidor") });
 });
 
 // Fase 2 (Item 2.5b/c & 2.7): Flush periódico de security_logs (60s), retenção diária e backup JSON automático (6h)

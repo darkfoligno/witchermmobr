@@ -264,6 +264,7 @@ export function registerSystemRoutes(router, { gameEngine, checkAdminAuth }) {
       const next = await setServerStatus(req.body || {});
       if (next.offline && gameEngine?.io?.sockets?.sockets) {
         for (const sock of gameEngine.io.sockets.sockets.values()) {
+          if (sock.data?.isAdmin) continue;
           sock.emit("server_maintenance", { offline: true, message: next.message });
           setTimeout(() => { try { sock.disconnect(true); } catch {} }, 150);
         }

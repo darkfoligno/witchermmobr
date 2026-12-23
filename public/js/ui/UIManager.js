@@ -6897,7 +6897,7 @@ export class UIManager {
       } else if (vipActive) {
         lbl.textContent = `👑 VIP ativo (${vipDaysRemaining} dias restantes): todas as skins liberadas!`;
       } else {
-        lbl.textContent = "Compre por 50 Florins no Dev (GM) ou ative o Plano VIP.";
+        lbl.textContent = "Desbloqueie jogando/farmando Florins no Dev (GM) ou via Apoio Voluntário.";
       }
       if (btn && !btn._boundSkinEvt) {
         btn._boundSkinEvt = true;
@@ -6925,11 +6925,11 @@ export class UIManager {
       if (florinsEl) florinsEl.textContent = String(Number(data?.florins || 0));
       if (vipBadge) {
         if (data?.vipActive) {
-          vipBadge.textContent = `VIP: Ativo — ${data.vipDaysRemaining}d`;
+          vipBadge.textContent = `Apoiador: Ativo — ${data.vipDaysRemaining}d`;
           vipBadge.classList.remove("vip-off");
           vipBadge.classList.add("vip-on");
         } else {
-          vipBadge.textContent = "VIP: Inativo";
+          vipBadge.textContent = "Apoiador: Inativo";
           vipBadge.classList.remove("vip-on");
           vipBadge.classList.add("vip-off");
         }
@@ -6971,7 +6971,7 @@ export class UIManager {
                 </div>
               </div>
               <button type="button" class="witcher-btn primary-btn btn-buy-florins-skin" data-skin="${escapeHtml(s.id)}" ${s.ownedPermanent ? "disabled" : ""} style="width:100%; padding:7px; font-size:12px;">
-                ${s.ownedPermanent ? "✅ Já Adquirida" : "Comprar • 50 Florins"}
+                ${s.ownedPermanent ? "✅ Já Desbloqueada" : "Trocar • 50 Florins"}
               </button>
             </div>`;
           }).join("")}
@@ -7001,7 +7001,7 @@ export class UIManager {
               <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.expBoosterExpiresAt)}</span>
               <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Multiplica por 1.5x toda EXP de monstros e bosses por 2 horas (persiste ao relogar).</p>
             </div>
-            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_exp_2h" style="width:100%; padding:8px; font-size:12px;">Comprar &amp; Ativar • 5 Florins</button>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_exp_2h" style="width:100%; padding:8px; font-size:12px;">Trocar &amp; Ativar • 5 Florins</button>
           </div>
           <div class="dev-gm-card">
             <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
@@ -7010,7 +7010,7 @@ export class UIManager {
               <span class="dev-gm-tag emerald">Status: ${fmtRem(data?.goldBoosterExpiresAt)}</span>
               <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Multiplica por 1.5x todo Ouro dropado por monstros por 2 horas (persiste ao relogar).</p>
             </div>
-            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:8px; font-size:12px;">Comprar &amp; Ativar • 5 Florins</button>
+            <button type="button" class="witcher-btn primary-btn btn-buy-booster" data-item="booster_gold_2h" style="width:100%; padding:8px; font-size:12px;">Trocar &amp; Ativar • 5 Florins</button>
           </div>
           <div class="dev-gm-card legendary">
             <div style="display:flex; flex-direction:column; gap:8px; align-items:center; text-align:center;">
@@ -7019,7 +7019,7 @@ export class UIManager {
               <span class="dev-gm-tag">Instância 3+ • Boss Lv+15 • Drops 50%</span>
               <p style="font-size:11.5px; color:#cbd5e0; margin:0; line-height:1.35;">Ative no inventário para liberar com Avallac'h o Portal de Monstro em Grupo com TODOS os drops elevados para 50%!</p>
             </div>
-            <button type="button" id="btn-buy-conjunction-scroll" class="witcher-btn primary-btn" style="width:100%; padding:8px; font-size:12px;">Comprar Pergaminho • 10 Florins</button>
+            <button type="button" id="btn-buy-conjunction-scroll" class="witcher-btn primary-btn" style="width:100%; padding:8px; font-size:12px;">Trocar Pergaminho • 10 Florins</button>
           </div>
         </div>`;
         body.querySelectorAll(".btn-buy-booster").forEach((btn) => {
@@ -7049,7 +7049,7 @@ export class UIManager {
                 <p style="font-size:11px; color:#cbd5e0; margin:0; line-height:1.35;">${escapeHtml(c.description || "Carta colecionável de Gwent.")}</p>
               </div>
               <button type="button" class="witcher-btn primary-btn btn-buy-gwent-card" data-item="${escapeHtml(c.id)}" style="width:100%; padding:7px; font-size:12px;">
-                Comprar • 5 Florins
+                Trocar • 5 Florins
               </button>
             </div>`;
           }).join("")}
@@ -7096,15 +7096,18 @@ export class UIManager {
         const picpayUrl = "https://link.picpay.com/p/e97cb105-61ed-4597-bca1-bae6abc1efbe";
         const paypalUrl = "https://ko-fi.com/s/565aad43e0";
         body.innerHTML = `
+          <div style="padding:10px 12px; margin-bottom:12px; background:rgba(200,162,88,0.12); border:1px solid rgba(200,162,88,0.45); border-radius:6px; font-size:12px; line-height:1.45; color:#f3e9d2;">
+            Projeto independente de fã, 100% gratuito: todos os heróis, itens e conteúdos podem ser desbloqueados jogando e farmando. Qualquer valor aqui é uma doação voluntária destinada exclusivamente a custear a hospedagem e manter o servidor online, sem fins lucrativos.
+          </div>
           <div class="dev-gm-card legendary" style="margin-bottom:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
-                <h4 style="margin:0; color:#f6e05e;">👑 Plano VIP Mensal (30 Dias) — R$ 20,00</h4>
-                <span style="font-size:11.5px; color:#cbd5e0;">Libera os 3 Heróis VIP (Saskia, Iorveth e Vivienne) + TODAS as Skins grátis durante 30 dias!</span>
+                <h4 style="margin:0; color:#f6e05e;">Apoio Voluntário à Hospedagem (30 Dias) — Contribuição Sugerida: R$ 20,00</h4>
+                <span style="font-size:11.5px; color:#cbd5e0;">Agradecimento Simbólico ao Apoiador: acesso antecipado por 30 dias aos 3 heróis (Saskia, Iorveth e Vivienne) e skins — tudo 100% gratuito e desbloqueável jogando e farmando!</span>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block;">💳 Pagar com PicPay (R$ 20,00)</a>
-                <a href="${paypalUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block; background:linear-gradient(180deg,#0070ba,#004d82); border-color:#4fc3f7;">Pagar com PayPal</a>
+                <a href="${picpayUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block;">Apoiar Hospedagem via PicPay (Sugestão R$ 20,00)</a>
+                <a href="${paypalUrl}" target="_blank" rel="noopener noreferrer" class="witcher-btn primary-btn" style="text-decoration:none; padding:8px 14px; display:inline-block; background:linear-gradient(180deg,#0070ba,#004d82); border-color:#4fc3f7;">Fazer Doação Voluntária via PayPal</a>
               </div>
             </div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(10,7,5,0.85); border:1px solid rgba(212,175,55,0.35); border-radius:6px; padding:8px 10px;">
@@ -7112,21 +7115,21 @@ export class UIManager {
               <b id="vip-ref-code" style="color:#f6e05e; font-size:13px; letter-spacing:0.6px;">${refCode}</b>
               <button type="button" id="btn-copy-vip-ref" class="witcher-btn" style="padding:4px 10px; font-size:11px; margin-left:auto;">📋 Copiar</button>
             </div>
-            <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay ou PayPal e envie o comprovante abaixo após concluir o pagamento.</div>
+            <div style="font-size:11px; color:#a0aec0;">Inclua este código na mensagem do PicPay ou PayPal e envie o comprovante de apoio abaixo após concluir a doação.</div>
           </div>
-          ${data?.pendingPicpayRequest ? `<div style="padding:8px 12px; background:rgba(236,201,75,0.14); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:12px;">⏳ Pedido pendente em análise: <b>${escapeHtml(data.pendingPicpayRequest.reference_code)}</b></div>` : ""}
+          ${data?.pendingPicpayRequest ? `<div style="padding:8px 12px; background:rgba(236,201,75,0.14); border:1px solid #ecc94b; border-radius:6px; font-size:12px; color:#fefcbf; margin-bottom:12px;">⏳ Doação pendente em análise: <b>${escapeHtml(data.pendingPicpayRequest.reference_code)}</b></div>` : ""}
           <div class="dev-gm-grid">
             <div class="dev-gm-card">
-              <h4 style="margin:0; color:#f6e05e; font-size:13px;">📨 Já Paguei — Enviar para Aprovação</h4>
+              <h4 style="margin:0; color:#f6e05e; font-size:13px;">Enviar Comprovante de Apoio</h4>
               <input type="text" id="vip-picpay-payer" class="dev-gm-input" placeholder="Seu nome / @ no PicPay ou PayPal">
               <input type="text" id="vip-picpay-note" class="dev-gm-input" placeholder="Observação / ID opcional">
-              <button type="button" id="btn-submit-picpay-vip" class="witcher-btn primary-btn" style="margin-top:auto; width:100%; padding:8px;">Enviar para Aprovação</button>
+              <button type="button" id="btn-submit-picpay-vip" class="witcher-btn primary-btn" style="margin-top:auto; width:100%; padding:8px;">Confirmar Doação</button>
             </div>
             <div class="dev-gm-card">
-              <h4 style="margin:0; color:#f6e05e; font-size:13px;">🎟️ Resgatar Voucher VIP</h4>
-              <p style="font-size:11px; color:#cbd5e0; margin:0;">Possui um código promocional ou voucher de VIP? Insira abaixo para ativar na hora.</p>
+              <h4 style="margin:0; color:#f6e05e; font-size:13px;">Resgatar Código de Apoiador</h4>
+              <p style="font-size:11px; color:#cbd5e0; margin:0;">Possui um código de agradecimento ao apoiador? Insira abaixo para ativar.</p>
               <input type="text" id="vip-voucher-input" class="dev-gm-input" placeholder="Ex: VIP30-XXXX-XXXX">
-              <button type="button" id="btn-redeem-vip-voucher" class="witcher-btn" style="margin-top:auto; width:100%; padding:8px;">Resgatar Voucher VIP</button>
+              <button type="button" id="btn-redeem-vip-voucher" class="witcher-btn" style="margin-top:auto; width:100%; padding:8px;">Resgatar Código</button>
             </div>
           </div>
         `;

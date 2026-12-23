@@ -261,7 +261,7 @@ const requireAdminPageAuth = async (req, res, next) => {
   }
   return res.status(403).send("Acesso Negado (403): faça login com a conta ADM no jogo para acessar o painel.");
 };
-const SECRET_ADMIN_PATH = String(process.env.ADMIN_PATH || "/portal-kaer-morhen-9x7k2m").replace(/\/+$/, "") || "/portal-kaer-morhen-9x7k2m";
+const SECRET_ADMIN_PATH = String(process.env.ADMIN_PATH || "/oslutadores").replace(/\/+$/, "") || "/oslutadores";
 app.use(["/admin", "/admin/*", "/adm", "/adm/*", "/admin.html", "/diagnostico.html", "/hud_test.html"], (_req, res) => {
   return res.status(404).send("Not Found");
 });

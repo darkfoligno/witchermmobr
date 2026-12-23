@@ -261,13 +261,6 @@ export function registerSocketHandlers(io, gameEngine) {
       return next();
     });
 
-    const maintInit = getServerStatus();
-    if (maintInit.offline) {
-      socket.emit("server_maintenance", { offline: true, message: maintInit.message });
-      setTimeout(() => { try { socket.disconnect(true); } catch {} }, 300);
-      return;
-    }
-
     // Helper para registrar setTimeout por jogador e limpar automaticamente no disconnect
     const registerPlayerTimer = (player, fn, delayMs) => {
       if (!player) return setTimeout(fn, delayMs);

@@ -1,7 +1,7 @@
 {
-  "name": "The Witcher MMO 2D",
-  "short_name": "Witcher MMO",
-  "description": "MMORPG 2D em Pixel Art no universo de The Witcher direto no navegador.",
+  "name": "The Witcher: O Continente (Fan Project)",
+  "short_name": "O Continente",
+  "description": "Projeto de fã independente e sem fins lucrativos desenvolvido por apenas um fã. Não oficial e não endossado pela CD PROJEKT RED (CDPR).",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#140f0b",

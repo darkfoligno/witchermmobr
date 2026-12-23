@@ -3630,6 +3630,68 @@ body {
   font-size: 0.74rem;
 }
 
+.tw3-legal-notice {
+  margin: 8px 0 4px;
+  font-size: 0.65rem;
+  line-height: 1.35;
+  color: #9b8e78;
+  text-align: center;
+}
+
+.tw3-auth-legal-bar {
+  position: fixed;
+  left: 390px;
+  right: 170px;
+  bottom: 10px;
+  z-index: 40;
+  text-align: center;
+  font-size: 0.70rem;
+  color: rgba(214, 200, 173, 0.78);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  padding: 0 12px;
+}
+
+.tw3-legal-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 0.80rem;
+  line-height: 1.45;
+  color: #d8ccb8;
+  margin-top: 8px;
+}
+
+.tw3-legal-modal-body p {
+  margin: 0;
+}
+
+.tw3-select-legal-note {
+  font-size: 0.64rem;
+  color: #8f826d;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.config-legal-note {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(156, 125, 72, 0.22);
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: #968974;
+  text-align: center;
+}
+
+@media (max-width: 980px) {
+  .tw3-auth-legal-bar,
+  .tw3-select-legal-note {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .witcher-login-card.tw3-login-sidebar {
     width: 100vw;

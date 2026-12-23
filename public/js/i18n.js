@@ -35,7 +35,10 @@ const I18N_DICTIONARY = {
     news_title: "Novidades & Atualizações do Continente",
     discord_btn: "🎮 Comunidade Discord Oficial",
     discord_coming_soon: "🎮 Comunidade Oficial do Discord em breve! Fique atento às novidades e eventos.",
-    respawn_protected: "🛡️ Proteção de Renascimento Ativa (5s)"
+    respawn_protected: "🛡️ Proteção de Renascimento Ativa (5s)",
+    legal_notice_link: "Aviso Legal",
+    fan_disclaimer_short: "Projeto independente de 1 fã • Sem fins lucrativos • Não oficial / Não endossado pela CD PROJEKT RED (CDPR)",
+    fan_disclaimer: "Projeto independente feito por apenas um fã, sem fins lucrativos. Não oficial e não afiliado, patrocinado ou endossado pela CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher é marca registrada de seus respectivos detentores."
   },
   en: {
     game_title: "THE WITCHER",
@@ -70,7 +73,10 @@ const I18N_DICTIONARY = {
     news_title: "Continent News & Patch Notes",
     discord_btn: "🎮 Official Discord Community",
     discord_coming_soon: "🎮 Official Discord Community coming soon! Stay tuned for updates and events.",
-    respawn_protected: "🛡️ Respawn Protection Active (5s)"
+    respawn_protected: "🛡️ Respawn Protection Active (5s)",
+    legal_notice_link: "Legal Notice",
+    fan_disclaimer_short: "Independent solo-fan project • Non-profit • Unofficial / Not endorsed by CD PROJEKT RED (CDPR)",
+    fan_disclaimer: "Independent non-profit project developed by a single fan. Unofficial and not affiliated with, sponsored, or endorsed by CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher is a registered trademark of its respective owners."
   },
   es: {
     game_title: "THE WITCHER",
@@ -105,7 +111,10 @@ const I18N_DICTIONARY = {
     news_title: "Novedades y Actualizaciones del Continente",
     discord_btn: "🎮 Comunidad Oficial de Discord",
     discord_coming_soon: "🎮 ¡Comunidad Oficial de Discord muy pronto! Mantente al tanto de novedades.",
-    respawn_protected: "🛡️ Protección de Renacimiento Activa (5s)"
+    respawn_protected: "🛡️ Protección de Renacimiento Activa (5s)",
+    legal_notice_link: "Aviso Legal",
+    fan_disclaimer_short: "Proyecto independiente de 1 fan • Sin fines de lucro • No oficial / No respaldado por CD PROJEKT RED (CDPR)",
+    fan_disclaimer: "Proyecto independiente hecho por un solo fan, sin fines de lucro. No oficial y no afiliado, patrocinado ni respaldado por CD PROJEKT RED (CDPR) / CD PROJEKT S.A. The Witcher es marca registrada de sus respectivos titulares."
   },
   pl: {
     game_title: "WIEDŹMIN",
@@ -140,7 +149,10 @@ const I18N_DICTIONARY = {
     news_title: "Nowości i Aktualizacje Kontynentu",
     discord_btn: "🎮 Oficjalna Społeczność Discord",
     discord_coming_soon: "🎮 Oficjalny serwer Discord już wkrótce! Bądź na bieżąco z wydarzeniami.",
-    respawn_protected: "🛡️ Ochrona Odrodzenia Aktywna (5s)"
+    respawn_protected: "🛡️ Ochrona Odrodzenia Aktywna (5s)",
+    legal_notice_link: "Nota Prawna",
+    fan_disclaimer_short: "Niezależny projekt jednego fana • Non-profit • Nieoficjalny / Niezatwierdzony przez CD PROJEKT RED (CDPR)",
+    fan_disclaimer: "Niezależny projekt non-profit stworzony przez jednego fana. Nieoficjalny, niepowiązany, niesponsorowany i niezatwierdzony przez CD PROJEKT RED (CDPR) / CD PROJEKT S.A. Wiedźmin (The Witcher) jest znakiem towarowym odpowiednich właścicieli."
   },
   ja: {
     game_title: "ウィッチャー",
@@ -175,7 +187,10 @@ const I18N_DICTIONARY = {
     news_title: "大陸の新着情報とパッチノート",
     discord_btn: "🎮 公式Discordコミュニティ",
     discord_coming_soon: "🎮 公式Discordコミュニティ近日公開！最新情報をお楽しみに。",
-    respawn_protected: "🛡️ リスポーン保護有効 (5秒)"
+    respawn_protected: "🛡️ リスポーン保護有効 (5秒)",
+    legal_notice_link: "法的通知",
+    fan_disclaimer_short: "個人ファンによる非営利の独立制作 • 非公式 • CD PROJEKT RED (CDPR) 非公認",
+    fan_disclaimer: "本プロジェクトは1人のファンによって独立開発された非営利・非公式のファン作品であり、CD PROJEKT RED (CDPR) / CD PROJEKT S.A. とは一切関係なく、承認・後援を受けたものではありません。"
   }
 };
 

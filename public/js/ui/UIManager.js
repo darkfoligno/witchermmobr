@@ -1155,6 +1155,14 @@ export class UIManager {
     btnSubmit?.addEventListener("click", handleAuthSubmit);
 
     // 5. Modal Recuperar Senha (Esqueceu a Senha)
+    const modalLegal = document.getElementById("modal-legal-notice");
+    document.getElementById("link-legal-notice")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      modalLegal?.classList.remove("hidden");
+    });
+    document.getElementById("btn-close-legal-modal")?.addEventListener("click", () => modalLegal?.classList.add("hidden"));
+    document.getElementById("btn-ack-legal-modal")?.addEventListener("click", () => modalLegal?.classList.add("hidden"));
+
     const modalForgot = document.getElementById("modal-forgot-pwd");
     const linkForgot = document.getElementById("link-forgot-pwd");
     const btnCloseForgot = document.getElementById("btn-close-forgot-modal");

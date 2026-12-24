@@ -17,6 +17,7 @@ import {
 import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js?v=20261223_freeTestSandbox";
 import { createSpriteManagerModule } from "./admin/spriteManagerTab.js?v=20261223_freeTestSandbox";
 import { createAnimationsModule } from "./admin/animationsTab.js?v=20261223_freeTestSandbox";
+import { createVfxShowcaseModule } from "./admin/vfxShowcaseTab.js?v=20261224_vfxShowcase";
 import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js?v=20261223_freeTestSandbox";
 import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261223_freeTestSandbox";
 import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js?v=20261223_freeTestSandbox";
@@ -290,6 +291,7 @@ function initAdminApp() {
   document.getElementById("nav-btn-npcs")?.addEventListener("click", () => switchTab("tab-npcs"));
   document.getElementById("nav-btn-quests")?.addEventListener("click", () => switchTab("tab-notice-board-quests"));
   document.getElementById("nav-btn-skills")?.addEventListener("click", () => switchTab("tab-skills"));
+  document.getElementById("nav-btn-vfx-showcase")?.addEventListener("click", () => switchTab("tab-vfx-showcase"));
   document.getElementById("nav-btn-witcher-bestiary")?.addEventListener("click", () => switchTab("tab-witcher-bestiary"));
 
   // Dropdown Avançado
@@ -329,7 +331,7 @@ function initAdminApp() {
     if (targetContent) targetContent.classList.add("active");
 
     // Destaca o botão ⚙️ Avançado caso uma aba avançada esteja ativa
-    const advancedTabs = ["tab-bosses", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools", "tab-states", "tab-ai-assistant"];
+    const advancedTabs = ["tab-bosses", "tab-classes", "tab-switches", "tab-variables", "tab-ai-presets", "tab-sprite-manager", "tab-animations", "tab-vfx-showcase", "tab-witcher-bestiary", "tab-items", "tab-users", "tab-security", "tab-gm-tools", "tab-states", "tab-ai-assistant"];
     const btnAdv = document.getElementById("btn-dropdown-advanced");
     if (btnAdv) {
       if (advancedTabs.includes(tabId)) {
@@ -389,6 +391,9 @@ function initAdminApp() {
     }
     if (tabId === "tab-security") {
       loadSecurityLogs();
+    }
+    if (tabId === "tab-vfx-showcase") {
+      vfxShowcaseMod.load();
     }
   }
 
@@ -9889,6 +9894,7 @@ function initAdminApp() {
 
   const animationsMod = createAnimationsModule(ctx);
   const { loadAnimations, populateVfxActorsDropdowns } = animationsMod;
+  const vfxShowcaseMod = createVfxShowcaseModule(ctx);
 
   const worldBossesUsersMod = createWorldBossesUsersModule(ctx);
   const { loadBosses, loadUsers, loadSecurityLogs, openHelpTopic } = worldBossesUsersMod;

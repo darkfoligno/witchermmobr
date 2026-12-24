@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
-  <link rel="icon" href="/assets/favicon.png?v=20261223_vfxVisualPass063" type="image/png">
-  <link rel="shortcut icon" href="/favicon.ico?v=20261223_vfxVisualPass063">
-  <link rel="stylesheet" href="/css/admin.css?v=20261223_vfxVisualPass063">
+  <link rel="icon" href="/assets/favicon.png?v=20261224_vfxShowcaseTab" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261224_vfxShowcaseTab">
+  <link rel="stylesheet" href="/css/admin.css?v=20261224_vfxShowcaseTab">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -1322,6 +1322,42 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
+         4.5b ABA VISUALIZADOR DE ANIMAÇÕES RPG MAKER POR PALAVRAS-CHAVE (IA)
+         ========================================================================= -->
+    <section id="tab-vfx-showcase" class="engine-tab-content">
+      <div style="display:grid; grid-template-columns: 1.15fr 1fr; gap:12px; height:calc(100vh - 125px); padding:10px; box-sizing:border-box;">
+        <!-- Esquerda: Filtro por Palavras-Chave (IA) + Grade de Animações -->
+        <aside style="display:flex; flex-direction:column; gap:8px; background:#14100c; border:1px solid #5a452e; border-radius:6px; padding:10px; min-height:0;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <h3 style="margin:0; font-size:0.92rem; color:#ecc94b;">✨ Animações por Palavra-Chave (IA)</h3>
+            <span id="vfx-sc-count" style="font-size:0.74rem; color:#9ae6b4; font-weight:bold;">0 animações</span>
+          </div>
+          <input type="text" id="vfx-sc-search" placeholder="Filtrar por palavra-chave: fire, magic, heal, ice, slash..." style="width:100%; padding:7px 10px; background:#0c0907; border:1px solid #5a452e; color:#f7fafc; border-radius:4px; font-size:0.78rem; box-sizing:border-box;">
+          <div id="vfx-sc-categories" style="display:flex; gap:5px; flex-wrap:wrap; max-height:110px; overflow-y:auto;"></div>
+          <div id="vfx-sc-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(112px, 1fr)); gap:8px; overflow-y:auto; flex:1; align-content:start; padding-right:4px;"></div>
+        </aside>
+
+        <!-- Direita: Palco Simples (Sprite Aleatório de Herói + Animação) -->
+        <section style="display:flex; flex-direction:column; gap:8px; background:#14100c; border:1px solid #5a452e; border-radius:6px; padding:10px; min-height:0;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-bottom:1px solid #3a2e21; padding-bottom:6px;">
+            <div style="min-width:0; flex:1;">
+              <div id="vfx-sc-stage-title" style="font-size:0.92rem; color:#ecc94b; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Selecione uma animação</div>
+              <div id="vfx-sc-stage-meta" style="margin-top:3px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;"></div>
+            </div>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+              <button type="button" id="btn-vfx-sc-replay" class="btn-micro" style="background:#a2741d; border-color:#ecc94b; color:#fff; padding:5px 10px; font-weight:bold;">▶ Lançar</button>
+              <button type="button" id="btn-vfx-sc-random-hero" class="btn-micro" style="background:#2b4c7e; border-color:#63b3ed; color:#fff; padding:5px 10px; font-weight:bold;">🎲 Outro Herói</button>
+              <button type="button" id="btn-vfx-sc-loop" class="btn-micro" style="background:#1c1712; border-color:#5a452e; color:#cbd5e0; padding:5px 10px;">🔁 Loop</button>
+            </div>
+          </div>
+          <div style="flex:1; min-height:360px; background:#0b0907; border:1px solid #705335; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center;">
+            <canvas id="vfx-showcase-canvas" width="760" height="440" style="width:100%; height:100%; object-fit:contain; display:block;"></canvas>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -4018,6 +4054,7 @@
     <button class="engine-tab-btn" data-tab="tab-npcs" id="nav-btn-npcs" style="color: #f6e05e; font-weight: bold;">👤 NPCs & Lojas</button>
     <button class="engine-tab-btn" data-tab="tab-notice-board-quests" id="nav-btn-quests">📜 Missões & Bestiário</button>
     <button class="engine-tab-btn" data-tab="tab-skills" id="nav-btn-skills">⚔️ Habilidades & Itens</button>
+    <button class="engine-tab-btn" data-tab="tab-vfx-showcase" id="nav-btn-vfx-showcase" style="color: #ecc94b; font-weight: bold;">Visualizador VFX</button>
     <button class="engine-tab-btn" data-tab="tab-vip-florins" id="nav-btn-vip-florins" style="color: #f6e05e; font-weight: bold;">👑 VIP &amp; Florins</button>
 
     <!-- Menu Dropdown: Configurações Técnicas & Avançadas -->
@@ -4034,6 +4071,7 @@
         <button type="button" class="dropdown-item" data-tab="tab-ai-presets">📊 Presets de Atributos</button>
         <button type="button" class="dropdown-item" data-tab="tab-sprite-manager">📦 Editor de Sprites & Tilesets</button>
         <button type="button" class="dropdown-item hidden" data-tab="tab-animations" style="display:none;">🎬 Animações RPG Maker (VFX)</button>
+        <button type="button" class="dropdown-item" data-tab="tab-vfx-showcase">✨ Visualizador de Animações (IA)</button>
         <div class="dropdown-divider"></div>
         <div class="dropdown-group-title">Banco & Administração</div>
         <button type="button" class="dropdown-item" data-tab="tab-witcher-bestiary">📖 Bestiário & Lore</button>
@@ -5089,8 +5127,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261223_vfxVisualPass063"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261223_vfxVisualPass063"></script>
-  <script type="module" src="/js/admin.js?v=20261223_vfxVisualPass063"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261224_vfxShowcaseTab"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261224_vfxShowcaseTab"></script>
+  <script type="module" src="/js/admin.js?v=20261224_vfxShowcaseTab"></script>
 </body>
 </html>

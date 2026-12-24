@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
   <title>The Witcher MMO 2D — RPG Maker MV Engine & Database</title>
-  <link rel="icon" href="/assets/favicon.png?v=20261224_vfxShowcaseTab" type="image/png">
-  <link rel="shortcut icon" href="/favicon.ico?v=20261224_vfxShowcaseTab">
-  <link rel="stylesheet" href="/css/admin.css?v=20261224_vfxShowcaseTab">
+  <link rel="icon" href="/assets/favicon.png?v=20261224_vfxShowcaseV2" type="image/png">
+  <link rel="shortcut icon" href="/favicon.ico?v=20261224_vfxShowcaseV2">
+  <link rel="stylesheet" href="/css/admin.css?v=20261224_vfxShowcaseV2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -1326,36 +1326,92 @@
     </section>
 
     <!-- =========================================================================
-         4.5b ABA VISUALIZADOR DE ANIMAÇÕES RPG MAKER POR PALAVRAS-CHAVE (IA)
+         4.5b ABA VISUALIZADOR DE ANIMAÇÕES VFX (V2 - PAGINADO, CACHEADO E COM FAVORITOS)
          ========================================================================= -->
     <section id="tab-vfx-showcase" class="engine-tab-content">
-      <div style="display:grid; grid-template-columns: 1.15fr 1fr; gap:12px; height:calc(100vh - 125px); padding:10px; box-sizing:border-box;">
-        <!-- Esquerda: Filtro por Palavras-Chave (IA) + Grade de Animações -->
-        <aside style="display:flex; flex-direction:column; gap:8px; background:#14100c; border:1px solid #5a452e; border-radius:6px; padding:10px; min-height:0;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <h3 style="margin:0; font-size:0.92rem; color:#ecc94b;">✨ Animações por Palavra-Chave (IA)</h3>
-            <span id="vfx-sc-count" style="font-size:0.74rem; color:#9ae6b4; font-weight:bold;">0 animações</span>
+      <div class="vfx-sc-shell">
+        <!-- Esquerda: Busca, Filtros Limpos, Grade Paginada (24/pág) -->
+        <aside class="vfx-sc-left">
+          <div class="vfx-sc-head-row">
+            <h3 class="vfx-sc-heading">Visualizador de Animações VFX</h3>
+            <span id="vfx-sc-count" class="vfx-sc-count">0 animações</span>
           </div>
-          <input type="text" id="vfx-sc-search" placeholder="Filtrar por palavra-chave: fire, magic, heal, ice, slash..." style="width:100%; padding:7px 10px; background:#0c0907; border:1px solid #5a452e; color:#f7fafc; border-radius:4px; font-size:0.78rem; box-sizing:border-box;">
-          <div id="vfx-sc-categories" style="display:flex; gap:5px; flex-wrap:wrap; max-height:110px; overflow-y:auto;"></div>
-          <div id="vfx-sc-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(112px, 1fr)); gap:8px; overflow-y:auto; flex:1; align-content:start; padding-right:4px;"></div>
+          <div class="vfx-sc-search-row">
+            <input type="text" id="vfx-sc-search" class="vfx-sc-search" placeholder="Buscar por ID exato (anim_Fire3, pvfx:...) ou nome...">
+            <label class="vfx-sc-noise-toggle" title="Incluir ícones de UI, pickups, moedas e poeira">
+              <input type="checkbox" id="vfx-sc-show-noise">
+              <span>Mostrar ícones UI / Pickups / Poeira</span>
+            </label>
+          </div>
+          <div id="vfx-sc-categories" class="vfx-sc-categories"></div>
+          <div id="vfx-sc-grid" class="vfx-sc-grid"></div>
+          <div class="vfx-sc-pagination" id="vfx-sc-pagination">
+            <button type="button" id="btn-vfx-sc-prev" class="vfx-sc-page-btn">&lt; Anterior</button>
+            <span id="vfx-sc-page-info" class="vfx-sc-page-info">Página 1 de 1</span>
+            <button type="button" id="btn-vfx-sc-next" class="vfx-sc-page-btn">Próxima &gt;</button>
+          </div>
         </aside>
 
-        <!-- Direita: Palco Simples (Sprite Aleatório de Herói + Animação) -->
-        <section style="display:flex; flex-direction:column; gap:8px; background:#14100c; border:1px solid #5a452e; border-radius:6px; padding:10px; min-height:0;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-bottom:1px solid #3a2e21; padding-bottom:6px;">
-            <div style="min-width:0; flex:1;">
-              <div id="vfx-sc-stage-title" style="font-size:0.92rem; color:#ecc94b; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Selecione uma animação</div>
-              <div id="vfx-sc-stage-meta" style="margin-top:3px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;"></div>
+        <!-- Direita: Arena com Herói + Lobo, Controles e Favoritos -->
+        <section class="vfx-sc-right">
+          <div class="vfx-sc-stage-header">
+            <div class="vfx-sc-stage-title-wrap">
+              <div id="vfx-sc-stage-title" class="vfx-sc-stage-title">Selecione uma animação</div>
+              <div id="vfx-sc-stage-meta" class="vfx-sc-stage-meta"></div>
             </div>
-            <div style="display:flex; gap:6px; flex-shrink:0;">
-              <button type="button" id="btn-vfx-sc-replay" class="btn-micro" style="background:#a2741d; border-color:#ecc94b; color:#fff; padding:5px 10px; font-weight:bold;">▶ Lançar</button>
-              <button type="button" id="btn-vfx-sc-random-hero" class="btn-micro" style="background:#2b4c7e; border-color:#63b3ed; color:#fff; padding:5px 10px; font-weight:bold;">🎲 Outro Herói</button>
-              <button type="button" id="btn-vfx-sc-loop" class="btn-micro" style="background:#1c1712; border-color:#5a452e; color:#cbd5e0; padding:5px 10px;">🔁 Loop</button>
+            <div class="vfx-sc-fav-actions">
+              <select id="vfx-sc-fav-tag" class="vfx-sc-select" title="Etiqueta do favorito">
+                <option value="Fogo">Fogo</option>
+                <option value="Gelo">Gelo</option>
+                <option value="Raio">Raio</option>
+                <option value="Veneno">Veneno</option>
+                <option value="Sangue">Sangue</option>
+                <option value="Sombra">Sombra</option>
+                <option value="Arcano">Arcano</option>
+                <option value="Corte">Corte</option>
+                <option value="Impacto">Impacto</option>
+                <option value="Vento/Terra">Vento/Terra</option>
+                <option value="Cura">Cura</option>
+                <option value="Escudo">Escudo</option>
+                <option value="Projétil">Projétil</option>
+              </select>
+              <button type="button" id="btn-vfx-sc-favorite" class="vfx-sc-btn vfx-sc-btn-fav">Favoritar</button>
+              <button type="button" id="btn-vfx-sc-copy-id" class="vfx-sc-btn">Copiar ID</button>
             </div>
           </div>
-          <div style="flex:1; min-height:360px; background:#0b0907; border:1px solid #705335; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center;">
-            <canvas id="vfx-showcase-canvas" width="760" height="440" style="width:100%; height:100%; object-fit:contain; display:block;"></canvas>
+
+          <div class="vfx-sc-controls-bar">
+            <button type="button" id="btn-vfx-sc-replay" class="vfx-sc-btn vfx-sc-btn-primary">Lançar</button>
+            <button type="button" id="btn-vfx-sc-loop" class="vfx-sc-btn active">Loop</button>
+            <div class="vfx-sc-seg-group" id="vfx-sc-mode-group" title="Modo de exibição na Arena">
+              <span class="vfx-sc-seg-label">Modo:</span>
+              <button type="button" class="vfx-sc-seg-btn active" data-mode="target">No Alvo</button>
+              <button type="button" class="vfx-sc-seg-btn" data-mode="projectile">Projétil (Voa)</button>
+              <button type="button" class="vfx-sc-seg-btn" data-mode="self">No Herói</button>
+            </div>
+            <div class="vfx-sc-seg-group" id="vfx-sc-speed-group" title="Velocidade da reprodução">
+              <span class="vfx-sc-seg-label">Vel:</span>
+              <button type="button" class="vfx-sc-seg-btn" data-speed="0.5">0.5x</button>
+              <button type="button" class="vfx-sc-seg-btn active" data-speed="1">1x</button>
+              <button type="button" class="vfx-sc-seg-btn" data-speed="1.5">1.5x</button>
+            </div>
+            <button type="button" id="btn-vfx-sc-random-hero" class="vfx-sc-btn vfx-sc-btn-hero">Outro Herói</button>
+          </div>
+
+          <div class="vfx-sc-canvas-wrap">
+            <canvas id="vfx-showcase-canvas" width="760" height="400"></canvas>
+            <div id="vfx-sc-toast" class="vfx-sc-toast hidden"></div>
+          </div>
+
+          <div class="vfx-sc-fav-footer" id="vfx-sc-favorites-bar">
+            <div class="vfx-sc-fav-footer-info">
+              <strong id="vfx-sc-fav-count">Minhas Escolhidas (0)</strong>
+              <span class="vfx-sc-shortcuts-hint">Atalhos: Setas/A/D (trocar) • Espaço (lançar) • F (favoritar)</span>
+            </div>
+            <div class="vfx-sc-fav-footer-btns">
+              <button type="button" id="btn-vfx-sc-copy-favs" class="vfx-sc-btn vfx-sc-btn-primary">Copiar Lista (Markdown)</button>
+              <button type="button" id="btn-vfx-sc-clear-favs" class="vfx-sc-btn vfx-sc-btn-danger">Limpar Lista</button>
+            </div>
           </div>
         </section>
       </div>
@@ -5127,8 +5183,8 @@
     </div>
   </div>
 
-  <script src="/js/vfxDirectionSync.js?v=20261224_vfxShowcaseTab"></script>
-  <script src="/js/meleeWeaponAnimator.js?v=20261224_vfxShowcaseTab"></script>
-  <script type="module" src="/js/admin.js?v=20261224_vfxShowcaseTab"></script>
+  <script src="/js/vfxDirectionSync.js?v=20261224_vfxShowcaseV2"></script>
+  <script src="/js/meleeWeaponAnimator.js?v=20261224_vfxShowcaseV2"></script>
+  <script type="module" src="/js/admin.js?v=20261224_vfxShowcaseV2"></script>
 </body>
 </html>

@@ -13,19 +13,19 @@ import {
   getHeaders,
   asArray,
   apiFetch
-} from "./admin/ui.js?v=20261223_freeTestSandbox";
-import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js?v=20261223_freeTestSandbox";
-import { createSpriteManagerModule } from "./admin/spriteManagerTab.js?v=20261223_freeTestSandbox";
-import { createAnimationsModule } from "./admin/animationsTab.js?v=20261223_freeTestSandbox";
-import { createVfxShowcaseModule } from "./admin/vfxShowcaseTab.js?v=20261224_vfxShowcase";
-import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js?v=20261223_freeTestSandbox";
-import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261223_freeTestSandbox";
-import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js?v=20261223_freeTestSandbox";
-import { createNpcsModule } from "./admin/npcsTab.js?v=20261223_freeTestSandbox";
-import { createGmModule } from "./admin/gmTab.js?v=20261223_freeTestSandbox";
-import { createStatesModule } from "./admin/statesTab.js?v=20261223_freeTestSandbox";
-import { createAiAssistantModule } from "./admin/aiAssistantTab.js?v=20261223_freeTestSandbox";
-import { initMapClonePatchTool } from "./admin/mapClonePatchTool.js?v=20261223_freeTestSandbox";
+} from "./admin/ui.js?v=20261224_vfxShowcaseV2";
+import { createSwitchesVarsModule } from "./admin/switchesVarsTab.js?v=20261224_vfxShowcaseV2";
+import { createSpriteManagerModule } from "./admin/spriteManagerTab.js?v=20261224_vfxShowcaseV2";
+import { createAnimationsModule } from "./admin/animationsTab.js?v=20261224_vfxShowcaseV2";
+import { createVfxShowcaseModule } from "./admin/vfxShowcaseTab.js?v=20261224_vfxShowcaseV2";
+import { createWorldBossesUsersModule } from "./admin/worldBossesUsersTab.js?v=20261224_vfxShowcaseV2";
+import { detectSmartCollisionsFromRgba } from "/js/smartCollisionDetector.js?v=20261224_vfxShowcaseV2";
+import { createBestiaryQuestsModule } from "./admin/bestiaryQuestsTab.js?v=20261224_vfxShowcaseV2";
+import { createNpcsModule } from "./admin/npcsTab.js?v=20261224_vfxShowcaseV2";
+import { createGmModule } from "./admin/gmTab.js?v=20261224_vfxShowcaseV2";
+import { createStatesModule } from "./admin/statesTab.js?v=20261224_vfxShowcaseV2";
+import { createAiAssistantModule } from "./admin/aiAssistantTab.js?v=20261224_vfxShowcaseV2";
+import { initMapClonePatchTool } from "./admin/mapClonePatchTool.js?v=20261224_vfxShowcaseV2";
 
 function initAdminApp() {
   const _itIconPreviewFallbackEl = document.getElementById("it-icon-preview");
@@ -291,7 +291,6 @@ function initAdminApp() {
   document.getElementById("nav-btn-npcs")?.addEventListener("click", () => switchTab("tab-npcs"));
   document.getElementById("nav-btn-quests")?.addEventListener("click", () => switchTab("tab-notice-board-quests"));
   document.getElementById("nav-btn-skills")?.addEventListener("click", () => switchTab("tab-skills"));
-  document.getElementById("nav-btn-vfx-showcase")?.addEventListener("click", () => switchTab("tab-vfx-showcase"));
   document.getElementById("nav-btn-witcher-bestiary")?.addEventListener("click", () => switchTab("tab-witcher-bestiary"));
 
   // Dropdown Avançado
